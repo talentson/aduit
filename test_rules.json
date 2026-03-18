@@ -1,0 +1,37 @@
+[
+  {
+    "id": "FIXED_ASSETS_0001",
+    "category": "fixed_assets",
+    "sub_category": "一、重大政策措施和决策部署贯彻落实方面\t- 1 -",
+    "name": "违反政府投资管理相关政策规定\t- 1 -",
+    "keywords": [
+      "违反"
+    ],
+    "description": "违反政府投资管理相关政策规定\t- 1 -",
+    "severity": "重要",
+    "regulation_basis": [],
+    "handling": ""
+  },
+  {
+    "id": "FIXED_ASSETS_0002",
+    "category": "fixed_assets",
+    "sub_category": "一、重大政策措施和决策部署贯彻落实方面\t- 1 -",
+    "name": "投融资体制改革与其他领域改革不协同\t- 1 -",
+    "keywords": [],
+    "description": "投融资体制改革与其他领域改革不协同\t- 1 -",
+    "severity": "一般",
+    "regulation_basis": [],
+    "handling": ""
+  },
+  {
+    "id": "FIXED_ASSETS_0003",
+    "category": "fixed_assets",
+    "sub_category": "一、重大政策措施和决策部署贯彻落实方面\t- 1 -",
+    "name": "贯彻落实投资项目“三个清单”管理制度不到位\t- 1 -",
+    "keywords": [],
+    "description": "贯彻落实投资项目“三个清单”管理制度不到位\t- 1 -",
+    "severity": "重要",
+    "regulation_basis": [],
+    "handling": ""
+  }
+]
