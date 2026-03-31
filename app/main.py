@@ -35,8 +35,7 @@ from app.auth.router import router as auth_router
 from app.api.gateway import api_gateway
 from app.core.security_middleware import SecurityMiddleware
 from app.core.rate_limit_middleware import RateLimitMiddleware
-from app.core.error_handling import add_error_handling
-from app.core.error_handler import ErrorHandlerMiddleware
+from app.core.error_handling import add_error_handling, ErrorHandlerMiddleware
 
 # Initialize system
 logger.info(f"Initializing system v{VERSION}...")

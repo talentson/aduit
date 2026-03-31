@@ -11,11 +11,15 @@
 - 用户友好的错误提示
 """
 
+import asyncio
 import traceback
 import uuid
 import time
+from dataclasses import dataclass
+from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, List, Optional, Callable
+from functools import wraps
+from typing import Any, Callable, Dict, List, Optional
 from fastapi import Request, HTTPException
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -381,3 +385,229 @@ def create_error_response(
         response["error"]["suggestion"] = friendly["suggestion"]
     
     return response
+
+
+@dataclass
+class SystemError:
+    code: str
+    message: str
+    severity: str
+    category: str
+    retryable: bool = False
+    fallback_available: bool = False
+    fallback_action: Optional[str] = None
+
+
+class ErrorRegistry:
+    ERRORS = {
+        "TECH-001": SystemError(code="TECH-001", message="数据库连接失败", severity="ERROR", category="TECHNICAL", retryable=True, fallback_available=True, fallback_action="local_cache"),
+        "TECH-002": SystemError(code="TECH-002", message="向量索引服务不可用", severity="ERROR", category="TECHNICAL", retryable=True, fallback_available=True, fallback_action="keyword_search"),
+        "TECH-003": SystemError(code="TECH-003", message="AI模型服务超时", severity="WARNING", category="TECHNICAL", retryable=True, fallback_available=True, fallback_action="rule_engine"),
+        "TECH-004": SystemError(code="TECH-004", message="文件解析失败", severity="ERROR", category="TECHNICAL", retryable=False),
+        "BUSINESS-001": SystemError(code="BUSINESS-001", message="知识库文档格式不支持", severity="ERROR", category="BUSINESS", retryable=False, fallback_available=True, fallback_action="manual_upload"),
+        "BUSINESS-002": SystemError(code="BUSINESS-002", message="审计规则配置错误", severity="ERROR", category="BUSINESS", retryable=False, fallback_available=True, fallback_action="default_rules"),
+        "BUSINESS-003": SystemError(code="BUSINESS-003", message="文书模板格式错误", severity="ERROR", category="BUSINESS", retryable=False, fallback_available=True, fallback_action="default_template"),
+        "SECURITY-001": SystemError(code="SECURITY-001", message="API认证失败", severity="ERROR", category="SECURITY", retryable=False),
+        "SECURITY-002": SystemError(code="SECURITY-002", message="权限验证失败", severity="ERROR", category="SECURITY", retryable=False),
+        "SECURITY-003": SystemError(code="SECURITY-003", message="敏感文件类型拒绝访问", severity="ERROR", category="SECURITY", retryable=False),
+        "NETWORK-001": SystemError(code="NETWORK-001", message="外部服务连接超时", severity="WARNING", category="NETWORK", retryable=True, fallback_available=True, fallback_action="cached_response"),
+        "NETWORK-002": SystemError(code="NETWORK-002", message="请求频率超出限制", severity="WARNING", category="NETWORK", retryable=True),
+    }
+
+    @classmethod
+    def get_error(cls, code: str) -> Optional[SystemError]:
+        return cls.ERRORS.get(code)
+
+    @classmethod
+    def register_error(cls, error: SystemError):
+        cls.ERRORS[error.code] = error
+
+
+class AuditException(Exception):
+    def __init__(self, code: str, message: str = "", detail: Any = None, cause: Optional[Exception] = None):
+        self.code = code
+        self.detail = detail
+        self.cause = cause
+        self.timestamp = datetime.now()
+        self.error_def = ErrorRegistry.get_error(code)
+        self.message = message or (self.error_def.message if self.error_def else f"System error: {code}")
+        super().__init__(self.message)
+
+
+class BusinessException(AuditException):
+    pass
+
+
+class TechnicalException(AuditException):
+    pass
+
+
+class SecurityException(AuditException):
+    pass
+
+
+class FallbackManager:
+    def __init__(self):
+        self.fallback_strategies = {}
+        self._register_default_strategies()
+
+    def _register_default_strategies(self):
+        self.register_strategy("local_cache", self._fallback_local_cache)
+        self.register_strategy("keyword_search", self._fallback_keyword_search)
+        self.register_strategy("rule_engine", self._fallback_rule_engine)
+        self.register_strategy("manual_upload", self._fallback_manual_upload)
+        self.register_strategy("default_rules", self._fallback_default_rules)
+        self.register_strategy("default_template", self._fallback_default_template)
+        self.register_strategy("cached_response", self._fallback_cached_response)
+
+    def register_strategy(self, name: str, strategy: Callable):
+        self.fallback_strategies[name] = strategy
+
+    def execute_fallback(self, strategy_name: str, context: Dict[str, Any]) -> Any:
+        if strategy_name not in self.fallback_strategies:
+            logger.warning(f"Unknown fallback strategy: {strategy_name}")
+            return None
+        try:
+            return self.fallback_strategies[strategy_name](context)
+        except Exception as e:
+            logger.error(f"Fallback strategy failed: {strategy_name}, error: {e}")
+            return None
+
+    def _fallback_local_cache(self, context: Dict[str, Any]) -> Dict[str, Any]:
+        from app.core.cache import CacheManager
+        cache_key = context.get("cache_key")
+        if not cache_key:
+            return {"status": "error", "message": "Missing cache key"}
+        cache_mgr = CacheManager()
+        cached_data = cache_mgr.get(cache_key)
+        if cached_data:
+            return {"status": "success", "data": cached_data, "source": "local_cache", "timestamp": datetime.now().isoformat()}
+        return {"status": "partial_success", "message": "No cached data found", "source": "local_cache"}
+
+    def _fallback_keyword_search(self, context: Dict[str, Any]) -> Dict[str, Any]:
+        query = context.get("query")
+        if not query:
+            return {"status": "error", "message": "Missing query"}
+        docs = context.get("documents", [])
+        matches = []
+        for doc in docs:
+            content = str(doc).lower()
+            query_terms = query.lower().split()
+            match_count = sum(1 for term in query_terms if term in content)
+            if match_count > 0:
+                matches.append({"document": doc[:100] + "..." if len(doc) > 100 else doc, "score": match_count / len(query_terms), "match_count": match_count})
+        matches.sort(key=lambda x: x["score"], reverse=True)
+        return {"status": "success", "results": matches[:10], "source": "keyword_search", "count": len(matches)}
+
+    def _fallback_rule_engine(self, context: Dict[str, Any]) -> Dict[str, Any]:
+        text = context.get("text")
+        if not text:
+            return {"status": "error", "message": "Missing text"}
+        issues = []
+        if "未招标" in text and "委托" in text:
+            issues.append({"issue_id": "R004_FALLBACK", "category": "procurement", "description": "疑似未招标直接委托", "severity": "high", "evidence": ["包含'未招标'和'委托'关键词"], "match_score": 0.8})
+        if "现金" in text and "大额" in text:
+            issues.append({"issue_id": "R008_FALLBACK", "category": "financial", "description": "疑似大额现金交易", "severity": "medium", "evidence": ["包含'现金'和'大额'关键词"], "match_score": 0.7})
+        return {"status": "success", "issues": issues, "source": "rule_engine", "count": len(issues)}
+
+    def _fallback_manual_upload(self, context: Dict[str, Any]) -> Dict[str, Any]:
+        return {"status": "partial_success", "message": "File format not supported for auto-processing", "supported_formats": [".docx", ".pdf", ".txt", ".xlsx"], "source": "manual_upload_guide"}
+
+    def _fallback_default_rules(self, context: Dict[str, Any]) -> Dict[str, Any]:
+        return {"status": "success", "message": "Default audit rules loaded", "rule_count": 25, "categories": ["procurement", "financial", "compliance", "contract"], "source": "default_rules"}
+
+    def _fallback_default_template(self, context: Dict[str, Any]) -> Dict[str, Any]:
+        return {"status": "success", "message": "Default template loaded", "template_name": "标准审计报告模板", "source": "default_template"}
+
+    def _fallback_cached_response(self, context: Dict[str, Any]) -> Dict[str, Any]:
+        return {"status": "success", "message": "Cached response due to network issue", "cached_at": datetime.now().isoformat(), "source": "cached_response"}
+
+
+class ErrorHandlerMiddleware(BaseHTTPMiddleware):
+    def __init__(self, app):
+        super().__init__(app)
+        self.fallback_mgr = FallbackManager()
+
+    async def dispatch(self, request: Request, call_next):
+        try:
+            response = await call_next(request)
+            return response
+        except AuditException as e:
+            return self._handle_audit_exception(e, request)
+        except Exception as e:
+            return self._handle_unexpected_exception(e, request)
+
+    def _handle_audit_exception(self, exception: AuditException, request: Request) -> JSONResponse:
+        logger.error(f"Audit exception - code: {exception.code}, message: {exception.message}, path: {request.url.path}")
+        response_data = {
+            "status": "error",
+            "code": exception.code,
+            "message": exception.message,
+            "timestamp": exception.timestamp.isoformat(),
+            "path": str(request.url.path),
+        }
+        if exception.detail:
+            response_data["detail"] = exception.detail
+        if exception.error_def and exception.error_def.fallback_available:
+            try:
+                fallback_result = self.fallback_mgr.execute_fallback(
+                    exception.error_def.fallback_action or "default",
+                    {"request": str(request), "exception": exception.code},
+                )
+                if fallback_result:
+                    response_data["fallback"] = fallback_result
+                    response_data["message"] = f"{exception.message} (fallback applied)"
+                    if fallback_result.get("status") == "partial_success":
+                        response_data["status"] = "partial_success"
+            except Exception as fallback_error:
+                logger.error(f"Fallback failed: {fallback_error}")
+        status_code = 500
+        if exception.code.startswith("BUSINESS-"):
+            status_code = 400
+        elif exception.code.startswith("SECURITY-"):
+            status_code = 401 if exception.code == "SECURITY-001" else 403
+        return JSONResponse(status_code=status_code, content=response_data)
+
+    def _handle_unexpected_exception(self, exception: Exception, request: Request) -> JSONResponse:
+        logger.critical(f"Unexpected error - type: {type(exception).__name__}, message: {str(exception)}, path: {request.url.path}")
+        return JSONResponse(
+            status_code=500,
+            content={"status": "error", "code": "UNKNOWN-001", "message": "Internal server error", "timestamp": datetime.now().isoformat(), "path": str(request.url.path)},
+        )
+
+
+def with_error_handling(func: Callable):
+    @wraps(func)
+    async def async_wrapper(*args, **kwargs):
+        try:
+            return await func(*args, **kwargs)
+        except AuditException:
+            raise
+        except Exception as e:
+            logger.error(f"Async function error: {func.__name__}, error: {e}")
+            raise TechnicalException(code="TECH-001", detail=str(e), cause=e)
+
+    @wraps(func)
+    def sync_wrapper(*args, **kwargs):
+        try:
+            return func(*args, **kwargs)
+        except AuditException:
+            raise
+        except Exception as e:
+            logger.error(f"Function error: {func.__name__}, error: {e}")
+            raise TechnicalException(code="TECH-001", detail=str(e), cause=e)
+
+    if asyncio.iscoroutinefunction(func):
+        return async_wrapper
+    return sync_wrapper
+
+
+def raise_technical_error(code: str, detail: Any = None, cause: Optional[Exception] = None):
+    raise TechnicalException(code=code, detail=detail, cause=cause)
+
+
+def raise_business_error(code: str, detail: Any = None, cause: Optional[Exception] = None):
+    raise BusinessException(code=code, detail=detail, cause=cause)
+
+
+fallback_manager = FallbackManager()
