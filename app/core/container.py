@@ -162,45 +162,6 @@ class Container:
 
         raise ValueError(f"Service {interface} not registered")
 
-    @asynccontextmanager
-    async def scoped(self):
-        """创建异步作用域容器"""
-        scoped_container = Container()
-        scoped_container.singletons = self.singletons.copy()
-        scoped_container.factories = self.factories.copy()
-        scoped_container.lifetimes = self.lifetimes.copy()
-        try:
-            yield scoped_container
-        finally:
-            scoped_container.clear_scope()
-
-    def resolve(self, interface: type) -> Any:
-        """解析服务"""
-        # 首先检查单例
-        if interface in self.singletons:
-            return self.singletons[interface]
-
-        # 然后检查已注册的服务
-        if interface in self.services:
-            return self.services[interface]
-
-        # 最后检查工厂
-        if interface in self.factories:
-            factory = self.factories[interface]
-            # 自动解析工厂依赖
-            instance = self._resolve_with_dependencies(factory)
-
-            # 根据生命周期缓存实例
-            lifetime = self.lifetimes.get(interface, "transient")
-            if lifetime == "singleton":
-                self.singletons[interface] = instance
-            elif lifetime == "scoped":
-                self.services[interface] = instance
-
-            return instance
-
-        raise ValueError(f"Service {interface} not registered")
-
     def _resolve_with_dependencies(self, factory: Callable) -> Any:
         """自动解析工厂依赖"""
         sig = inspect.signature(factory)
