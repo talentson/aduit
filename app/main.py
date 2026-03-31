@@ -35,6 +35,7 @@ from app.auth.router import router as auth_router
 from app.api.gateway import api_gateway
 from app.core.security_middleware import SecurityMiddleware
 from app.core.rate_limit_middleware import RateLimitMiddleware
+from app.core.input_validation_middleware import InputValidationMiddleware
 from app.core.error_handling import add_error_handling, ErrorHandlerMiddleware
 
 # Initialize system
@@ -57,6 +58,8 @@ add_error_handling(app)
 
 # Add rate limit middleware (should be added before other middlewares)
 app.add_middleware(RateLimitMiddleware)
+
+app.add_middleware(InputValidationMiddleware)
 
 # Add security middleware (enabled for production)
 if settings.SECURITY_MIDDLEWARE_ENABLED:
