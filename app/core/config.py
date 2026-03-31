@@ -14,7 +14,6 @@
 提供了便捷的类方法来获取配置值和进行相关检查。
 """
 
-import os
 from pathlib import Path
 from typing import Dict, List
 
@@ -175,23 +174,23 @@ class Config:
         }
         return names.get(doc_type, doc_type)
 
-    # Celery配置
-    CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
-    CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", "redis://localhost:6379/0")
-    CELERY_WORKER_CONCURRENCY = int(os.getenv("CELERY_WORKER_CONCURRENCY", "4"))
+    # Celery
+    CELERY_BROKER_URL: str = "redis://localhost:6379/0"
+    CELERY_RESULT_BACKEND: str = "redis://localhost:6379/0"
+    CELERY_WORKER_CONCURRENCY: int = 4
 
-    # 缓存配置
-    CACHE_REDIS_URL = os.getenv("CACHE_REDIS_URL", "redis://localhost:6379/1")
-    CACHE_L1_MAX_SIZE = int(os.getenv("CACHE_L1_MAX_SIZE", "1000"))
-    CACHE_L1_TTL = int(os.getenv("CACHE_L1_TTL", "300"))
-    CACHE_L2_TTL = int(os.getenv("CACHE_L2_TTL", "3600"))
-    CACHE_KEY_PREFIX = os.getenv("CACHE_KEY_PREFIX", "audit_cache")
-    CACHE_ENABLED = os.getenv("CACHE_ENABLED", "true").lower() == "true"
+    # Cache
+    CACHE_REDIS_URL: str = "redis://localhost:6379/1"
+    CACHE_L1_MAX_SIZE: int = 1000
+    CACHE_L1_TTL: int = 300
+    CACHE_L2_TTL: int = 3600
+    CACHE_KEY_PREFIX: str = "audit_cache"
+    CACHE_ENABLED: bool = True
 
-    # JWT配置
-    SECRET_KEY = os.getenv("SECRET_KEY", "dev_secret_key_change_in_production")
-    ALGORITHM = os.getenv("ALGORITHM", "HS256")
-    ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
+    # JWT
+    SECRET_KEY: str = "dev_secret_key_change_in_production"
+    ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
 
 
 config = Config()

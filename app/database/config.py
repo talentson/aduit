@@ -3,12 +3,14 @@ Database Configuration Module
 PostgreSQL async database connection and session management
 """
 
-import os
 from typing import Generator
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
+
+
+from app.core.settings import settings
 
 
 class Base(DeclarativeBase):
@@ -17,51 +19,33 @@ class Base(DeclarativeBase):
     pass
 
 
-# Database URL configuration
+def _convert_to_async_url(url: str) -> str:
+    if url.startswith("postgresql://"):
+        url = url.replace("postgresql://", "postgresql+asyncpg://")
+    if url.startswith("sqlite://") and not url.startswith("sqlite+"):
+        url = url.replace("sqlite://", "sqlite+aiosqlite://")
+    return url
+
+
 def get_database_url() -> str:
-    """Get database URL from environment or use default"""
-    database_url = os.getenv("DATABASE_URL")
-
-    if database_url:
-        # Convert postgresql:// to postgresql+asyncpg://
-        if database_url.startswith("postgresql://"):
-            database_url = database_url.replace(
-                "postgresql://", "postgresql+asyncpg://"
-            )
-        return database_url
-
-    # Default local SQLite configuration (lightweight local deployment)
+    url = settings.DATABASE_URL
+    if url:
+        if url.startswith("postgresql://"):
+            url = url.replace("postgresql://", "postgresql+asyncpg://")
+        return url
     return "sqlite:///./audit_system.db"
 
 
 def get_async_database_url() -> str:
-    """Get async database URL from environment or use default"""
-    database_url = os.getenv("DATABASE_URL")
-
-    if database_url:
-        # Convert postgresql:// to postgresql+asyncpg://
-        if database_url.startswith("postgresql://"):
-            database_url = database_url.replace(
-                "postgresql://", "postgresql+asyncpg://"
-            )
-        # Already async URL
-        if database_url.startswith("postgresql+asyncpg://"):
-            return database_url
-        # Convert sqlite:// to sqlite+aiosqlite:// for async support
-        if database_url.startswith("sqlite://"):
-            database_url = database_url.replace("sqlite://", "sqlite+aiosqlite://")
-            return database_url
-        return database_url
-
-    # Default local SQLite configuration with aiosqlite driver
+    url = settings.DATABASE_URL
+    if url:
+        return _convert_to_async_url(url)
     return "sqlite+aiosqlite:///./audit_system.db"
 
 
 def create_db_engine():
-    """Create engine based on database type"""
     database_url = get_database_url()
 
-    # SQLite configuration (no pool settings)
     if database_url.startswith("sqlite"):
         return create_engine(
             database_url,
@@ -70,10 +54,9 @@ def create_db_engine():
             pool_pre_ping=True,
         )
 
-    # PostgreSQL configuration
     return create_engine(
         database_url,
-        echo=os.getenv("SQL_ECHO", "false").lower() == "true",
+        echo=settings.SQL_ECHO,
         pool_size=20,
         max_overflow=10,
         pool_pre_ping=True,
@@ -87,10 +70,8 @@ def create_db_engine():
 
 
 def create_async_db_engine():
-    """Create async engine based on database type"""
     database_url = get_async_database_url()
 
-    # SQLite configuration (no pool settings)
     if database_url.startswith("sqlite"):
         return create_async_engine(
             database_url,
@@ -99,10 +80,9 @@ def create_async_db_engine():
             pool_pre_ping=True,
         )
 
-    # PostgreSQL configuration
     return create_async_engine(
         database_url,
-        echo=os.getenv("SQL_ECHO", "false").lower() == "true",
+        echo=settings.SQL_ECHO,
         pool_size=20,
         max_overflow=10,
         pool_pre_ping=True,

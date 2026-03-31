@@ -19,6 +19,7 @@ load_dotenv()
 from app.core.logger import logger
 from app.core.version import VERSION
 from app.core.bootstrap import get_monitoring_data, initialize_system
+from app.core.settings import settings
 
 # Import FastAPI modules
 from fastapi import FastAPI, Request
@@ -59,8 +60,7 @@ add_error_handling(app)
 app.add_middleware(RateLimitMiddleware)
 
 # Add security middleware (enabled for production)
-security_enabled = os.getenv("SECURITY_MIDDLEWARE_ENABLED", "true").lower() == "true"
-if security_enabled:
+if settings.SECURITY_MIDDLEWARE_ENABLED:
     try:
         app.add_middleware(SecurityMiddleware)
         logger.info("Security middleware enabled")
@@ -69,22 +69,12 @@ if security_enabled:
 else:
     logger.warning("Security middleware is disabled")
 
-# Add CORS - read CORS configuration from environment variables
-cors_origins = os.getenv(
-    "CORS_ORIGINS",
-    "http://localhost:8080,http://127.0.0.1:8080,http://localhost:4080,http://127.0.0.1:4080",
-).split(",")
+# Add CORS - read CORS configuration from centralized settings
+cors_origins = settings.effective_cors_origins
 
-# Development mode allows all localhost, production mode strictly limits
-if os.getenv("DEBUG_MODE", "false").lower() == "true":
-    logger.warning("Development mode: CORS allows all localhost origins")
+if settings.is_debug:
+    logger.warning("Development mode: CORS allows all origins")
 else:
-    # Production: remove wildcards, only allow explicitly configured domains
-    cors_origins = [
-        origin.strip()
-        for origin in cors_origins
-        if origin.strip() and origin.strip() != "*"
-    ]
     logger.info(f"Production mode: CORS allowed origins: {cors_origins}")
 
 app.add_middleware(
@@ -197,8 +187,8 @@ if __name__ == "__main__":
     import uvicorn
 
     # Check for SSL certificate and key files
-    ssl_certfile = os.getenv("SSL_CERTFILE", "cert.pem")
-    ssl_keyfile = os.getenv("SSL_KEYFILE", "key.pem")
+    ssl_certfile = settings.SSL_CERTFILE
+    ssl_keyfile = settings.SSL_KEYFILE
 
     # Configure HTTPS options
     ssl_context = None
@@ -209,11 +199,10 @@ if __name__ == "__main__":
         print("SSL certificate not found, using HTTP")
 
     # Start server
-    port = int(os.getenv("PORT", 4080))
     uvicorn.run(
         app,
         host="0.0.0.0",
-        port=port,
+        port=settings.PORT,
         reload=False,
         ssl_keyfile=ssl_keyfile if ssl_context else None,
         ssl_certfile=ssl_certfile if ssl_context else None,
