@@ -1,8 +1,14 @@
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 
 from app.services.web_search import WebSearchService
 
-router = APIRouter()
+from app.api.deps import get_current_active_user
+
+router = APIRouter(
+
+    dependencies=[Depends(get_current_active_user)]
+
+)
 web_search = WebSearchService()
 
 

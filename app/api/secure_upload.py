@@ -2,7 +2,7 @@
 创建增强的文件上传API端点，集成安全验证
 """
 
-from fastapi import APIRouter, File, Form, UploadFile, HTTPException, status
+from fastapi import APIRouter, Depends, File, Form, UploadFile, HTTPException, status
 from typing import List, Dict, Any
 import uuid
 from pathlib import Path
@@ -10,7 +10,13 @@ from pathlib import Path
 from app.core.upload_security import upload_handler
 from app.core.logger import logger
 
-router = APIRouter()
+from app.api.deps import get_current_active_user
+
+router = APIRouter(
+
+    dependencies=[Depends(get_current_active_user)]
+
+)
 
 
 @router.post("/secure-upload/single")

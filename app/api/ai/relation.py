@@ -3,7 +3,7 @@
 基于AuditWen论文定义的7种关系类型实现
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from typing import List, Dict, Any, Optional
 from datetime import datetime
@@ -12,8 +12,13 @@ from app.ai.relation_classifier import (
     RelationClassifier, Relation, RelationType,
     AuditEntity
 )
+from app.api.deps import get_current_active_user
 
-router = APIRouter()
+router = APIRouter(
+
+    dependencies=[Depends(get_current_active_user)]
+
+)
 
 classifier = RelationClassifier(use_ml_model=False)
 

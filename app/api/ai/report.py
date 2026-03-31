@@ -3,14 +3,20 @@
 基于AuditWen论文的文档生成任务实现
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from typing import List, Dict, Any, Optional
 from datetime import datetime
 
 from app.ai.report_generator import AuditReportGenerator, WorkpaperOrganizer
 
-router = APIRouter()
+from app.api.deps import get_current_active_user
+
+router = APIRouter(
+
+    dependencies=[Depends(get_current_active_user)]
+
+)
 
 report_generator = AuditReportGenerator(use_llm=False)
 workpaper_organizer = WorkpaperOrganizer()

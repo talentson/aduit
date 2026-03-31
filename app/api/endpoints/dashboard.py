@@ -3,7 +3,7 @@
 提供审计系统的数据可视化展示接口
 """
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timedelta
@@ -12,7 +12,6 @@ import json
 import logging
 
 from app.core.logger import logger
-from app.database import AsyncSessionLocal
 from app.database.models import (
     AuditProject,
     AuditRecord,
@@ -21,8 +20,13 @@ from app.database.models import (
     IssueSeverity,
     AuditStatus,
 )
+from app.api.deps import get_current_active_user
 
-router = APIRouter(prefix="/api/v1/dashboard", tags=["可视化仪表盘"])
+router = APIRouter(prefix="/api/v1/dashboard", tags=["可视化仪表盘"],
+
+    dependencies=[Depends(get_current_active_user)]
+
+)
 
 logger = logging.getLogger(__name__)
 

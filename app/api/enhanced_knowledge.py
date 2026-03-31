@@ -9,7 +9,13 @@ from pydantic import BaseModel
 
 from app.core.logger import logger
 
-router = APIRouter(prefix="/api/v1/knowledge", tags=["知识库增强"])
+from app.api.deps import get_current_active_user
+
+router = APIRouter(prefix="/api/v1/knowledge", tags=["知识库增强"],
+
+    dependencies=[Depends(get_current_active_user)]
+
+)
 
 
 class SearchRequest(BaseModel):

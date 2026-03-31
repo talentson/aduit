@@ -1,4 +1,4 @@
-from fastapi import APIRouter, File, Form, UploadFile, HTTPException
+from fastapi import APIRouter, Depends, File, Form, UploadFile, HTTPException
 from pathlib import Path
 import os
 import uuid
@@ -11,7 +11,13 @@ from app.services.document_generator import create_document_generator
 from app.services.audit_rules_manager import audit_rules_manager
 from app.services.unified_audit_analyzer import unified_analyzer
 
-router = APIRouter()
+from app.api.deps import get_current_active_user
+
+router = APIRouter(
+
+    dependencies=[Depends(get_current_active_user)]
+
+)
 
 # 上传目录
 UPLOAD_DIR = Path("data/uploads")

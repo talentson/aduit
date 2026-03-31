@@ -3,7 +3,7 @@
 提供与审计训练大模型、个人知识库和AuditWen的深度整合接口
 """
 
-from fastapi import APIRouter, HTTPException, Query, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
@@ -15,6 +15,7 @@ from app.services.unified_audit_assistant import (
     TaskType,
     Intent
 )
+from app.api.deps import get_current_active_user
 from app.services.self_evolution import (
     get_evolution_engine,
     SelfEvolutionEngine,
@@ -23,7 +24,11 @@ from app.services.self_evolution import (
 )
 from app.core.logger import logger
 
-router = APIRouter(prefix="/api/v1/assistant", tags=["统一审计助手"])
+router = APIRouter(prefix="/api/v1/assistant", tags=["统一审计助手"],
+
+    dependencies=[Depends(get_current_active_user)]
+
+)
 
 
 class ChatRequest(BaseModel):

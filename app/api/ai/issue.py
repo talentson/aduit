@@ -3,14 +3,20 @@
 基于AuditWen论文的审计问题摘要任务实现
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from typing import List, Dict, Any, Optional
 from datetime import datetime
 
 from app.ai.issue_summarizer import IssueSummarizer, AuditIssueSummary
 
-router = APIRouter()
+from app.api.deps import get_current_active_user
+
+router = APIRouter(
+
+    dependencies=[Depends(get_current_active_user)]
+
+)
 
 summarizer = IssueSummarizer(use_llm=False)
 

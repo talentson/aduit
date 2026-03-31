@@ -8,16 +8,24 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, BackgroundTasks, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, BackgroundTasks, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 PROJECT_ROOT = Path(__file__).parent.parent
 import sys
 
+from app.api.deps import get_current_active_user
+
 sys.path.insert(0, str(PROJECT_ROOT))
 
 
-router = APIRouter()
+router = APIRouter(
+
+
+    dependencies=[Depends(get_current_active_user)]
+
+
+)
 
 system = None
 

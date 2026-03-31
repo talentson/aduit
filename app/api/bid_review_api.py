@@ -12,12 +12,17 @@ from app.bid_review.models import CollusionDetectionReport, ComplianceReviewRepo
 from app.bid_review.models.report_models import (
     ReportType, ReportStatus, RiskLevel
 )
+from app.api.deps import get_current_active_user
 from app.bid_review.core.report_manager import ReportManager
 from app.core.rbac import require_permission, Permission
 from app.database.config import get_db
 from sqlalchemy.ext.asyncio import AsyncSession
 
-router = APIRouter(prefix="/bid-review", tags=["bid_review"])
+router = APIRouter(prefix="/bid-review", tags=["bid_review"],
+
+    dependencies=[Depends(get_current_active_user)]
+
+)
 
 UPLOAD_DIR = Path("uploads/bid_review")
 OUTPUT_DIR = Path("outputs/bid_review")

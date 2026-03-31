@@ -5,7 +5,13 @@ from typing import List, Dict, Optional
 from app.services.llm_service import llm_manager
 from app.core.logger import logger
 
-router = APIRouter()
+from app.api.deps import get_current_active_user
+
+router = APIRouter(
+
+    dependencies=[Depends(get_current_active_user)]
+
+)
 
 
 class AuditWenRequest(BaseModel):

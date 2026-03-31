@@ -6,12 +6,18 @@ import os
 import tempfile
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 
 from app.core.logger import logger
 from app.services.enhanced_bank_flow_analyzer import EnhancedBankFlowAnalyzer
 
-router = APIRouter(prefix="/bank-flow")
+from app.api.deps import get_current_active_user
+
+router = APIRouter(prefix="/bank-flow",
+
+    dependencies=[Depends(get_current_active_user)]
+
+)
 
 # 全局银行流水分析器实例
 bank_flow_analyzer = EnhancedBankFlowAnalyzer()

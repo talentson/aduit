@@ -7,7 +7,13 @@ from app.services.unified_audit_analyzer import AuditAnalyzer
 from app.core.logger import logger
 from pydantic import BaseModel
 
-router = APIRouter()
+from app.api.deps import get_current_active_user
+
+router = APIRouter(
+
+    dependencies=[Depends(get_current_active_user)]
+
+)
 
 
 @lru_cache()

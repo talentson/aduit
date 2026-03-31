@@ -4,13 +4,19 @@
 """
 
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from app.core.logger import logger
 
-router = APIRouter(prefix="/api/v1/documents", tags=["文档生成"])
+from app.api.deps import get_current_active_user
+
+router = APIRouter(prefix="/api/v1/documents", tags=["文档生成"],
+
+    dependencies=[Depends(get_current_active_user)]
+
+)
 
 
 class TemplateRenderRequest(BaseModel):

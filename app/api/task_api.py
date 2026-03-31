@@ -6,13 +6,21 @@
 from typing import Dict, Any, Optional, List
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, Query, Body
+from fastapi import APIRouter, Depends, HTTPException, Query, Body
 from pydantic import BaseModel, Field
 
 from app.services.task_service import task_service, TaskStatus
 
+from app.api.deps import get_current_active_user
 
-router = APIRouter(prefix="/tasks", tags=["任务管理"])
+
+router = APIRouter(prefix="/tasks", tags=["任务管理"],
+
+
+    dependencies=[Depends(get_current_active_user)]
+
+
+)
 
 
 # 请求模型

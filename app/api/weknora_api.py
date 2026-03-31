@@ -6,7 +6,7 @@ WeKnora API Endpoints
 import os
 from typing import Optional
 
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 from app.core.logger import logger
 
@@ -14,7 +14,13 @@ from app.services.weknora_knowledge import weknora_kb
 from app.services.weknora_agent import weknora_agent
 from app.services.document_parser import document_parser
 
-router = APIRouter()
+from app.api.deps import get_current_active_user
+
+router = APIRouter(
+
+    dependencies=[Depends(get_current_active_user)]
+
+)
 
 
 class ChatRequest(BaseModel):

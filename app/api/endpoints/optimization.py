@@ -3,7 +3,7 @@
 整合批量导入导出、知识图谱、训练数据处理和提示词管理
 """
 
-from fastapi import APIRouter, HTTPException, Query, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
 from fastapi.responses import StreamingResponse, FileResponse
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
@@ -19,6 +19,7 @@ from app.services.knowledge_import_export import (
     ExportFormat,
     ImportStatus
 )
+from app.api.deps import get_current_active_user
 from app.services.knowledge_graph import (
     get_knowledge_graph_service,
     KnowledgeGraphService
@@ -35,7 +36,11 @@ from app.services.prompt_engineering import (
 )
 from app.core.logger import logger
 
-router = APIRouter(prefix="/api/v1/optimization", tags=["增强功能"])
+router = APIRouter(prefix="/api/v1/optimization", tags=["增强功能"],
+
+    dependencies=[Depends(get_current_active_user)]
+
+)
 
 
 class BatchImportRequest(BaseModel):

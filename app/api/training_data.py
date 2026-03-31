@@ -1,4 +1,4 @@
-from fastapi import APIRouter, File, UploadFile, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, File, UploadFile, HTTPException, BackgroundTasks
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any, AsyncGenerator
@@ -12,7 +12,13 @@ from pathlib import Path
 from app.services.document_parser_optimized import OptimizedDocumentParser, OCRProcessor
 from app.core.logger import logger
 
-router = APIRouter()
+from app.api.deps import get_current_active_user
+
+router = APIRouter(
+
+    dependencies=[Depends(get_current_active_user)]
+
+)
 
 # 上传目录
 UPLOAD_DIR = Path(tempfile.gettempdir()) / "audit_training_uploads"

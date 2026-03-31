@@ -1,7 +1,9 @@
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import Dict, List, Any
 
 from app.services.audit_working_paper_generator import audit_working_paper_generator
+
+from app.api.deps import get_current_active_user
 
 router = APIRouter(
     prefix="/api/working-paper",

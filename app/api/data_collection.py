@@ -3,13 +3,19 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Body, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, Body, File, Form, HTTPException, UploadFile
 
 from app.data_collection.manager import collection_manager, source_manager
 from app.data_collection.quality.evaluator import DataQualityEvaluator
 from app.data_collection.utils.common import generate_task_id, validate_config
 
-router = APIRouter(prefix="/api/data_collection", tags=["数据采集"])
+from app.api.deps import get_current_active_user
+
+router = APIRouter(prefix="/api/data_collection", tags=["数据采集"],
+
+    dependencies=[Depends(get_current_active_user)]
+
+)
 
 quality_evaluator = DataQualityEvaluator()
 

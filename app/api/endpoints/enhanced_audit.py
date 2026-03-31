@@ -12,7 +12,13 @@ from app.services.enhanced_audit_analyzer import get_enhanced_analyzer, Enhanced
 from app.services.llm_service import llm_manager
 from app.core.logger import logger
 
-router = APIRouter(prefix="/api/v1/enhanced-audit", tags=["增强审计分析"])
+from app.api.deps import get_current_active_user
+
+router = APIRouter(prefix="/api/v1/enhanced-audit", tags=["增强审计分析"],
+
+    dependencies=[Depends(get_current_active_user)]
+
+)
 
 
 class EnhancedAuditRequest(BaseModel):

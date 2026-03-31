@@ -1,11 +1,17 @@
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Body
+from fastapi import APIRouter, Depends, Body
 from pydantic import BaseModel
 
 from app.services.enhanced_ai_service import enhanced_ai_service, text_analysis_service
 
-router = APIRouter()
+from app.api.deps import get_current_active_user
+
+router = APIRouter(
+
+    dependencies=[Depends(get_current_active_user)]
+
+)
 
 
 class TextClassificationRequest(BaseModel):

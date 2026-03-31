@@ -10,12 +10,18 @@
 """
 
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.core.logger import logger
 
-router = APIRouter(prefix="/api/v1/audit-rules", tags=["审计规则"])
+from app.api.deps import get_current_active_user
+
+router = APIRouter(prefix="/api/v1/audit-rules", tags=["审计规则"],
+
+    dependencies=[Depends(get_current_active_user)]
+
+)
 
 
 def get_audit_rules_db():

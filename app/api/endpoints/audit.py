@@ -3,7 +3,13 @@ from typing import Dict, List, Any
 from app.core.service_config import get_service
 from app.services.interfaces.audit_analyzer import AuditAnalyzerInterface
 
-router = APIRouter(prefix="/audit", tags=["audit"])
+from app.api.deps import get_current_active_user
+
+router = APIRouter(prefix="/audit", tags=["audit"],
+
+    dependencies=[Depends(get_current_active_user)]
+
+)
 
 
 def get_audit_analyzer():

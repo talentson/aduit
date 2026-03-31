@@ -11,9 +11,14 @@ from app.services.audit_roles import (
     AuditMember,
     AuditTeamLeader,
 )
+from app.api.deps import get_current_active_user
 from app.services.knowledge_importer import KnowledgeImporter
 
-router = APIRouter()
+router = APIRouter(
+
+    dependencies=[Depends(get_current_active_user)]
+
+)
 
 
 @lru_cache()

@@ -7,6 +7,7 @@ from app.schemas.evidence import (
     ForensicsCreate, ForensicsUpdate, ForensicsResponse, 
     ForensicsDetailResponse, ForensicsQuery
 )
+from app.api.deps import get_current_active_user
 from app.services.audit_forensics_manager import audit_forensics_manager
 
 router = APIRouter(
