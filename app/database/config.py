@@ -57,13 +57,14 @@ def create_db_engine():
     return create_engine(
         database_url,
         echo=settings.SQL_ECHO,
-        pool_size=20,
-        max_overflow=10,
-        pool_pre_ping=True,
-        pool_recycle=3600,
+        pool_size=settings.DATABASE_POOL_SIZE,
+        max_overflow=settings.DATABASE_MAX_OVERFLOW,
+        pool_pre_ping=settings.DATABASE_POOL_PRE_PING,
+        pool_recycle=settings.DATABASE_POOL_RECYCLE,
+        pool_timeout=settings.DATABASE_POOL_TIMEOUT,
         pool_use_lifo=True,
         connect_args={
-            "connect_timeout": 30,
+            "connect_timeout": settings.DATABASE_POOL_TIMEOUT,
             "application_name": "audit-system",
         },
     )
@@ -83,13 +84,14 @@ def create_async_db_engine():
     return create_async_engine(
         database_url,
         echo=settings.SQL_ECHO,
-        pool_size=20,
-        max_overflow=10,
-        pool_pre_ping=True,
-        pool_recycle=3600,
+        pool_size=settings.DATABASE_POOL_SIZE,
+        max_overflow=settings.DATABASE_MAX_OVERFLOW,
+        pool_pre_ping=settings.DATABASE_POOL_PRE_PING,
+        pool_recycle=settings.DATABASE_POOL_RECYCLE,
+        pool_timeout=settings.DATABASE_POOL_TIMEOUT,
         pool_use_lifo=True,
         connect_args={
-            "connect_timeout": 30,
+            "connect_timeout": settings.DATABASE_POOL_TIMEOUT,
             "application_name": "audit-system",
         },
     )

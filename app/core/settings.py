@@ -1,6 +1,7 @@
+import os
 from typing import List, Optional, Union
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -24,7 +25,20 @@ class Settings(BaseSettings):
 
     # Database
     DATABASE_URL: Optional[str] = None
+    DATABASE_POOL_SIZE: int = 20
+    DATABASE_MAX_OVERFLOW: int = 10
+    DATABASE_POOL_RECYCLE: int = 3600
+    DATABASE_POOL_TIMEOUT: int = 30
+    DATABASE_POOL_PRE_PING: bool = True
     SQL_ECHO: bool = False
+    ENV: str = "development"  # development / staging / production
+
+    @field_validator("DATABASE_URL")
+    @classmethod
+    def validate_database_url(cls, v: Optional[str]) -> Optional[str]:
+        if v and os.getenv("ENV", "").lower() == "production" and v.startswith("sqlite"):
+            raise ValueError("SQLite is not allowed in production. Use PostgreSQL instead.")
+        return v
 
     # Security
     SECRET_KEY: str = "dev_secret_key_change_in_production"
