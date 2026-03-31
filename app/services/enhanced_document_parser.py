@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from dataclasses import dataclass
 
 from app.core.logger import logger
+from app.services.utils.chunker import chunk_text
 
 
 @dataclass
@@ -617,22 +618,7 @@ class EnhancedDocumentParser:
     def _chunk_text(
         self, text: str, chunk_size: int = 500, overlap: int = 50
     ) -> List[str]:
-        text = re.sub(r"\s+", " ", text).strip()
-        if len(text) <= chunk_size:
-            return [text] if text else []
-        chunks = []
-        start = 0
-        while start < len(text):
-            end = start + chunk_size
-            if end < len(text):
-                newline_pos = text.rfind("\n", start, end)
-                if newline_pos > start:
-                    end = newline_pos
-            chunk = text[start:end].strip()
-            if chunk:
-                chunks.append(chunk)
-            start = end - overlap
-        return chunks
+        return chunk_text(text, chunk_size=chunk_size, overlap=overlap)
 
     def _extract_markdown_title(self, content: str) -> Optional[str]:
         match = re.search(r"^#\s+(.+)$", content, re.MULTILINE)

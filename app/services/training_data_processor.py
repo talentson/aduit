@@ -17,6 +17,7 @@ import re
 import tempfile
 
 from app.core.logger import logger
+from app.services.utils.chunker import chunk_text
 from app.services.document_parser import DocumentParser
 
 
@@ -395,31 +396,7 @@ class TrainingDataProcessor:
                 }
 
     def _chunk_text(self, text: str) -> List[str]:
-        """文本分块"""
-        text = re.sub(r'\s+', ' ', text)
-        text = text.strip()
-
-        if len(text) <= self.chunk_size:
-            return [text] if text else []
-
-        chunks = []
-        start = 0
-
-        while start < len(text):
-            end = start + self.chunk_size
-
-            if end < len(text):
-                newline_pos = text.rfind("\n", start, end)
-                if newline_pos > start:
-                    end = newline_pos
-
-            chunk = text[start:end].strip()
-            if chunk:
-                chunks.append(chunk)
-
-            start = end - self.chunk_overlap
-
-        return chunks
+        return chunk_text(text, chunk_size=self.chunk_size, overlap=self.chunk_overlap)
 
     def _extract_metadata(
         self,
