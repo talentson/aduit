@@ -1,0 +1,18 @@
+{
+  "target": {
+    "name": "test",
+    "url": "https://www.audit.gov.cn",
+    "target_type": "website",
+    "category": "scraped",
+    "description": "爬取的数据",
+    "selectors": {}
+  },
+  "scraped_at": "2026-03-10T09:32:50.387324",
+  "item_count": 1,
+  "items": [
+    {
+      "content": "test1",
+      "title": "title1"
+    }
+  ]
+}

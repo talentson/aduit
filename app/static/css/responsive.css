@@ -1,0 +1,405 @@
+/**
+ * 响应式布局样式
+ * 支持手机、平板、桌面等多种设备
+ */
+
+/* 响应式断点定义 */
+:root {
+    --breakpoint-mobile: 320px;
+    --breakpoint-mobile-large: 414px;
+    --breakpoint-tablet: 768px;
+    --breakpoint-desktop: 1024px;
+    --breakpoint-wide: 1440px;
+}
+
+/* 基础响应式容器 */
+.responsive-container {
+    width: 100%;
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 0 16px;
+}
+
+@media (min-width: 768px) {
+    .responsive-container {
+        padding: 0 24px;
+    }
+}
+
+@media (min-width: 1024px) {
+    .responsive-container {
+        padding: 0 32px;
+    }
+}
+
+/* 响应式网格系统 */
+.responsive-grid {
+    display: grid;
+    gap: 16px;
+    grid-template-columns: 1fr;
+}
+
+@media (min-width: 768px) {
+    .responsive-grid {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 20px;
+    }
+}
+
+@media (min-width: 1024px) {
+    .responsive-grid {
+        grid-template-columns: repeat(3, 1fr);
+        gap: 24px;
+    }
+}
+
+@media (min-width: 1440px) {
+    .responsive-grid {
+        grid-template-columns: repeat(4, 1fr);
+    }
+}
+
+/* 响应式卡片 */
+.responsive-card {
+    background: #fff;
+    border-radius: 8px;
+    padding: 16px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+    transition: all 0.3s ease;
+}
+
+@media (min-width: 768px) {
+    .responsive-card {
+        padding: 20px;
+        border-radius: 12px;
+    }
+}
+
+@media (min-width: 1024px) {
+    .responsive-card {
+        padding: 24px;
+    }
+    
+    .responsive-card:hover {
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+        transform: translateY(-2px);
+    }
+}
+
+/* 响应式导航 */
+.responsive-nav {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+}
+
+@media (min-width: 768px) {
+    .responsive-nav {
+        flex-direction: row;
+        justify-content: space-between;
+        align-items: center;
+    }
+}
+
+/* 响应式表格 */
+.responsive-table {
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+.responsive-table table {
+    width: 100%;
+    min-width: 600px;
+}
+
+@media (max-width: 767px) {
+    .responsive-table th,
+    .responsive-table td {
+        padding: 8px 12px;
+        font-size: 14px;
+    }
+}
+
+/* 响应式按钮 */
+.responsive-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 16px;
+    font-size: 14px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    min-height: 36px;
+    touch-action: manipulation;
+}
+
+@media (min-width: 768px) {
+    .responsive-btn {
+        padding: 10px 20px;
+        font-size: 15px;
+        border-radius: 8px;
+        min-height: 40px;
+    }
+}
+
+@media (min-width: 1024px) {
+    .responsive-btn {
+        padding: 12px 24px;
+        min-height: 44px;
+    }
+}
+
+/* 移动端优化的触摸区域 */
+@media (max-width: 767px) {
+    .touch-target {
+        min-height: 44px;
+        min-width: 44px;
+    }
+    
+    .touch-target-large {
+        min-height: 48px;
+        min-width: 48px;
+    }
+}
+
+/* 响应式字体 */
+.responsive-text {
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+@media (min-width: 768px) {
+    .responsive-text {
+        font-size: 15px;
+        line-height: 1.6;
+    }
+}
+
+@media (min-width: 1024px) {
+    .responsive-text {
+        font-size: 16px;
+    }
+}
+
+.responsive-title {
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 1.3;
+}
+
+@media (min-width: 768px) {
+    .responsive-title {
+        font-size: 24px;
+    }
+}
+
+@media (min-width: 1024px) {
+    .responsive-title {
+        font-size: 28px;
+    }
+}
+
+/* 响应式间距 */
+.responsive-spacing {
+    margin: 16px 0;
+}
+
+@media (min-width: 768px) {
+    .responsive-spacing {
+        margin: 24px 0;
+    }
+}
+
+@media (min-width: 1024px) {
+    .responsive-spacing {
+        margin: 32px 0;
+    }
+}
+
+/* 移动端隐藏/显示 */
+.mobile-only {
+    display: block;
+}
+
+.desktop-only {
+    display: none;
+}
+
+@media (min-width: 768px) {
+    .mobile-only {
+        display: none;
+    }
+    
+    .desktop-only {
+        display: block;
+    }
+}
+
+/* 响应式侧边栏 */
+.responsive-sidebar {
+    position: fixed;
+    left: -280px;
+    top: 0;
+    width: 280px;
+    height: 100vh;
+    background: #fff;
+    z-index: 1000;
+    transition: left 0.3s ease;
+    box-shadow: 2px 0 8px rgba(0, 0, 0, 0.1);
+}
+
+.responsive-sidebar.open {
+    left: 0;
+}
+
+@media (min-width: 1024px) {
+    .responsive-sidebar {
+        position: static;
+        width: 260px;
+        height: auto;
+        box-shadow: none;
+    }
+}
+
+/* 响应式模态框 */
+.responsive-modal {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.5);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    z-index: 2000;
+}
+
+@media (min-width: 768px) {
+    .responsive-modal {
+        align-items: center;
+    }
+}
+
+.responsive-modal-content {
+    background: #fff;
+    width: 100%;
+    max-height: 90vh;
+    border-radius: 16px 16px 0 0;
+    overflow-y: auto;
+}
+
+@media (min-width: 768px) {
+    .responsive-modal-content {
+        width: 90%;
+        max-width: 600px;
+        border-radius: 16px;
+    }
+}
+
+/* 响应式图片 */
+.responsive-image {
+    max-width: 100%;
+    height: auto;
+    display: block;
+}
+
+/* 懒加载图片占位 */
+.lazy-image-placeholder {
+    background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.5s infinite;
+}
+
+@keyframes shimmer {
+    0% {
+        background-position: 200% 0;
+    }
+    100% {
+        background-position: -200% 0;
+    }
+}
+
+/* 骨架屏加载效果 */
+.skeleton {
+    background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.5s infinite;
+    border-radius: 4px;
+}
+
+.skeleton-text {
+    height: 16px;
+    margin-bottom: 8px;
+}
+
+.skeleton-title {
+    height: 24px;
+    width: 60%;
+    margin-bottom: 16px;
+}
+
+.skeleton-avatar {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+}
+
+.skeleton-card {
+    height: 200px;
+    border-radius: 8px;
+}
+
+/* 性能优化：减少动画 */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+    }
+}
+
+/* 深色模式支持 */
+@media (prefers-color-scheme: dark) {
+    .responsive-card {
+        background: #1f1f1f;
+        color: #fff;
+    }
+    
+    .responsive-sidebar {
+        background: #1f1f1f;
+    }
+    
+    .responsive-modal-content {
+        background: #1f1f1f;
+        color: #fff;
+    }
+    
+    .skeleton {
+        background: linear-gradient(90deg, #2a2a2a 25%, #3a3a3a 50%, #2a2a2a 75%);
+        background-size: 200% 100%;
+    }
+}
+
+/* 打印样式优化 */
+@media print {
+    .responsive-sidebar,
+    .responsive-modal,
+    .mobile-only {
+        display: none !important;
+    }
+    
+    .responsive-container {
+        max-width: 100%;
+        padding: 0;
+    }
+    
+    .responsive-card {
+        box-shadow: none;
+        break-inside: avoid;
+    }
+}

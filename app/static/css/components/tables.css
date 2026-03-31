@@ -1,0 +1,324 @@
+/**
+ * 表格组件
+ * Table Components
+ * 版本：1.0.0
+ */
+
+/* ==================== 基础表格 ==================== */
+
+.table-container {
+    overflow-x: auto;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    max-height: 500px;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+.table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--text-sm);
+    table-layout: fixed;
+    background: var(--bg-primary);
+}
+
+.table thead {
+    background: var(--bg-tertiary);
+    position: sticky;
+    top: 0;
+    z-index: 10;
+}
+
+.table th,
+.table td {
+    padding: var(--space-3) var(--space-4);
+    text-align: left;
+    border-bottom: 1px solid var(--border-color);
+    word-wrap: break-word;
+    overflow-wrap: break-word;
+}
+
+.table th {
+    font-weight: 600;
+    color: var(--text-primary);
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+    transition: background var(--transition-fast);
+}
+
+.table th:hover {
+    background: var(--bg-secondary);
+}
+
+.table tbody tr {
+    transition: background var(--transition-fast);
+}
+
+.table tbody tr:hover {
+    background: var(--bg-secondary);
+}
+
+.table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+/* 描述列限制宽度 */
+.table th:nth-child(3),
+.table td:nth-child(3) {
+    max-width: 300px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ==================== 响应式表格 ==================== */
+
+@media (max-width: 768px) {
+    .table-container {
+        max-height: 400px;
+        font-size: var(--text-xs);
+    }
+
+    .table th:nth-child(3),
+    .table td:nth-child(3) {
+        max-width: 150px;
+    }
+
+    .table th,
+    .table td {
+        padding: var(--space-2) var(--space-3);
+    }
+
+    /* 卡片视图（移动端） */
+    .table-responsive {
+        border: none;
+        overflow: visible;
+    }
+
+    .table-card {
+        display: none;
+    }
+
+    .table-card.active {
+        display: block;
+        background: var(--bg-primary);
+        border: 1px solid var(--border-color);
+        border-radius: var(--radius);
+        padding: var(--space-4);
+        margin-bottom: var(--space-4);
+    }
+
+    .table-card-header {
+        font-weight: 600;
+        margin-bottom: var(--space-3);
+        padding-bottom: var(--space-2);
+        border-bottom: 1px solid var(--border-color);
+    }
+
+    .table-card-row {
+        display: flex;
+        padding: var(--space-2) 0;
+        border-bottom: 1px solid var(--bg-tertiary);
+    }
+
+    .table-card-row:last-child {
+        border-bottom: none;
+    }
+
+    .table-card-label {
+        width: 40%;
+        font-weight: 500;
+        color: var(--text-secondary);
+    }
+
+    .table-card-value {
+        width: 60%;
+        color: var(--text-primary);
+    }
+}
+
+@media (max-width: 480px) {
+    .table th:nth-child(3),
+    .table td:nth-child(3) {
+        max-width: 150px;
+    }
+}
+
+/* ==================== 可排序表格 ==================== */
+
+.table-sortable th.sortable {
+    position: relative;
+    padding-right: var(--space-8);
+}
+
+.table-sortable th.sortable::after {
+    content: '↕';
+    position: absolute;
+    right: var(--space-3);
+    opacity: 0.3;
+    font-size: 12px;
+}
+
+.table-sortable th.sortable.asc::after {
+    content: '↑';
+    opacity: 1;
+    color: var(--primary);
+}
+
+.table-sortable th.sortable.desc::after {
+    content: '↓';
+    opacity: 1;
+    color: var(--primary);
+}
+
+/* ==================== 斑马纹表格 ==================== */
+
+.table-striped tbody tr:nth-child(even) {
+    background: var(--bg-secondary);
+}
+
+.table-striped tbody tr:nth-child(even):hover {
+    background: var(--bg-tertiary);
+}
+
+/* ==================== 紧凑表格 ==================== */
+
+.table-sm th,
+.table-sm td {
+    padding: var(--space-1) var(--space-2);
+    font-size: var(--text-xs);
+}
+
+.table-condensed th,
+.table-condensed td {
+    padding: var(--space-2) var(--space-3);
+}
+
+/* ==================== 边框表格 ==================== */
+
+.table-bordered {
+    border: 1px solid var(--border-color);
+}
+
+.table-bordered th,
+.table-bordered td {
+    border: 1px solid var(--border-color);
+}
+
+.table-bordered thead th {
+    border-bottom: 2px solid var(--border-dark);
+}
+
+/* ==================== 悬停高亮表格 ==================== */
+
+.table-hover tbody tr {
+    transition: all var(--transition-fast);
+}
+
+.table-hover tbody tr:hover {
+    background: var(--bg-secondary);
+    transform: scale(1.005);
+    box-shadow: var(--shadow-sm);
+}
+
+/* ==================== 状态表格 ==================== */
+
+.table-row-success {
+    background: rgba(39, 103, 73, 0.05) !important;
+}
+
+.table-row-warning {
+    background: rgba(192, 86, 33, 0.05) !important;
+}
+
+.table-row-danger {
+    background: rgba(197, 48, 48, 0.05) !important;
+}
+
+.table-row-info {
+    background: rgba(43, 108, 176, 0.05) !important;
+}
+
+/* ==================== 加载状态 ==================== */
+
+.table-loading {
+    position: relative;
+}
+
+.table-loading::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(255, 255, 255, 0.7);
+    z-index: 100;
+}
+
+.table-loading::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 40px;
+    height: 40px;
+    border: 3px solid var(--border-color);
+    border-top-color: var(--primary);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+    z-index: 101;
+}
+
+@keyframes spin {
+    to {
+        transform: translate(-50%, -50%) rotate(360deg);
+    }
+}
+
+/* ==================== 空状态 ==================== */
+
+.table-empty {
+    padding: var(--space-12);
+    text-align: center;
+    color: var(--text-muted);
+}
+
+.table-empty-icon {
+    font-size: 48px;
+    margin-bottom: var(--space-4);
+    opacity: 0.5;
+}
+
+.table-empty-text {
+    font-size: var(--text-base);
+    margin-bottom: var(--space-2);
+}
+
+.table-empty-hint {
+    font-size: var(--text-sm);
+}
+
+/* ==================== 滚动条优化 ==================== */
+
+.table-container::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+.table-container::-webkit-scrollbar-track {
+    background: var(--bg-tertiary);
+    border-radius: var(--radius-sm);
+}
+
+.table-container::-webkit-scrollbar-thumb {
+    background: var(--border-dark);
+    border-radius: var(--radius-sm);
+}
+
+.table-container::-webkit-scrollbar-thumb:hover {
+    background: var(--text-muted);
+}

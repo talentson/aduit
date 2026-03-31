@@ -1,0 +1,791 @@
+# ==============================================================================
+# 审计工作平台 v4.0.0 - Kubernetes完整部署配置
+# ==============================================================================
+# 使用方法：
+#   kubectl apply -f kubernetes/full-deployment.yaml
+#   kubectl delete -f kubernetes/full-deployment.yaml
+#   kubectl get pods -n audit-system
+# ==============================================================================
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: audit-system
+  labels:
+    name: audit-system
+    app: audit-platform
+
+---
+# ==============================================================================
+# ConfigMap - 应用配置
+# ==============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: audit-config
+  namespace: audit-system
+data:
+  # 服务配置
+  PORT: "8080"
+  HOST: "0.0.0.0"
+  DEBUG_MODE: "false"
+  LOG_LEVEL: "INFO"
+  
+  # 数据库配置
+  DB_POOL_SIZE: "20"
+  DB_MAX_OVERFLOW: "10"
+  
+  # Redis配置
+  REDIS_HOST: "redis-service"
+  REDIS_PORT: "6379"
+  REDIS_DB: "0"
+  REDIS_USE: "true"
+  CACHE_DEFAULT_TTL: "3600"
+  
+  # JWT配置
+  ALGORITHM: "HS256"
+  ACCESS_TOKEN_EXPIRE_MINUTES: "30"
+  REFRESH_TOKEN_EXPIRE_DAYS: "7"
+  
+  # LLM配置
+  DEFAULT_LLM_MODEL: "qwen3-8b"
+  OLLAMA_HOST: "http://ollama-service:11434"
+  OLLAMA_MODEL: "qwen3:8b"
+  
+  # 文件上传配置
+  MAX_FILE_SIZE: "10485760"
+  UPLOAD_DIR: "/app/uploads"
+  
+  # HuggingFace配置
+  HF_ENDPOINT: "https://hf-mirror.com"
+  HF_HUB_OFFLINE: "0"
+  
+  # Python配置
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONUNBUFFERED: "1"
+
+---
+# ==============================================================================
+# Secret - 敏感配置
+# ==============================================================================
+apiVersion: v1
+kind: Secret
+metadata:
+  name: audit-secrets
+  namespace: audit-system
+type: Opaque
+stringData:
+  # PostgreSQL密码（生产环境请修改）
+  POSTGRES_PASSWORD: "audit_secure_password_change_me"
+  
+  # Redis密码（生产环境请修改）
+  REDIS_PASSWORD: "redis_secure_password_change_me"
+  
+  # JWT密钥（生产环境请修改）
+  SECRET_KEY: "change-this-to-a-secure-secret-key-in-production"
+  
+  # 加密密钥（生产环境请修改）
+  AES_ENCRYPTION_KEY: ""
+  FERNET_KEY: ""
+  
+  # API密钥（可选）
+  OPENAI_API_KEY: ""
+  DEEPSEEK_API_KEY: ""
+  MOONSHOT_API_KEY: ""
+
+---
+# ==============================================================================
+# PersistentVolumeClaim - PostgreSQL数据存储
+# ==============================================================================
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-pvc
+  namespace: audit-system
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+  storageClassName: standard
+
+---
+# ==============================================================================
+# PersistentVolumeClaim - Redis数据存储
+# ==============================================================================
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: redis-pvc
+  namespace: audit-system
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+  storageClassName: standard
+
+---
+# ==============================================================================
+# PersistentVolumeClaim - 应用数据存储
+# ==============================================================================
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: audit-data-pvc
+  namespace: audit-system
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 20Gi
+  storageClassName: standard
+
+---
+# ==============================================================================
+# PersistentVolumeClaim - Ollama模型存储
+# ==============================================================================
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ollama-pvc
+  namespace: audit-system
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 50Gi
+  storageClassName: standard
+
+---
+# ==============================================================================
+# Deployment - PostgreSQL
+# ==============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: audit-system
+  labels:
+    app: postgres
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+      - name: postgres
+        image: postgres:15-alpine
+        ports:
+        - containerPort: 5432
+        env:
+        - name: POSTGRES_USER
+          value: "audit_user"
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: audit-secrets
+              key: POSTGRES_PASSWORD
+        - name: POSTGRES_DB
+          value: "audit_system"
+        - name: PGDATA
+          value: "/var/lib/postgresql/data/pgdata"
+        volumeMounts:
+        - name: postgres-storage
+          mountPath: /var/lib/postgresql/data
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "500m"
+          limits:
+            memory: "2Gi"
+            cpu: "2000m"
+        livenessProbe:
+          exec:
+            command:
+            - pg_isready
+            - -U
+            - audit_user
+            - -d
+            - audit_system
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          exec:
+            command:
+            - pg_isready
+            - -U
+            - audit_user
+            - -d
+            - audit_system
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          timeoutSeconds: 5
+          failureThreshold: 3
+      volumes:
+      - name: postgres-storage
+        persistentVolumeClaim:
+          claimName: postgres-pvc
+
+---
+# ==============================================================================
+# Service - PostgreSQL
+# ==============================================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-service
+  namespace: audit-system
+  labels:
+    app: postgres
+spec:
+  type: ClusterIP
+  ports:
+  - port: 5432
+    targetPort: 5432
+    protocol: TCP
+  selector:
+    app: postgres
+
+---
+# ==============================================================================
+# Deployment - Redis
+# ==============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: audit-system
+  labels:
+    app: redis
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis
+  template:
+    metadata:
+      labels:
+        app: redis
+    spec:
+      containers:
+      - name: redis
+        image: redis:7-alpine
+        command:
+        - redis-server
+        - --appendonly
+        - "yes"
+        - --requirepass
+        - "$(REDIS_PASSWORD)"
+        env:
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: audit-secrets
+              key: REDIS_PASSWORD
+        ports:
+        - containerPort: 6379
+        volumeMounts:
+        - name: redis-storage
+          mountPath: /data
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "1Gi"
+            cpu: "1000m"
+        livenessProbe:
+          exec:
+            command:
+            - redis-cli
+            - -a
+            - "$(REDIS_PASSWORD)"
+            - ping
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          exec:
+            command:
+            - redis-cli
+            - -a
+            - "$(REDIS_PASSWORD)"
+            - ping
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 5
+          failureThreshold: 3
+      volumes:
+      - name: redis-storage
+        persistentVolumeClaim:
+          claimName: redis-pvc
+
+---
+# ==============================================================================
+# Service - Redis
+# ==============================================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-service
+  namespace: audit-system
+  labels:
+    app: redis
+spec:
+  type: ClusterIP
+  ports:
+  - port: 6379
+    targetPort: 6379
+    protocol: TCP
+  selector:
+    app: redis
+
+---
+# ==============================================================================
+# Deployment - 审计系统API
+# ==============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: audit-api
+  namespace: audit-system
+  labels:
+    app: audit-api
+    version: v4.0.0
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: audit-api
+  template:
+    metadata:
+      labels:
+        app: audit-api
+        version: v4.0.0
+    spec:
+      containers:
+      - name: audit-api
+        image: audit-platform:4.0.0
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 8080
+          name: http
+          protocol: TCP
+        env:
+        # 从ConfigMap加载配置
+        - name: PORT
+          valueFrom:
+            configMapKeyRef:
+              name: audit-config
+              key: PORT
+        - name: HOST
+          valueFrom:
+            configMapKeyRef:
+              name: audit-config
+              key: HOST
+        - name: DEBUG_MODE
+          valueFrom:
+            configMapKeyRef:
+              name: audit-config
+              key: DEBUG_MODE
+        - name: LOG_LEVEL
+          valueFrom:
+            configMapKeyRef:
+              name: audit-config
+              key: LOG_LEVEL
+        
+        # 数据库配置
+        - name: DATABASE_URL
+          value: "postgresql://audit_user:$(POSTGRES_PASSWORD)@postgres-service:5432/audit_system"
+        - name: DB_POOL_SIZE
+          valueFrom:
+            configMapKeyRef:
+              name: audit-config
+              key: DB_POOL_SIZE
+        - name: DB_MAX_OVERFLOW
+          valueFrom:
+            configMapKeyRef:
+              name: audit-config
+              key: DB_MAX_OVERFLOW
+        
+        # Redis配置
+        - name: REDIS_HOST
+          valueFrom:
+            configMapKeyRef:
+              name: audit-config
+              key: REDIS_HOST
+        - name: REDIS_PORT
+          valueFrom:
+            configMapKeyRef:
+              name: audit-config
+              key: REDIS_PORT
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: audit-secrets
+              key: REDIS_PASSWORD
+        - name: REDIS_USE
+          valueFrom:
+            configMapKeyRef:
+              name: audit-config
+              key: REDIS_USE
+        - name: CACHE_DEFAULT_TTL
+          valueFrom:
+            configMapKeyRef:
+              name: audit-config
+              key: CACHE_DEFAULT_TTL
+        
+        # JWT配置
+        - name: SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: audit-secrets
+              key: SECRET_KEY
+        - name: ALGORITHM
+          valueFrom:
+            configMapKeyRef:
+              name: audit-config
+              key: ALGORITHM
+        - name: ACCESS_TOKEN_EXPIRE_MINUTES
+          valueFrom:
+            configMapKeyRef:
+              name: audit-config
+              key: ACCESS_TOKEN_EXPIRE_MINUTES
+        
+        # 加密配置
+        - name: AES_ENCRYPTION_KEY
+          valueFrom:
+            secretKeyRef:
+              name: audit-secrets
+              key: AES_ENCRYPTION_KEY
+        - name: FERNET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: audit-secrets
+              key: FERNET_KEY
+        
+        # LLM配置
+        - name: DEFAULT_LLM_MODEL
+          valueFrom:
+            configMapKeyRef:
+              name: audit-config
+              key: DEFAULT_LLM_MODEL
+        - name: OLLAMA_HOST
+          valueFrom:
+            configMapKeyRef:
+              name: audit-config
+              key: OLLAMA_HOST
+        - name: OLLAMA_MODEL
+          valueFrom:
+            configMapKeyRef:
+              name: audit-config
+              key: OLLAMA_MODEL
+        
+        # HuggingFace配置
+        - name: HF_ENDPOINT
+          valueFrom:
+            configMapKeyRef:
+              name: audit-config
+              key: HF_ENDPOINT
+        - name: HF_HUB_OFFLINE
+          valueFrom:
+            configMapKeyRef:
+              name: audit-config
+              key: HF_HUB_OFFLINE
+        
+        # Python配置
+        - name: PYTHONPATH
+          value: "/app"
+        - name: PYTHONDONTWRITEBYTECODE
+          valueFrom:
+            configMapKeyRef:
+              name: audit-config
+              key: PYTHONDONTWRITEBYTECODE
+        - name: PYTHONUNBUFFERED
+          valueFrom:
+            configMapKeyRef:
+              name: audit-config
+              key: PYTHONUNBUFFERED
+        
+        volumeMounts:
+        - name: audit-data
+          mountPath: /app/data
+        - name: audit-uploads
+          mountPath: /app/uploads
+        - name: audit-logs
+          mountPath: /app/logs
+        - name: audit-models
+          mountPath: /app/models
+        resources:
+          requests:
+            memory: "1Gi"
+            cpu: "500m"
+          limits:
+            memory: "4Gi"
+            cpu: "2000m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 60
+          periodSeconds: 30
+          timeoutSeconds: 10
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        startupProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 30
+      volumes:
+      - name: audit-data
+        persistentVolumeClaim:
+          claimName: audit-data-pvc
+      - name: audit-uploads
+        emptyDir: {}
+      - name: audit-logs
+        emptyDir: {}
+      - name: audit-models
+        persistentVolumeClaim:
+          claimName: audit-data-pvc
+
+---
+# ==============================================================================
+# Service - 审计系统API
+# ==============================================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: audit-api-service
+  namespace: audit-system
+  labels:
+    app: audit-api
+spec:
+  type: LoadBalancer
+  ports:
+  - port: 80
+    targetPort: 8080
+    protocol: TCP
+    name: http
+  selector:
+    app: audit-api
+
+---
+# ==============================================================================
+# Ingress - API入口
+# ==============================================================================
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: audit-ingress
+  namespace: audit-system
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/rate-limit: "100"
+spec:
+  tls:
+  - hosts:
+    - audit.yourdomain.com
+    secretName: audit-tls
+  rules:
+  - host: audit.yourdomain.com
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: audit-api-service
+            port:
+              number: 80
+
+---
+# ==============================================================================
+# HorizontalPodAutoscaler - 自动扩缩容
+# ==============================================================================
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: audit-api-hpa
+  namespace: audit-system
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: audit-api
+  minReplicas: 3
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80
+
+---
+# ==============================================================================
+# ConfigMap - Nginx配置
+# ==============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nginx-config
+  namespace: audit-system
+data:
+  nginx.conf: |
+    user nginx;
+    worker_processes auto;
+    error_log /var/log/nginx/error.log warn;
+    pid /var/run/nginx.pid;
+    
+    events {
+        worker_connections 1024;
+    }
+    
+    http {
+        include /etc/nginx/mime.types;
+        default_type application/octet-stream;
+        
+        log_format main '$remote_addr - $remote_user [$time_local] "$request" '
+                        '$status $body_bytes_sent "$http_referer" '
+                        '"$http_user_agent" "$http_x_forwarded_for"';
+        
+        access_log /var/log/nginx/access.log main;
+        
+        sendfile on;
+        tcp_nopush on;
+        keepalive_timeout 65;
+        
+        upstream audit_api {
+            server audit-api-service:8080;
+        }
+        
+        server {
+            listen 80;
+            server_name _;
+            
+            location / {
+                proxy_pass http://audit_api;
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                proxy_set_header X-Forwarded-Proto $scheme;
+                
+                client_max_body_size 10M;
+                proxy_connect_timeout 300;
+                proxy_send_timeout 300;
+                proxy_read_timeout 300;
+            }
+            
+            location /health {
+                proxy_pass http://audit_api/health;
+                access_log off;
+            }
+        }
+    }
+
+---
+# ==============================================================================
+# Deployment - Nginx
+# ==============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nginx
+  namespace: audit-system
+  labels:
+    app: nginx
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: nginx
+  template:
+    metadata:
+      labels:
+        app: nginx
+    spec:
+      containers:
+      - name: nginx
+        image: nginx:alpine
+        ports:
+        - containerPort: 80
+        volumeMounts:
+        - name: nginx-config
+          mountPath: /etc/nginx/nginx.conf
+          subPath: nginx.conf
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "256Mi"
+            cpu: "500m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 80
+          initialDelaySeconds: 10
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 80
+          initialDelaySeconds: 5
+          periodSeconds: 5
+      volumes:
+      - name: nginx-config
+        configMap:
+          name: nginx-config
+
+---
+# ==============================================================================
+# Service - Nginx
+# ==============================================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: nginx-service
+  namespace: audit-system
+  labels:
+    app: nginx
+spec:
+  type: LoadBalancer
+  ports:
+  - port: 80
+    targetPort: 80
+    protocol: TCP
+  selector:
+    app: nginx

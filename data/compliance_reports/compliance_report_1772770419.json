@@ -1,0 +1,75 @@
+{
+  "report_time": "2026-03-06 12:13:39",
+  "total_issues": 3,
+  "compliance_results": [
+    {
+      "issue": {
+        "text": "虚列支出：虚列支出100万元违反财务规定",
+        "category": "budget_management",
+        "regulation": "条例第九条"
+      },
+      "validation": {
+        "category": "budget_management",
+        "regulation": "条例第九条",
+        "regulation_valid": true,
+        "regulation_text": "应当严格执行预算，不得擅自调整预算，不得虚假列支",
+        "applicable_rules": [
+          "预算管理合规"
+        ],
+        "compliance_status": "合规"
+      }
+    },
+    {
+      "issue": {
+        "text": "无公函接待：无公函接待无明确公务目的的活动",
+        "category": "official_reception",
+        "regulation": "条例第二十二条"
+      },
+      "validation": {
+        "category": "official_reception",
+        "regulation": "条例第二十二条",
+        "regulation_valid": true,
+        "regulation_text": "应当严格执行公务接待管理规定，不得超标准接待",
+        "applicable_rules": [
+          "公务接待合规"
+        ],
+        "compliance_status": "合规"
+      }
+    },
+    {
+      "issue": {
+        "text": "公车私用：公车私用节假日期间未封存车辆",
+        "category": "official_vehicles",
+        "regulation": "条例第三十一条"
+      },
+      "validation": {
+        "category": "official_vehicles",
+        "regulation": "条例第三十一条",
+        "regulation_valid": true,
+        "regulation_text": "应当严格执行公务用车使用规定，不得公车私用",
+        "applicable_rules": [
+          "公务用车合规"
+        ],
+        "compliance_status": "合规"
+      }
+    }
+  ],
+  "statistics": {
+    "regulation_distribution": {
+      "条例第九条": 1,
+      "条例第二十二条": 1,
+      "条例第三十一条": 1
+    },
+    "category_distribution": {
+      "budget_management": 1,
+      "official_reception": 1,
+      "official_vehicles": 1
+    },
+    "valid_regulations": 3,
+    "invalid_regulations": 0
+  },
+  "regulatory_framework": {
+    "total_regulations": 15,
+    "total_rules": 11
+  }
+}

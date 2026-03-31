@@ -1,0 +1,4576 @@
+[
+  {
+    "timestamp": "2026-03-09T11:43:51.945961",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser",
+    "user_id": 1,
+    "username": "newuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "newuser@example.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T11:43:52.150669",
+    "event_type": "REGISTER_FAILURE",
+    "severity": "MEDIUM",
+    "message": "Failed registration attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "testuser",
+      "email": "different@example.com",
+      "error": "400: Username already registered"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T11:43:52.358680",
+    "event_type": "REGISTER_FAILURE",
+    "severity": "MEDIUM",
+    "message": "Failed registration attempt for username: differentuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "differentuser",
+      "email": "test@example.com",
+      "error": "400: Email already registered"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T11:46:31.922489",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: integrationtest",
+    "user_id": 1,
+    "username": "integrationtest",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "integration@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T11:46:32.948003",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser",
+    "user_id": 1,
+    "username": "newuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "newuser@example.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T11:46:33.173606",
+    "event_type": "REGISTER_FAILURE",
+    "severity": "MEDIUM",
+    "message": "Failed registration attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "testuser",
+      "email": "different@example.com",
+      "error": "400: Username already registered"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T11:46:33.400393",
+    "event_type": "REGISTER_FAILURE",
+    "severity": "MEDIUM",
+    "message": "Failed registration attempt for username: differentuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "differentuser",
+      "email": "test@example.com",
+      "error": "400: Email already registered"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T14:38:27.867065",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser",
+    "user_id": 1,
+    "username": "newuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "newuser@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T14:39:53.454913",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser",
+    "user_id": 1,
+    "username": "newuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "newuser@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T14:41:03.549965",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser",
+    "user_id": 1,
+    "username": "newuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "newuser@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T14:51:32.919430",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T14:52:09.482275",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser",
+    "user_id": 1,
+    "username": "newuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "newuser@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T14:52:09.894088",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T14:52:10.564515",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T14:53:58.852329",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser",
+    "user_id": 1,
+    "username": "newuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "newuser@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T14:53:59.280151",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T14:53:59.713639",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "testuser"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T14:54:00.148739",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T14:55:31.602273",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser",
+    "user_id": 1,
+    "username": "newuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "newuser@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T14:55:32.012239",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T14:55:32.632515",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "testuser"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T14:55:33.048753",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T14:58:15.483523",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser",
+    "user_id": 1,
+    "username": "newuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "newuser@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T14:58:15.901384",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T14:58:16.539881",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "testuser"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T14:58:16.973992",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:00:00.432494",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser",
+    "user_id": 1,
+    "username": "newuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "newuser@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:00:00.866224",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:00:01.539560",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "testuser"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:00:01.964981",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:04:39.616555",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser",
+    "user_id": 1,
+    "username": "newuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "newuser@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:04:40.044019",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:04:40.480894",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "testuser"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:04:40.913096",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:06:37.660488",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser",
+    "user_id": 1,
+    "username": "newuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "newuser@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:06:38.077120",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:06:38.709313",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "testuser"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:06:39.125694",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:09:21.626176",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser",
+    "user_id": 1,
+    "username": "newuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "newuser@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:09:22.043708",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:09:22.460885",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "testuser"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:09:22.861576",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:09:29.623312",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:09:30.625856",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:09:31.323154",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:09:31.756951",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:09:32.188209",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:09:32.628290",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:09:33.268817",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:09:34.182976",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:12:20.666536",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser",
+    "user_id": 1,
+    "username": "newuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "newuser@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:12:21.107345",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:12:21.793099",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "testuser"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:12:22.244429",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:12:29.298347",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:12:29.991516",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:12:30.684148",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:12:31.150049",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:12:31.598680",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:12:32.048552",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:12:32.497554",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:12:32.942420",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:12:33.891789",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:12:34.334699",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:12:34.787258",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:12:35.125365",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: workflowuser",
+    "user_id": 1,
+    "username": "workflowuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "workflow@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:12:35.327226",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: workflowuser",
+    "user_id": 1,
+    "username": "workflowuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:12:35.604815",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: collabuser0",
+    "user_id": 1,
+    "username": "collabuser0",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "collab0@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:12:35.807684",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: collabuser0",
+    "user_id": 1,
+    "username": "collabuser0",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:12:36.005169",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: collabuser1",
+    "user_id": 2,
+    "username": "collabuser1",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "collab1@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:12:36.206100",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: collabuser1",
+    "user_id": 2,
+    "username": "collabuser1",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 2,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:12:36.642827",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:13:45.299707",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser",
+    "user_id": 1,
+    "username": "newuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "newuser@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:13:45.737440",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:13:46.401223",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "testuser"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:13:46.837063",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:13:53.821958",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:13:54.523971",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:13:55.210953",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:13:55.669346",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:13:56.112865",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:13:56.545940",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:13:56.985626",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:13:57.425341",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:13:58.382663",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:13:58.818412",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:13:59.264845",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:13:59.582691",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: workflowuser",
+    "user_id": 1,
+    "username": "workflowuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "workflow@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:13:59.781817",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: workflowuser",
+    "user_id": 1,
+    "username": "workflowuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:14:00.064700",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: collabuser0",
+    "user_id": 1,
+    "username": "collabuser0",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "collab0@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:14:00.266423",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: collabuser0",
+    "user_id": 1,
+    "username": "collabuser0",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:14:00.466399",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: collabuser1",
+    "user_id": 2,
+    "username": "collabuser1",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "collab1@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:14:00.663592",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: collabuser1",
+    "user_id": 2,
+    "username": "collabuser1",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 2,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:14:01.099914",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:15:28.551028",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser",
+    "user_id": 1,
+    "username": "newuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "newuser@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:15:28.969190",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:15:29.606101",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "testuser"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:15:30.029473",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:15:36.776805",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:15:37.427756",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:15:38.048723",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:15:38.468428",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:15:38.869945",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:15:39.277500",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:15:39.683607",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:15:40.094323",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:15:40.908860",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:15:41.327957",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:15:41.720795",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:15:41.991873",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: workflowuser",
+    "user_id": 1,
+    "username": "workflowuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "workflow@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:15:42.182351",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: workflowuser",
+    "user_id": 1,
+    "username": "workflowuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:15:42.429564",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: collabuser0",
+    "user_id": 1,
+    "username": "collabuser0",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "collab0@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:15:42.611937",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: collabuser0",
+    "user_id": 1,
+    "username": "collabuser0",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:15:42.799773",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: collabuser1",
+    "user_id": 2,
+    "username": "collabuser1",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "collab1@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:15:42.986104",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: collabuser1",
+    "user_id": 2,
+    "username": "collabuser1",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 2,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:15:43.387577",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:17:18.539695",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser",
+    "user_id": 1,
+    "username": "newuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "newuser@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:17:18.924948",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:17:19.336495",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "testuser"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:17:19.728656",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:17:26.471972",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:17:27.122545",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:17:27.735201",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:17:28.149763",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:17:28.567850",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:17:28.984765",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:17:29.390075",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:17:29.794772",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:17:30.611387",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:17:31.041244",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:17:31.471603",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:17:31.767564",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: workflowuser",
+    "user_id": 1,
+    "username": "workflowuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "workflow@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:17:31.964791",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: workflowuser",
+    "user_id": 1,
+    "username": "workflowuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:17:32.240867",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: collabuser0",
+    "user_id": 1,
+    "username": "collabuser0",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "collab0@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:17:32.443025",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: collabuser0",
+    "user_id": 1,
+    "username": "collabuser0",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:17:32.638745",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: collabuser1",
+    "user_id": 2,
+    "username": "collabuser1",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "collab1@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:17:32.838598",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: collabuser1",
+    "user_id": 2,
+    "username": "collabuser1",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 2,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-09T15:17:33.275335",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:30:43.883889",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:30:44.187416",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: integrationtest",
+    "user_id": 1,
+    "username": "integrationtest",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "integration@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:30:44.391977",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: integrationtest",
+    "user_id": 1,
+    "username": "integrationtest",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:30:44.815883",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:32:10.970330",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:32:11.398338",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "testuser"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:32:11.470340",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: nonexistent",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "nonexistent"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:32:11.720222",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser",
+    "user_id": 1,
+    "username": "newuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "newuser@example.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:32:11.975149",
+    "event_type": "REGISTER_FAILURE",
+    "severity": "MEDIUM",
+    "message": "Failed registration attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "testuser",
+      "email": "different@example.com",
+      "error": "400: Username already registered"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:32:12.225221",
+    "event_type": "REGISTER_FAILURE",
+    "severity": "MEDIUM",
+    "message": "Failed registration attempt for username: differentuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "differentuser",
+      "email": "test@example.com",
+      "error": "400: Email already registered"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:32:12.651798",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:32:13.128033",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:32:13.144253",
+    "event_type": "LOGOUT",
+    "severity": "INFO",
+    "message": "User logged out: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {}
+  },
+  {
+    "timestamp": "2026-03-17T14:32:13.560893",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:32:13.998590",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:32:14.477661",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:32:33.627277",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:32:34.055520",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "testuser"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:32:34.121430",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: nonexistent",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "nonexistent"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:32:34.371246",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser",
+    "user_id": 1,
+    "username": "newuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "newuser@example.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:32:34.613541",
+    "event_type": "REGISTER_FAILURE",
+    "severity": "MEDIUM",
+    "message": "Failed registration attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "testuser",
+      "email": "different@example.com",
+      "error": "400: Username already registered"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:32:34.861975",
+    "event_type": "REGISTER_FAILURE",
+    "severity": "MEDIUM",
+    "message": "Failed registration attempt for username: differentuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "differentuser",
+      "email": "test@example.com",
+      "error": "400: Email already registered"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:32:35.289990",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:32:35.773194",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:32:35.788226",
+    "event_type": "LOGOUT",
+    "severity": "INFO",
+    "message": "User logged out: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {}
+  },
+  {
+    "timestamp": "2026-03-17T14:32:36.213670",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:32:36.641761",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:32:37.120977",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:34:16.100471",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:34:16.524918",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "testuser"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:34:16.598566",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: nonexistent",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "nonexistent"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:34:16.842911",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser",
+    "user_id": 1,
+    "username": "newuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "newuser@example.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:34:17.087588",
+    "event_type": "REGISTER_FAILURE",
+    "severity": "MEDIUM",
+    "message": "Failed registration attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "testuser",
+      "email": "different@example.com",
+      "error": "400: Username already registered"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:34:17.344242",
+    "event_type": "REGISTER_FAILURE",
+    "severity": "MEDIUM",
+    "message": "Failed registration attempt for username: differentuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "differentuser",
+      "email": "test@example.com",
+      "error": "400: Email already registered"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:34:17.772232",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:34:18.255992",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:34:18.272309",
+    "event_type": "LOGOUT",
+    "severity": "INFO",
+    "message": "User logged out: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {}
+  },
+  {
+    "timestamp": "2026-03-17T14:34:18.696811",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:34:19.131453",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:34:19.615379",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:55:52.973314",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser",
+    "user_id": 1,
+    "username": "newuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "newuser@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:55:53.404592",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:55:53.827668",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "testuser"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:55:54.248562",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:56:01.055691",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:56:01.725646",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:56:02.385430",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:56:02.835680",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:56:03.272942",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:56:03.701632",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:56:04.124116",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:56:04.554885",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:56:05.724876",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:56:06.156874",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:56:06.582837",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:56:06.865999",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: workflowuser",
+    "user_id": 1,
+    "username": "workflowuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "workflow@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:56:07.061673",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: workflowuser",
+    "user_id": 1,
+    "username": "workflowuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:56:07.336635",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: collabuser0",
+    "user_id": 1,
+    "username": "collabuser0",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "collab0@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:56:07.533410",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: collabuser0",
+    "user_id": 1,
+    "username": "collabuser0",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:56:07.728775",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: collabuser1",
+    "user_id": 2,
+    "username": "collabuser1",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "collab1@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:56:07.923668",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: collabuser1",
+    "user_id": 2,
+    "username": "collabuser1",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 2,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T14:56:08.350090",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:24:31.635219",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser",
+    "user_id": 1,
+    "username": "newuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "newuser@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:24:32.065205",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:24:32.493769",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "testuser"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:24:32.914372",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:24:39.681645",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:24:40.353525",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:24:41.014661",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:24:41.461546",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:24:41.896905",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:24:42.321363",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:24:42.750506",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:24:43.178554",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:24:44.356076",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:24:44.782102",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:24:45.203370",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:24:45.483272",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: workflowuser",
+    "user_id": 1,
+    "username": "workflowuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "workflow@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:24:45.675607",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: workflowuser",
+    "user_id": 1,
+    "username": "workflowuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:24:45.941782",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: collabuser0",
+    "user_id": 1,
+    "username": "collabuser0",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "collab0@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:24:46.136920",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: collabuser0",
+    "user_id": 1,
+    "username": "collabuser0",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:24:46.331002",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: collabuser1",
+    "user_id": 2,
+    "username": "collabuser1",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "collab1@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:24:46.524209",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: collabuser1",
+    "user_id": 2,
+    "username": "collabuser1",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 2,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:24:46.947914",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:37:10.615575",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser",
+    "user_id": 1,
+    "username": "newuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "newuser@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:37:11.039248",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:37:11.469679",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "username": "testuser"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:37:11.895002",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:37:59.387738",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:38:00.064748",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:38:21.394266",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:38:21.837094",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:38:22.268549",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:38:43.271244",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:38:43.696867",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:38:44.129186",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:39:26.067767",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:39:26.491037",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:39:26.915885",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:39:47.592247",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: workflowuser",
+    "user_id": 1,
+    "username": "workflowuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "workflow@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:39:47.780385",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: workflowuser",
+    "user_id": 1,
+    "username": "workflowuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:39:48.058841",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: collabuser0",
+    "user_id": 1,
+    "username": "collabuser0",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "collab0@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:39:48.256403",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: collabuser0",
+    "user_id": 1,
+    "username": "collabuser0",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:39:48.455679",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: collabuser1",
+    "user_id": 2,
+    "username": "collabuser1",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "collab1@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:39:48.654942",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: collabuser1",
+    "user_id": 2,
+    "username": "collabuser1",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 2,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:39:49.079253",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:45:22.854922",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:46:55.919249",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:46:56.352946",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:46:56.780141",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:46:57.208928",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:46:57.640409",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:46:58.072659",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:46:58.496270",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:46:58.928003",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:46:59.365626",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:46:59.793281",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:47:00.223863",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:47:00.655263",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:47:01.087937",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:47:01.522787",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:47:01.956563",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:47:02.398407",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:47:02.828010",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-17T15:47:03.260440",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-18T12:56:29.871171",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: admin",
+    "user_id": 1,
+    "username": "admin",
+    "ip_address": "127.0.0.1",
+    "user_agent": "Mozilla/5.0 (Windows NT; Windows NT 10.0; zh-CN) WindowsPowerShell/5.1.22621.6133",
+    "details": {
+      "user_id": 1,
+      "role": "admin"
+    }
+  },
+  {
+    "timestamp": "2026-03-18T12:56:42.751830",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: admin",
+    "user_id": 1,
+    "username": "admin",
+    "ip_address": "127.0.0.1",
+    "user_agent": "Mozilla/5.0 (Windows NT; Windows NT 10.0; zh-CN) WindowsPowerShell/5.1.22621.6133",
+    "details": {
+      "user_id": 1,
+      "role": "admin"
+    }
+  },
+  {
+    "timestamp": "2026-03-18T12:56:56.283999",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: admin",
+    "user_id": 1,
+    "username": "admin",
+    "ip_address": "127.0.0.1",
+    "user_agent": "Mozilla/5.0 (Windows NT; Windows NT 10.0; zh-CN) WindowsPowerShell/5.1.22621.6133",
+    "details": {
+      "user_id": 1,
+      "role": "admin"
+    }
+  },
+  {
+    "timestamp": "2026-03-18T12:56:56.427951",
+    "event_type": "LOGOUT",
+    "severity": "INFO",
+    "message": "User logged out: admin",
+    "user_id": 1,
+    "username": "admin",
+    "ip_address": "127.0.0.1",
+    "user_agent": "Mozilla/5.0 (Windows NT; Windows NT 10.0; zh-CN) WindowsPowerShell/5.1.22621.6133",
+    "details": {}
+  },
+  {
+    "timestamp": "2026-03-18T12:57:18.418293",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: admin",
+    "user_id": 1,
+    "username": "admin",
+    "ip_address": "127.0.0.1",
+    "user_agent": "Mozilla/5.0 (Windows NT; Windows NT 10.0; zh-CN) WindowsPowerShell/5.1.22621.6133",
+    "details": {
+      "user_id": 1,
+      "role": "admin"
+    }
+  },
+  {
+    "timestamp": "2026-03-19T10:12:25.808078",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: testuser",
+    "user_id": 2,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "curl/8.7.1",
+    "details": {
+      "email": "test@example.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-19T10:12:39.261678",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 2,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "curl/8.7.1",
+    "details": {
+      "user_id": 2,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-19T10:12:46.067969",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "curl/8.7.1",
+    "details": {
+      "username": "testuser"
+    }
+  },
+  {
+    "timestamp": "2026-03-19T10:21:31.179253",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 2,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "curl/8.7.1",
+    "details": {
+      "user_id": 2,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-19T12:16:58.500143",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: test",
+    "user_id": 3,
+    "username": "test",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "email": "test@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-19T12:22:57.484640",
+    "event_type": "REGISTER_FAILURE",
+    "severity": "MEDIUM",
+    "message": "Failed registration attempt for username: test",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "username": "test",
+      "email": "test@test.com",
+      "error": "400: Username already registered"
+    }
+  },
+  {
+    "timestamp": "2026-03-20T11:46:25.588708",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: testuser2",
+    "user_id": 4,
+    "username": "testuser2",
+    "ip_address": "127.0.0.1",
+    "user_agent": "Mozilla/5.0 (Windows NT; Windows NT 10.0; zh-CN) WindowsPowerShell/5.1.22621.6133",
+    "details": {
+      "email": "test2@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-20T11:54:08.519090",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: testuser3",
+    "user_id": 5,
+    "username": "testuser3",
+    "ip_address": "127.0.0.1",
+    "user_agent": "Mozilla/5.0 (Windows NT; Windows NT 10.0; zh-CN) WindowsPowerShell/5.1.22621.6133",
+    "details": {
+      "email": "test3@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-20T11:56:50.161678",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser3",
+    "user_id": 5,
+    "username": "testuser3",
+    "ip_address": "127.0.0.1",
+    "user_agent": "Mozilla/5.0 (Windows NT; Windows NT 10.0; zh-CN) WindowsPowerShell/5.1.22621.6133",
+    "details": {
+      "user_id": 5,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-21T11:42:48.292668",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "test@example.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-21T11:44:14.127474",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "test@example.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-21T11:44:14.612180",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-21T11:47:05.475766",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "test@example.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-21T11:47:05.942243",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-21T11:49:20.452382",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "email": "test@example.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-21T11:49:20.947200",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser",
+    "user_id": 1,
+    "username": "testuser",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-httpx/0.28.1",
+    "details": {
+      "user_id": 1,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-21T12:26:25.635585",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: admin",
+    "user_id": 1,
+    "username": "admin",
+    "ip_address": "127.0.0.1",
+    "user_agent": "Mozilla/5.0 (Windows NT; Windows NT 10.0; zh-CN) WindowsPowerShell/5.1.22621.6133",
+    "details": {
+      "user_id": 1,
+      "role": "admin"
+    }
+  },
+  {
+    "timestamp": "2026-03-22T16:19:01.079029",
+    "event_type": "REGISTER_FAILURE",
+    "severity": "MEDIUM",
+    "message": "Failed registration attempt for username: admin",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "Mozilla/5.0 (Windows NT; Windows NT 10.0; zh-CN) WindowsPowerShell/5.1.22621.6133",
+    "details": {
+      "username": "admin",
+      "email": "admin@example.com",
+      "error": "400: Username already registered"
+    }
+  },
+  {
+    "timestamp": "2026-03-22T16:21:13.594948",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: admin",
+    "user_id": 1,
+    "username": "admin",
+    "ip_address": "127.0.0.1",
+    "user_agent": "Mozilla/5.0 (Windows NT; Windows NT 10.0; zh-CN) WindowsPowerShell/5.1.22621.6133",
+    "details": {
+      "user_id": 1,
+      "role": "admin"
+    }
+  },
+  {
+    "timestamp": "2026-03-22T16:21:51.145438",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: admin",
+    "user_id": 1,
+    "username": "admin",
+    "ip_address": "127.0.0.1",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) TraeCN/1.107.1 Chrome/142.0.7444.235 Electron/39.2.7 Safari/537.36",
+    "details": {
+      "user_id": 1,
+      "role": "admin"
+    }
+  },
+  {
+    "timestamp": "2026-03-24T09:20:00.383943",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: admin",
+    "user_id": 1,
+    "username": "admin",
+    "ip_address": "127.0.0.1",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) TraeCN/1.107.1 Chrome/142.0.7444.235 Electron/39.2.7 Safari/537.36",
+    "details": {
+      "user_id": 1,
+      "role": "admin"
+    }
+  },
+  {
+    "timestamp": "2026-03-24T09:32:48.552067",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: testuser_20260324093248",
+    "user_id": 6,
+    "username": "testuser_20260324093248",
+    "ip_address": "127.0.0.1",
+    "user_agent": "Mozilla/5.0 (Windows NT; Windows NT 10.0; zh-CN) WindowsPowerShell/5.1.22621.6133",
+    "details": {
+      "email": "testuser_20260324093248@example.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-24T09:33:23.087806",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser_20260324093248",
+    "user_id": 6,
+    "username": "testuser_20260324093248",
+    "ip_address": "127.0.0.1",
+    "user_agent": "Mozilla/5.0 (Windows NT; Windows NT 10.0; zh-CN) WindowsPowerShell/5.1.22621.6133",
+    "details": {
+      "user_id": 6,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-24T11:15:44.373488",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: admin",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "Mozilla/5.0 (Windows NT; Windows NT 10.0; zh-CN) WindowsPowerShell/5.1.22621.6133",
+    "details": {
+      "username": "admin"
+    }
+  },
+  {
+    "timestamp": "2026-03-24T12:56:28.498676",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: admin",
+    "user_id": 1,
+    "username": "admin",
+    "ip_address": "127.0.0.1",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) TraeCN/1.107.1 Chrome/142.0.7444.235 Electron/39.2.7 Safari/537.36",
+    "details": {
+      "user_id": 1,
+      "role": "admin"
+    }
+  },
+  {
+    "timestamp": "2026-03-24T14:25:36.973567",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: admin",
+    "user_id": 1,
+    "username": "admin",
+    "ip_address": "127.0.0.1",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) TraeCN/1.107.1 Chrome/142.0.7444.235 Electron/39.2.7 Safari/537.36",
+    "details": {
+      "user_id": 1,
+      "role": "admin"
+    }
+  },
+  {
+    "timestamp": "2026-03-24T15:34:40.986091",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: admin",
+    "user_id": 1,
+    "username": "admin",
+    "ip_address": "127.0.0.1",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) TraeCN/1.107.1 Chrome/142.0.7444.235 Electron/39.2.7 Safari/537.36",
+    "details": {
+      "user_id": 1,
+      "role": "admin"
+    }
+  },
+  {
+    "timestamp": "2026-03-26T09:23:07.793538",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: test",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "curl/8.7.1",
+    "details": {
+      "username": "test"
+    }
+  },
+  {
+    "timestamp": "2026-03-26T12:20:13.503569",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: admin",
+    "user_id": 1,
+    "username": "admin",
+    "ip_address": "127.0.0.1",
+    "user_agent": "curl/8.7.1",
+    "details": {
+      "user_id": 1,
+      "role": "admin"
+    }
+  },
+  {
+    "timestamp": "2026-03-26T12:20:25.299507",
+    "event_type": "REGISTER_FAILURE",
+    "severity": "MEDIUM",
+    "message": "Failed registration attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "curl/8.7.1",
+    "details": {
+      "username": "testuser",
+      "email": "test@example.com",
+      "error": "400: Username already registered"
+    }
+  },
+  {
+    "timestamp": "2026-03-26T12:20:35.069762",
+    "event_type": "REGISTER_FAILURE",
+    "severity": "MEDIUM",
+    "message": "Failed registration attempt for username: testuser",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "curl/8.7.1",
+    "details": {
+      "username": "testuser",
+      "email": "test@example.com",
+      "error": "400: Username already registered"
+    }
+  },
+  {
+    "timestamp": "2026-03-26T12:20:50.567861",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: newuser2026",
+    "user_id": 7,
+    "username": "newuser2026",
+    "ip_address": "127.0.0.1",
+    "user_agent": "curl/8.7.1",
+    "details": {
+      "email": "newuser@example.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-26T12:20:56.706558",
+    "event_type": "REGISTER_FAILURE",
+    "severity": "MEDIUM",
+    "message": "Failed registration attempt for username: newuser2026",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "curl/8.7.1",
+    "details": {
+      "username": "newuser2026",
+      "email": "newuser@example.com",
+      "error": "400: Username already registered"
+    }
+  },
+  {
+    "timestamp": "2026-03-26T12:21:03.674120",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: user20260326",
+    "user_id": 8,
+    "username": "user20260326",
+    "ip_address": "127.0.0.1",
+    "user_agent": "curl/8.7.1",
+    "details": {
+      "email": "user20260326@example.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-26T12:35:18.402086",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: admin",
+    "user_id": 1,
+    "username": "admin",
+    "ip_address": "127.0.0.1",
+    "user_agent": "curl/8.7.1",
+    "details": {
+      "user_id": 1,
+      "role": "admin"
+    }
+  },
+  {
+    "timestamp": "2026-03-26T12:35:29.490854",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: admin",
+    "user_id": 1,
+    "username": "admin",
+    "ip_address": "127.0.0.1",
+    "user_agent": "curl/8.7.1",
+    "details": {
+      "user_id": 1,
+      "role": "admin"
+    }
+  },
+  {
+    "timestamp": "2026-03-27T08:07:17.445576",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: testuser_1774570037",
+    "user_id": 9,
+    "username": "testuser_1774570037",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "email": "testuser_1774570037@test.com",
+      "role": "auditor"
+    }
+  },
+  {
+    "timestamp": "2026-03-27T08:07:17.662581",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser_1774570037",
+    "user_id": 9,
+    "username": "testuser_1774570037",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "user_id": 9,
+      "role": "auditor"
+    }
+  },
+  {
+    "timestamp": "2026-03-27T08:09:20.803028",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: user2_1774570160",
+    "user_id": 10,
+    "username": "user2_1774570160",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "email": "user2_1774570160@t.com",
+      "role": "auditor"
+    }
+  },
+  {
+    "timestamp": "2026-03-27T08:09:21.019697",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: perf_1774570160",
+    "user_id": 11,
+    "username": "perf_1774570160",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "email": "perf_1774570160@t.com",
+      "role": "auditor"
+    }
+  },
+  {
+    "timestamp": "2026-03-27T08:09:21.241695",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: perf_1774570160",
+    "user_id": 11,
+    "username": "perf_1774570160",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "user_id": 11,
+      "role": "auditor"
+    }
+  },
+  {
+    "timestamp": "2026-03-28T11:20:00.208345",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: test_user_20260328111959",
+    "user_id": 12,
+    "username": "test_user_20260328111959",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "email": "test_user_20260328111959@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-28T11:20:00.428516",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: test_user_20260328111959",
+    "user_id": 12,
+    "username": "test_user_20260328111959",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "user_id": 12,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-28T11:22:12.834905",
+    "event_type": "REGISTER_FAILURE",
+    "severity": "MEDIUM",
+    "message": "Failed registration attempt for username: test_user_20260328112212",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "username": "test_user_20260328112212",
+      "email": "test_user_20260328112212@test.com",
+      "error": "Multiple classes found for path \"Permission\" in the registry of this declarative base. Please use a fully module-qualified path."
+    }
+  },
+  {
+    "timestamp": "2026-03-28T11:23:00.873401",
+    "event_type": "REGISTER_FAILURE",
+    "severity": "MEDIUM",
+    "message": "Failed registration attempt for username: testuser123",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "username": "testuser123",
+      "email": "test@test.com",
+      "error": "One or more mappers failed to initialize - can't proceed with initialization of other mappers. Triggering mapper: 'Mapper[Permission(permissions)]'. Original exception was: Multiple classes found for path \"Permission\" in the registry of this declarative base. Please use a fully module-qualified path."
+    }
+  },
+  {
+    "timestamp": "2026-03-28T11:46:21.326976",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: test_user_20260328114621",
+    "user_id": 13,
+    "username": "test_user_20260328114621",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "email": "test_user_20260328114621@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-28T11:46:21.555601",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: test_user_20260328114621",
+    "user_id": 13,
+    "username": "test_user_20260328114621",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "user_id": 13,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-28T11:49:24.116786",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: test_user_20260328114923",
+    "user_id": 14,
+    "username": "test_user_20260328114923",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "email": "test_user_20260328114923@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-28T11:49:24.335660",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: test_user_20260328114923",
+    "user_id": 14,
+    "username": "test_user_20260328114923",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "user_id": 14,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-28T11:51:16.339851",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: test_user_20260328115116",
+    "user_id": 15,
+    "username": "test_user_20260328115116",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "email": "test_user_20260328115116@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-28T11:51:16.573797",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: test_user_20260328115116",
+    "user_id": 15,
+    "username": "test_user_20260328115116",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "user_id": 15,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-28T12:05:45.523615",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: test_user_20260328120545",
+    "user_id": 16,
+    "username": "test_user_20260328120545",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "email": "test_user_20260328120545@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-28T12:05:45.770581",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: test_user_20260328120545",
+    "user_id": 16,
+    "username": "test_user_20260328120545",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "user_id": 16,
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-28T12:13:16.448202",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: admin",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "username": "admin"
+    }
+  },
+  {
+    "timestamp": "2026-03-28T12:13:16.466140",
+    "event_type": "REGISTER_FAILURE",
+    "severity": "MEDIUM",
+    "message": "Failed registration attempt for username: test",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "username": "test",
+      "email": "test@test.com",
+      "error": "400: Username already registered"
+    }
+  },
+  {
+    "timestamp": "2026-03-28T12:16:58.301657",
+    "event_type": "LOGIN_FAILURE",
+    "severity": "HIGH",
+    "message": "Failed login attempt for username: admin",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "username": "admin"
+    }
+  },
+  {
+    "timestamp": "2026-03-28T12:16:58.322519",
+    "event_type": "REGISTER_FAILURE",
+    "severity": "MEDIUM",
+    "message": "Failed registration attempt for username: test",
+    "user_id": null,
+    "username": null,
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "username": "test",
+      "email": "test@test.com",
+      "error": "400: Username already registered"
+    }
+  },
+  {
+    "timestamp": "2026-03-28T12:19:12.934932",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: admin",
+    "user_id": 1,
+    "username": "admin",
+    "ip_address": "127.0.0.1",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) TraeCN/1.107.1 Chrome/142.0.7444.235 Electron/39.2.7 Safari/537.36",
+    "details": {
+      "user_id": 1,
+      "role": "admin"
+    }
+  },
+  {
+    "timestamp": "2026-03-29T19:41:57.085552",
+    "event_type": "REGISTER_SUCCESS",
+    "severity": "INFO",
+    "message": "New user registered: testuser_601ffa61",
+    "user_id": 17,
+    "username": "testuser_601ffa61",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "email": "testuser_601ffa61@test.com",
+      "role": "viewer"
+    }
+  },
+  {
+    "timestamp": "2026-03-29T19:41:57.295350",
+    "event_type": "LOGIN_SUCCESS",
+    "severity": "INFO",
+    "message": "User logged in: testuser_601ffa61",
+    "user_id": 17,
+    "username": "testuser_601ffa61",
+    "ip_address": "127.0.0.1",
+    "user_agent": "python-requests/2.32.5",
+    "details": {
+      "user_id": 17,
+      "role": "viewer"
+    }
+  }
+]

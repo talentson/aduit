@@ -1,0 +1,56 @@
+[
+  {
+    "priority": "高",
+    "category": "功能完善",
+    "issue": "存在 6 个测试失败",
+    "recommendation": "优先修复失败的测试项，确保核心功能正常工作"
+  },
+  {
+    "priority": "中",
+    "category": "环境配置",
+    "issue": "存在 5 个警告",
+    "recommendation": "完善环境配置，确保所有服务可用"
+  },
+  {
+    "priority": "中",
+    "category": "性能优化",
+    "issue": "Redis缓存服务不可用",
+    "recommendation": "启动Redis服务以获得更好的缓存性能，或使用内存缓存作为替代方案"
+  },
+  {
+    "priority": "中",
+    "category": "事件传播",
+    "issue": "RabbitMQ消息队列不可用",
+    "recommendation": "启动RabbitMQ服务以支持知识更新事件传播，或使用轮询机制作为替代方案"
+  },
+  {
+    "priority": "高",
+    "category": "用户体验",
+    "issue": "缺少可视化界面",
+    "recommendation": "开发知识库管理界面，提供直观的知识上传、查询、编辑功能"
+  },
+  {
+    "priority": "高",
+    "category": "用户体验",
+    "issue": "缺少API文档",
+    "recommendation": "使用Swagger/OpenAPI生成API文档，方便用户理解和使用接口"
+  },
+  {
+    "priority": "中",
+    "category": "用户体验",
+    "issue": "缺少操作指南",
+    "recommendation": "编写用户操作手册，包含常见场景的使用示例"
+  },
+  {
+    "priority": "中",
+    "category": "性能优化",
+    "issue": "向量索引性能",
+    "recommendation": "对于大规模知识库，考虑使用FAISS的IVFPQ索引以减少内存占用"
+  },
+  {
+    "priority": "低",
+    "category": "功能增强",
+    "issue": "缺少知识导入导出",
+    "recommendation": "支持批量导入导出知识，方便知识迁移和备份"
+  }
+]

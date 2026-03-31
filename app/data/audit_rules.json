@@ -1,0 +1,327 @@
+[
+  {
+    "id": "R001",
+    "category": "财务违规",
+    "keywords": [
+      "虚列支出",
+      "套取资金",
+      "虚报冒领",
+      "骗取财政"
+    ],
+    "severity": "重大",
+    "regulations": [
+      "《财政违法行为处罚处分条例》第六条"
+    ],
+    "suggestion": "追回违规资金，依法依规处理",
+    "patterns": [
+      "虚[列报增]支出",
+      "套取.*资金",
+      "骗取.*[财金]政"
+    ],
+    "min_amount": 0,
+    "max_amount": Infinity,
+    "context_window": 300,
+    "enabled": true,
+    "created_at": 1772521459.083977,
+    "updated_at": 1772521459.083977,
+    "version": 1
+  },
+  {
+    "id": "R002",
+    "category": "预算管理",
+    "keywords": [
+      "超预算",
+      "无预算",
+      "预算调整未经批准"
+    ],
+    "severity": "重要",
+    "regulations": [
+      "《预算法》第五十七条",
+      "《部门预算管理暂行办法》"
+    ],
+    "suggestion": "规范预算编制和调整程序",
+    "patterns": [
+      "[超无]预算",
+      "预算调整未经批准"
+    ],
+    "min_amount": 0,
+    "max_amount": Infinity,
+    "context_window": 200,
+    "enabled": true,
+    "created_at": 1772521459.083977,
+    "updated_at": 1772521459.083977,
+    "version": 1
+  },
+  {
+    "id": "R003",
+    "category": "资产管理",
+    "keywords": [
+      "资产闲置",
+      "资产流失",
+      "未入账",
+      "账实不符"
+    ],
+    "severity": "重要",
+    "regulations": [
+      "《行政事业单位国有资产管理条例》"
+    ],
+    "suggestion": "加强资产管理，确保账实相符",
+    "patterns": [
+      "资产[闲置流失]",
+      "[未未]入账",
+      "账实不符"
+    ],
+    "min_amount": 0,
+    "max_amount": Infinity,
+    "context_window": 250,
+    "enabled": true,
+    "created_at": 1772521459.083977,
+    "updated_at": 1772521459.083977,
+    "version": 1
+  },
+  {
+    "id": "R004",
+    "category": "采购违规",
+    "keywords": [
+      "未招标",
+      "围标",
+      "串标",
+      "拆分项目规避招标"
+    ],
+    "severity": "重大",
+    "regulations": [
+      "《政府采购法》第七条",
+      "《招标投标法》第三条"
+    ],
+    "suggestion": "严格执行招标投标程序",
+    "patterns": [
+      "[未未]招标",
+      "[围串]标",
+      "拆分项目.*规避招标"
+    ],
+    "min_amount": 0,
+    "max_amount": Infinity,
+    "context_window": 300,
+    "enabled": true,
+    "created_at": 1772521459.083977,
+    "updated_at": 1772521459.083977,
+    "version": 1
+  },
+  {
+    "id": "R005",
+    "category": "违反八项规定",
+    "keywords": [
+      "违规发放津补贴",
+      "违规吃喝",
+      "公款旅游",
+      "超标接待"
+    ],
+    "severity": "重大",
+    "regulations": [
+      "《中央八项规定精神及实施细则》"
+    ],
+    "suggestion": "清退违规费用，追究相关责任",
+    "patterns": [
+      "违规发放.*津补贴",
+      "违规吃喝",
+      "公款旅游"
+    ],
+    "min_amount": 0,
+    "max_amount": Infinity,
+    "context_window": 200,
+    "enabled": true,
+    "created_at": 1772521459.083977,
+    "updated_at": 1772521459.083977,
+    "version": 1
+  },
+  {
+    "id": "E2c156d",
+    "category": "财务违规",
+    "keywords": [
+      "虚列支",
+      "列支出"
+    ],
+    "patterns": [
+      "虚列支",
+      "列支出"
+    ],
+    "severity": "一般",
+    "regulations": [],
+    "suggestion": "请检查财务违规相关问题",
+    "context_window": 200,
+    "enabled": true
+  },
+  {
+    "id": "E9f19a1",
+    "category": "预算管理",
+    "keywords": [
+      "超预算",
+      "预算支",
+      "算支出"
+    ],
+    "patterns": [
+      "超预算",
+      "预算支",
+      "算支出"
+    ],
+    "severity": "一般",
+    "regulations": [],
+    "suggestion": "请检查预算管理相关问题",
+    "context_window": 200,
+    "enabled": true
+  },
+  {
+    "id": "Ef49935",
+    "category": "财务违规",
+    "keywords": [
+      "列支出",
+      "虚列支"
+    ],
+    "patterns": [
+      "虚列支",
+      "列支出"
+    ],
+    "severity": "一般",
+    "regulations": [],
+    "suggestion": "请检查财务违规相关问题",
+    "context_window": 200,
+    "enabled": true
+  },
+  {
+    "id": "E6c9df0",
+    "category": "财务违规",
+    "keywords": [
+      "列支出",
+      "虚列支"
+    ],
+    "patterns": [
+      "虚列支",
+      "列支出"
+    ],
+    "severity": "一般",
+    "regulations": [],
+    "suggestion": "请检查财务违规相关问题",
+    "context_window": 200,
+    "enabled": true
+  },
+  {
+    "id": "E0f1d5b",
+    "category": "财务违规",
+    "keywords": [
+      "现虚列",
+      "列支出",
+      "发现虚",
+      "支出问",
+      "虚列支"
+    ],
+    "patterns": [
+      "虚列支",
+      "列支出",
+      "发现虚",
+      "现虚列",
+      "支出问"
+    ],
+    "severity": "一般",
+    "regulations": [],
+    "suggestion": "请检查财务违规相关问题",
+    "context_window": 200,
+    "enabled": true
+  },
+  {
+    "id": "E6a601e",
+    "category": "预算管理",
+    "keywords": [
+      "预算支",
+      "超预算",
+      "算支出"
+    ],
+    "patterns": [
+      "超预算",
+      "预算支",
+      "算支出"
+    ],
+    "severity": "一般",
+    "regulations": [],
+    "suggestion": "请检查预算管理相关问题",
+    "context_window": 200,
+    "enabled": true
+  },
+  {
+    "id": "Eb6f097",
+    "category": "财务违规",
+    "keywords": [
+      "支出问",
+      "发现虚",
+      "虚列支",
+      "现虚列",
+      "列支出"
+    ],
+    "patterns": [
+      "虚列支",
+      "列支出",
+      "发现虚",
+      "现虚列",
+      "支出问"
+    ],
+    "severity": "一般",
+    "regulations": [],
+    "suggestion": "请检查财务违规相关问题",
+    "context_window": 200,
+    "enabled": true
+  },
+  {
+    "id": "Eebb19a",
+    "category": "预算管理",
+    "keywords": [
+      "算支出",
+      "超预算",
+      "预算支"
+    ],
+    "patterns": [
+      "超预算",
+      "预算支",
+      "算支出"
+    ],
+    "severity": "一般",
+    "regulations": [],
+    "suggestion": "请检查预算管理相关问题",
+    "context_window": 200,
+    "enabled": true
+  },
+  {
+    "id": "E245c42",
+    "category": "财务违规",
+    "keywords": [
+      "列支出",
+      "虚列支"
+    ],
+    "patterns": [
+      "虚列支",
+      "列支出"
+    ],
+    "severity": "一般",
+    "regulations": [],
+    "suggestion": "请检查财务违规相关问题",
+    "context_window": 200,
+    "enabled": true
+  },
+  {
+    "id": "E8de3de",
+    "category": "预算管理",
+    "keywords": [
+      "超预算",
+      "算支出",
+      "预算支"
+    ],
+    "patterns": [
+      "超预算",
+      "预算支",
+      "算支出"
+    ],
+    "severity": "一般",
+    "regulations": [],
+    "suggestion": "请检查预算管理相关问题",
+    "context_window": 200,
+    "enabled": true
+  }
+]

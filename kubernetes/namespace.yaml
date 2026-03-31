@@ -1,0 +1,111 @@
+# Kubernetes Namespace and Resources
+# Apply this file first: kubectl apply -f kubernetes/namespace.yaml
+
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: audit-system
+  labels:
+    name: audit-system
+
+---
+# ResourceQuota to limit resources
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: audit-system-quota
+  namespace: audit-system
+spec:
+  hard:
+    requests.cpu: "4"
+    requests.memory: 8Gi
+    limits.cpu: "8"
+    limits.memory: 16Gi
+    pods: "20"
+    services: "10"
+    secrets: "10"
+    configmaps: "10"
+
+---
+# LimitRange for default resource limits
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: audit-system-limits
+  namespace: audit-system
+spec:
+  limits:
+    - default:
+        memory: 1Gi
+        cpu: 500m
+      defaultRequest:
+        memory: 256Mi
+        cpu: 100m
+      type: Container
+    - max:
+        memory: 4Gi
+        cpu: 2000m
+      min:
+        memory: 128Mi
+        cpu: 50m
+      type: Pod
+
+---
+# PodDisruptionBudget for high availability
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: audit-system-api-pdb
+  namespace: audit-system
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: audit-system-api
+
+---
+# ServiceAccount for the application
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: audit-system-sa
+  namespace: audit-system
+
+---
+# NetworkPolicy to restrict network access
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: audit-system-network-policy
+  namespace: audit-system
+spec:
+  podSelector:
+    matchLabels:
+      app: audit-system-api
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 8000
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              app: redis
+      ports:
+        - protocol: TCP
+          port: 6379

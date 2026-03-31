@@ -1,27 +1,61 @@
+"""
+配置管理模块
+
+该模块定义了应用的核心配置类，包括：
+- 目录路径配置（上传、输出、日志）
+- 文件上传限制和允许的文件扩展名
+- 服务器设置
+- 支持的文档类型
+- 问题严重程度等级
+- 问题分类
+- 法规类型
+- AI角色定义
+
+提供了便捷的类方法来获取配置值和进行相关检查。
+"""
+
+import os
 from pathlib import Path
 from typing import Dict, List
-import os
+
 
 class Config:
     BASE_DIR = Path(__file__).resolve().parent.parent
-    
+
+    DATA_DIR = BASE_DIR / "data"
     UPLOAD_DIR = BASE_DIR / "uploads"
     OUTPUT_DIR = BASE_DIR / "outputs"
     LOG_DIR = BASE_DIR / "logs"
-    
+
+    DATA_DIR.mkdir(exist_ok=True)
     UPLOAD_DIR.mkdir(exist_ok=True)
     OUTPUT_DIR.mkdir(exist_ok=True)
     LOG_DIR.mkdir(exist_ok=True)
-    
+
     MAX_FILE_SIZE = 10 * 1024 * 1024
-    ALLOWED_EXTENSIONS = ['.xlsx', '.xls', '.docx', '.doc', '.pdf', '.txt', '.jpg', '.jpeg', '.png', '.bmp', '.tiff', '.tif', '.gif', '.webp']
-    
+    ALLOWED_EXTENSIONS = [
+        ".xlsx",
+        ".xls",
+        ".docx",
+        ".doc",
+        ".pdf",
+        ".txt",
+        ".jpg",
+        ".jpeg",
+        ".png",
+        ".bmp",
+        ".tiff",
+        ".tif",
+        ".gif",
+        ".webp",
+    ]
+
     SERVER_HOST = "0.0.0.0"
-    SERVER_PORT = 8000
-    
+    SERVER_PORT = 4080
+
     SUPPORTED_DOC_TYPES = [
         "evidence",
-        "working_paper", 
+        "working_paper",
         "decision",
         "transfer",
         "draft_report",
@@ -54,14 +88,14 @@ class Config:
         "issue_list_excel",
         "issue_list_economic_excel",
         "audit_issue_list",
-        "economic_issue_list"
+        "economic_issue_list",
     ]
-    
+
     SEVERITY_LEVELS = ["重大", "重要", "一般"]
-    
+
     ISSUE_CATEGORIES = [
         "财务违规",
-        "预算管理", 
+        "预算管理",
         "资产管理",
         "采购违规",
         "违反八项规定",
@@ -77,40 +111,29 @@ class Config:
         "税务审计",
         "环保审计",
         "扶贫审计",
-        "社保审计"
+        "社保审计",
     ]
-    
-    REGULATION_TYPES = [
-        "法律",
-        "行政法规",
-        "部门规章",
-        "党内法规"
-    ]
-    
-    AI_ROLES = [
-        "team_leader",
-        "main_auditor", 
-        "auditor",
-        "financial_expert",
-        "it_auditor"
-    ]
-    
+
+    REGULATION_TYPES = ["法律", "行政法规", "部门规章", "党内法规"]
+
+    AI_ROLES = ["team_leader", "main_auditor", "auditor", "financial_expert", "it_auditor"]
+
     @classmethod
     def get_upload_path(cls) -> Path:
         return cls.UPLOAD_DIR
-    
+
     @classmethod
     def get_output_path(cls) -> Path:
         return cls.OUTPUT_DIR
-    
+
     @classmethod
     def get_log_path(cls) -> Path:
         return cls.LOG_DIR
-    
+
     @classmethod
     def is_allowed_extension(cls, ext: str) -> bool:
         return ext.lower() in cls.ALLOWED_EXTENSIONS
-    
+
     @classmethod
     def get_doc_type_name(cls, doc_type: str) -> str:
         names = {
@@ -148,8 +171,29 @@ class Config:
             "issue_list_excel": "审计发现问题情况表",
             "issue_list_economic_excel": "审计发现问题情况表(经责)",
             "audit_issue_list": "审计发现问题清单",
-            "economic_issue_list": "经济责任审计问题清单"
+            "economic_issue_list": "经济责任审计问题清单",
         }
         return names.get(doc_type, doc_type)
 
+    # Celery配置
+    CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
+    CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", "redis://localhost:6379/0")
+    CELERY_WORKER_CONCURRENCY = int(os.getenv("CELERY_WORKER_CONCURRENCY", "4"))
+
+    # 缓存配置
+    CACHE_REDIS_URL = os.getenv("CACHE_REDIS_URL", "redis://localhost:6379/1")
+    CACHE_L1_MAX_SIZE = int(os.getenv("CACHE_L1_MAX_SIZE", "1000"))
+    CACHE_L1_TTL = int(os.getenv("CACHE_L1_TTL", "300"))
+    CACHE_L2_TTL = int(os.getenv("CACHE_L2_TTL", "3600"))
+    CACHE_KEY_PREFIX = os.getenv("CACHE_KEY_PREFIX", "audit_cache")
+    CACHE_ENABLED = os.getenv("CACHE_ENABLED", "true").lower() == "true"
+
+    # JWT配置
+    SECRET_KEY = os.getenv("SECRET_KEY", "dev_secret_key_change_in_production")
+    ALGORITHM = os.getenv("ALGORITHM", "HS256")
+    ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
+
+
 config = Config()
+
+settings = config

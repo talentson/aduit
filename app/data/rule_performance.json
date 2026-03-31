@@ -1,0 +1,122 @@
+{
+  "R001": {
+    "matches": 3696,
+    "false_positives": 0,
+    "true_positives": 3696,
+    "last_used": 1773882752.0101242,
+    "confidence": 1.0,
+    "performance_score": 1.0
+  },
+  "E2c156d": {
+    "matches": 13752,
+    "false_positives": 0,
+    "true_positives": 13752,
+    "last_used": 1773882752.0265143,
+    "confidence": 1.0,
+    "performance_score": 1.0
+  },
+  "R004": {
+    "matches": 204,
+    "false_positives": 0,
+    "true_positives": 204,
+    "last_used": 1773733371.80512,
+    "confidence": 1.0,
+    "performance_score": 1.0
+  },
+  "R005": {
+    "matches": 306,
+    "false_positives": 0,
+    "true_positives": 306,
+    "last_used": 1773733371.8453236,
+    "confidence": 1.0,
+    "performance_score": 1.0
+  },
+  "R002": {
+    "matches": 236,
+    "false_positives": 0,
+    "true_positives": 236,
+    "last_used": 1773733371.8734415,
+    "confidence": 1.0,
+    "performance_score": 1.0
+  },
+  "E9f19a1": {
+    "matches": 536,
+    "false_positives": 0,
+    "true_positives": 536,
+    "last_used": 1773733371.9223905,
+    "confidence": 1.0,
+    "performance_score": 1.0
+  },
+  "R003": {
+    "matches": 1680,
+    "false_positives": 0,
+    "true_positives": 1680,
+    "last_used": 1773733372.1032968,
+    "confidence": 1.0,
+    "performance_score": 1.0
+  },
+  "Ef49935": {
+    "matches": 13266,
+    "false_positives": 0,
+    "true_positives": 13266,
+    "last_used": 1773882752.0279539,
+    "confidence": 1.0,
+    "performance_score": 1.0
+  },
+  "E6c9df0": {
+    "matches": 13260,
+    "false_positives": 0,
+    "true_positives": 13260,
+    "last_used": 1773882752.0299668,
+    "confidence": 1.0,
+    "performance_score": 1.0
+  },
+  "E0f1d5b": {
+    "matches": 20328,
+    "false_positives": 0,
+    "true_positives": 20328,
+    "last_used": 1773882752.033199,
+    "confidence": 1.0,
+    "performance_score": 1.0
+  },
+  "E6a601e": {
+    "matches": 504,
+    "false_positives": 0,
+    "true_positives": 504,
+    "last_used": 1773733371.9743993,
+    "confidence": 1.0,
+    "performance_score": 1.0
+  },
+  "Eb6f097": {
+    "matches": 18954,
+    "false_positives": 0,
+    "true_positives": 18954,
+    "last_used": 1773882752.0365045,
+    "confidence": 1.0,
+    "performance_score": 1.0
+  },
+  "Eebb19a": {
+    "matches": 464,
+    "false_positives": 0,
+    "true_positives": 464,
+    "last_used": 1773733372.0276005,
+    "confidence": 1.0,
+    "performance_score": 1.0
+  },
+  "E245c42": {
+    "matches": 12348,
+    "false_positives": 0,
+    "true_positives": 12348,
+    "last_used": 1773882752.0383527,
+    "confidence": 1.0,
+    "performance_score": 1.0
+  },
+  "E8de3de": {
+    "matches": 456,
+    "false_positives": 0,
+    "true_positives": 456,
+    "last_used": 1773733372.0785398,
+    "confidence": 1.0,
+    "performance_score": 1.0
+  }
+}

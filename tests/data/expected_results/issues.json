@@ -1,0 +1,88 @@
+[
+  {
+    "issue_id": "ISS001",
+    "category": "预算管理",
+    "severity": "一般",
+    "title": "预算执行率偏差",
+    "description": "部分项目预算执行率低于70%或超过110%",
+    "keywords": [
+      "预算执行",
+      "偏差",
+      "执行率"
+    ],
+    "related_regulations": [
+      "预算法第二十七条",
+      "财政违法行为处罚处分条例"
+    ],
+    "expected_detection": true
+  },
+  {
+    "issue_id": "ISS002",
+    "category": "采购违规",
+    "severity": "重要",
+    "title": "政府采购程序不规范",
+    "description": "未按规定进行三家比价或公开招标",
+    "keywords": [
+      "政府采购",
+      "比价",
+      "招标",
+      "违规"
+    ],
+    "related_regulations": [
+      "政府采购法第三十六条",
+      "招标投标法"
+    ],
+    "expected_detection": true
+  },
+  {
+    "issue_id": "ISS003",
+    "category": "资金管理",
+    "severity": "重大",
+    "title": "大额现金管理不规范",
+    "description": "单笔提取现金超过规定限额",
+    "keywords": [
+      "现金管理",
+      "大额现金",
+      "公款私存"
+    ],
+    "related_regulations": [
+      "现金管理暂行条例",
+      "财政违法行为处罚处分条例"
+    ],
+    "expected_detection": true
+  },
+  {
+    "issue_id": "ISS004",
+    "category": "财务管理",
+    "severity": "重要",
+    "title": "报销凭证不完整",
+    "description": "报销发票缺少必要的签字或盖章",
+    "keywords": [
+      "报销",
+      "发票",
+      "凭证",
+      "签字"
+    ],
+    "related_regulations": [
+      "会计法第十四条",
+      "财务报销管理办法"
+    ],
+    "expected_detection": true
+  },
+  {
+    "issue_id": "ISS005",
+    "category": "资产管理",
+    "severity": "一般",
+    "title": "固定资产账实不符",
+    "description": "固定资产账面数与实际盘点数量不一致",
+    "keywords": [
+      "固定资产",
+      "盘点",
+      "账实不符"
+    ],
+    "related_regulations": [
+      "行政事业单位国有资产管理办法"
+    ],
+    "expected_detection": true
+  }
+]

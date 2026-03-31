@@ -1,0 +1,124 @@
+{
+  "metadata": {
+    "generated_at": "2026-03-17T15:39:51.334716",
+    "system_version": "4.1.0",
+    "test_suite_version": "1.0.0"
+  },
+  "summary": {
+    "total_tests": 60,
+    "passed": 60,
+    "failed": 0,
+    "skipped": 0,
+    "pass_rate": 100.0,
+    "total_duration": 179.15769052505493,
+    "modules_tested": 13,
+    "issues_found": 0
+  },
+  "modules": {
+    "Authentication & Authorization": {
+      "passed": 6,
+      "failed": 0,
+      "skipped": 0,
+      "total": 6,
+      "pass_rate": 100.0,
+      "duration": 22.81665349006653
+    },
+    "Authorization Module": {
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0,
+      "total": 3,
+      "pass_rate": 100.0,
+      "duration": 3.434596061706543
+    },
+    "Encryption & Security": {
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0,
+      "total": 5,
+      "pass_rate": 100.0,
+      "duration": 4.35601019859314
+    },
+    "Security Audit": {
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0,
+      "total": 3,
+      "pass_rate": 100.0,
+      "duration": 3.51537823677063
+    },
+    "Database Operations": {
+      "passed": 6,
+      "failed": 0,
+      "skipped": 0,
+      "total": 6,
+      "pass_rate": 100.0,
+      "duration": 4.7094199657440186
+    },
+    "Async Repository": {
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0,
+      "total": 5,
+      "pass_rate": 100.0,
+      "duration": 4.514695405960083
+    },
+    "Caching": {
+      "passed": 6,
+      "failed": 0,
+      "skipped": 0,
+      "total": 6,
+      "pass_rate": 100.0,
+      "duration": 5.328587293624878
+    },
+    "Document Processing": {
+      "passed": 4,
+      "failed": 0,
+      "skipped": 0,
+      "total": 4,
+      "pass_rate": 100.0,
+      "duration": 21.924283504486084
+    },
+    "Bank Flow Analysis": {
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0,
+      "total": 3,
+      "pass_rate": 100.0,
+      "duration": 21.941532611846924
+    },
+    "AI Assistant": {
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0,
+      "total": 3,
+      "pass_rate": 100.0,
+      "duration": 21.89898109436035
+    },
+    "Performance": {
+      "passed": 4,
+      "failed": 0,
+      "skipped": 0,
+      "total": 4,
+      "pass_rate": 100.0,
+      "duration": 21.146389961242676
+    },
+    "Edge Cases": {
+      "passed": 9,
+      "failed": 0,
+      "skipped": 0,
+      "total": 9,
+      "pass_rate": 100.0,
+      "duration": 21.710554838180542
+    },
+    "Integration": {
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0,
+      "total": 3,
+      "pass_rate": 100.0,
+      "duration": 21.860607862472534
+    }
+  },
+  "issues": []
+}

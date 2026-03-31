@@ -1,0 +1,94 @@
+[
+  {
+    "test_id": "upgrade_button",
+    "variant_id": "control",
+    "event_type": "impression",
+    "metadata": {},
+    "timestamp": "2026-03-06T10:02:37.543552"
+  },
+  {
+    "test_id": "upgrade_button",
+    "variant_id": "control",
+    "event_type": "click",
+    "metadata": {},
+    "timestamp": "2026-03-06T10:02:37.546751"
+  },
+  {
+    "test_id": "upgrade_button",
+    "variant_id": "control",
+    "event_type": "conversion",
+    "metadata": {
+      "revenue": 299
+    },
+    "timestamp": "2026-03-06T10:02:37.556006"
+  },
+  {
+    "test_id": "upgrade_button",
+    "variant_id": "control",
+    "event_type": "impression",
+    "metadata": {},
+    "timestamp": "2026-03-07T10:59:36.817251"
+  },
+  {
+    "test_id": "upgrade_button",
+    "variant_id": "control",
+    "event_type": "click",
+    "metadata": {},
+    "timestamp": "2026-03-07T10:59:36.819480"
+  },
+  {
+    "test_id": "upgrade_button",
+    "variant_id": "control",
+    "event_type": "conversion",
+    "metadata": {
+      "revenue": 299
+    },
+    "timestamp": "2026-03-07T10:59:36.830428"
+  },
+  {
+    "test_id": "upgrade_button",
+    "variant_id": "control",
+    "event_type": "impression",
+    "metadata": {},
+    "timestamp": "2026-03-08T10:04:06.232988"
+  },
+  {
+    "test_id": "upgrade_button",
+    "variant_id": "control",
+    "event_type": "click",
+    "metadata": {},
+    "timestamp": "2026-03-08T10:04:06.236008"
+  },
+  {
+    "test_id": "upgrade_button",
+    "variant_id": "control",
+    "event_type": "conversion",
+    "metadata": {
+      "revenue": 299
+    },
+    "timestamp": "2026-03-08T10:04:06.246624"
+  },
+  {
+    "test_id": "upgrade_button",
+    "variant_id": "control",
+    "event_type": "impression",
+    "metadata": {},
+    "timestamp": "2026-03-09T11:46:42.026611"
+  },
+  {
+    "test_id": "upgrade_button",
+    "variant_id": "control",
+    "event_type": "click",
+    "metadata": {},
+    "timestamp": "2026-03-09T11:46:42.037611"
+  },
+  {
+    "test_id": "upgrade_button",
+    "variant_id": "control",
+    "event_type": "conversion",
+    "metadata": {
+      "revenue": 299
+    },
+    "timestamp": "2026-03-09T11:46:42.047546"
+  }
+]

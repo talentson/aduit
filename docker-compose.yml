@@ -1,0 +1,20 @@
+version: '3.8'
+
+services:
+  audit-ai-api:
+    build: .
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./app:/app/app
+      - ./审计取证:/app/审计取证
+    environment:
+      - PYTHONPATH=/app
+      - HF_ENDPOINT=https://hf-mirror.com
+    restart: unless-stopped
+    networks:
+      - audit-network
+
+networks:
+  audit-network:
+    driver: bridge

@@ -1,0 +1,38 @@
+[
+  {
+    "tier_id": "pro",
+    "amount": 299,
+    "payment_method": "alipay",
+    "user_id": "integration_test_user",
+    "status": "completed",
+    "timestamp": "2026-03-06T10:02:37.504167",
+    "transaction_id": "TXN_20260306100237"
+  },
+  {
+    "tier_id": "pro",
+    "amount": 299,
+    "payment_method": "alipay",
+    "user_id": "integration_test_user",
+    "status": "completed",
+    "timestamp": "2026-03-07T10:59:36.772691",
+    "transaction_id": "TXN_20260307105936"
+  },
+  {
+    "tier_id": "pro",
+    "amount": 299,
+    "payment_method": "alipay",
+    "user_id": "integration_test_user",
+    "status": "completed",
+    "timestamp": "2026-03-08T10:04:06.186007",
+    "transaction_id": "TXN_20260308100406"
+  },
+  {
+    "tier_id": "pro",
+    "amount": 299,
+    "payment_method": "alipay",
+    "user_id": "integration_test_user",
+    "status": "completed",
+    "timestamp": "2026-03-09T11:46:41.976613",
+    "transaction_id": "TXN_20260309114641"
+  }
+]

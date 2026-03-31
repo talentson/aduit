@@ -1,0 +1,194 @@
+{
+  "summary": {
+    "total": 25,
+    "passed": 14,
+    "failed": 6,
+    "warnings": 5,
+    "duration_seconds": 38.537651,
+    "timestamp": "2026-03-17T01:05:32.993204"
+  },
+  "results": [
+    {
+      "test_name": "Python版本",
+      "status": "PASS",
+      "message": "Python 3.12.0",
+      "details": {},
+      "timestamp": "2026-03-17T01:04:54.456554"
+    },
+    {
+      "test_name": "环境变量 DATABASE_URL",
+      "status": "WARN",
+      "message": "数据库连接 未设置，将使用默认值",
+      "details": {},
+      "timestamp": "2026-03-17T01:04:54.476575"
+    },
+    {
+      "test_name": "环境变量 REDIS_URL",
+      "status": "WARN",
+      "message": "Redis连接 未设置，将使用默认值",
+      "details": {},
+      "timestamp": "2026-03-17T01:04:54.477577"
+    },
+    {
+      "test_name": "环境变量 SECRET_KEY",
+      "status": "WARN",
+      "message": "JWT密钥 未设置，将使用默认值",
+      "details": {},
+      "timestamp": "2026-03-17T01:04:54.477577"
+    },
+    {
+      "test_name": "目录 data",
+      "status": "PASS",
+      "message": "目录存在",
+      "details": {},
+      "timestamp": "2026-03-17T01:04:54.478580"
+    },
+    {
+      "test_name": "目录 data/vector_index",
+      "status": "PASS",
+      "message": "目录已创建",
+      "details": {},
+      "timestamp": "2026-03-17T01:04:54.478580"
+    },
+    {
+      "test_name": "目录 uploads",
+      "status": "PASS",
+      "message": "目录存在",
+      "details": {},
+      "timestamp": "2026-03-17T01:04:54.478580"
+    },
+    {
+      "test_name": "目录 logs",
+      "status": "PASS",
+      "message": "目录存在",
+      "details": {},
+      "timestamp": "2026-03-17T01:04:54.479577"
+    },
+    {
+      "test_name": "依赖包 fastapi",
+      "status": "PASS",
+      "message": "Web框架: v0.115.14",
+      "details": {},
+      "timestamp": "2026-03-17T01:04:55.603959"
+    },
+    {
+      "test_name": "依赖包 asyncpg",
+      "status": "PASS",
+      "message": "PostgreSQL异步驱动: v0.31.0",
+      "details": {},
+      "timestamp": "2026-03-17T01:04:55.743052"
+    },
+    {
+      "test_name": "依赖包 redis",
+      "status": "PASS",
+      "message": "Redis客户端: v5.3.1",
+      "details": {},
+      "timestamp": "2026-03-17T01:04:56.127354"
+    },
+    {
+      "test_name": "依赖包 aio_pika",
+      "status": "FAIL",
+      "message": "RabbitMQ客户端 未安装: No module named 'aio_pika'",
+      "details": {},
+      "timestamp": "2026-03-17T01:04:56.128355"
+    },
+    {
+      "test_name": "依赖包 faiss",
+      "status": "PASS",
+      "message": "向量检索: vinstalled",
+      "details": {},
+      "timestamp": "2026-03-17T01:04:56.829805"
+    },
+    {
+      "test_name": "依赖包 sentence_transformers",
+      "status": "PASS",
+      "message": "嵌入模型: v2.7.0",
+      "details": {},
+      "timestamp": "2026-03-17T01:05:26.213329"
+    },
+    {
+      "test_name": "依赖包 jwt",
+      "status": "PASS",
+      "message": "JWT认证: v3.5.0",
+      "details": {},
+      "timestamp": "2026-03-17T01:05:26.215337"
+    },
+    {
+      "test_name": "依赖包 numpy",
+      "status": "PASS",
+      "message": "数值计算: v1.26.4",
+      "details": {},
+      "timestamp": "2026-03-17T01:05:26.215337"
+    },
+    {
+      "test_name": "数据库连接",
+      "status": "PASS",
+      "message": "SQLite连接成功: test_audit_system.db",
+      "details": {},
+      "timestamp": "2026-03-17T01:05:26.232334"
+    },
+    {
+      "test_name": "Redis连接",
+      "status": "WARN",
+      "message": "连接失败: Error 22 connecting to localhost:6379. 远程计算机拒绝网络连接。.，将使用内存缓存",
+      "details": {},
+      "timestamp": "2026-03-17T01:05:30.328887"
+    },
+    {
+      "test_name": "RabbitMQ连接",
+      "status": "WARN",
+      "message": "连接失败: No module named 'aio_pika'，事件传播功能将不可用",
+      "details": {},
+      "timestamp": "2026-03-17T01:05:30.384182"
+    },
+    {
+      "test_name": "向量索引",
+      "status": "FAIL",
+      "message": "测试失败: No module named 'aio_pika'",
+      "details": {},
+      "timestamp": "2026-03-17T01:05:32.976816"
+    },
+    {
+      "test_name": "知识库服务",
+      "status": "INFO",
+      "message": "需要数据库支持，跳过集成测试",
+      "details": {},
+      "timestamp": "2026-03-17T01:05:32.978812"
+    },
+    {
+      "test_name": "知识库服务",
+      "status": "PASS",
+      "message": "模块导入成功",
+      "details": {},
+      "timestamp": "2026-03-17T01:05:32.978812"
+    },
+    {
+      "test_name": "访问控制器",
+      "status": "FAIL",
+      "message": "测试失败: No module named 'aio_pika'",
+      "details": {},
+      "timestamp": "2026-03-17T01:05:32.981811"
+    },
+    {
+      "test_name": "更新传播服务",
+      "status": "FAIL",
+      "message": "测试失败: No module named 'aio_pika'",
+      "details": {},
+      "timestamp": "2026-03-17T01:05:32.986145"
+    },
+    {
+      "test_name": "知识图谱服务",
+      "status": "FAIL",
+      "message": "测试失败: No module named 'aio_pika'",
+      "details": {},
+      "timestamp": "2026-03-17T01:05:32.988144"
+    },
+    {
+      "test_name": "AI分析服务",
+      "status": "FAIL",
+      "message": "测试失败: No module named 'aio_pika'",
+      "details": {},
+      "timestamp": "2026-03-17T01:05:32.992199"
+    }
+  ]
+}

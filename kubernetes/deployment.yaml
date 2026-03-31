@@ -1,0 +1,342 @@
+# Kubernetes Deployment Configuration for Audit AI System
+
+---
+# ConfigMap for application configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: audit-system-config
+  namespace: audit-system
+  labels:
+    app: audit-system
+data:
+  # Application settings
+  PORT: "8000"
+  HOST: "0.0.0.0"
+  LOG_LEVEL: "INFO"
+  DEBUG_MODE: "false"
+  
+  # Database settings (will be overridden by secrets)
+  DATABASE_URL: "postgresql+asyncpg://audit_user:@postgres:5432/audit_system"
+  SQL_ECHO: "false"
+  
+  # Redis settings
+  REDIS_HOST: "redis"
+  REDIS_PORT: "6379"
+  
+  # JWT settings
+  SECRET_KEY: "changeme-in-production"
+  ACCESS_TOKEN_EXPIRE_MINUTES: "30"
+  REFRESH_TOKEN_EXPIRE_DAYS: "7"
+  
+  # Model settings
+  MODEL_PATH: "/app/models"
+  MAX_WORKERS: "4"
+
+---
+# Secret for sensitive data
+apiVersion: v1
+kind: Secret
+metadata:
+  name: audit-system-secret
+  namespace: audit-system
+type: Opaque
+stringData:
+  # Database credentials
+  POSTGRES_USER: audit_user
+  POSTGRES_PASSWORD: changeme
+  POSTGRES_DB: audit_system
+  
+  # Redis password (if needed)
+  REDIS_PASSWORD: ""
+  
+  # JWT secret
+  JWT_SECRET_KEY: super-secret-key-change-in-production
+  
+  # API keys
+  OPENAI_API_KEY: ""
+  DEEPSEEK_API_KEY: ""
+
+---
+# PostgreSQL deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: audit-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: audit-system-secret
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: audit-system-secret
+                  key: POSTGRES_PASSWORD
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: audit-system-secret
+                  key: POSTGRES_DB
+          volumeMounts:
+            - name: postgres-storage
+              mountPath: /var/lib/postgresql/data
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          livenessProbe:
+            exec:
+              command:
+                - pg_isready
+                - -U
+                - audit_user
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            exec:
+              command:
+                - pg_isready
+                - -U
+                - audit_user
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: postgres-storage
+          emptyDir: {}  # Use PersistentVolumeClaim in production
+
+---
+# PostgreSQL service
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: audit-system
+spec:
+  selector:
+    app: postgres
+  ports:
+    - port: 5432
+      targetPort: 5432
+  clusterIP: None
+
+---
+# Redis deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: audit-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis
+  template:
+    metadata:
+      labels:
+        app: redis
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          ports:
+            - containerPort: 6379
+          command:
+            - redis-server
+            - --maxmemory 256mb
+            - --maxmemory-policy allkeys-lru
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "200m"
+          livenessProbe:
+            tcpSocket:
+              port: 6379
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            exec:
+              command:
+                - redis-cli
+                - ping
+            initialDelaySeconds: 5
+            periodSeconds: 5
+
+---
+# Redis service
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: audit-system
+spec:
+  selector:
+    app: redis
+  ports:
+    - port: 6379
+      targetPort: 6379
+  clusterIP: None
+
+---
+# Audit System API deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: audit-system-api
+  namespace: audit-system
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: audit-system-api
+  template:
+    metadata:
+      labels:
+        app: audit-system-api
+    spec:
+      containers:
+        - name: audit-system-api
+          image: audit_system:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+              name: http
+          env:
+            - name: DATABASE_URL
+              value: "postgresql+asyncpg://audit_user:$(POSTGRES_PASSWORD)@postgres:5432/audit_system"
+              valueFrom:
+                secretKeyRef:
+                  name: audit-system-secret
+                  key: POSTGRES_PASSWORD
+            - name: REDIS_HOST
+              value: "redis"
+            - name: SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: audit-system-secret
+                  key: JWT_SECRET_KEY
+          envFrom:
+            - configMapRef:
+                name: audit-system-config
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "500m"
+            limits:
+              memory: "2Gi"
+              cpu: "2000m"
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 60
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+
+---
+# Audit System API service
+apiVersion: v1
+kind: Service
+metadata:
+  name: audit-system-api
+  namespace: audit-system
+  labels:
+    app: audit-system-api
+spec:
+  type: ClusterIP
+  selector:
+    app: audit-system-api
+  ports:
+    - port: 80
+      targetPort: 8000
+      name: http
+
+---
+# Horizontal Pod Autoscaler
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: audit-system-api-hpa
+  namespace: audit-system
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: audit-system-api
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 80
+
+---
+# Ingress for external access
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: audit-system-ingress
+  namespace: audit-system
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+spec:
+  tls:
+    - hosts:
+        - audit.yourdomain.com
+      secretName: audit-system-tls
+  rules:
+    - host: audit.yourdomain.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: audit-system-api
+                port:
+                  number: 80

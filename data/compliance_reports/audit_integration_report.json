@@ -1,0 +1,256 @@
+{
+  "report_time": "2026-03-06 12:15:13",
+  "total_issues": 12,
+  "compliance_results": [
+    {
+      "issue": {
+        "text": "虚列支出：虚列支出100万元违反财务规定",
+        "category": "budget_management",
+        "regulation": "条例第九条",
+        "confidence": 0.10151364479820779
+      },
+      "validation": {
+        "category": "budget_management",
+        "regulation": "条例第九条",
+        "regulation_valid": true,
+        "regulation_text": "应当严格执行预算，不得擅自调整预算，不得虚假列支",
+        "applicable_rules": [
+          "预算管理合规"
+        ],
+        "compliance_status": "合规"
+      }
+    },
+    {
+      "issue": {
+        "text": "超预算支出：超预算支出50万元需要整改",
+        "category": "budget_management",
+        "regulation": "条例第九条",
+        "confidence": 0.10151364479820779
+      },
+      "validation": {
+        "category": "budget_management",
+        "regulation": "条例第九条",
+        "regulation_valid": true,
+        "regulation_text": "应当严格执行预算，不得擅自调整预算，不得虚假列支",
+        "applicable_rules": [
+          "预算管理合规"
+        ],
+        "compliance_status": "合规"
+      }
+    },
+    {
+      "issue": {
+        "text": "无公函接待：无公函接待无明确公务目的的活动",
+        "category": "official_reception",
+        "regulation": "条例第二十二条",
+        "confidence": 0.12465702063227146
+      },
+      "validation": {
+        "category": "official_reception",
+        "regulation": "条例第二十二条",
+        "regulation_valid": true,
+        "regulation_text": "应当严格执行公务接待管理规定，不得超标准接待",
+        "applicable_rules": [
+          "公务接待合规"
+        ],
+        "compliance_status": "合规"
+      }
+    },
+    {
+      "issue": {
+        "text": "到风景名胜区开会：到风景名胜区召开会议",
+        "category": "meeting_activities",
+        "regulation": "条例第三十二条",
+        "confidence": 0.13512404783461923
+      },
+      "validation": {
+        "category": "meeting_activities",
+        "regulation": "条例第三十二条",
+        "regulation_valid": true,
+        "regulation_text": "应当严格执行会议活动管理规定，不得超标准、超范围举办会议",
+        "applicable_rules": [
+          "会议活动合规"
+        ],
+        "compliance_status": "合规"
+      }
+    },
+    {
+      "issue": {
+        "text": "公车私用：公车私用节假日期间未封存车辆",
+        "category": "official_vehicles",
+        "regulation": "条例第三十一条",
+        "confidence": 0.1453151690485881
+      },
+      "validation": {
+        "category": "official_vehicles",
+        "regulation": "条例第三十一条",
+        "regulation_valid": true,
+        "regulation_text": "应当严格执行公务用车使用规定，不得公车私用",
+        "applicable_rules": [
+          "公务用车合规"
+        ],
+        "compliance_status": "合规"
+      }
+    },
+    {
+      "issue": {
+        "text": "面积超标：领导干部办公用房超过规定标准",
+        "category": "office_space",
+        "regulation": "条例第二十六条",
+        "confidence": 0.1623789288493875
+      },
+      "validation": {
+        "category": "office_space",
+        "regulation": "条例第二十六条",
+        "regulation_valid": true,
+        "regulation_text": "应当严格执行办公用房、公务用车管理规定，不得超标准配备",
+        "applicable_rules": [
+          "办公用房合规"
+        ],
+        "compliance_status": "合规"
+      }
+    },
+    {
+      "issue": {
+        "text": "规避公开招标：规避公开招标将项目拆分为小额采购",
+        "category": "government_procurement",
+        "regulation": "条例第十三条",
+        "confidence": 0.1658285245666744
+      },
+      "validation": {
+        "category": "government_procurement",
+        "regulation": "条例第十三条",
+        "regulation_valid": true,
+        "regulation_text": "应当严格执行政府采购规定，不得规避公开招标",
+        "applicable_rules": [
+          "政府采购合规"
+        ],
+        "compliance_status": "合规"
+      }
+    },
+    {
+      "issue": {
+        "text": "资产账实不符：资产账实不符固定资产盘点差异率超过5%",
+        "category": "asset_management",
+        "regulation": "条例第十条",
+        "confidence": 0.13378273848684832
+      },
+      "validation": {
+        "category": "asset_management",
+        "regulation": "条例第十条",
+        "regulation_valid": true,
+        "regulation_text": "应当加强资产管理，建立健全资产管理制度，防止资产流失",
+        "applicable_rules": [
+          "资产管理合规"
+        ],
+        "compliance_status": "合规"
+      }
+    },
+    {
+      "issue": {
+        "text": "超标准乘坐交通工具：超标准乘坐交通工具处级以下干部乘坐飞机头等舱",
+        "category": "travel_expenses",
+        "regulation": "条例第十五条",
+        "confidence": 0.14283133353476618
+      },
+      "validation": {
+        "category": "travel_expenses",
+        "regulation": "条例第十五条",
+        "regulation_valid": true,
+        "regulation_text": "应当严格执行差旅费管理规定，不得超标准报销",
+        "applicable_rules": [
+          "差旅费管理合规"
+        ],
+        "compliance_status": "合规"
+      }
+    },
+    {
+      "issue": {
+        "text": "无实质内容出访：无实质内容出访团组无明确公务目的",
+        "category": "overseas_travel",
+        "regulation": "条例第十七条",
+        "confidence": 0.1270304726985324
+      },
+      "validation": {
+        "category": "overseas_travel",
+        "regulation": "条例第十七条",
+        "regulation_valid": true,
+        "regulation_text": "应当严格执行因公出国（境）管理规定，不得无实质内容出访",
+        "applicable_rules": [
+          "因公出国合规"
+        ],
+        "compliance_status": "合规"
+      }
+    },
+    {
+      "issue": {
+        "text": "办公用品浪费：办公用品浪费人均办公耗材费用超预算",
+        "category": "resource_conservation",
+        "regulation": "条例第四条",
+        "confidence": 0.13701746430910594
+      },
+      "validation": {
+        "category": "resource_conservation",
+        "regulation": "条例第四条",
+        "regulation_valid": true,
+        "regulation_text": "应当遵循先有预算、后有支出的原则，严格执行预算，严禁超预算或者无预算安排支出",
+        "applicable_rules": [
+          "资源节约合规"
+        ],
+        "compliance_status": "合规"
+      }
+    },
+    {
+      "issue": {
+        "text": "责任倒查缺失：责任倒查缺失未追究决策失误责任",
+        "category": "supervision_accountability",
+        "regulation": "条例第七条",
+        "confidence": 0.1262627783863686
+      },
+      "validation": {
+        "category": "supervision_accountability",
+        "regulation": "条例第七条",
+        "regulation_valid": true,
+        "regulation_text": "应当建立健全监督检查机制，加强对厉行节约工作的监督检查",
+        "applicable_rules": [
+          "监督追责合规"
+        ],
+        "compliance_status": "合规"
+      }
+    }
+  ],
+  "statistics": {
+    "regulation_distribution": {
+      "条例第九条": 2,
+      "条例第二十二条": 1,
+      "条例第三十二条": 1,
+      "条例第三十一条": 1,
+      "条例第二十六条": 1,
+      "条例第十三条": 1,
+      "条例第十条": 1,
+      "条例第十五条": 1,
+      "条例第十七条": 1,
+      "条例第四条": 1,
+      "条例第七条": 1
+    },
+    "category_distribution": {
+      "budget_management": 2,
+      "official_reception": 1,
+      "meeting_activities": 1,
+      "official_vehicles": 1,
+      "office_space": 1,
+      "government_procurement": 1,
+      "asset_management": 1,
+      "travel_expenses": 1,
+      "overseas_travel": 1,
+      "resource_conservation": 1,
+      "supervision_accountability": 1
+    },
+    "valid_regulations": 12,
+    "invalid_regulations": 0
+  },
+  "regulatory_framework": {
+    "total_regulations": 16,
+    "total_rules": 11
+  }
+}

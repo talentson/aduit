@@ -1,0 +1,184 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.project
+.pydevproject
+.settings/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+
+# Type checking
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Logs
+logs/
+*.log
+
+# Uploads and outputs
+uploads/*
+!uploads/.gitkeep
+outputs/*
+!outputs/.gitkeep
+
+# Environment - 重要：敏感配置文件，禁止提交
+.env
+.env.local
+.env.*.local
+.env.production
+.env.development
+!.env.example
+
+# Secrets - 密钥文件
+*.pem
+*.key
+secrets/
+.secrets/
+
+# OS
+.DS_Store
+Thumbs.db
+*.bak
+*.tmp
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Distribution
+*.manifest
+*.spec
+
+# Database
+*.db
+*.sqlite3
+
+# Cache
+.cache/
+*.cache
+
+# Models (if large)
+models/
+checkpoints/
+
+# Temporary files
+temp/
+tmp/
+
+# Test files
+test_*.docx
+test_*.xlsx
+test_*.pdf
+test_report_*.docx
+
+# Frontend (React SPA)
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/build/
+
+# Frontend (Vue SFC - if applicable)
+frontend/src/components/*.vue.bak
+
+# Static assets (generated)
+static/
+app/static/
+
+# Vector databases
+chroma/
+chroma_db/
+*.chroma
+milvus_data/
+qdrant_data/
+
+# Audit data directories (may contain sensitive data)
+audit_data/
+data/uploads/
+app/uploads/
+
+# AI/ML artifacts
+audit_models/
+models/
+checkpoints/
+*.pt
+*.bin
+*.onnx
+*.gguf
+
+# Celery
+celerybeat-schedule
+celerybeat.pid
+
+# Ruff
+.ruff_cache/
+
+# Pytest
+pytest_cache/
+test_reports/
+test_data/
+
+# Archive
+archive/
+archive_docs.sh
+
+# Dev containers / IDE tooling
+.devcontainer/
+.trae/
+.arts/
+.lingma/
+.codeartsdoer/
+
+# Sisyphus planning
+.sisyphus/
+
+# Node (if frontend tooling uses it)
+node_modules/
+
+# Docker volumes
+volumes/
+
+# Misc
+nul
+*.stackdump
+*.exe
+*.bak
