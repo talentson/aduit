@@ -364,3 +364,21 @@ class SystemHealthMonitor:
 # 全局健康检查器实例
 health_checker = HealthChecker()
 system_health_monitor = SystemHealthMonitor()
+
+
+def get_readiness() -> dict:
+    """Kubernetes-style readiness probe: can we serve traffic?"""
+    try:
+        from app.database.config import SessionLocal
+        from sqlalchemy import text
+
+        with SessionLocal() as session:
+            session.execute(text("SELECT 1"))
+        return {"status": "ready", "database": "connected"}
+    except Exception as e:
+        return {"status": "unready", "database": str(e)}, 503
+
+
+def get_liveness() -> dict:
+    """Kubernetes-style liveness probe: is the process alive?"""
+    return {"status": "alive", "version": "1.0.0"}

@@ -105,6 +105,8 @@ logger.info(f"Templates directory: {templates_dir}")
 # Register routers
 app.include_router(auth_router)
 app.include_router(api_gateway)
+from app.core.metrics import router as metrics_router
+app.include_router(metrics_router)
 
 
 @app.get("/")
@@ -169,6 +171,18 @@ async def health_check_detailed():
         return health_checker.check_all()
     except Exception as e:
         return {"status": "error", "error": str(e)}
+
+
+@app.get("/health/ready")
+async def readiness_probe():
+    from app.core.health import get_readiness
+    return get_readiness()
+
+
+@app.get("/health/live")
+async def liveness_probe():
+    from app.core.health import get_liveness
+    return get_liveness()
 
 
 @app.get("/monitoring")

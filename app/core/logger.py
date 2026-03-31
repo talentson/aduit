@@ -16,8 +16,38 @@ import logging.handlers
 import os
 import re
 import sys
+import json
+import uuid
 from datetime import datetime
 from pathlib import Path
+from contextvars import ContextVar
+
+# Correlation ID for request tracing
+correlation_id_var: ContextVar[str] = ContextVar("correlation_id", default="")
+
+
+class CorrelationFilter(logging.Filter):
+    """Inject correlation_id into log records."""
+
+    def filter(self, record):
+        record.correlation_id = correlation_id_var.get() or "-"
+        return True
+
+
+class JSONFormatter(logging.Formatter):
+    """Structured JSON log formatter for production."""
+
+    def format(self, record):
+        log_entry = {
+            "timestamp": datetime.utcnow().isoformat() + "Z",
+            "level": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+            "correlation_id": getattr(record, "correlation_id", "-"),
+        }
+        if record.exc_info:
+            log_entry["exception"] = self.formatException(record.exc_info)
+        return json.dumps(log_entry, ensure_ascii=False)
 
 
 class PIIFilter(logging.Filter):
@@ -56,52 +86,32 @@ class PIIFilter(logging.Filter):
         return True
 
 
-def setup_logger(name: str = "audit_system", level: int = logging.INFO) -> logging.Logger:
-    """配置日志系统
-    
-    使用RotatingFileHandler实现日志轮转:
-    - 每个日志文件最大10MB
-    - 保留最近10个日志文件
-    - 自动压缩旧日志
-    - 添加PII过滤器以防止敏感信息泄露
-    """
+def setup_logger(name: str = "audit_system", level: int = logging.INFO, json_format: bool = False) -> logging.Logger:
+    """Configure logging system with optional JSON output and correlation ID tracking."""
     logger = logging.getLogger(name)
     logger.setLevel(level)
 
     if logger.handlers:
-        # 如果已经有处理器，确保PII过滤器存在
         has_pii_filter = any(isinstance(f, PIIFilter) for f in logger.filters)
         if not has_pii_filter:
             logger.addFilter(PIIFilter())
         return logger
 
-    formatter = logging.Formatter(
-        "%(asctime)s - %(name)s - %(levelname)s - %(message)s", datefmt="%Y-%m-%d %H:%M:%S"
-    )
+    if json_format:
+        formatter = JSONFormatter()
+    else:
+        formatter = logging.Formatter(
+            "%(asctime)s - %(name)s - %(levelname)s - [%(correlation_id)s] - %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
 
-    # 控制台Handler
     console_handler = logging.StreamHandler(sys.stdout)
     console_handler.setLevel(level)
     console_handler.setFormatter(formatter)
     logger.addHandler(console_handler)
 
-    # 添加PII过滤器
     logger.addFilter(PIIFilter())
-
-    # 文件日志暂时禁用（权限问题）
-    # log_dir = Path(__file__).resolve().parent.parent.parent / "logs"
-    # log_dir.mkdir(exist_ok=True)
-    # log_file = log_dir / f"audit_{datetime.now().strftime('%Y%m%d')}.log"
-    # file_handler = logging.handlers.RotatingFileHandler(
-    #     log_file,
-    #     maxBytes=10 * 1024 * 1024,
-    #     backupCount=10,
-    #     encoding="utf-8"
-    # )
-    # file_handler.setLevel(level)
-    # file_handler.setFormatter(formatter)
-    # file_handler.addFilter(PIIFilter())  # 文件处理器也添加PII过滤器
-    # logger.addHandler(file_handler)
+    logger.addFilter(CorrelationFilter())
 
     return logger
 
