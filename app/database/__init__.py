@@ -29,6 +29,12 @@ from app.database.models import (
     User,
     UserPermission,
     UserRole,
+    KnowledgeItem,
+    KnowledgeVersion,
+    KnowledgeRelation,
+    AuditKnowledgeLog,
+    AuditEvidenceForm,
+    AuditReport,
 )
 
 Permission = PermissionModel
@@ -43,7 +49,7 @@ __all__ = [
     "engine",
     "SessionLocal",
     "AsyncSessionLocal",
-    # Models
+    # Models from models.py
     "User",
     "UserRole",
     "UserPermission",
@@ -60,4 +66,10 @@ __all__ = [
     "IssueSeverity",
     "BankTransaction",
     "SystemLog",
+    "KnowledgeItem",
+    "KnowledgeVersion",
+    "KnowledgeRelation",
+    "AuditKnowledgeLog",
+    "AuditEvidenceForm",
+    "AuditReport",
 ]

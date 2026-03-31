@@ -72,8 +72,8 @@ class RelationType(enum.Enum):
     CONTRADICTION = "矛盾"
 
 
-class DocumentType(enum.Enum):
-    """Audit document type"""
+class OptDocumentType(enum.Enum):
+    """Audit document type (optimization module)"""
 
     AUDIT_REPORT = "审计报告"
     AUDIT_WORKING_PAPER = "审计底稿"
@@ -82,8 +82,8 @@ class DocumentType(enum.Enum):
     AUDIT_TRANSFER = "审计移送处理书"
 
 
-class DocumentStatus(enum.Enum):
-    """Document status"""
+class OptDocumentStatus(enum.Enum):
+    """Document status (optimization module)"""
 
     DRAFT = "草稿"
     PENDING_REVIEW = "待审核"
@@ -266,11 +266,11 @@ class AuditDocument(Base):
     __tablename__ = "audit_documents"
 
     document_id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    document_type = Column(SQLEnum(DocumentType), nullable=False, index=True)
+    document_type = Column(SQLEnum(OptDocumentType), nullable=False, index=True)
     template_id = Column(UUID(as_uuid=True), nullable=False)
     content = Column(JSON, nullable=False)
     version = Column(Integer, nullable=False, default=1)
-    status = Column(SQLEnum(DocumentStatus), nullable=False, index=True)
+    status = Column(SQLEnum(OptDocumentStatus), nullable=False, index=True)
     created_by = Column(UUID(as_uuid=True), nullable=False, index=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())

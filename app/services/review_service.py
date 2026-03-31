@@ -8,7 +8,8 @@ from datetime import datetime
 from sqlalchemy import select, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database.models_workflow import ReportReview, AuditReport
+from app.database.models import AuditReport
+from app.database.models_workflow import ReportReview
 from app.domain.project import ReviewResult, ReportStatus
 from app.core.logger import logger
 

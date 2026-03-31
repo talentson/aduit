@@ -76,9 +76,7 @@ class AuditProjectWorkflow(Base):
     notification = relationship("AuditNotification", back_populates="project", uselist=False)
     plans = relationship("AuditPlan", back_populates="project")
     documents = relationship("UploadedDocument", back_populates="project")
-    evidences = relationship("AuditEvidenceForm", back_populates="project")
     workpapers = relationship("Workpaper", back_populates="project")
-    reports = relationship("AuditReport", back_populates="project")
 
     # 复合索引
     __table_args__ = (
@@ -177,54 +175,9 @@ class UploadedDocument(Base):
 
 
 # ==================== 审计证据和工作底稿模型 ====================
-
-
-class AuditEvidenceForm(Base):
-    """审计证据表单表"""
-    __tablename__ = "audit_evidence_forms"
-
-    id = Column(Integer, primary_key=True, index=True)
-    evidence_id = Column(String(36), default=generate_uuid, unique=True, index=True, nullable=False)
-    project_id = Column(String(36), ForeignKey("audit_projects_workflow.project_id"), nullable=False)
-    evidence_title = Column(String(200), nullable=False)
-    evidence_content = Column(Text, nullable=False)
-    issue_type = Column(String(50))  # 问题类型
-    severity = Column(String(20))  # 严重程度
-    attachments = Column(JSON, nullable=False)  # 附件文档ID列表
-    version = Column(Integer, default=1)
-    created_by = Column(Integer, ForeignKey("users.id"), nullable=False)
-    created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
-    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
-
-    # 关系
-    project = relationship("AuditProjectWorkflow", back_populates="evidences")
-    workpapers = relationship("Workpaper", back_populates="evidence")
-    versions = relationship("EvidenceVersionHistory", back_populates="evidence")
-
-    # 复合索引
-    __table_args__ = (
-        Index("idx_evidence_project_created", "project_id", "created_at"),
-    )
-
-
-class EvidenceVersionHistory(Base):
-    """证据版本历史表"""
-    __tablename__ = "evidence_version_history"
-
-    id = Column(Integer, primary_key=True, index=True)
-    evidence_id = Column(String(36), ForeignKey("audit_evidence_forms.evidence_id"), nullable=False)
-    version_number = Column(Integer, nullable=False)
-    content = Column(JSON, nullable=False)
-    created_by = Column(Integer, ForeignKey("users.id"), nullable=False)
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
-
-    # 关系
-    evidence = relationship("AuditEvidenceForm", back_populates="versions")
-
-    # 复合索引
-    __table_args__ = (
-        Index("idx_evidence_version_history", "evidence_id", "version_number"),
-    )
+# Note: AuditEvidenceForm and AuditReport are defined in models.py
+# to avoid __tablename__ conflicts. The models.py versions match
+# the actual database schema.
 
 
 class Workpaper(Base):
@@ -273,37 +226,8 @@ class WorkpaperVersionHistory(Base):
 
 
 # ==================== 审计报告模型 ====================
-
-
-class AuditReport(Base):
-    """审计报告表"""
-    __tablename__ = "audit_reports"
-
-    id = Column(Integer, primary_key=True, index=True)
-    report_id = Column(String(36), default=generate_uuid, unique=True, index=True, nullable=False)
-    project_id = Column(String(36), ForeignKey("audit_projects_workflow.project_id"), nullable=False)
-    content = Column(Text, nullable=False)
-    issue_list = Column(JSON, nullable=False)  # 问题清单
-    status = Column(SQLEnum(ReportStatus), default=ReportStatus.DRAFT, index=True)
-    document_path = Column(String(500))  # 正式文档路径
-    is_optimized = Column(Boolean, default=False)  # 是否已优化
-    is_compliance_verified = Column(Boolean, default=False)  # 是否已验证合规
-    version = Column(Integer, default=1)
-    created_by = Column(Integer, ForeignKey("users.id"), nullable=False)
-    created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
-    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
-    published_at = Column(DateTime(timezone=True))
-
-    # 关系
-    project = relationship("AuditProjectWorkflow", back_populates="reports")
-    reviews = relationship("ReportReview", back_populates="report")
-    versions = relationship("ReportVersionHistory", back_populates="report")
-
-    # 复合索引
-    __table_args__ = (
-        Index("idx_report_project_status", "project_id", "status"),
-        Index("idx_report_created", "created_at"),
-    )
+# AuditReport is defined in models.py (matches actual DB schema).
+# ReportReview and ReportVersionHistory reference audit_reports table.
 
 
 class ReportReview(Base):
