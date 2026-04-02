@@ -1,0 +1,13 @@
+.container {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.alert {
+  margin-bottom: 0;
+}
+
+.resultsCard {
+  margin-top: 16px;
+}

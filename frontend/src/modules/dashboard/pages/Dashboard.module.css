@@ -1,0 +1,62 @@
+.container {
+  padding: 24px;
+  background: #f5f7fa;
+  min-height: 100vh;
+}
+
+.content {
+  margin-top: 16px;
+}
+
+.section {
+  margin-bottom: 16px;
+}
+
+.kpiCard {
+  transition: all 0.3s;
+  height: 140px;
+}
+
+.kpiCard:hover {
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+  transform: translateY(-2px);
+}
+
+.kpiContent {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.kpiIcon {
+  flex-shrink: 0;
+}
+
+.kpiInfo {
+  flex: 1;
+}
+
+.kpiValue {
+  font-size: 28px;
+  font-weight: bold;
+  margin: 4px 0;
+}
+
+.kpiChange {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 14px;
+}
+
+.kpiChange.up {
+  color: #52c41a;
+}
+
+.kpiChange.down {
+  color: #f5222d;
+}
+
+.kpiChangeText {
+  font-size: 12px;
+}

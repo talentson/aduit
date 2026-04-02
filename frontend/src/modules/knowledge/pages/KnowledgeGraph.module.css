@@ -1,0 +1,39 @@
+.container {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.filterCard {
+  margin-bottom: 0;
+}
+
+.statsRow {
+  margin-bottom: 0;
+}
+
+.graphCard {
+  min-height: 400px;
+}
+
+.centerContent {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 300px;
+}
+
+.nodeGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+
+.nodeCard {
+  cursor: pointer;
+  transition: border-color 0.2s;
+}
+
+.nodeCard:hover {
+  border-color: var(--color-primary);
+}

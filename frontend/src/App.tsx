@@ -1,38 +1,38 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
-import { useAuthStore } from './store/authStore'
-import UnifiedWorkspace from './components/layout/UnifiedWorkspace'
-import Login from './pages/Login'
-import ErrorBoundary from './components/ErrorBoundary'
+import { useState } from 'react'
+import { Layout, ConfigProvider } from 'antd'
+import zhCN from 'antd/locale/zh_CN'
+import { BrowserRouter } from 'react-router-dom'
+import AppRoutes from './router'
+import AppSidebar from './components/common/Sidebar'
+import { themeConfig } from './theme'
+import './index.css'
 
-function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated } = useAuthStore()
-  
-  if (!isAuthenticated) {
-    return <Navigate to="/login" replace />
-  }
-  
-  return <>{children}</>
-}
+const { Content } = Layout
 
-function App() {
+export default function App() {
+  const [collapsed, setCollapsed] = useState(false)
+
   return (
-    <ErrorBoundary>
+    <ConfigProvider locale={zhCN} theme={themeConfig}>
       <BrowserRouter>
-        <Routes>
-          <Route path="/login" element={<Login />} />
-          
-          <Route
-            path="/*"
-            element={
-              <ProtectedRoute>
-                <UnifiedWorkspace />
-              </ProtectedRoute>
-            }
-          />
-        </Routes>
+        <Layout style={{ minHeight: '100vh' }}>
+          <Layout.Sider
+            collapsible
+            collapsed={collapsed}
+            onCollapse={setCollapsed}
+            width={240}
+            theme="dark"
+            style={{ position: 'fixed', left: 0, top: 0, bottom: 0, overflow: 'auto', zIndex: 100 }}
+          >
+            <AppSidebar collapsed={collapsed} />
+          </Layout.Sider>
+          <Layout style={{ marginLeft: collapsed ? 80 : 240, transition: 'margin-left 0.2s' }}>
+            <Content style={{ margin: 16, minHeight: 280 }}>
+              <AppRoutes />
+            </Content>
+          </Layout>
+        </Layout>
       </BrowserRouter>
-    </ErrorBoundary>
+    </ConfigProvider>
   )
 }
-
-export default App

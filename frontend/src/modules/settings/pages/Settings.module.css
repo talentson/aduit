@@ -1,0 +1,35 @@
+.container {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.settingsTabs {
+  background: #fff;
+  border-radius: 8px;
+  padding: 16px;
+}
+
+.avatarSection {
+  text-align: center;
+}
+
+.avatarSection > * {
+  display: block;
+  margin-bottom: 16px;
+}
+
+.narrowForm {
+  max-width: 400px;
+}
+
+.settingRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.saveBar {
+  text-align: center;
+  margin-top: 24px;
+}
