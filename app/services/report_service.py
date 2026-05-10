@@ -286,11 +286,24 @@ class ReportService:
         """
         logger.info(f"生成正式文档: {report_id}")
         
-        # TODO: 实现正式文档生成
-        # 包括格式调整、盖章、签名等
-        
-        return {
-            "success": True,
-            "report_id": report_id,
-            "message": "正式文档生成功能开发中"
-        }
+        try:
+            from app.services.report.pipeline import ReportPipeline
+            from app.services.report.stages import DataCollectionStage, ContentGenerationStage, FormatRenderStage
+            pipeline = ReportPipeline([
+                DataCollectionStage(),
+                ContentGenerationStage(),
+                FormatRenderStage(),
+            ])
+            result = await pipeline.generate(report_id)
+            return {
+                "success": result.status == "success",
+                "report_id": report_id,
+                "content": result.generated_content,
+                "html": result.rendered_html,
+            }
+        except ImportError:
+            return {
+                "success": False,
+                "report_id": report_id,
+                "message": "Report pipeline not available"
+            }

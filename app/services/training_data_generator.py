@@ -5,6 +5,7 @@
 
 import json
 import random
+import asyncio
 from typing import Dict, List, Any, Optional
 from pathlib import Path
 from collections import Counter
@@ -411,13 +412,21 @@ class TrainingDataGenerator:
 
     def _get_regulations(self) -> List[Dict[str, Any]]:
         """获取法规数据"""
-        # TODO: 从知识库获取法规
-        return []
+        try:
+            from app.services.training_data.integration import RegulationFetcher
+            fetcher = RegulationFetcher()
+            return asyncio.run(fetcher.fetch_all())
+        except ImportError:
+            return []
 
     def _get_cases(self) -> List[Dict[str, Any]]:
         """获取案例数据"""
-        # TODO: 从知识库获取案例
-        return []
+        try:
+            from app.services.training_data.integration import CaseFetcher
+            fetcher = CaseFetcher()
+            return asyncio.run(fetcher.fetch_all())
+        except ImportError:
+            return []
 
     def _get_rules(self) -> List[Dict[str, Any]]:
         """获取规则数据"""

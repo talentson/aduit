@@ -426,11 +426,19 @@ class AlertService:
         
         logger.warning(f"Alert: {level} - {service_name} - {exception_type}")
         
-        # TODO: Implement actual alert sending
-        # - Email notification
-        # - SMS notification
-        # - Webhook notification
-        # - Slack/Teams notification
+        try:
+            from app.services.notification.base import Message, Priority
+            from app.services.notification.dispatcher import notification_dispatcher
+            msg = Message(
+                title=f"Alert: {level} - {service_name}",
+                content=f"Exception: {exception_type}\nMessage: {exception_message}",
+                priority=Priority.HIGH if level in ("critical", "severe") else Priority.NORMAL,
+                channel_hints=["email", "webhook"],
+                metadata=alert_data,
+            )
+            asyncio.create_task(notification_dispatcher.dispatch(msg))
+        except ImportError:
+            pass
     
     async def send_recovery_notification(
         self,
@@ -440,7 +448,18 @@ class AlertService:
         """Send recovery notification"""
         logger.success(f"Recovery: {service_name} upgraded to {new_level}")
         
-        # TODO: Implement actual notification
+        try:
+            from app.services.notification.base import Message, Priority
+            from app.services.notification.dispatcher import notification_dispatcher
+            msg = Message(
+                title=f"Recovery: {service_name}",
+                content=f"Service {service_name} recovered, upgraded to {new_level}",
+                priority=Priority.NORMAL,
+                channel_hints=["email"],
+            )
+            asyncio.create_task(notification_dispatcher.dispatch(msg))
+        except ImportError:
+            pass
 
 
 # Global exception handler instance

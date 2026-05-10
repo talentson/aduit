@@ -5,6 +5,7 @@
 
 import json
 import time
+import asyncio
 from typing import Dict, List, Any, Optional
 from pathlib import Path
 from datetime import datetime, timedelta
@@ -197,11 +198,16 @@ class ExtendedAuditRulesManager(AuditRulesManager):
             
             suggested_keywords = []
             
-            # TODO: 实现更复杂的关键词提取逻辑
-            # 1. 加载案例内容
-            # 2. 分词和词频统计
-            # 3. 过滤停用词
-            # 4. 选择高频词作为建议
+            try:
+                from app.services.extraction.extractors.keyword_extractor import KeywordExtractor
+                extractor = KeywordExtractor()
+                case_text = " ".join(cases[:10])
+                if case_text:
+                    result = asyncio.run(extractor.extract(case_text))
+                    if result and result.entities:
+                        suggested_keywords = [e.text for e in result.entities]
+            except ImportError:
+                pass
 
             logger.info(f"Suggested {len(suggested_keywords)} keywords for rule {rule_id}")
             return suggested_keywords[:top_k]

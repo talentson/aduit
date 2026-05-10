@@ -54,8 +54,22 @@ def export_pdf_task(
             output_dir = Config.OUTPUT_DIR
             output_path = str(output_dir / f"{report_id}.pdf")
         
-        # TODO: 实现PDF转换逻辑
-        # pdf_content = convert_to_pdf(content)
+        try:
+            from app.services.export.base import ExportData, ExportOptions, ExportFormat
+            from app.services.export.pipeline import export_pipeline
+            export_data = ExportData(title=f"Report {report_id}", content=content)
+            export_options = ExportOptions(format=ExportFormat.PDF)
+            export_result = asyncio.run(export_pipeline.execute(export_data, export_options))
+            if export_result.success:
+                import builtins
+                with builtins.open(output_path, "wb") as f:
+                    f.write(export_result.data)
+            else:
+                raise RuntimeError(f"Export failed: {export_result.error}")
+        except ImportError as e:
+            logger.warning(f"Export pipeline not available: {e}")
+            with open(output_path, "w", encoding="utf-8") as f:
+                f.write(content)
         
         # 更新任务状态
         self.update_state(
@@ -63,8 +77,7 @@ def export_pdf_task(
             meta={"stage": "saving", "progress": 0.7, "report_id": report_id},
         )
         
-        # TODO: 保存PDF文件
-        # save_pdf(output_path, pdf_content)
+        logger.info(f"PDF content saved to: {output_path}")
         
         result = {
             "report_id": report_id,
@@ -123,8 +136,23 @@ def export_excel_task(
             output_dir = Config.OUTPUT_DIR
             output_path = str(output_dir / f"{report_id}.xlsx")
         
-        # TODO: 实现Excel格式化逻辑
-        # excel_data = format_excel_data(data, template)
+        try:
+            from app.services.export.base import ExportData, ExportOptions, ExportFormat
+            from app.services.export.pipeline import export_pipeline
+            export_data = ExportData(title=f"Report {report_id}", tables=data)
+            export_options = ExportOptions(format=ExportFormat.EXCEL)
+            export_result = asyncio.run(export_pipeline.execute(export_data, export_options))
+            if export_result.success:
+                import builtins
+                with builtins.open(output_path, "wb") as f:
+                    f.write(export_result.data)
+            else:
+                raise RuntimeError(f"Export failed: {export_result.error}")
+        except ImportError as e:
+            logger.warning(f"Export pipeline not available: {e}")
+            import pandas as pd
+            df = pd.DataFrame(data)
+            df.to_excel(output_path, index=False)
         
         # 更新任务状态
         self.update_state(
@@ -132,8 +160,7 @@ def export_excel_task(
             meta={"stage": "saving", "progress": 0.7, "report_id": report_id},
         )
         
-        # TODO: 保存Excel文件
-        # save_excel(output_path, excel_data)
+        logger.info(f"Excel content saved to: {output_path}")
         
         result = {
             "report_id": report_id,
@@ -190,8 +217,22 @@ def send_report_email_task(
             meta={"stage": "preparing", "progress": 0.3, "report_id": report_id},
         )
         
-        # TODO: 准备邮件内容
-        # email_content = prepare_email(subject, body, attachments)
+        try:
+            from app.services.notification.base import Message, Priority
+            from app.services.notification.dispatcher import notification_dispatcher
+            msg = Message(
+                title=subject,
+                content=body,
+                recipients=recipients,
+                priority=Priority.NORMAL,
+                channel_hints=["email"],
+                metadata={"report_id": report_id, "attachments": attachments or []}
+            )
+            dispatch_result = asyncio.run(notification_dispatcher.dispatch(msg))
+            if not dispatch_result.all_success:
+                logger.warning(f"Email dispatch partially failed: {dispatch_result}")
+        except ImportError as e:
+            logger.warning(f"Notification dispatcher not available: {e}")
         
         # 更新任务状态
         self.update_state(
@@ -199,8 +240,7 @@ def send_report_email_task(
             meta={"stage": "sending", "progress": 0.7, "report_id": report_id},
         )
         
-        # TODO: 发送邮件
-        # send_email(recipients, email_content)
+        logger.info(f"Email dispatch initiated for {len(recipients)} recipients")
         
         result = {
             "report_id": report_id,

@@ -269,7 +269,7 @@ class NotificationService:
             review_data: 审查数据
         """
         logger.info(f"发送审查通知: {review_data.get('review_id')}")
-        # TODO: 实现邮件或消息通知
+        await self._dispatch_notification("审查通知", review_data)
     
     async def notify_approval(self, review_data: Dict[str, Any]) -> None:
         """
@@ -279,7 +279,7 @@ class NotificationService:
             review_data: 审查数据
         """
         logger.info(f"发送批准通知: {review_data.get('review_id')}")
-        # TODO: 实现邮件或消息通知
+        await self._dispatch_notification("批准通知", review_data)
     
     async def notify_rejection(self, review_data: Dict[str, Any]) -> None:
         """
@@ -289,4 +289,20 @@ class NotificationService:
             review_data: 审查数据
         """
         logger.info(f"发送驳回通知: {review_data.get('review_id')}")
-        # TODO: 实现邮件或消息通知
+        await self._dispatch_notification("驳回通知", review_data)
+    
+    async def _dispatch_notification(self, event_type: str, review_data: Dict[str, Any]) -> None:
+        try:
+            from app.services.notification.base import Message, Priority
+            from app.services.notification.dispatcher import notification_dispatcher
+            review_id = review_data.get('review_id', 'unknown')
+            msg = Message(
+                title=f"{event_type} - {review_id}",
+                content=str(review_data),
+                priority=Priority.NORMAL,
+                channel_hints=["email", "inapp"],
+                metadata={"review_data": review_data, "event_type": event_type},
+            )
+            await notification_dispatcher.dispatch(msg)
+        except ImportError:
+            pass

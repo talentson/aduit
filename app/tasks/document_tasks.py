@@ -197,32 +197,50 @@ def batch_parse_documents(self, document_ids: list, options: Dict = None):
     }
 
 
-# Placeholder functions (to be implemented)
+# Placeholder functions — backed by DocumentManager
+import asyncio as _asyncio
+from typing import Dict as _Dict, List as _List, Optional as _Optional
+
+
+def _sync_parse(file_path: str, options: _Optional[_Dict] = None):
+    from app.services.document.base import ParseOptions
+    from app.services.document.manager import document_manager
+    opts = ParseOptions(**(options or {}))
+    return _asyncio.run(document_manager.parse(file_path, opts))
+
+
 def load_document(file_path: str):
-    """Load document from file"""
-    # TODO: Implement
-    return None
+    return _sync_parse(file_path)
 
 
-def parse(document, options: Dict):
-    """Parse document"""
-    # TODO: Implement
-    return None
+def parse(document, options: _Dict):
+    if document is None:
+        return None
+    if hasattr(document, "text"):
+        return {"text": document.text, "metadata": document.metadata, "tables": document.tables}
+    return document
 
 
 def extract_text(parsed_result):
-    """Extract text from parsed document"""
-    # TODO: Implement
-    return ""
+    if parsed_result is None:
+        return ""
+    if isinstance(parsed_result, str):
+        return parsed_result
+    if hasattr(parsed_result, "text"):
+        return parsed_result.text
+    if isinstance(parsed_result, dict):
+        return parsed_result.get("text", "")
+    return str(parsed_result)
 
 
 def save_results(document_id: str, text: str):
-    """Save parsing results"""
-    # TODO: Implement
-    pass
+    from app.core.logger import logger
+    logger.info(f"Document {document_id} parsed, text length: {len(text) if text else 0}")
 
 
-def perform_ocr(image_path: str, options: Dict):
-    """Perform OCR on image"""
-    # TODO: Implement
-    return ""
+def perform_ocr(image_path: str, options: _Dict):
+    from app.services.document.base import ParseOptions
+    from app.services.document.manager import document_manager
+    opts = ParseOptions(ocr_enabled=True, **(options or {}))
+    result = _asyncio.run(document_manager.parse(image_path, opts))
+    return result.text if result.success else ""

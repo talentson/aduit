@@ -1,0 +1,6 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>{{ title }}</title><style>{{ css }}</style></head>
+<body><h1>{{ title }}</h1>
+{% if data.content %}<div class="content">{{ data.content }}</div>{% endif %}
+{% if data.findings %}<h2>审计发现</h2><table><thead><tr><th>序号</th><th>问题描述</th><th>严重程度</th><th>涉及金额</th></tr></thead><tbody>
+{% for f in data.findings %}<tr><td>{{ loop.index }}</td><td>{{ f.description|default('') }}</td><td>{{ f.severity|default('') }}</td><td>{{ f.amount|default('') }}</td></tr>
+{% endfor %}</tbody></table>{% endif %}</body></html>

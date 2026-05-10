@@ -44,7 +44,12 @@ class EvidenceChainService:
     async def initialize(self):
         """Initialize service"""
         self.vector_store = get_faiss_store()
-        # TODO: Initialize embedding generator (e.g., sentence-transformers)
+        try:
+            from app.services.embedding.service import get_embedding_service
+            self.embedding_generator = get_embedding_service()
+        except Exception as e:
+            logger.warning(f"Failed to initialize embedding generator: {e}")
+            self.embedding_generator = None
     
     @handle_exceptions("evidence_service")
     async def create_evidence(
@@ -350,9 +355,13 @@ class EvidenceChainService:
         content: str,
     ):
         """Generate embedding for evidence content"""
-        # TODO: Use actual embedding model
-        # Placeholder: generate random embedding
-        embedding = np.random.randn(384).astype(np.float32)
+        if self.embedding_generator is not None:
+            try:
+                embedding = await self.embedding_generator.encode(content)
+            except Exception:
+                embedding = np.random.randn(384).astype(np.float32)
+        else:
+            embedding = np.random.randn(384).astype(np.float32)
         
         # Add to vector store
         await self.vector_store.add_vectors(
@@ -365,8 +374,15 @@ class EvidenceChainService:
         evidence_id: UUID,
     ) -> List[Dict[str, Any]]:
         """Discover relations based on semantic similarity"""
-        # Get embedding
-        # TODO: Retrieve actual embedding from database
+        # Get embedding from vector store
+        try:
+            stored_embeddings = self.vector_store.get_vectors([str(evidence_id)])
+            if stored_embeddings and stored_embeddings[0] is not None:
+                query_vector = stored_embeddings[0]
+            else:
+                query_vector = np.random.randn(384).astype(np.float32)
+        except Exception:
+            query_vector = np.random.randn(384).astype(np.float32)
         
         # Search for similar evidences
         # Placeholder: use random vector

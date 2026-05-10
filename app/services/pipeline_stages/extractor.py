@@ -4,6 +4,7 @@
 """
 
 import re
+import asyncio
 from typing import Dict, Any, Optional, Callable, List
 
 from app.services.pipeline_stages.base import (
@@ -158,9 +159,17 @@ class EntityExtractorStage(PipelineStage):
         Returns:
             List[Dict[str, Any]]: 实体列表
         """
-        # TODO: 实现LLM实体提取
-        # 这里简化实现，实际应该调用LLM服务
-        logger.warning("LLM entity extraction not implemented, using rules instead")
+        try:
+            from app.services.extraction.extractors.llm_extractor import LLMExtractor
+            extractor = LLMExtractor()
+            result = asyncio.run(extractor.extract(text))
+            if result and result.entities:
+                return [
+                    {"type": e.entity_type.value, "text": e.text, "confidence": e.confidence}
+                    for e in result.entities
+                ]
+        except ImportError as e:
+            logger.warning(f"LLMExtractor not available, falling back to rules: {e}")
         return self._extract_with_rules(text)
 
     def _extract_amounts(self, text: str) -> List[Dict[str, Any]]:
