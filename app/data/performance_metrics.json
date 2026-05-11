@@ -1,0 +1,154 @@
+{
+  "system.memory_usage": {
+    "values": [
+      {
+        "timestamp": 1775536997.517264,
+        "value": 17822.74609375
+      },
+      {
+        "timestamp": 1775537018.6623979,
+        "value": 17826.3046875
+      }
+    ],
+    "labels": {},
+    "last_updated": 1775537018.6623979
+  },
+  "system.cpu_usage": {
+    "values": [
+      {
+        "timestamp": 1775536998.5198543,
+        "value": 0.7
+      },
+      {
+        "timestamp": 1775537019.664763,
+        "value": 2.7
+      }
+    ],
+    "labels": {},
+    "last_updated": 1775537019.664763
+  },
+  "vector_store.count": {
+    "values": [
+      {
+        "timestamp": 1775536998.7357554,
+        "value": 64
+      },
+      {
+        "timestamp": 1775537019.8284726,
+        "value": 64
+      }
+    ],
+    "labels": {},
+    "last_updated": 1775537019.8284726
+  },
+  "test.operation_time": {
+    "values": [
+      {
+        "timestamp": 1775536998.845322,
+        "value": 100.38304328918457
+      },
+      {
+        "timestamp": 1775537019.9302535,
+        "value": 100.27289390563965
+      }
+    ],
+    "labels": {},
+    "last_updated": 1775537019.9302535
+  },
+  "unified_pipeline.text_cleaner_time": {
+    "values": [
+      {
+        "timestamp": 1775548485.0533595,
+        "value": 1.508951187133789
+      },
+      {
+        "timestamp": 1775548485.1365888,
+        "value": 1.071929931640625
+      }
+    ],
+    "labels": {},
+    "last_updated": 1775548485.1365888
+  },
+  "unified_pipeline.metadata_extractor_time": {
+    "values": [
+      {
+        "timestamp": 1775548485.0579002,
+        "value": 1.5151500701904297
+      }
+    ],
+    "labels": {},
+    "last_updated": 1775548485.0579002
+  },
+  "unified_pipeline.table_cleaner_time": {
+    "values": [
+      {
+        "timestamp": 1775548485.0682242,
+        "value": 1.2340545654296875
+      }
+    ],
+    "labels": {},
+    "last_updated": 1775548485.0682242
+  },
+  "unified_pipeline.entity_extractor_time": {
+    "values": [
+      {
+        "timestamp": 1775548485.0798748,
+        "value": 2.2444725036621094
+      },
+      {
+        "timestamp": 1775548485.144697,
+        "value": 1.0228157043457031
+      }
+    ],
+    "labels": {},
+    "last_updated": 1775548485.144697
+  },
+  "unified_pipeline.regulation_extractor_time": {
+    "values": [
+      {
+        "timestamp": 1775548485.0912733,
+        "value": 2.143383026123047
+      }
+    ],
+    "labels": {},
+    "last_updated": 1775548485.0912733
+  },
+  "unified_pipeline.dedup_time": {
+    "values": [
+      {
+        "timestamp": 1775548485.1029935,
+        "value": 4.1637420654296875
+      }
+    ],
+    "labels": {},
+    "last_updated": 1775548485.1029935
+  },
+  "unified_pipeline.classify_time": {
+    "values": [
+      {
+        "timestamp": 1775548485.1144125,
+        "value": 3.3168792724609375
+      },
+      {
+        "timestamp": 1775548485.155911,
+        "value": 1.5103816986083984
+      }
+    ],
+    "labels": {},
+    "last_updated": 1775548485.155911
+  },
+  "unified_pipeline.index_time": {
+    "values": [
+      {
+        "timestamp": 1775548485.124799,
+        "value": 1.5082359313964844
+      },
+      {
+        "timestamp": 1775548485.16671,
+        "value": 1.5094280242919922
+      }
+    ],
+    "labels": {},
+    "last_updated": 1775548485.16671
+  }
+}

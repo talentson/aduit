@@ -1,0 +1,97 @@
+# Pre-commit Hooks Configuration
+# 安装: pip install pre-commit && pre-commit install
+# 手动运行: pre-commit run --all-files
+
+repos:
+  # Python代码格式化
+  - repo: https://github.com/psf/black
+    rev: 24.4.2
+    hooks:
+      - id: black
+        language_version: python3.12
+        args: [--line-length=100]
+
+  # Python import排序
+  - repo: https://github.com/pycqa/isort
+    rev: 5.13.2
+    hooks:
+      - id: isort
+        args: [--profile=black, --line-length=100]
+
+  # Python linting
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.4.8
+    hooks:
+      - id: ruff
+        args: [--fix, --exit-non-zero-on-fix]
+
+  # 类型检查
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v1.10.0
+    hooks:
+      - id: mypy
+        additional_dependencies:
+          - types-requests
+          - types-PyYAML
+        args: [--ignore-missing-imports, --warn-unused-configs]
+
+  # 安全扫描
+  - repo: https://github.com/PyCQA/bandit
+    rev: 1.7.8
+    hooks:
+      - id: bandit
+        args: [-r, -c, pyproject.toml]
+        files: \.py$
+
+  # YAML格式检查
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      # 检查文件末尾空行
+      - id: end-of-file-fixer
+      # 移除尾部空格
+      - id: trailing-whitespace
+      # 检查YAML语法
+      - id: check-yaml
+      # 检查JSON语法
+      - id: check-json
+      # 检查toml语法
+      - id: check-toml
+      # 检测大文件(>500KB)
+      - id: check-added-large-files
+        args: ['--maxkb=500']
+      # 防止提交敏感信息
+      - id: detect-private-key
+
+  # 依赖安全检查
+  - repo: https://github.com/advisories/GHSA
+    rev: v2.0.0
+    hooks:
+      - id: github-advisory
+        stages: [manual]  # 仅在手动运行时执行
+
+  # Git commit消息规范
+  - repo: https://github.com/compilerla/conventional-pre-commit
+    rev: v3.2.0
+    hooks:
+      - id: conventional-pre-commit
+        stages: [commit-msg]
+        args: []  # 可选: 允许所有类型的commit消息
+
+# 跳过某些文件
+exclude: |
+  (?x)^(
+    \.venv/|
+    venv/|
+    node_modules/|
+    \.git/|
+    __pycache__/|
+    \.pytest_cache/|
+    htmlcov/|
+    .*\.min\.js|
+    .*\.pyc
+  )$
+
+# 全局设置
+default_language_version:
+  python: python3.12

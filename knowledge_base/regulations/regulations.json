@@ -1,0 +1,23 @@
+{
+  "REG_20260415154305": {
+    "regulation_id": "REG_20260415154305",
+    "regulation_name": "中华人民共和国审计法",
+    "regulation_type": "法律",
+    "promulgation_authority": "全国人民代表大会常务委员会",
+    "promulgation_date": "1994-08-31",
+    "effective_date": "1995-01-01",
+    "articles": [
+      {
+        "number": "第十八条",
+        "content": "审计机关对本级各部门（含直属单位）和下级政府预算的执行情况和决算以及其他财政收支情况，进行审计监督。"
+      },
+      {
+        "number": "第四十五条",
+        "content": "审计机关对被审计单位违反国家规定的财政收支、财务收支行为，依法给予处理、处罚。"
+      }
+    ],
+    "status": "有效",
+    "created_at": "2026-04-15T15:43:05.803309",
+    "tags": []
+  }
+}

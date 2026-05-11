@@ -1,0 +1,37 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(find E:/audit/app/services/knowledge* -type f -name \"*.py\")",
+      "Bash(python -m pytest tests/ --collect-only)",
+      "Bash(python -m pytest tests/ --collect-only -q)",
+      "Bash(python -m pytest tests/ -q)",
+      "Bash(python -m pytest tests/ -q --no-header)",
+      "Bash(grep -v \"^$\")",
+      "Bash(python -c ' *)",
+      "Bash(python -m pytest tests/ -q --tb=short --no-header)",
+      "Bash(python -m pytest tests/test_health.py tests/test_app_health.py tests/test_analyzer.py tests/test_auth.py tests/test_audit_rules_manager.py tests/test_database.py -q --no-header --timeout=60)",
+      "Bash(python -m pytest tests/ -q --no-header --timeout=60 -p no:cacheprovider)",
+      "Bash(python -m pytest tests/ -q --no-header -p no:capture --timeout=60)",
+      "Bash(python -m pytest tests/test_health.py tests/test_app_health.py tests/test_audit_rules_manager.py tests/test_database.py -q --no-header --timeout=60)",
+      "Bash(python -m pytest tests/ -q --no-header --timeout=60)",
+      "Bash(python -m pytest tests/test_health.py tests/test_app_health.py tests/test_audit_rules_manager.py tests/test_database.py tests/test_auth.py -q --no-header --timeout=60 -p no:cacheprovider -p no:html -p no:json-report)",
+      "Bash(python -m pytest tests/test_health.py tests/test_app_health.py tests/test_audit_rules_manager.py tests/test_database.py tests/test_auth.py -q --no-header --timeout=60)",
+      "Bash(python -m pytest tests/test_auth.py -q --no-header --timeout=60 -k \"not test_login_wrong_password and not test_login_nonexistent_user and not test_register_new_user and not test_register_duplicate_username\")",
+      "Bash(python -m pytest tests/test_auth.py -x -v)",
+      "Bash(python -m pytest tests/test_services/test_llm_providers.py -v)",
+      "Bash(xargs grep *)",
+      "Bash(ls -la app/services/ai_assistant/)",
+      "Bash(ls -la app/services/bank_flow/)",
+      "Bash(ls -la app/services/interfaces/)",
+      "Bash(python -m pytest --collect-only tests/test_optimizations.py)",
+      "Bash(python -m pytest tests/test_services/test_llm_provizers.py -k \"AuditWen\" -v)",
+      "Bash(python -m pytest tests/test_services/test_llm_providers.py -k \"AuditWen\" -v)",
+      "Bash(python -m pytest tests/test_bootstrap.py tests/test_optimized_service_manager.py -v)",
+      "Bash(python -c \"from app.services.rag_system import RAGSystem; print\\('Import OK'\\)\")",
+      "Bash(python -m pytest tests/test_bootstrap.py tests/test_optimized_service_manager.py tests/test_services/test_llm_providers.py -v)",
+      "Bash(python -m pytest --collect-only)",
+      "Bash(python -m pytest tests/integration/ --co -q)",
+      "Bash(python *)"
+    ]
+  }
+}

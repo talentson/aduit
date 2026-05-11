@@ -1,0 +1,225 @@
+{
+  "test_summary": {
+    "total": 21,
+    "passed": 18,
+    "failed": 2,
+    "info": 1,
+    "pass_rate": "85.7%"
+  },
+  "test_results": [
+    {
+      "module": "PERF",
+      "case_id": "PERF-01",
+      "name": "健康检查响应",
+      "status": "PASS",
+      "message": "响应时间: 27.7ms, 状态: healthy",
+      "details": {
+        "response_time_ms": 27.687788009643555,
+        "status_code": 200,
+        "response": {
+          "status": "healthy",
+          "service": "audit-system",
+          "version": "5.1.0"
+        }
+      },
+      "timestamp": "2026-04-08T15:23:49.979704"
+    },
+    {
+      "module": "AI",
+      "case_id": "AI-04",
+      "name": "Ollama服务",
+      "status": "PASS",
+      "message": "Ollama服务正常，可用模型: 8个",
+      "details": {},
+      "timestamp": "2026-04-08T15:23:49.996217"
+    },
+    {
+      "module": "AUTH",
+      "case_id": "AUTH-01",
+      "name": "用户注册",
+      "status": "FAIL",
+      "message": "HTTP 400: {\"error\":{\"code\":400,\"error_code\":\"VALIDATION_ERROR\",\"message\":\"Username already registered\",\"details\":{},\"type\":\"HTTPException\"}}",
+      "details": {},
+      "timestamp": "2026-04-08T15:23:50.039693"
+    },
+    {
+      "module": "AUTH",
+      "case_id": "AUTH-02",
+      "name": "用户登录",
+      "status": "PASS",
+      "message": "登录成功，Token获取成功",
+      "details": {
+        "token_type": "bearer",
+        "expires_in": null
+      },
+      "timestamp": "2026-04-08T15:23:50.263982"
+    },
+    {
+      "module": "AUTH",
+      "case_id": "AUTH-04",
+      "name": "无效登录拒绝",
+      "status": "PASS",
+      "message": "正确拒绝无效凭据",
+      "details": {},
+      "timestamp": "2026-04-08T15:23:50.308580"
+    },
+    {
+      "module": "AUTH",
+      "case_id": "AUTH-03",
+      "name": "JWT令牌有效性",
+      "status": "PASS",
+      "message": "Token有效，用户: e2e_complete_user",
+      "details": {
+        "user_id": 29,
+        "role": "viewer"
+      },
+      "timestamp": "2026-04-08T15:23:50.326786"
+    },
+    {
+      "module": "DOC",
+      "case_id": "DOC-01",
+      "name": "文档上传解析",
+      "status": "FAIL",
+      "message": "HTTP 500: {\"status\":\"error\",\"code\":\"UNKNOWN-001\",\"message\":\"Internal server error\",\"timestamp\":\"2026-04-08T15:23:50.353626\",\"path\":\"/api/v1/documents/parse\"}",
+      "details": {},
+      "timestamp": "2026-04-08T15:23:50.354251"
+    },
+    {
+      "module": "DOC",
+      "case_id": "DOC-02",
+      "name": "文档列表",
+      "status": "PASS",
+      "message": "查询成功，找到 0 个文档",
+      "details": {},
+      "timestamp": "2026-04-08T15:23:50.360890"
+    },
+    {
+      "module": "DOC",
+      "case_id": "DOC-05",
+      "name": "不支持格式拒绝",
+      "status": "INFO",
+      "message": "响应: 422 (可能已支持该格式)",
+      "details": {},
+      "timestamp": "2026-04-08T15:23:50.378700"
+    },
+    {
+      "module": "AI",
+      "case_id": "AI-01",
+      "name": "AI分析",
+      "status": "PASS",
+      "message": "分析完成，耗时: 12258.3ms",
+      "details": {
+        "response_time_ms": 12258.253812789917,
+        "response": "{'success': True, 'data': {'success': True, 'data_type': 'direct_analysis', 'summary': {'total_issues': 1, 'critical_count': 0, 'important_count': 0, 'general_count': 1, 'categories': {'合规管理': 1}}, 'i"
+      },
+      "timestamp": "2026-04-08T15:24:02.636954"
+    },
+    {
+      "module": "ISSUE",
+      "case_id": "ISSUE-01",
+      "name": "项目创建",
+      "status": "PASS",
+      "message": "审计项目创建成功",
+      "details": {
+        "project_id": "PRJ-CF4287BC",
+        "response": "{'success': True, 'data': {'id': 'PRJ-CF4287BC', 'name': 'E2E测试审计项目', 'description': '这是一个端到端测试创建的审计项目', 'status': '准备中', 'issue_count': 0, 'created_at': '2026-04-08'}, 'message': '项目创建成功'}"
+      },
+      "timestamp": "2026-04-08T15:24:02.677503"
+    },
+    {
+      "module": "ISSUE",
+      "case_id": "ISSUE-03",
+      "name": "项目列表",
+      "status": "PASS",
+      "message": "查询成功，找到 10 个项目",
+      "details": {},
+      "timestamp": "2026-04-08T15:24:02.695161"
+    },
+    {
+      "module": "REPORT",
+      "case_id": "REPORT-01",
+      "name": "报告生成",
+      "status": "PASS",
+      "message": "报告生成成功，耗时: 39.6ms",
+      "details": {
+        "response_time_ms": 39.62302207946777,
+        "response": "{'success': True, 'data': {'id': '0029bffe-7544-4ab8-9a90-560a0d80534a', 'title': 'E2E测试审计项目审计报告', 'report_type': '征求意见稿', 'status': 'draft', 'created_at': '2026-04-08'}}"
+      },
+      "timestamp": "2026-04-08T15:24:02.735300"
+    },
+    {
+      "module": "REPORT",
+      "case_id": "REPORT-02",
+      "name": "报告列表",
+      "status": "PASS",
+      "message": "查询成功，找到 6 个报告",
+      "details": {},
+      "timestamp": "2026-04-08T15:24:02.764476"
+    },
+    {
+      "module": "KB",
+      "case_id": "KB-01",
+      "name": "法规搜索",
+      "status": "PASS",
+      "message": "搜索成功，找到 8 条结果",
+      "details": {},
+      "timestamp": "2026-04-08T15:24:02.787526"
+    },
+    {
+      "module": "KB",
+      "case_id": "KB-02",
+      "name": "知识库列表",
+      "status": "PASS",
+      "message": "查询成功，找到 70 条知识",
+      "details": {},
+      "timestamp": "2026-04-08T15:24:02.818016"
+    },
+    {
+      "module": "PERF",
+      "case_id": "PERF-02",
+      "name": "多用户并发",
+      "status": "PASS",
+      "message": "5个并发请求全部成功",
+      "details": {},
+      "timestamp": "2026-04-08T15:24:03.135256"
+    },
+    {
+      "module": "PERF",
+      "case_id": "PERF-03",
+      "name": "连续请求稳定性",
+      "status": "PASS",
+      "message": "成功率: 100% (20/20)",
+      "details": {},
+      "timestamp": "2026-04-08T15:24:03.644386"
+    },
+    {
+      "module": "EDGE",
+      "case_id": "EDGE-02",
+      "name": "SQL注入防护",
+      "status": "PASS",
+      "message": "正确拒绝SQL注入尝试",
+      "details": {},
+      "timestamp": "2026-04-08T15:24:03.694099"
+    },
+    {
+      "module": "EDGE",
+      "case_id": "EDGE-03",
+      "name": "XSS防护",
+      "status": "PASS",
+      "message": "XSS脚本未被执行",
+      "details": {},
+      "timestamp": "2026-04-08T15:24:03.720975"
+    },
+    {
+      "module": "SYSTEM",
+      "case_id": "SYSTEM-01",
+      "name": "系统健康",
+      "status": "PASS",
+      "message": "系统健康状态正常",
+      "details": {
+        "response": "{'status': 'healthy', 'service': 'audit-ai-system', 'version': '5.1.0', 'ai_services': {'ollama': {'healthy': True, 'message': 'Ollama运行正常,已加载8个模型: audit-assistant-v6:latest, qwen2.5:3b, nomic-embed-t"
+      },
+      "timestamp": "2026-04-08T15:24:04.198949"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "ISS001": {
+    "issue_id": "ISS001",
+    "issue_title": "预算执行偏差问题",
+    "rectification_status": "整改中",
+    "responsible_person": "李四",
+    "deadline": "2024-06-30",
+    "actual_completion": null,
+    "progress": 50,
+    "remarks": "已完成50%整改工作",
+    "created_at": "2026-04-15T15:43:05.795513",
+    "updated_at": "2026-04-15T15:43:05.797013",
+    "history": [
+      {
+        "timestamp": "2026-04-15T15:43:05.797013",
+        "old_progress": 0,
+        "new_progress": 50,
+        "old_status": "未整改",
+        "new_status": "整改中",
+        "remarks": "已完成50%整改工作"
+      }
+    ]
+  }
+}

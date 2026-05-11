@@ -1,0 +1,41 @@
+{
+  "vector_store": [
+    {
+      "timestamp": 1778211912.820721,
+      "metrics": {
+        "vector_count": 10,
+        "metrics": {
+          "vector.dimension_accuracy": 1.0,
+          "vector.metadata_completeness": 1.0,
+          "vector.duplication_rate": 0.0
+        },
+        "overall_score": 1.0
+      }
+    }
+  ],
+  "knowledge_base": [
+    {
+      "timestamp": 1778211912.820721,
+      "metrics": {
+        "metrics": {
+          "knowledge.completeness": 1.0,
+          "knowledge.accuracy": 0.52,
+          "knowledge.consistency": 0.98,
+          "knowledge.timeliness": 0.85
+        },
+        "overall_score": 0.74
+      }
+    }
+  ],
+  "overall": [
+    {
+      "timestamp": 1778211912.820721,
+      "metrics": {
+        "vector_store_score": 1.0,
+        "knowledge_base_score": 0.74,
+        "overall_score": 0.74,
+        "timestamp": 1778211912.820721
+      }
+    }
+  ]
+}

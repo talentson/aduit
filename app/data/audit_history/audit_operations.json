@@ -1,0 +1,77 @@
+[
+  {
+    "timestamp": "2026-04-01T11:37:55.764556",
+    "user_id": 1,
+    "username": "admin",
+    "operation": "list_systems",
+    "resource": "systems",
+    "success": true,
+    "details": {
+      "erp_count": 0,
+      "pm_count": 0
+    },
+    "error_message": null,
+    "ip_address": null,
+    "user_agent": null
+  },
+  {
+    "timestamp": "2026-04-01T11:38:00.400554",
+    "user_id": 1,
+    "username": "admin",
+    "operation": "list_systems",
+    "resource": "systems",
+    "success": true,
+    "details": {
+      "erp_count": 0,
+      "pm_count": 0
+    },
+    "error_message": null,
+    "ip_address": null,
+    "user_agent": null
+  },
+  {
+    "timestamp": "2026-04-01T11:38:02.222625",
+    "user_id": 1,
+    "username": "admin",
+    "operation": "list_systems",
+    "resource": "systems",
+    "success": true,
+    "details": {
+      "erp_count": 0,
+      "pm_count": 0
+    },
+    "error_message": null,
+    "ip_address": null,
+    "user_agent": null
+  },
+  {
+    "timestamp": "2026-04-01T11:49:26.065051",
+    "user_id": 1,
+    "username": "admin",
+    "operation": "list_systems",
+    "resource": "systems",
+    "success": true,
+    "details": {
+      "erp_count": 0,
+      "pm_count": 0
+    },
+    "error_message": null,
+    "ip_address": null,
+    "user_agent": null
+  },
+  {
+    "timestamp": "2026-04-01T11:52:47.448512",
+    "user_id": 1,
+    "username": "admin",
+    "operation": "list_systems",
+    "resource": "systems",
+    "success": true,
+    "details": {
+      "erp_count": 0,
+      "pm_count": 0
+    },
+    "error_message": null,
+    "ip_address": null,
+    "user_agent": null
+  }
+]

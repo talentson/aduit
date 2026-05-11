@@ -1,0 +1,96 @@
+{
+  "report_id": "QR-20260509-dffc5e08",
+  "generated_at": "2026-05-09 10:03:34",
+  "scan_type": "full",
+  "summary": {
+    "total_entries": 1,
+    "healthy_entries": 0,
+    "problematic_entries": 1,
+    "overall_score": 0.5,
+    "dimension_scores": {
+      "completeness": 0.0,
+      "accuracy": 1.0,
+      "consistency": 0.0,
+      "timeliness": 1.0,
+      "usability": 0.0,
+      "relation": 1.0
+    }
+  },
+  "issues": [
+    {
+      "id": "5be441f8",
+      "dimension": "completeness",
+      "severity": "critical",
+      "entry_id": "77cbc257e663",
+      "field": "title",
+      "description": "标题为空或仅含空白字符",
+      "suggestion": "",
+      "auto_fixable": false
+    },
+    {
+      "id": "1b676cab",
+      "dimension": "completeness",
+      "severity": "medium",
+      "entry_id": "77cbc257e663",
+      "field": "content",
+      "description": "内容过短（2字符 < 20）",
+      "suggestion": "",
+      "auto_fixable": false
+    },
+    {
+      "id": "f9cda3a4",
+      "dimension": "completeness",
+      "severity": "high",
+      "entry_id": "77cbc257e663",
+      "field": "category",
+      "description": "分类缺失",
+      "suggestion": "",
+      "auto_fixable": false
+    },
+    {
+      "id": "4f0b931c",
+      "dimension": "completeness",
+      "severity": "medium",
+      "entry_id": "77cbc257e663",
+      "field": "keywords",
+      "description": "关键词缺失",
+      "suggestion": "可从内容中自动提取关键词",
+      "auto_fixable": true
+    },
+    {
+      "id": "23762a5b",
+      "dimension": "completeness",
+      "severity": "low",
+      "entry_id": "77cbc257e663",
+      "field": "tags",
+      "description": "标签缺失",
+      "suggestion": "",
+      "auto_fixable": false
+    },
+    {
+      "id": "964bcdda",
+      "dimension": "consistency",
+      "severity": "low",
+      "entry_id": "77cbc257e663",
+      "field": "version",
+      "description": "版本号为2但updated_at等于created_at，版本记录可能不完整",
+      "suggestion": "",
+      "auto_fixable": false
+    },
+    {
+      "id": "226164fe",
+      "dimension": "usability",
+      "severity": "low",
+      "entry_id": "77cbc257e663",
+      "field": "relation",
+      "description": "知识图谱孤岛: 无任何关联关系",
+      "suggestion": "",
+      "auto_fixable": false
+    }
+  ],
+  "fixes": {
+    "auto_fixed": 1,
+    "pending_review": 0,
+    "unfixable": 6
+  }
+}

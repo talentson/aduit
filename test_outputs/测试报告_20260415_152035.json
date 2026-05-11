@@ -1,0 +1,318 @@
+{
+  "summary": {
+    "total": 44,
+    "passed": 39,
+    "failed": 0,
+    "warned": 0,
+    "pass_rate": 88.63636363636364,
+    "timestamp": "2026-04-15T15:20:44.638110"
+  },
+  "results": [
+    {
+      "status": "PASS",
+      "message": "模板引擎初始化成功，共加载 3 个模板",
+      "details": {
+        "total_templates": 3,
+        "active_templates": 3,
+        "type_distribution": {
+          "audit_report": 1,
+          "forensics": 1,
+          "issue_list": 1
+        }
+      },
+      "timestamp": "2026-04-15T15:20:35.207753"
+    },
+    {
+      "status": "INFO",
+      "message": "支持的文书类型: audit_report, forensics, issue_list",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:35.207753"
+    },
+    {
+      "status": "PASS",
+      "message": "审计报告征求意见稿模板渲染成功",
+      "details": {
+        "template_id": "TPL001",
+        "output_file": "test_outputs\\审计报告征求意见稿_20260415_152035.txt",
+        "content_length": 262
+      },
+      "timestamp": "2026-04-15T15:20:35.209263"
+    },
+    {
+      "status": "PASS",
+      "message": "审计报告征求意见稿内容验证通过",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:35.209263"
+    },
+    {
+      "status": "PASS",
+      "message": "审计取证单模板渲染成功",
+      "details": {
+        "template_id": "TPL002",
+        "output_file": "test_outputs\\审计取证单_20260415_152035.txt",
+        "content_length": 207
+      },
+      "timestamp": "2026-04-15T15:20:35.210762"
+    },
+    {
+      "status": "PASS",
+      "message": "审计取证单内容验证通过",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:35.210762"
+    },
+    {
+      "status": "PASS",
+      "message": "审计问题清单模板渲染成功",
+      "details": {
+        "template_id": "TPL003",
+        "output_file": "test_outputs\\审计问题清单_20260415_152035.txt",
+        "content_length": 155
+      },
+      "timestamp": "2026-04-15T15:20:35.212495"
+    },
+    {
+      "status": "PASS",
+      "message": "审计问题清单内容验证通过",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:35.212495"
+    },
+    {
+      "status": "PASS",
+      "message": "审计报告生成成功",
+      "details": {
+        "output_file": "test_outputs\\审计报告_20260415_152035.json",
+        "report_type": "征求意见稿",
+        "issues_count": 3
+      },
+      "timestamp": "2026-04-15T15:20:43.516572"
+    },
+    {
+      "status": "PASS",
+      "message": "报告结构验证通过",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.516572"
+    },
+    {
+      "status": "PASS",
+      "message": "报告信息验证通过",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.516572"
+    },
+    {
+      "status": "PASS",
+      "message": "审计报告Word文档生成成功: test_outputs\\审计报告_20260415_152035.docx",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.563792"
+    },
+    {
+      "status": "PASS",
+      "message": "审计取证单生成成功",
+      "details": {
+        "output_file": "test_outputs\\审计取证单_20260415_152035.txt",
+        "evidence_number": "QZ-2024-001"
+      },
+      "timestamp": "2026-04-15T15:20:43.565293"
+    },
+    {
+      "status": "PASS",
+      "message": "取证单格式验证通过",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.565793"
+    },
+    {
+      "status": "PASS",
+      "message": "审计取证单Word文档生成成功: test_outputs\\审计取证单_20260415_152035.docx",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.594098"
+    },
+    {
+      "status": "PASS",
+      "message": "标准审计工作底稿生成成功: test_outputs\\审计工作底稿_标准_20260415_152035.docx",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.646620"
+    },
+    {
+      "status": "PASS",
+      "message": "详细审计工作底稿生成成功: test_outputs\\审计工作底稿_详细_20260415_152035.docx",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.697798"
+    },
+    {
+      "status": "PASS",
+      "message": "工作底稿数据完整性验证通过",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.697798"
+    },
+    {
+      "status": "PASS",
+      "message": "审计问题清单生成成功",
+      "details": {
+        "output_file": "test_outputs\\审计问题清单_20260415_152035.txt",
+        "issues_count": 3
+      },
+      "timestamp": "2026-04-15T15:20:43.699918"
+    },
+    {
+      "status": "PASS",
+      "message": "审计问题清单Word文档生成成功: test_outputs\\审计问题清单_20260415_152035.docx",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.732965"
+    },
+    {
+      "status": "INFO",
+      "message": "验证 审计报告征求意见稿 格式要求",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.732965"
+    },
+    {
+      "status": "PASS",
+      "message": "  必要章节: 审计依据, 被审计单位基本情况, 审计发现的问题, 审计建议, 被审计单位意见",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.732965"
+    },
+    {
+      "status": "PASS",
+      "message": "  签字要求: 审计组长, 审计组成员",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.732965"
+    },
+    {
+      "status": "PASS",
+      "message": "  格式规则: 3 条",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.732965"
+    },
+    {
+      "status": "INFO",
+      "message": "验证 审计取证单 格式要求",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.732965"
+    },
+    {
+      "status": "PASS",
+      "message": "  必要字段: 编号, 审计项目, 被审计单位, 取证事项, 证据内容, 取证人, 取证日期",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.732965"
+    },
+    {
+      "status": "PASS",
+      "message": "  签字要求: 被取证人签字",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.732965"
+    },
+    {
+      "status": "PASS",
+      "message": "  格式规则: 2 条",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.732965"
+    },
+    {
+      "status": "INFO",
+      "message": "验证 审计工作底稿 格式要求",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.732965"
+    },
+    {
+      "status": "PASS",
+      "message": "  必要章节: 审计过程, 审计发现, 审计证据, 法规定性, 审计结论",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.732965"
+    },
+    {
+      "status": "PASS",
+      "message": "  签字要求: 审计人员, 复核人员",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.732965"
+    },
+    {
+      "status": "PASS",
+      "message": "  格式规则: 3 条",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.732965"
+    },
+    {
+      "status": "PASS",
+      "message": "文书格式验证完成",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.732965"
+    },
+    {
+      "status": "INFO",
+      "message": "开始完整工作流测试",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.732965"
+    },
+    {
+      "status": "PASS",
+      "message": "  1. 创建审计项目",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.732965"
+    },
+    {
+      "status": "PASS",
+      "message": "  2. 上传审计资料",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.833720"
+    },
+    {
+      "status": "PASS",
+      "message": "  3. 分析审计资料",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:43.934170"
+    },
+    {
+      "status": "PASS",
+      "message": "  4. 识别审计问题",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:44.034708"
+    },
+    {
+      "status": "PASS",
+      "message": "  5. 生成审计取证单",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:44.134990"
+    },
+    {
+      "status": "PASS",
+      "message": "  6. 编制审计工作底稿",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:44.235557"
+    },
+    {
+      "status": "PASS",
+      "message": "  7. 生成审计问题清单",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:44.336017"
+    },
+    {
+      "status": "PASS",
+      "message": "  8. 生成审计报告征求意见稿",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:44.436467"
+    },
+    {
+      "status": "PASS",
+      "message": "  9. 导出审计文书",
+      "details": {},
+      "timestamp": "2026-04-15T15:20:44.537031"
+    },
+    {
+      "status": "PASS",
+      "message": "完整工作流测试完成，共生成 9 个文书文件",
+      "details": {
+        "files": [
+          "审计取证单_20260415_152035.docx",
+          "审计取证单_20260415_152035.txt",
+          "审计工作底稿_标准_20260415_152035.docx",
+          "审计工作底稿_详细_20260415_152035.docx",
+          "审计报告_20260415_152035.docx",
+          "审计报告_20260415_152035.json",
+          "审计报告征求意见稿_20260415_152035.txt",
+          "审计问题清单_20260415_152035.docx",
+          "审计问题清单_20260415_152035.txt"
+        ]
+      },
+      "timestamp": "2026-04-15T15:20:44.638110"
+    }
+  ]
+}

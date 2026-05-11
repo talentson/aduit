@@ -1,0 +1,11 @@
+{
+  "embedding_model": "nomic-embed-text:latest",
+  "vector_dim": 768,
+  "index_type": "IndexFlatIP",
+  "total_documents": 28655,
+  "regulations": 27613,
+  "cases": 1042,
+  "failed": 0,
+  "updated_at": "2026-04-13T17:18:07",
+  "unified_index": true
+}

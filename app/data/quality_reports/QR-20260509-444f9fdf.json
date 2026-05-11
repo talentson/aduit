@@ -1,0 +1,56 @@
+{
+  "report_id": "QR-20260509-444f9fdf",
+  "generated_at": "2026-05-09 09:59:58",
+  "scan_type": "full",
+  "summary": {
+    "total_entries": 1,
+    "healthy_entries": 0,
+    "problematic_entries": 1,
+    "overall_score": 0.5,
+    "dimension_scores": {
+      "completeness": 0.0,
+      "accuracy": 1.0,
+      "consistency": 0.0,
+      "timeliness": 1.0,
+      "usability": 0.0,
+      "relation": 1.0
+    }
+  },
+  "issues": [
+    {
+      "id": "d5d8343f",
+      "dimension": "completeness",
+      "severity": "low",
+      "entry_id": "75f2caf614e8",
+      "field": "tags",
+      "description": "标签缺失",
+      "suggestion": "",
+      "auto_fixable": false
+    },
+    {
+      "id": "427d3f4e",
+      "dimension": "consistency",
+      "severity": "low",
+      "entry_id": "75f2caf614e8",
+      "field": "version",
+      "description": "版本号为2但updated_at等于created_at，版本记录可能不完整",
+      "suggestion": "",
+      "auto_fixable": false
+    },
+    {
+      "id": "bf1c29a9",
+      "dimension": "usability",
+      "severity": "low",
+      "entry_id": "75f2caf614e8",
+      "field": "relation",
+      "description": "知识图谱孤岛: 无任何关联关系",
+      "suggestion": "",
+      "auto_fixable": false
+    }
+  ],
+  "fixes": {
+    "auto_fixed": 0,
+    "pending_review": 0,
+    "unfixable": 3
+  }
+}

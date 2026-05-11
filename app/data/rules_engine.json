@@ -1,0 +1,4029 @@
+{
+  "rules": [
+    {
+      "rule_id": "FA001",
+      "name": "违反政府投资管理相关政策规定",
+      "category": "fixed_assets",
+      "sub_category": "重大政策措施和决策部署贯彻落实",
+      "description": "投融资体制改革与其他领域改革不协同；贯彻落实投资项目\"三个清单\"管理制度不到位；没有制定深化投融资体制改革的具体方案，或任务分工、时间节点不明确",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_FA001_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "投融资体制改革",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA001_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "三个清单",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA001_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "歧视性政策",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA001_3",
+          "field": "description",
+          "operator": "contains",
+          "value": "政府投资",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA001_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_FA001_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，对负有责任的领导人员和直接责任人员依法给予处分"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《中共中央 国务院关于深化投融资体制改革的意见》",
+        "《政府投资条例》第六条",
+        "《优化营商环境条例》第十二条"
+      ],
+      "handling": "责令改正，对负有责任的领导人员和直接责任人员依法给予处分",
+      "keywords": [
+        "投融资体制改革",
+        "三个清单",
+        "歧视性政策",
+        "政府投资"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA002",
+      "name": "违反政府投资计划管理相关政策规定",
+      "category": "fixed_assets",
+      "sub_category": "重大政策措施和决策部署贯彻落实",
+      "description": "三年滚动政府投资计划与中期财政规划不衔接；政府投资年度计划未细化，或未与本级预算衔接",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_FA002_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "政府投资计划",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA002_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "三年滚动",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA002_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "中期财政规划",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA002_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_FA002_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，对负有责任的领导人员和直接责任人员依法给予处分"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《政府投资条例》第八条",
+        "《关于深化投融资体制改革的意见》(七)"
+      ],
+      "handling": "责令改正，对负有责任的领导人员和直接责任人员依法给予处分",
+      "keywords": [
+        "政府投资计划",
+        "三年滚动",
+        "中期财政规划"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA003",
+      "name": "违反政府投资资金安排相关政策规定",
+      "category": "fixed_assets",
+      "sub_category": "重大政策措施和决策部署贯彻落实",
+      "description": "政府投资资金投向市场能够有效配置资源的领域或大量支持经营性项目；对未入库项目安排政府投资",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_FA003_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "政府投资资金",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA003_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "经营性项目",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA003_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "未入库",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA003_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_FA003_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，为不符合规定的项目安排投资补助、贷款贴息等政府投资资金的，追回资金"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《政府投资条例》第三条",
+        "《关于深化投融资体制改革的意见》(五)"
+      ],
+      "handling": "责令改正，为不符合规定的项目安排投资补助、贷款贴息等政府投资资金的，追回资金",
+      "keywords": [
+        "政府投资资金",
+        "经营性项目",
+        "未入库"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA004",
+      "name": "违规收费",
+      "category": "fixed_assets",
+      "sub_category": "重大政策措施和决策部署贯彻落实",
+      "description": "违规征收国家已取消或停征的行政事业性收费；依托行政职权、行政资源及影响力通过垄断经营、指定服务、强制培训等违规收费",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_FA004_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "违规收费",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA004_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "行政事业性收费",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA004_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "保证金",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA004_3",
+          "field": "description",
+          "operator": "contains",
+          "value": "评估评审费",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA004_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_FA004_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，退还违规收取的费用"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《优化营商环境条例》",
+        "《财政部关于加强和规范强省会建设工作的实施意见》"
+      ],
+      "handling": "责令改正，退还违规收取的费用",
+      "keywords": [
+        "违规收费",
+        "行政事业性收费",
+        "保证金",
+        "评估评审费"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA005",
+      "name": "违规审批、越权审批建设项目",
+      "category": "fixed_assets",
+      "sub_category": "项目建设程序",
+      "description": "违规、超越规定审批权限审批建设项目；降低标准批准建设项目",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_FA005_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "违规审批",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA005_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "越权审批",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA005_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "降低标准",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA005_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_FA005_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，对负有责任的领导人员和直接责任人员依法给予处分"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《政府投资条例》",
+        "《企业投资项目核准和备案管理办法》"
+      ],
+      "handling": "责令改正，对负有责任的领导人员和直接责任人员依法给予处分",
+      "keywords": [
+        "违规审批",
+        "越权审批",
+        "降低标准"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA006",
+      "name": "批准、核准建设不符合国家有关规定的建设项目",
+      "category": "fixed_assets",
+      "sub_category": "项目建设程序",
+      "description": "批准、核准建设不符合国家产业政策的生产项目；批准、核准建设不符合国家强制性节能标准的工程建设项目",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_FA006_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "不符合产业政策",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA006_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "不符合节能标准",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA006_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "核准建设",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA006_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_FA006_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，对不符合规定的项目予以撤销"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《政府投资条例》第九条",
+        "《节约能源法》第十一条"
+      ],
+      "handling": "责令改正，对不符合规定的项目予以撤销",
+      "keywords": [
+        "不符合产业政策",
+        "不符合节能标准",
+        "核准建设"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA007",
+      "name": "未按规定办理项目审批等手续",
+      "category": "fixed_assets",
+      "sub_category": "项目建设程序",
+      "description": "建设单位未严格执行立项、可研、初步设计、用地、环评等基本建设程序；建设单位以化整为零，提供虚假资料等不正当手段取得项目审批等文件",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_FA007_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "未办理审批",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA007_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "化整为零",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA007_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "虚假资料",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA007_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_FA007_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，追回违法取得的资金"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《政府投资条例》",
+        "《企业投资项目核准和备案管理办法》"
+      ],
+      "handling": "责令改正，追回违法取得的资金",
+      "keywords": [
+        "未办理审批",
+        "化整为零",
+        "虚假资料"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA008",
+      "name": "建设项目违规开工或违规建设",
+      "category": "fixed_assets",
+      "sub_category": "项目建设程序",
+      "description": "未履行环评程序擅自开工；未取得规划许可证或者未按照规划许可证的规定进行建设；应取得而未取得施工许可证擅自施工",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_FA008_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "未履行环评",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA008_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "未取得规划许可证",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA008_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "未取得施工许可证",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA008_3",
+          "field": "description",
+          "operator": "contains",
+          "value": "擅自开工",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA008_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_FA008_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令停止建设，罚款"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《环境影响评价法》第三十一条",
+        "《城乡规划法》第六十四条",
+        "《建筑法》第六十四条"
+      ],
+      "handling": "责令停止建设，罚款",
+      "keywords": [
+        "未履行环评",
+        "未取得规划许可证",
+        "未取得施工许可证",
+        "擅自开工"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA009",
+      "name": "项目资本金不符合要求",
+      "category": "fixed_assets",
+      "sub_category": "建设资金管理和会计核算",
+      "description": "项目最低资本金比例不符合规定；资本金未按照规定进度和数额到位；项目未落实资本金就进行建设",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_FA009_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "资本金",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA009_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "项目资本金",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA009_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "未到位",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA009_3",
+          "field": "description",
+          "operator": "contains",
+          "value": "名股实债",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA009_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_FA009_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，暂停项目建设"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《国务院关于调整和完善固定资产投资项目资本金制度的通知》",
+        "《政府投资条例》"
+      ],
+      "handling": "责令改正，暂停项目建设",
+      "keywords": [
+        "资本金",
+        "项目资本金",
+        "未到位",
+        "名股实债"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA010",
+      "name": "项目违规举债产生政府性债务风险",
+      "category": "fixed_assets",
+      "sub_category": "建设资金管理和会计核算",
+      "description": "政府部门以文件、会议纪要等形式违规举债，落实项目配套财政资金；政府部门以担保函、承诺函等形式为建设项目融资提供担保",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_FA010_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "违规举债",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA010_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "政府性债务",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA010_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "担保函",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA010_3",
+          "field": "description",
+          "operator": "contains",
+          "value": "承诺函",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA010_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_FA010_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，对责任人给予处分，追究问责"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《预算法》,《地方政府隐性债务问责办法》"
+      ],
+      "handling": "责令改正，对责任人给予处分，追究问责",
+      "keywords": [
+        "违规举债",
+        "政府性债务",
+        "担保函",
+        "承诺函"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA011",
+      "name": "滞留、截留、转移、侵占、挪用建设资金",
+      "category": "fixed_assets",
+      "sub_category": "建设资金管理和会计核算",
+      "description": "滞留、截留建设资金；转移、侵占、挪用建设资金",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_FA011_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "滞留",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA011_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "截留",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA011_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "转移",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA011_3",
+          "field": "description",
+          "operator": "contains",
+          "value": "侵占",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA011_4",
+          "field": "description",
+          "operator": "contains",
+          "value": "挪用",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA011_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_FA011_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，追回被截留、侵占、挪用的资金；收缴财政；对责任人给予行政处分"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《财政违法行为处罚处分条例》第六条",
+        "《政府投资条例》"
+      ],
+      "handling": "责令改正，追回被截留、侵占、挪用的资金；收缴财政；对责任人给予行政处分",
+      "keywords": [
+        "滞留",
+        "截留",
+        "转移",
+        "侵占",
+        "挪用"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA012",
+      "name": "骗取国家建设资金",
+      "category": "fixed_assets",
+      "sub_category": "建设资金管理和会计核算",
+      "description": "通过编制虚假材料、虚构项目等方式骗取国家建设资金；将同一项目多头申报、重复申报，骗取国家建设资金",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_FA012_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "套取",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA012_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "骗取",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA012_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "虚假项目",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA012_3",
+          "field": "description",
+          "operator": "contains",
+          "value": "多头申报",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA012_4",
+          "field": "description",
+          "operator": "contains",
+          "value": "重复申报",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA012_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_FA012_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "追回被骗取的资金，没收违法所得，罚款；追究刑事责任"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《财政违法行为处罚处分条例》第六条",
+        "《刑法》"
+      ],
+      "handling": "追回被骗取的资金，没收违法所得，罚款；追究刑事责任",
+      "keywords": [
+        "套取",
+        "骗取",
+        "虚假项目",
+        "多头申报",
+        "重复申报"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA013",
+      "name": "虚列投资完成额",
+      "category": "fixed_assets",
+      "sub_category": "建设资金管理和会计核算",
+      "description": "虚列建筑安装工程投资；虚列设备投资；虚列转出投资；虚列待摊投资和其他投资",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_FA013_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "虚列",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA013_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "建筑安装工程",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA013_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "设备投资",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA013_3",
+          "field": "description",
+          "operator": "contains",
+          "value": "待摊投资",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA013_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_FA013_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，追回虚列的资金"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《基本建设财务管理规定》"
+      ],
+      "handling": "责令改正，追回虚列的资金",
+      "keywords": [
+        "虚列",
+        "建筑安装工程",
+        "设备投资",
+        "待摊投资"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA014",
+      "name": "概（预）算执行不严格",
+      "category": "fixed_assets",
+      "sub_category": "建设资金管理和会计核算",
+      "description": "未按照批准的概（预）算内容实施，超标准、超规模、超概（预）算建设；擅自增加建设内容，超概（预）算建设",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_FA014_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "超概算",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA014_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "超规模",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA014_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "超标准",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA014_3",
+          "field": "description",
+          "operator": "contains",
+          "value": "擅自增加建设内容",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA014_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_FA014_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，调整概算"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《政府投资条例》第十七条",
+        "《基本建设财务管理规定》"
+      ],
+      "handling": "责令改正，调整概算",
+      "keywords": [
+        "超概算",
+        "超规模",
+        "超标准",
+        "擅自增加建设内容"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA015",
+      "name": "违反中央八项规定及实施细则精神列支项目建设成本",
+      "category": "fixed_assets",
+      "sub_category": "建设资金管理和会计核算",
+      "description": "无概（预）算列支项目业务招待费；超范围超标准列支项目业务招待费；超标准报销项目差旅费；超标准发放人员工资及施工现场津贴",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_FA015_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "八项规定",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA015_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "业务招待费",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA015_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "差旅费",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA015_3",
+          "field": "description",
+          "operator": "contains",
+          "value": "津贴",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA015_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_FA015_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "清退违规费用，对相关责任人给予党纪政务处分"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《中央八项规定精神及实施细则》",
+        "《基本建设财务管理规定》"
+      ],
+      "handling": "清退违规费用，对相关责任人给予党纪政务处分",
+      "keywords": [
+        "八项规定",
+        "业务招待费",
+        "差旅费",
+        "津贴"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA016",
+      "name": "未按规定招标",
+      "category": "fixed_assets",
+      "sub_category": "招标投标及合同管理",
+      "description": "项目和设备材料采购等未按规定招标；项目化整为零规避招标；利用划分标段规避招标",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_FA016_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "未招标",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA016_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "化整为零",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA016_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "规避招标",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA016_3",
+          "field": "description",
+          "operator": "contains",
+          "value": "拆分项目",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA016_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_FA016_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，处项目金额千分之五以上千分之十以下的罚款；对责任人给予处分"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《招标投标法》第三条",
+        "《政府采购法》第七条",
+        "《必须招标的工程项目规定》"
+      ],
+      "handling": "责令改正，处项目金额千分之五以上千分之十以下的罚款；对责任人给予处分",
+      "keywords": [
+        "未招标",
+        "化整为零",
+        "规避招标",
+        "拆分项目"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA017",
+      "name": "违规采取邀请招标方式",
+      "category": "fixed_assets",
+      "sub_category": "招标投标及合同管理",
+      "description": "未经批准邀请招标；提供虚假资料获批邀请招标；应公开招标而采取邀请招标",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_FA017_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "邀请招标",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA017_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "未经批准",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA017_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "虚假资料",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA017_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_FA017_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，罚款"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《招标投标法》第十一条",
+        "《政府采购法》"
+      ],
+      "handling": "责令改正，罚款",
+      "keywords": [
+        "邀请招标",
+        "未经批准",
+        "虚假资料"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA018",
+      "name": "违规串通投标",
+      "category": "fixed_assets",
+      "sub_category": "招标投标及合同管理",
+      "description": "投标人相互串通投标；投标人与招标人串通投标；投标人向招标人或评标委员会成员行贿谋取中标",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_FA018_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "串通投标",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA018_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "围标",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA018_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "陪标",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA018_3",
+          "field": "description",
+          "operator": "contains",
+          "value": "行贿",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA018_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_FA018_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "中标无效，没收投标保证金；对责任人给予处分；追究刑事责任"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《招标投标法》第三十二条",
+        "《政府采购法》第七十七条"
+      ],
+      "handling": "中标无效，没收投标保证金；对责任人给予处分；追究刑事责任",
+      "keywords": [
+        "串通投标",
+        "围标",
+        "陪标",
+        "行贿"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA019",
+      "name": "违规签订合同",
+      "category": "fixed_assets",
+      "sub_category": "招标投标及合同管理",
+      "description": "不按照招标文件和中标人的投标文件订立合同；订立背离合同实质性内容的协议",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_FA019_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "背离实质性内容",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA019_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "招标文件",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA019_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "投标文件",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA019_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_FA019_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，罚款"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《招标投标法》第四十六条",
+        "《政府采购法》"
+      ],
+      "handling": "责令改正，罚款",
+      "keywords": [
+        "背离实质性内容",
+        "招标文件",
+        "投标文件"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA020",
+      "name": "建设单位违规发包",
+      "category": "fixed_assets",
+      "sub_category": "项目建设管理",
+      "description": "建设单位将工程发包给不具有相应资质条件的勘察、设计、施工单位；将工程肢解发包",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_FA020_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "违规发包",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA020_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "资质条件",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA020_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "肢解发包",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA020_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_FA020_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，罚款"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《建筑法》第二十二条",
+        "《建设工程质量管理条例》第九条"
+      ],
+      "handling": "责令改正，罚款",
+      "keywords": [
+        "违规发包",
+        "资质条件",
+        "肢解发包"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA021",
+      "name": "施工单位转包、违法分包工程",
+      "category": "fixed_assets",
+      "sub_category": "项目建设管理",
+      "description": "施工单位将其承包的全部工程转包给他人；将其承包的工程肢解以后以分包的名义分别转包给他人；将工程主体结构施工分包给其他单位",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_FA021_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "转包",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA021_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "违法分包",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA021_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "肢解发包",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA021_3",
+          "field": "description",
+          "operator": "contains",
+          "value": "主体结构分包",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA021_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_FA021_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，没收违法所得；对施工单位处工程合同价款百分之五以上百分之十以下的罚款"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《建筑法》第二十八条",
+        "《建设工程质量管理条例》第七十八条"
+      ],
+      "handling": "责令改正，没收违法所得；对施工单位处工程合同价款百分之五以上百分之十以下的罚款",
+      "keywords": [
+        "转包",
+        "违法分包",
+        "肢解发包",
+        "主体结构分包"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA022",
+      "name": "擅自修改建设工程勘察、设计文件或未按照设计图纸和技术标准施工",
+      "category": "fixed_assets",
+      "sub_category": "项目建设管理",
+      "description": "施工单位违反相关规定，在施工中偷工减料；使用不合格的建筑材料、建筑配件和设备；未按照工程设计图纸或者施工技术标准施工",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_FA022_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "擅自修改",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA022_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "偷工减料",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA022_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "不合格材料",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA022_3",
+          "field": "description",
+          "operator": "contains",
+          "value": "未按图施工",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA022_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_FA022_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，罚款；情节严重的，责令停业整顿"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《建筑法》第五十八条",
+        "《建设工程质量管理条例》第六十四条"
+      ],
+      "handling": "责令改正，罚款；情节严重的，责令停业整顿",
+      "keywords": [
+        "擅自修改",
+        "偷工减料",
+        "不合格材料",
+        "未按图施工"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA023",
+      "name": "建设单位非法占地",
+      "category": "fixed_assets",
+      "sub_category": "建设征地拆迁和移民",
+      "description": "建设单位未经批准或者采取欺骗手段骗取批准，非法占用土地；超过批准的数量占用土地",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_FA023_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "非法占地",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA023_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "未经批准",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA023_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "超批准数量",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA023_3",
+          "field": "description",
+          "operator": "contains",
+          "value": "骗取批准",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA023_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_FA023_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令退还非法占用的土地，限期拆除地上建筑物，没收地上建筑物，罚款"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《土地管理法》第七十七条",
+        "《土地管理法实施条例》"
+      ],
+      "handling": "责令退还非法占用的土地，限期拆除地上建筑物，没收地上建筑物，罚款",
+      "keywords": [
+        "非法占地",
+        "未经批准",
+        "超批准数量",
+        "骗取批准"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA024",
+      "name": "违规改变项目容积率",
+      "category": "fixed_assets",
+      "sub_category": "建设征地拆迁和移民",
+      "description": "擅自改变容积率标准；违规办理容积率调整许可；容积率变更后未按规定征缴（补缴）土地出让金",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_FA024_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "容积率",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA024_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "改变容积率",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA024_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "土地出让金",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA024_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_FA024_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，补缴土地出让金"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《城乡规划法》",
+        "《国有土地使用权出让合同》"
+      ],
+      "handling": "责令改正，补缴土地出让金",
+      "keywords": [
+        "容积率",
+        "改变容积率",
+        "土地出让金"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA025",
+      "name": "环境影响评价工作违反相关规定",
+      "category": "fixed_assets",
+      "sub_category": "生态环境保护",
+      "description": "建设单位未按规定重新报批或者报请重新审核环境影响报告书、报告表，擅自开工建设",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_FA025_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "环评",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA025_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "环境影响评价",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA025_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "未批先建",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA025_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_FA025_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令停止建设，罚款；对责任人给予处分"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《环境影响评价法》第三十一条"
+      ],
+      "handling": "责令停止建设，罚款；对责任人给予处分",
+      "keywords": [
+        "环评",
+        "环境影响评价",
+        "未批先建"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FA026",
+      "name": "环境保护等相关设施未与主体工程同时投入生产或者运行",
+      "category": "fixed_assets",
+      "sub_category": "生态环境保护",
+      "description": "环境保护设施未与主体工程同时投入生产或者运行；水污染防治设施未建成、未经验收或者验收不合格，主体工程即投入生产或者使用",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_FA026_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "环保设施",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA026_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "三同时",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FA026_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "同时投入生产",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FA026_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fixed_assets",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_FA026_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令停止生产或者使用，罚款"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《环境保护法》第四十一条",
+        "《建设项目环境保护管理条例》"
+      ],
+      "handling": "责令停止生产或者使用，罚款",
+      "keywords": [
+        "环保设施",
+        "三同时",
+        "同时投入生产"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "BE001",
+      "name": "超预算支出",
+      "category": "budget_execution",
+      "sub_category": "预算管理",
+      "description": "在未办理预算调整审批手续的情况下，超出预算安排支出",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_BE001_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "超预算",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_BE001_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "无预算",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_BE001_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "预算调整",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_BE001_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "budget_execution",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_BE001_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "核减相关经费；完善预算调整程序"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《预算法》第五十七条",
+        "《部门预算管理暂行办法》"
+      ],
+      "handling": "核减相关经费；完善预算调整程序",
+      "keywords": [
+        "超预算",
+        "无预算",
+        "预算调整"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "BE002",
+      "name": "截留隐瞒收入",
+      "category": "budget_execution",
+      "sub_category": "收入管理",
+      "description": "将应纳入单位预算管理的收入截留、隐匿或设立账外账",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_BE002_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "截留收入",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_BE002_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "坐收坐支",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_BE002_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "私设小金库",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_BE002_3",
+          "field": "description",
+          "operator": "contains",
+          "value": "隐瞒收入",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_BE002_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "budget_execution",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_BE002_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "收缴隐瞒收入；追究相关责任人责任；对单位处以罚款"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《财政违法行为处罚处分条例》第四条"
+      ],
+      "handling": "收缴隐瞒收入；追究相关责任人责任；对单位处以罚款",
+      "keywords": [
+        "截留收入",
+        "坐收坐支",
+        "私设小金库",
+        "隐瞒收入"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "BE003",
+      "name": "虚列支出套取资金",
+      "category": "budget_execution",
+      "sub_category": "支出管理",
+      "description": "通过虚构业务、伪造凭证等方式套取财政资金",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_BE003_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "虚列支出",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_BE003_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "套取资金",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_BE003_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "虚报冒领",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_BE003_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "budget_execution",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_BE003_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "追回违规资金，收缴财政；对相关责任人给予行政处分"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《财政违法行为处罚处分条例》第六条"
+      ],
+      "handling": "追回违规资金，收缴财政；对相关责任人给予行政处分",
+      "keywords": [
+        "虚列支出",
+        "套取资金",
+        "虚报冒领"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "BE004",
+      "name": "资产账实不符",
+      "category": "budget_execution",
+      "sub_category": "资产管理",
+      "description": "资产未纳入财务账核算，或资产实际数量与账面不符",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_BE004_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "账实不符",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_BE004_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "资产未入账",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_BE004_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "资产盘亏",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_BE004_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "budget_execution",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_BE004_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "补记资产入账；调整账务"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《行政事业单位国有资产管理条例》"
+      ],
+      "handling": "补记资产入账；调整账务",
+      "keywords": [
+        "账实不符",
+        "资产未入账",
+        "资产盘亏"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "BE005",
+      "name": "资产闲置浪费",
+      "category": "budget_execution",
+      "sub_category": "资产管理",
+      "description": "国有资产长期闲置未发挥作用，或配置超标造成浪费",
+      "severity": "一般",
+      "priority": 1,
+      "conditions": [
+        {
+          "condition_id": "cond_BE005_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "资产闲置",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_BE005_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "闲置浪费",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_BE005_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "使用效率低",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_BE005_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "budget_execution",
+            "severity": "一般"
+          }
+        },
+        {
+          "action_id": "action_BE005_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "调剂使用闲置资产；按规定处置超标资产"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《行政事业单位国有资产管理条例》"
+      ],
+      "handling": "调剂使用闲置资产；按规定处置超标资产",
+      "keywords": [
+        "资产闲置",
+        "闲置浪费",
+        "使用效率低"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "BE006",
+      "name": "规避招标",
+      "category": "budget_execution",
+      "sub_category": "政府采购",
+      "description": "将应公开招标的项目拆分或采用其他方式规避招标",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_BE006_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "未招标",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_BE006_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "拆分项目",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_BE006_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "规避招标",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_BE006_3",
+          "field": "description",
+          "operator": "contains",
+          "value": "单一来源采购不合规",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_BE006_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "budget_execution",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_BE006_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "纠正采购方式；对相关责任人进行处理；纳入不良行为记录"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《政府采购法》第七条",
+        "《招标投标法》第三条"
+      ],
+      "handling": "纠正采购方式；对相关责任人进行处理；纳入不良行为记录",
+      "keywords": [
+        "未招标",
+        "拆分项目",
+        "规避招标",
+        "单一来源采购不合规"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "BE007",
+      "name": "围标串标",
+      "category": "budget_execution",
+      "sub_category": "政府采购",
+      "description": "投标企业之间相互串通，抬高或压低报价，损害招标人利益",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_BE007_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "围标",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_BE007_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "串标",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_BE007_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "陪标",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_BE007_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "budget_execution",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_BE007_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "取消中标资格；没收投标保证金；处以罚款；追究刑事责任"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《招标投标法》第三十二条",
+        "《政府采购法》第七十七条"
+      ],
+      "handling": "取消中标资格；没收投标保证金；处以罚款；追究刑事责任",
+      "keywords": [
+        "围标",
+        "串标",
+        "陪标"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "BE008",
+      "name": "违规发放津补贴",
+      "category": "budget_execution",
+      "sub_category": "违反八项规定",
+      "description": "违反规定擅自发放津补贴、奖金或福利",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_BE008_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "违规发放津补贴",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_BE008_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "乱发奖金",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_BE008_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "违规发放福利",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_BE008_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "budget_execution",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_BE008_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "清退违规发放资金；对相关责任人给予党纪政务处分"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《中央八项规定精神及实施细则》"
+      ],
+      "handling": "清退违规发放资金；对相关责任人给予党纪政务处分",
+      "keywords": [
+        "违规发放津补贴",
+        "乱发奖金",
+        "违规发放福利"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "BE009",
+      "name": "违规公款吃喝",
+      "category": "budget_execution",
+      "sub_category": "违反八项规定",
+      "description": "违反公务接待规定，超标准接待或公款吃喝",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_BE009_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "违规吃喝",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_BE009_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "超标准接待",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_BE009_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "公款宴请",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_BE009_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "budget_execution",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_BE009_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "追回相关费用；对相关责任人给予党纪政务处分"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《中央八项规定精神及实施细则》",
+        "《党政机关国内公务接待管理规定》"
+      ],
+      "handling": "追回相关费用；对相关责任人给予党纪政务处分",
+      "keywords": [
+        "违规吃喝",
+        "超标准接待",
+        "公款宴请"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "BE010",
+      "name": "违规公款旅游",
+      "category": "budget_execution",
+      "sub_category": "违反八项规定",
+      "description": "借考察、学习、培训等名义变相公款旅游",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_BE010_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "公款旅游",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_BE010_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "变相旅游",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_BE010_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "借培训名义旅游",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_BE010_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "budget_execution",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_BE010_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "追回相关费用；对相关责任人给予党纪政务处分"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《中央八项规定精神及实施细则》"
+      ],
+      "handling": "追回相关费用；对相关责任人给予党纪政务处分",
+      "keywords": [
+        "公款旅游",
+        "变相旅游",
+        "借培训名义旅游"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "RE001",
+      "name": "非法占地",
+      "category": "resource_env",
+      "sub_category": "土地资源管理",
+      "description": "建设单位未经批准或者采取欺骗手段骗取批准，非法占用土地",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_RE001_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "非法占地",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RE001_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "未经批准",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RE001_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "超批准数量",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_RE001_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "resource_env",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_RE001_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令退还非法占用的土地；没收地上建筑物；罚款"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《土地管理法》第七十七条",
+        "《土地管理法实施条例》"
+      ],
+      "handling": "责令退还非法占用的土地；没收地上建筑物；罚款",
+      "keywords": [
+        "非法占地",
+        "未经批准",
+        "超批准数量"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "RE002",
+      "name": "违规用地",
+      "category": "resource_env",
+      "sub_category": "土地资源管理",
+      "description": "建设单位未经批准改变土地建设用途；未履行占补平衡规定；临时用地到期不归还",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_RE002_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "改变土地用途",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RE002_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "临时用地",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RE002_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "占补平衡",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_RE002_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "resource_env",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_RE002_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，补缴土地出让金"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《土地管理法》",
+        "《土地管理法实施条例》"
+      ],
+      "handling": "责令改正，补缴土地出让金",
+      "keywords": [
+        "改变土地用途",
+        "临时用地",
+        "占补平衡"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "RE003",
+      "name": "环境影响评价违规",
+      "category": "resource_env",
+      "sub_category": "环境保护",
+      "description": "建设单位未按规定重新报批或者报请重新审核环境影响报告书、报告表，擅自开工建设",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_RE003_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "未批先建",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RE003_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "环评违规",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RE003_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "擅自开工",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_RE003_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "resource_env",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_RE003_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令停止建设，罚款；对责任人给予处分"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《环境影响评价法》第三十一条"
+      ],
+      "handling": "责令停止建设，罚款；对责任人给予处分",
+      "keywords": [
+        "未批先建",
+        "环评违规",
+        "擅自开工"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "RE004",
+      "name": "违反饮用水水源保护相关规定",
+      "category": "resource_env",
+      "sub_category": "环境保护",
+      "description": "在饮用水水源区内设置排污口；未经批准新建、改建或扩大排污口",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_RE004_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "饮用水水源",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RE004_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "排污口",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RE004_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "一级保护区",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RE004_3",
+          "field": "description",
+          "operator": "contains",
+          "value": "二级保护区",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_RE004_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "resource_env",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_RE004_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令关闭，罚款"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《水污染防治法》",
+        "《饮用水水源保护区污染防治管理规定》"
+      ],
+      "handling": "责令关闭，罚款",
+      "keywords": [
+        "饮用水水源",
+        "排污口",
+        "一级保护区",
+        "二级保护区"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "RE005",
+      "name": "水污染防治设施违规",
+      "category": "resource_env",
+      "sub_category": "污染防治",
+      "description": "建设项目水污染防治设施中存在国家明令禁止使用的严重污染水环境的工艺和设备",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_RE005_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "水污染防治设施",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RE005_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "工艺设备",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RE005_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "超标排放",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_RE005_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "resource_env",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_RE005_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，罚款；责令停业、关闭"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《水污染防治法》第八十三条"
+      ],
+      "handling": "责令改正，罚款；责令停业、关闭",
+      "keywords": [
+        "水污染防治设施",
+        "工艺设备",
+        "超标排放"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "RE006",
+      "name": "在自然保护区内违规建设项目",
+      "category": "resource_env",
+      "sub_category": "生态环境保护",
+      "description": "在自然保护区的核心区和缓冲区内建设生产设施；在实验区违规建设污染环境、破坏资源或者景观的生产设施",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_RE006_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "自然保护区",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RE006_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "核心区",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RE006_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "缓冲区",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RE006_3",
+          "field": "description",
+          "operator": "contains",
+          "value": "实验区",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_RE006_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "resource_env",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_RE006_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令停止建设，罚款；恢复原状"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《自然保护区条例》第三十二条"
+      ],
+      "handling": "责令停止建设，罚款；恢复原状",
+      "keywords": [
+        "自然保护区",
+        "核心区",
+        "缓冲区",
+        "实验区"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "RE007",
+      "name": "建设项目水土保持方案违规",
+      "category": "resource_env",
+      "sub_category": "生态环境保护",
+      "description": "水土保持方案未编制或未经批准而开工建设项目；水土保持设施未经验收或者验收不合格而投产使用",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_RE007_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "水土保持",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RE007_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "水土保持方案",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RE007_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "水土流失",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_RE007_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "resource_env",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_RE007_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令停止生产或者运行，罚款"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《水土保持法》",
+        "《水土保持法实施条例》"
+      ],
+      "handling": "责令停止生产或者运行，罚款",
+      "keywords": [
+        "水土保持",
+        "水土保持方案",
+        "水土流失"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "SS001",
+      "name": "骗取社保基金",
+      "category": "social_security",
+      "sub_category": "社会保险基金管理",
+      "description": "通过虚构事实、伪造材料等方式骗取社会保险基金",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_SS001_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "骗取",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_SS001_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "社保基金",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_SS001_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "欺诈",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_SS001_3",
+          "field": "description",
+          "operator": "contains",
+          "value": "虚构",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_SS001_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "social_security",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_SS001_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令退回骗取的社会保险金；罚款；追究刑事责任"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《社会保险法》第八十七条",
+        "《刑法》"
+      ],
+      "handling": "责令退回骗取的社会保险金；罚款；追究刑事责任",
+      "keywords": [
+        "骗取",
+        "社保基金",
+        "欺诈",
+        "虚构"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "SS002",
+      "name": "违规使用社保基金",
+      "category": "social_security",
+      "sub_category": "社会保险基金管理",
+      "description": "违规使用社会保险基金，用于平衡财政预算或其他用途",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_SS002_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "违规使用",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_SS002_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "挪用",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_SS002_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "侵占",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_SS002_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "social_security",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_SS002_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "追回违规资金，对责任人给予处分"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《社会保险法》第六十四条",
+        "《财政违法行为处罚处分条例》"
+      ],
+      "handling": "追回违规资金，对责任人给予处分",
+      "keywords": [
+        "违规使用",
+        "挪用",
+        "侵占"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "SS003",
+      "name": "违规发放社保待遇",
+      "category": "social_security",
+      "sub_category": "社会保险待遇",
+      "description": "向不符合条件的人员发放社会保险待遇；重复领取社会保险待遇；参保人员死亡后继续领取社会保险待遇",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_SS003_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "违规发放",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_SS003_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "重复领取",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_SS003_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "死亡后继续领取",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_SS003_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "social_security",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_SS003_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "追回违规发放的待遇"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《社会保险法》",
+        "《社会保险基金监督举报工作管理办法》"
+      ],
+      "handling": "追回违规发放的待遇",
+      "keywords": [
+        "违规发放",
+        "重复领取",
+        "死亡后继续领取"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "RV001",
+      "name": "乡村振兴政策落实不到位",
+      "category": "rural_village",
+      "sub_category": "政策落实",
+      "description": "未按要求完成乡村振兴目标任务；政策措施执行不到位",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_RV001_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "政策落实",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RV001_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "乡村振兴",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RV001_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "目标任务",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_RV001_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "rural_village",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_RV001_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，对责任人给予处分"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《乡村振兴战略规划(2018-2022年)》"
+      ],
+      "handling": "责令改正，对责任人给予处分",
+      "keywords": [
+        "政策落实",
+        "乡村振兴",
+        "目标任务"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "RV002",
+      "name": "套取骗取惠农资金",
+      "category": "rural_village",
+      "sub_category": "资金管理",
+      "description": "通过编制虚假材料、虚构项目等方式套取骗取惠农资金、扶贫资金",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_RV002_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "套取",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RV002_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "骗取",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RV002_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "惠农资金",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RV002_3",
+          "field": "description",
+          "operator": "contains",
+          "value": "扶贫资金",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RV002_4",
+          "field": "description",
+          "operator": "contains",
+          "value": "虚报冒领",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_RV002_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "rural_village",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_RV002_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "追回违规资金，收缴财政；追究责任人责任"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《财政违法行为处罚处分条例》",
+        "《扶贫资金管理办法》"
+      ],
+      "handling": "追回违规资金，收缴财政；追究责任人责任",
+      "keywords": [
+        "套取",
+        "骗取",
+        "惠农资金",
+        "扶贫资金",
+        "虚报冒领"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "RV003",
+      "name": "截留挪用惠农资金",
+      "category": "rural_village",
+      "sub_category": "资金管理",
+      "description": "截留、挪用惠农资金用于其他支出",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_RV003_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "截留",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RV003_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "挪用",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RV003_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "惠农资金",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_RV003_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "rural_village",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_RV003_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "追回被截留、挪用的资金"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《财政违法行为处罚处分条例》"
+      ],
+      "handling": "追回被截留、挪用的资金",
+      "keywords": [
+        "截留",
+        "挪用",
+        "惠农资金"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "RV004",
+      "name": "扶贫项目实施不规范",
+      "category": "rural_village",
+      "sub_category": "项目实施",
+      "description": "扶贫项目未按规定招标；项目未按计划实施；项目验收不规范",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_RV004_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "扶贫项目",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RV004_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "项目实施",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_RV004_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "未招标",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_RV004_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "rural_village",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_RV004_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，罚款"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《政府采购法》",
+        "《招标投标法》",
+        "《扶贫项目管理办法》"
+      ],
+      "handling": "责令改正，罚款",
+      "keywords": [
+        "扶贫项目",
+        "项目实施",
+        "未招标"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "EC001",
+      "name": "教育经费违规使用",
+      "category": "education_culture",
+      "sub_category": "教育经费管理",
+      "description": "挤占、挪用教育经费用于其他支出；教育经费未按规定使用",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_EC001_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "教育经费",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_EC001_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "违规使用",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_EC001_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "挤占挪用",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_EC001_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "education_culture",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_EC001_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "追回违规资金，责令改正"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《教育法》",
+        "《教育经费管理暂行办法》"
+      ],
+      "handling": "追回违规资金，责令改正",
+      "keywords": [
+        "教育经费",
+        "违规使用",
+        "挤占挪用"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "EC002",
+      "name": "违规收费",
+      "category": "education_culture",
+      "sub_category": "收费管理",
+      "description": "违反规定自立项目收费或超标准收费",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_EC002_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "违规收费",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_EC002_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "自立项目收费",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_EC002_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "超标准收费",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_EC002_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "education_culture",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_EC002_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令停止违规行为，退还违规收取的费用"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《教育收费管理暂行办法》",
+        "《价格法》"
+      ],
+      "handling": "责令停止违规行为，退还违规收取的费用",
+      "keywords": [
+        "违规收费",
+        "自立项目收费",
+        "超标准收费"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FD001",
+      "name": "预算编制不规范",
+      "category": "fiscal_debt",
+      "sub_category": "预算管理",
+      "description": "预算编制不完整、不细化；未将政府性基金预算和国有资本经营预算纳入预算管理",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_FD001_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "预算编制",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FD001_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "不规范",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FD001_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "细化",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FD001_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fiscal_debt",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_FD001_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《预算法》"
+      ],
+      "handling": "责令改正",
+      "keywords": [
+        "预算编制",
+        "不规范",
+        "细化"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FD002",
+      "name": "财政收入违规",
+      "category": "fiscal_debt",
+      "sub_category": "财政收入",
+      "description": "采取空转等方式虚增财政收入；违规减免或缓征财政收入",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_FD002_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "财政收入",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FD002_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "违规",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FD002_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "空转",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FD002_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fiscal_debt",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_FD002_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，追回违规资金"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《预算法》,《财政违法行为处罚处分条例》"
+      ],
+      "handling": "责令改正，追回违规资金",
+      "keywords": [
+        "财政收入",
+        "违规",
+        "空转"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FD003",
+      "name": "财政支出违规",
+      "category": "fiscal_debt",
+      "sub_category": "财政支出",
+      "description": "虚列财政支出；违反规定拨付财政资金",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_FD003_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "财政支出",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FD003_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "违规",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FD003_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "虚列支出",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FD003_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fiscal_debt",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_FD003_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，追回违规资金"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《预算法》,《财政违法行为处罚处分条例》"
+      ],
+      "handling": "责令改正，追回违规资金",
+      "keywords": [
+        "财政支出",
+        "违规",
+        "虚列支出"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FD004",
+      "name": "违规举债",
+      "category": "fiscal_debt",
+      "sub_category": "债务管理",
+      "description": "政府部门以文件、会议纪要等形式违规举债，或通过变相方式举债形成隐性债务",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_FD004_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "违规举债",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FD004_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "政府性债务",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FD004_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "变相举债",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FD004_3",
+          "field": "description",
+          "operator": "contains",
+          "value": "隐性债务",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FD004_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fiscal_debt",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_FD004_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正；对责任人给予处分，追究问责"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《预算法》,《地方政府隐性债务问责办法》"
+      ],
+      "handling": "责令改正；对责任人给予处分，追究问责",
+      "keywords": [
+        "违规举债",
+        "政府性债务",
+        "变相举债",
+        "隐性债务"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FD005",
+      "name": "违规担保",
+      "category": "fiscal_debt",
+      "sub_category": "债务管理",
+      "description": "违法违规为他人提供担保或承诺",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_FD005_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "违规担保",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FD005_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "承诺函",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FD005_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "担保函",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FD005_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "fiscal_debt",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_FD005_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正，对责任人给予处分"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《预算法》,《地方政府隐性债务问责办法》"
+      ],
+      "handling": "责令改正，对责任人给予处分",
+      "keywords": [
+        "违规担保",
+        "承诺函",
+        "担保函"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FL001",
+      "name": "国外贷援款项目立项违规",
+      "category": "foreign_aid",
+      "sub_category": "项目立项",
+      "description": "国外贷援款项目未经批准擅自立项；项目可行性研究不充分",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_FL001_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "国外贷援款",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FL001_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "项目立项",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FL001_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "未经批准",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FL001_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "foreign_aid",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_FL001_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《国际金融组织和外国政府贷款赠款管理办法》"
+      ],
+      "handling": "责令改正",
+      "keywords": [
+        "国外贷援款",
+        "项目立项",
+        "未经批准"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FL002",
+      "name": "国外贷援款资金违规使用",
+      "category": "foreign_aid",
+      "sub_category": "资金管理",
+      "description": "挪用国外贷援款资金；资金未按规定用途使用",
+      "severity": "重大",
+      "priority": 5,
+      "conditions": [
+        {
+          "condition_id": "cond_FL002_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "国外贷援款",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FL002_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "资金使用",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FL002_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "挪用",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FL002_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "foreign_aid",
+            "severity": "重大"
+          }
+        },
+        {
+          "action_id": "action_FL002_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "追回违规资金，罚款"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《国际金融组织和外国政府贷款赠款管理办法》",
+        "《财政违法行为处罚处分条例》"
+      ],
+      "handling": "追回违规资金，罚款",
+      "keywords": [
+        "国外贷援款",
+        "资金使用",
+        "挪用"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    },
+    {
+      "rule_id": "FL003",
+      "name": "国外贷援款项目采购违规",
+      "category": "foreign_aid",
+      "sub_category": "采购管理",
+      "description": "国外贷援款项目采购未按规定招标；采购程序不规范",
+      "severity": "重要",
+      "priority": 3,
+      "conditions": [
+        {
+          "condition_id": "cond_FL003_0",
+          "field": "description",
+          "operator": "contains",
+          "value": "国外贷援款",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FL003_1",
+          "field": "description",
+          "operator": "contains",
+          "value": "采购",
+          "logical_operator": "AND"
+        },
+        {
+          "condition_id": "cond_FL003_2",
+          "field": "description",
+          "operator": "contains",
+          "value": "招标",
+          "logical_operator": "AND"
+        }
+      ],
+      "actions": [
+        {
+          "action_id": "action_FL003_1",
+          "action_type": "classify",
+          "parameters": {
+            "category": "foreign_aid",
+            "severity": "重要"
+          }
+        },
+        {
+          "action_id": "action_FL003_2",
+          "action_type": "recommend",
+          "parameters": {
+            "recommendations": [
+              "责令改正"
+            ]
+          }
+        }
+      ],
+      "regulation_basis": [
+        "《招标投标法》",
+        "《政府采购法》"
+      ],
+      "handling": "责令改正",
+      "keywords": [
+        "国外贷援款",
+        "采购",
+        "招标"
+      ],
+      "status": "active",
+      "created_at": "2026-04-13T18:09:20.219406",
+      "updated_at": "2026-04-13T18:09:20.219406"
+    }
+  ],
+  "updated_at": "2026-04-15T09:30:25.065394"
+}

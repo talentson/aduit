@@ -1,0 +1,94 @@
+{
+  "test_queries": [
+    {
+      "query": "审计机关有哪些独立监督权",
+      "expected_ids": ["R001"],
+      "relevant_category": "法规条文",
+      "description": "测试法规条文检索"
+    },
+    {
+      "query": "预算编制的基本要求是什么",
+      "expected_ids": ["R003"],
+      "relevant_category": "法规条文",
+      "description": "测试预算法相关检索"
+    },
+    {
+      "query": "政府投资需要满足什么原则",
+      "expected_ids": ["R004"],
+      "relevant_category": "法规条文",
+      "description": "测试政府投资条例检索"
+    },
+    {
+      "query": "超预算支出未按规定审批",
+      "expected_ids": ["I001"],
+      "relevant_category": "审计问题",
+      "description": "测试审计问题检索"
+    },
+    {
+      "query": "虚列支出套取资金",
+      "expected_ids": ["I002"],
+      "relevant_category": "审计问题",
+      "description": "测试财务违规问题检索"
+    },
+    {
+      "query": "资产管理不规范",
+      "expected_ids": ["I003"],
+      "relevant_category": "审计问题",
+      "description": "测试资产管理问题检索"
+    },
+    {
+      "query": "规避招标围标串标",
+      "expected_ids": ["I004"],
+      "relevant_category": "审计问题",
+      "description": "测试采购违规问题检索"
+    },
+    {
+      "query": "违规发放津贴补贴",
+      "expected_ids": ["I005"],
+      "relevant_category": "审计问题",
+      "description": "测试八项规定问题检索"
+    },
+    {
+      "query": "白条入账现金管理不规范",
+      "expected_ids": ["I006"],
+      "relevant_category": "审计问题",
+      "description": "测试财务管理问题检索"
+    },
+    {
+      "query": "内部控制缺失",
+      "expected_ids": ["I007"],
+      "relevant_category": "审计问题",
+      "description": "测试内控问题检索"
+    },
+    {
+      "query": "政府采购违规案例",
+      "expected_ids": ["C001"],
+      "relevant_category": "审计案例",
+      "description": "测试审计案例检索"
+    },
+    {
+      "query": "国有企业资产审计",
+      "expected_ids": ["C002"],
+      "relevant_category": "审计案例",
+      "description": "测试国企案例检索"
+    },
+    {
+      "query": "政府预算管理审计重点",
+      "expected_ids": ["K001"],
+      "relevant_category": "行业知识",
+      "description": "测试行业知识检索"
+    },
+    {
+      "query": "科研经费审计方法",
+      "expected_ids": ["K002"],
+      "relevant_category": "行业知识",
+      "description": "测试事业单位知识检索"
+    },
+    {
+      "query": "信贷风险审计",
+      "expected_ids": ["K003"],
+      "relevant_category": "行业知识",
+      "description": "测试金融机构知识检索"
+    }
+  ]
+}
