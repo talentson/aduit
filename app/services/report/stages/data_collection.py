@@ -10,7 +10,7 @@ class DataCollectionStage(PipelineStage):
 
     async def execute(self, ctx: ReportContext) -> ReportContext:
         try:
-            from app.audit.analyzer import audit_analyzer
+            from app.services.legacy_audit import OptimizedAuditAnalyzer as audit_analyzer
             if hasattr(audit_analyzer, "get_findings"):
                 ctx.findings = await audit_analyzer.get_findings(ctx.audit_id) or []
         except ImportError:

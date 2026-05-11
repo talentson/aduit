@@ -183,7 +183,7 @@ class OCRSkill(BaseSkill):
         return super().can_handle(context)
 
     async def execute(self, context: SkillContext) -> SkillResult:
-        from app.audit.document import OCRProcessor
+        from app.services.legacy_audit import OCRProcessor
 
         try:
             ocr = OCRProcessor()

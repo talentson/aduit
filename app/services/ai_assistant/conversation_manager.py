@@ -7,7 +7,7 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional
 
-from app.audit.analyzer import OptimizedAuditAnalyzer
+from app.services.legacy_audit import OptimizedAuditAnalyzer
 from app.core.logger import logger
 from app.services.ai_assistant.constants import ISSUE_CATEGORIES, MODEL_PRIORITY
 from app.services.analysis_session import (

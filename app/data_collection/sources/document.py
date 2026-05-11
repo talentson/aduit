@@ -3,7 +3,7 @@ import os
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from app.audit.document import OCRProcessor, OptimizedDocumentParser
+from app.services.legacy_audit import OCRProcessor, OptimizedDocumentParser
 
 # logger migrated to app.core.logger
 class DocumentDataCollector:

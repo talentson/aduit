@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from functools import wraps
 
-from app.audit.analyzer import OptimizedAuditAnalyzer
+from app.services.legacy_audit import OptimizedAuditAnalyzer
 from app.core.logger import logger
 from app.core.fault_tolerance import (
     RetryConfig,

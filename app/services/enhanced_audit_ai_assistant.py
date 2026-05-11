@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Callable
 from enum import Enum
 
-from app.audit.analyzer import OptimizedAuditAnalyzer
+from app.services.legacy_audit import OptimizedAuditAnalyzer
 from app.core.logger import logger
 from app.services.audit_rules_database import audit_rules_database as rules_db
 from app.services.document_parser import create_parser

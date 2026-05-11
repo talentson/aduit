@@ -1,6 +1,6 @@
 from typing import Dict, List, Any
 from app.services.interfaces.audit_analyzer import AuditAnalyzerInterface
-from app.audit.analyzer import OptimizedAuditAnalyzer
+from app.services.legacy_audit import OptimizedAuditAnalyzer
 
 
 class AuditAnalyzerService(AuditAnalyzerInterface):
