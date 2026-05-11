@@ -4,8 +4,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List
 
-from app.audit.doc_parser import CacheManager, OCRProcessor
-from app.audit.doc_format_parser import parse_excel, parse_word, parse_pdf, parse_text, parse_csv
+from app.services._legacy_audit.doc_parser import CacheManager, OCRProcessor
+from app.services._legacy_audit.doc_format_parser import parse_excel, parse_word, parse_pdf, parse_text, parse_csv
 
 
 class OptimizedDocumentParser:

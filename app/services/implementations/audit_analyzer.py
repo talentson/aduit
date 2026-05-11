@@ -21,7 +21,7 @@ class AuditAnalyzerService(AuditAnalyzerInterface):
 
     def extract_key_info(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """提取关键信息"""
-        from app.audit.analyzer import EvidenceExtractor
+        from app.services._legacy_audit.analyzer import EvidenceExtractor
         
         extractor = EvidenceExtractor()
         text = data.get('text', '')
@@ -35,7 +35,7 @@ class AuditAnalyzerService(AuditAnalyzerInterface):
 
     def match_rules(self, extracted_info: Dict[str, Any]) -> List[Dict[str, Any]]:
         """匹配规则库"""
-        from app.audit.analyzer import RuleMatcher, AuditRule
+        from app.services._legacy_audit.analyzer import RuleMatcher, AuditRule
         
         # 初始化规则
         rules = [

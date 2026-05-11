@@ -1,4 +1,4 @@
-from app.audit.analyzer import (
+from app.services._legacy_audit.analyzer import (
     AuditRule,
     AuditIssue,
     OptimizedAuditAnalyzer,
@@ -14,7 +14,7 @@ from app.audit.analyzer import (
     audit_report_generator,
 )
 
-from app.audit.audit_utils import (
+from app.services._legacy_audit.audit_utils import (
     AuditEfficiencyTools,
     AuditDocumentGenerator,
     create_audit_efficiency_tools,

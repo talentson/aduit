@@ -5,8 +5,8 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from app.audit.doc_parser_engine import OptimizedDocumentParser
-from app.audit.audit_doc_generator import AuditDocumentGenerator
+from app.services._legacy_audit.doc_parser_engine import OptimizedDocumentParser
+from app.services._legacy_audit.audit_doc_generator import AuditDocumentGenerator
 
 
 class ExcelTemplateGenerator:

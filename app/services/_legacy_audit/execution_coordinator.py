@@ -4,15 +4,15 @@ import re
 import time
 from typing import Any, Dict, List
 
-from app.audit.rule_engine import AuditRule, RuleMatcher, get_default_rules
-from app.audit.result_aggregator import AuditIssue
-from app.audit.evidence_extractor import EvidenceExtractor
+from app.services._legacy_audit.rule_engine import AuditRule, RuleMatcher, get_default_rules
+from app.services._legacy_audit.result_aggregator import AuditIssue
+from app.services._legacy_audit.evidence_extractor import EvidenceExtractor
 from app.core.logger import logger
 from app.services.llm import llm_manager
 
 
 class OptimizedAuditAnalyzer:
-    """优化版审计分析器 - 高效发现审计问题"""
+    """ä¼åçå®¡è®¡åæå¨ - é«æåç°å®¡è®¡é®é¢"""
 
     def __init__(self, max_workers: int = 4):
         self.max_workers = max_workers
@@ -22,11 +22,11 @@ class OptimizedAuditAnalyzer:
         self._progress_callback = None
 
     def set_progress_callback(self, callback):
-        """设置进度回调函数"""
+        """è®¾ç½®è¿åº¦åè°å½æ°"""
         self._progress_callback = callback
 
     def _report_progress(self, current: int, total: int, message: str = ""):
-        """报告处理进度"""
+        """æ¥åå¤çè¿åº¦"""
         if self._progress_callback:
             self._progress_callback(
                 {
@@ -40,7 +40,7 @@ class OptimizedAuditAnalyzer:
     def analyze(
         self, parsed_data: Dict[str, Any], project_name: str, audit_target: str, audit_period: str
     ) -> Dict[str, Any]:
-        """分析审计资料，查找问题（优化版）"""
+        """åæå®¡è®¡èµæï¼æ¥æ¾é®é¢ï¼ä¼åçï¼"""
         start_time = time.time()
 
         all_text = self._extract_all_text(parsed_data)
@@ -85,7 +85,7 @@ class OptimizedAuditAnalyzer:
 
         issues.sort(
             key=lambda x: (
-                0 if x.severity == "重大" else 1 if x.severity == "重要" else 2,
+                0 if x.severity == "éå¤§" else 1 if x.severity == "éè¦" else 2,
                 -x.match_score,
             )
         )
@@ -108,9 +108,9 @@ class OptimizedAuditAnalyzer:
             "issues": [self._issue_to_dict(i) for i in issues],
             "total_issues": len(issues),
             "severity_stats": {
-                "重大": len([i for i in issues if i.severity == "重大"]),
-                "重要": len([i for i in issues if i.severity == "重要"]),
-                "一�?: len([i for i in issues if i.severity == "一�?]),
+                "éå¤§": len([i for i in issues if i.severity == "éå¤§"]),
+                "éè¦": len([i for i in issues if i.severity == "éè¦"]),
+                "ä¸è?: len([i for i in issues if i.severity == "ä¸è?]),
             },
             "extracted_amounts": amounts[:20],
             "extracted_dates": dates[:20],
@@ -135,42 +135,42 @@ class OptimizedAuditAnalyzer:
         audit_period: str,
         all_text: str,
     ) -> str:
-        """使用大模型进行深度分�?""
+        """ä½¿ç¨å¤§æ¨¡åè¿è¡æ·±åº¦åæ?""
         max_issues = 20
         limited_issues = issues[:max_issues]
 
-        severity_groups = {"重大": [], "重要": [], "一�?: []}
+        severity_groups = {"éå¤§": [], "éè¦": [], "ä¸è?: []}
         for issue in limited_issues:
             if issue.severity in severity_groups:
                 severity_groups[issue.severity].append(issue)
 
-        prompt = f"""你是一名专业的审计专家，负责对审计分析结果进行深度分析和总结�?
-审计项目：{project_name}
-审计对象：{audit_target}
-审计期间：{audit_period}
+        prompt = f"""ä½ æ¯ä¸åä¸ä¸çå®¡è®¡ä¸å®¶ï¼è´è´£å¯¹å®¡è®¡åæç»æè¿è¡æ·±åº¦åæåæ»ç»ã?
+å®¡è®¡é¡¹ç®ï¼{project_name}
+å®¡è®¡å¯¹è±¡ï¼{audit_target}
+å®¡è®¡æé´ï¼{audit_period}
 
-请根据以下发现的审计问题，进行综合分析：
+è¯·æ ¹æ®ä»¥ä¸åç°çå®¡è®¡é®é¢ï¼è¿è¡ç»¼ååæï¼
 
 """
 
-        for severity in ["重大", "重要", "一�?]:
+        for severity in ["éå¤§", "éè¦", "ä¸è?]:
             if severity_groups[severity]:
-                prompt += f"【{severity}问题】\n"
+                prompt += f"ã{severity}é®é¢ã\n"
                 for i, issue in enumerate(severity_groups[severity], 1):
-                    prompt += f"{i}. 类别：{issue.category}"
-                    prompt += f"\n   描述：{issue.description}"
-                    prompt += f"\n   依据：{', '.join(issue.regulations[:2])}"
+                    prompt += f"{i}. ç±»å«ï¼{issue.category}"
+                    prompt += f"\n   æè¿°ï¼{issue.description}"
+                    prompt += f"\n   ä¾æ®ï¼{', '.join(issue.regulations[:2])}"
                     prompt += "\n"
 
         if len(issues) > max_issues:
-            prompt += f"... 等共{len(issues)}个问题\n\n"
+            prompt += f"... ç­å±{len(issues)}ä¸ªé®é¢\n\n"
 
         prompt += """
-请提供以下分析：
-1. 综合评价：对审计发现的问题进行整体评价，分析问题的严重程度和影响范围
-2. 问题关联：分析不同问题之间的关联关系，是否存在系统性问�?3. 风险评估：评估这些问题可能带来的风险和后�?4. 改进建议：基于发现的问题，提出具体的改进措施和建�?5. 优先级建议：对需要优先处理的问题进行排序
-6. 合规建议：针对发现的问题，提供具体的合规建议和整改方�?
-请提供专业、客观、全面的分析，使用中文回答，控制�?00字以内�?"""
+è¯·æä¾ä»¥ä¸åæï¼
+1. ç»¼åè¯ä»·ï¼å¯¹å®¡è®¡åç°çé®é¢è¿è¡æ´ä½è¯ä»·ï¼åæé®é¢çä¸¥éç¨åº¦åå½±åèå´
+2. é®é¢å³èï¼åæä¸åé®é¢ä¹é´çå³èå³ç³»ï¼æ¯å¦å­å¨ç³»ç»æ§é®é¢?3. é£é©è¯ä¼°ï¼è¯ä¼°è¿äºé®é¢å¯è½å¸¦æ¥çé£é©ååæ?4. æ¹è¿å»ºè®®ï¼åºäºåç°çé®é¢ï¼æåºå·ä½çæ¹è¿æªæ½åå»ºè®?5. ä¼åçº§å»ºè®®ï¼å¯¹éè¦ä¼åå¤ççé®é¢è¿è¡æåº
+6. åè§å»ºè®®ï¼éå¯¹åç°çé®é¢ï¼æä¾å·ä½çåè§å»ºè®®åæ´æ¹æ¹æ¡?
+è¯·æä¾ä¸ä¸ãå®¢è§ãå¨é¢çåæï¼ä½¿ç¨ä¸­æåç­ï¼æ§å¶å?00å­ä»¥åã?"""
 
         models = ["ollama-qwen3-8b", "ollama-llama3", "ollama-phi3", "openai-gpt4o"]
 
@@ -179,7 +179,7 @@ class OptimizedAuditAnalyzer:
                 messages = [
                     {
                         "role": "system",
-                        "content": "你是一名专业的审计专家，精通审计法规和实务，能够提供专业的审计分析和建议。请基于审计准则和法规要求，提供详细、准确的分析报告�?,
+                        "content": "ä½ æ¯ä¸åä¸ä¸çå®¡è®¡ä¸å®¶ï¼ç²¾éå®¡è®¡æ³è§åå®å¡ï¼è½å¤æä¾ä¸ä¸çå®¡è®¡åæåå»ºè®®ãè¯·åºäºå®¡è®¡åååæ³è§è¦æ±ï¼æä¾è¯¦ç»ãåç¡®çåææ¥åã?,
                     },
                     {"role": "user", "content": prompt},
                 ]
@@ -190,10 +190,10 @@ class OptimizedAuditAnalyzer:
                 logger.error(f"Model {model} error: {e}")
                 continue
 
-        return "AI分析暂时不可用，已使用规则引擎进行分析。请检查大模型配置或网络连接�?
+        return "AIåæææ¶ä¸å¯ç¨ï¼å·²ä½¿ç¨è§åå¼æè¿è¡åæãè¯·æ£æ¥å¤§æ¨¡åéç½®æç½ç»è¿æ¥ã?
 
     def _extract_all_text(self, parsed_data: Dict) -> str:
-        """提取所有文本内�?""
+        """æåææææ¬åå®?""
         texts = []
         total_length = 0
         max_total_length = 500000
@@ -234,7 +234,7 @@ class OptimizedAuditAnalyzer:
     def _create_issue_from_keywords(
         self, rule: AuditRule, keywords: List[str], text: str, project_name: str
     ) -> AuditIssue:
-        """从关键词匹配创建问题"""
+        """ä»å³é®è¯å¹éåå»ºé®é¢"""
         evidence = []
         contexts = []
 
@@ -246,7 +246,7 @@ class OptimizedAuditAnalyzer:
         return AuditIssue(
             issue_id=f"{rule.id}-{hashlib.md5(str(keywords).encode()).hexdigest()[:6]}",
             category=rule.category,
-            description=f"发现关键词：{', '.join(keywords[:3])}",
+            description=f"åç°å³é®è¯ï¼{', '.join(keywords[:3])}",
             severity=rule.severity,
             evidence=evidence[:5],
             regulations=rule.regulations,
@@ -258,13 +258,13 @@ class OptimizedAuditAnalyzer:
     def _create_issue_from_patterns(
         self, rule: AuditRule, matches: List[re.Match], text: str, project_name: str
     ) -> AuditIssue:
-        """从模式匹配创建问�?""
+        """ä»æ¨¡å¼å¹éåå»ºé®é¢?""
         evidence = [m.group(0) for m in matches[:5]]
 
         return AuditIssue(
             issue_id=f"{rule.id}-{hashlib.md5(str(evidence).encode()).hexdigest()[:6]}",
             category=rule.category,
-            description=f"发现匹配模式：{matches[0].group(0)[:50]}...",
+            description=f"åç°å¹éæ¨¡å¼ï¼{matches[0].group(0)[:50]}...",
             severity=rule.severity,
             evidence=evidence,
             regulations=rule.regulations,
@@ -274,7 +274,7 @@ class OptimizedAuditAnalyzer:
         )
 
     def _issue_to_dict(self, issue: AuditIssue) -> Dict:
-        """将问题对象转换为字典"""
+        """å°é®é¢å¯¹è±¡è½¬æ¢ä¸ºå­å¸"""
         return {
             "issue_id": issue.issue_id,
             "category": issue.category,
@@ -290,7 +290,7 @@ class OptimizedAuditAnalyzer:
         }
 
     def analyze_financial_data(self, financial_data: Dict) -> List[Dict]:
-        """分析财务数据，查找异�?""
+        """åæè´¢å¡æ°æ®ï¼æ¥æ¾å¼å¸?""
         issues = []
 
         for key, value in financial_data.items():
@@ -299,19 +299,19 @@ class OptimizedAuditAnalyzer:
                 if amount < 0:
                     issues.append(
                         {
-                            "category": "财务数据异常",
-                            "description": f"{key} 出现负�? {amount}",
-                            "severity": "重要",
-                            "evidence": [f"金额: {amount}"],
+                            "category": "è´¢å¡æ°æ®å¼å¸¸",
+                            "description": f"{key} åºç°è´å? {amount}",
+                            "severity": "éè¦",
+                            "evidence": [f"éé¢: {amount}"],
                         }
                     )
             elif isinstance(value, (int, float)) and value < 0:
                 issues.append(
                     {
-                        "category": "财务数据异常",
-                        "description": f"{key} 出现负�? {value}",
-                        "severity": "重要",
-                        "evidence": [f"金额: {value}"],
+                        "category": "è´¢å¡æ°æ®å¼å¸¸",
+                        "description": f"{key} åºç°è´å? {value}",
+                        "severity": "éè¦",
+                        "evidence": [f"éé¢: {value}"],
                     }
                 )
 
@@ -319,5 +319,5 @@ class OptimizedAuditAnalyzer:
 
 
 def create_analyzer(max_workers: int = 4) -> OptimizedAuditAnalyzer:
-    """创建审计分析器实�?""
+    """åå»ºå®¡è®¡åæå¨å®ä¾?""
     return OptimizedAuditAnalyzer(max_workers=max_workers)

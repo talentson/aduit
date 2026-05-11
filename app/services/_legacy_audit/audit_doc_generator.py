@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any, Dict
 
-from app.audit.doc_generator import DocumentGenerator
+from app.services._legacy_audit.doc_generator import DocumentGenerator
 
 
 class AuditDocumentGenerator(DocumentGenerator):

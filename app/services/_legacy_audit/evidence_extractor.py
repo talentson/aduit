@@ -6,17 +6,15 @@ from typing import Any, Dict, List, Optional
 from app.core.logger import logger
 from app.services.document_parser_optimized import create_parser
 from app.services.llm import llm_manager
-import logging
-logger = logging.getLogger(__name__)
-
+from app.core.logger import logger
 
 class EvidenceExtractor:
-    """证据提取�?- 自动提取相关证据"""
+    """证据提取�?- 自动提取相关证据"""
 
     CONTEXT_WINDOW = 200
 
     def extract_evidence(self, text: str, keyword: str, context_size: int = None) -> Dict[str, Any]:
-        """提取关键词相关的证据上下�?""
+        """提取关键词相关的证据上下�?""
         context_size = context_size or self.CONTEXT_WINDOW
         evidence = {"keyword": keyword, "contexts": [], "positions": [], "count": 0}
 
@@ -52,9 +50,9 @@ class EvidenceExtractor:
     def extract_amounts(self, text: str) -> List[Dict[str, Any]]:
         """提取金额信息"""
         patterns = [
-            r"(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(万元|元|�?",
-            r"(¥|�?\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)",
-            r"人民币\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(万元|元|�??",
+            r"(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(万元|元|�?",
+            r"(¥|�?\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)",
+            r"人民币\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(万元|元|�??",
         ]
 
         amounts = []
@@ -63,9 +61,9 @@ class EvidenceExtractor:
                 amount_str = match.group(1).replace(",", "")
                 try:
                     amount = float(amount_str)
-                    if "�? in match.group(0):
+                    if "�? in match.group(0):
                         amount *= 10000
-                    elif "�? in match.group(0):
+                    elif "�? in match.group(0):
                         amount *= 100000000
 
                     amounts.append(
@@ -85,9 +83,9 @@ class EvidenceExtractor:
     def extract_dates(self, text: str) -> List[Dict[str, Any]]:
         """提取日期信息"""
         patterns = [
-            r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*�?",
+            r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*�?",
             r"(\d{4})[年\-/](\d{1,2})[月\-/](\d{1,2})",
-            r"(\d{1,2})\s*月\s*(\d{1,2})\s*�?,
+            r"(\d{1,2})\s*月\s*(\d{1,2})\s*�?,
         ]
 
         dates = []
@@ -115,7 +113,7 @@ class AuditEvidenceExtractor:
     ) -> Dict[str, Any]:
         """从上传文档中提取审计证据"""
 
-        logger.info(f"开始提取审计证�? {project_name}, 文件�? {len(file_paths)}")
+        logger.info(f"开始提取审计证�? {project_name}, 文件�? {len(file_paths)}")
 
         parsed_data = self.parser.parse_files(file_paths)
 
@@ -148,14 +146,14 @@ class AuditEvidenceExtractor:
     def _extract_financial_data(self, parsed_data: Dict, evidence_data: Dict):
         """提取财务数据"""
         financial_patterns = [
-            (r"收入[�?\s]*(\d+[,�?\d]*[万亿元]?)", "收入"),
-            (r"支出[�?\s]*(\d+[,�?\d]*[万亿元]?)", "支出"),
-            (r"利润[�?\s]*(\d+[,�?\d]*[万亿元]?)", "利润"),
-            (r"资产[�?\s]*(\d+[,�?\d]*[万亿元]?)", "资产"),
-            (r"负债[�?\s]*(\d+[,�?\d]*[万亿元]?)", "负�?),
-            (r"净资产[�?\s]*(\d+[,�?\d]*[万亿元]?)", "净资产"),
-            (r"预算[�?\s]*(\d+[,�?\d]*[万亿元]?)", "预算"),
-            (r"决算[�?\s]*(\d+[,�?\d]*[万亿元]?)", "决算"),
+            (r"收入[�?\s]*(\d+[,�?\d]*[万亿元]?)", "收入"),
+            (r"支出[�?\s]*(\d+[,�?\d]*[万亿元]?)", "支出"),
+            (r"利润[�?\s]*(\d+[,�?\d]*[万亿元]?)", "利润"),
+            (r"资产[�?\s]*(\d+[,�?\d]*[万亿元]?)", "资产"),
+            (r"负债[�?\s]*(\d+[,�?\d]*[万亿元]?)", "负�?),
+            (r"净资产[�?\s]*(\d+[,�?\d]*[万亿元]?)", "净资产"),
+            (r"预算[�?\s]*(\d+[,�?\d]*[万亿元]?)", "预算"),
+            (r"决算[�?\s]*(\d+[,�?\d]*[万亿元]?)", "决算"),
         ]
 
         for doc in parsed_data.get("documents", []):
@@ -193,10 +191,10 @@ class AuditEvidenceExtractor:
     def _extract_transactions(self, parsed_data: Dict, evidence_data: Dict):
         """提取交易记录"""
         transaction_patterns = [
-            r"(\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日]?)\s*[,，]\s*([^,，]+?)\s*[,，]\s*(\d+[,�?\d]*[元]?)",
-            r"支付[了]?\s*(\d+[,�?\d]*[元]?)\s*给\s*([^\s]{2,20})",
-            r"收到[了]?\s*(\d+[,�?\d]*[元]?)\s*来自\s*([^\s]{2,20})",
-            r"转账[了]?\s*(\d+[,�?\d]*[元]?)\s*[,，]\s*([^\s]{2,20})",
+            r"(\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日]?)\s*[,，]\s*([^,，]+?)\s*[,，]\s*(\d+[,�?\d]*[元]?)",
+            r"支付[了]?\s*(\d+[,�?\d]*[元]?)\s*给\s*([^\s]{2,20})",
+            r"收到[了]?\s*(\d+[,�?\d]*[元]?)\s*来自\s*([^\s]{2,20})",
+            r"转账[了]?\s*(\d+[,�?\d]*[元]?)\s*[,，]\s*([^\s]{2,20})",
         ]
 
         for doc in parsed_data.get("documents", []):
@@ -237,12 +235,12 @@ class AuditEvidenceExtractor:
     def _extract_contracts(self, parsed_data: Dict, evidence_data: Dict):
         """提取合同信息"""
         contract_patterns = [
-            r"合同[名称]?[�?\s]*([^\n]{2,50})",
-            r"合同号[码]?[�?\s]*([A-Z0-9]{5,30})",
-            r"签订日期[�?\s]*(\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日]?)",
-            r"甲方[�?\s]*([^\n]{2,30})",
-            r"乙方[�?\s]*([^\n]{2,30})",
-            r"合同金额[�?\s]*(\d+[,�?\d]*[万亿元]?)",
+            r"合同[名称]?[�?\s]*([^\n]{2,50})",
+            r"合同号[码]?[�?\s]*([A-Z0-9]{5,30})",
+            r"签订日期[�?\s]*(\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日]?)",
+            r"甲方[�?\s]*([^\n]{2,30})",
+            r"乙方[�?\s]*([^\n]{2,30})",
+            r"合同金额[�?\s]*(\d+[,�?\d]*[万亿元]?)",
         ]
 
         for doc in parsed_data.get("documents", []):
@@ -256,7 +254,7 @@ class AuditEvidenceExtractor:
                         pattern.split("[")[1]
                         .split("]")[0]
                         .replace("名称", "name")
-                        .replace("�?, "id")
+                        .replace("�?, "id")
                         .replace("日期", "date")
                         .replace("金额", "amount")
                     )
@@ -317,7 +315,7 @@ class AuditEvidenceExtractor:
                     )
 
     def _find_column(self, headers: List[str], candidates: List[str]) -> Optional[str]:
-        """查找匹配的列�?""
+        """查找匹配的列�?""
         for candidate in candidates:
             for header in headers:
                 if candidate.lower() in header.lower():
@@ -329,35 +327,35 @@ class AuditEvidenceExtractor:
         summary_parts = []
 
         if evidence_data.get("financial_data"):
-            summary_parts.append(f"发现财务数据 {len(evidence_data['financial_data'])} �?)
+            summary_parts.append(f"发现财务数据 {len(evidence_data['financial_data'])} �?)
 
         if evidence_data.get("transactions"):
-            summary_parts.append(f"发现交易记录 {len(evidence_data['transactions'])} �?)
+            summary_parts.append(f"发现交易记录 {len(evidence_data['transactions'])} �?)
 
         if evidence_data.get("contracts"):
-            summary_parts.append(f"发现合同 {len(evidence_data['contracts'])} �?)
+            summary_parts.append(f"发现合同 {len(evidence_data['contracts'])} �?)
 
         if evidence_data.get("budget_data"):
-            summary_parts.append(f"发现预算数据 {len(evidence_data['budget_data'])} �?)
+            summary_parts.append(f"发现预算数据 {len(evidence_data['budget_data'])} �?)
 
         if evidence_data.get("key_events"):
-            summary_parts.append(f"发现关键事件 {len(evidence_data['key_events'])} �?)
+            summary_parts.append(f"发现关键事件 {len(evidence_data['key_events'])} �?)
 
-        return "; ".join(summary_parts) if summary_parts else "未发现明显异常数�?
+        return "; ".join(summary_parts) if summary_parts else "未发现明显异常数�?
 
-    def generate_evidence_document(self, evidence_data: Dict, document_type: str = "取证�?) -> str:
-        """生成审计取证单文�?""
+    def generate_evidence_document(self, evidence_data: Dict, document_type: str = "取证�?) -> str:
+        """生成审计取证单文�?""
 
         project_info = evidence_data.get("project_info", {})
 
-        prompt = f"""请根据以下审计证据数据，生成一份规范的审计{document_type}�?
+        prompt = f"""请根据以下审计证据数据，生成一份规范的审计{document_type}�?
 
 ## 项目信息
 - 审计项目：{project_info.get('project_name', '')}
 - 被审计单位：{project_info.get('audit_target', '')}
 - 审计期间：{project_info.get('audit_period', '')}
 
-## 提取的审计证�?
+## 提取的审计证�?
 
 ### 财务数据
 {json.dumps(evidence_data.get('financial_data', [])[:10], ensure_ascii=False, indent=2)}
@@ -371,15 +369,15 @@ class AuditEvidenceExtractor:
 ### 关键事件
 {json.dumps(evidence_data.get('key_events', [])[:10], ensure_ascii=False, indent=2)}
 
-请生成完整的审计取证单，包括�?
-1. 取证单编号（自动生成：QS-年月�?序号�?
+请生成完整的审计取证单，包括�?
+1. 取证单编号（自动生成：QS-年月�?序号�?
 2. 审计项目名称
-3. 被审计单�?
+3. 被审计单�?
 4. 审计期间
 5. 取证事项
-6. 审计证据（详细列出提取的数据�?
+6. 审计证据（详细列出提取的数据�?
 7. 审计人员签字
-8. 被审计单位签�?
+8. 被审计单位签�?
 
 输出格式：完整的Word文档内容（文本格式）
 """
@@ -390,24 +388,24 @@ class AuditEvidenceExtractor:
             )
             return result
         except Exception as e:
-            logger.error(f"生成取证单失�? {str(e)}")
+            logger.error(f"生成取证单失�? {str(e)}")
             return self._generate_evidence_document_fallback(evidence_data)
 
     def _generate_evidence_document_fallback(self, evidence_data: Dict) -> str:
-        """生成取证单（备用方法�?""
+        """生成取证单（备用方法�?""
         project_info = evidence_data.get("project_info", {})
 
         doc = f"""
-审计取证�?
+审计取证�?
 
 编号：QS-{datetime.now().strftime('%Y%m%d')}-001
 
-一、项目信�?
+一、项目信�?
 审计项目：{project_info.get('project_name', '')}
 被审计单位：{project_info.get('audit_target', '')}
 审计期间：{project_info.get('audit_period', '')}
 
-二、审计证据汇�?
+二、审计证据汇�?
 
 """
 
@@ -430,19 +428,19 @@ class AuditEvidenceExtractor:
             doc += "\n"
 
         doc += f"""
-三、证据来�?
+三、证据来�?
 {evidence_data.get('evidence_summary', '')}
 
-四、审计人员：                    日期�?
+四、审计人员：                    日期�?
 
-五、被审计单位负责人：            日期�?
+五、被审计单位负责人：            日期�?
 """
 
         return doc
 
 
 def create_evidence_extractor() -> AuditEvidenceExtractor:
-    """创建审计证据提取器实�?""
+    """创建审计证据提取器实�?""
     return AuditEvidenceExtractor()
 
 

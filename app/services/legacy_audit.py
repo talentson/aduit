@@ -5,8 +5,8 @@
 待后续重构时逐步将消费者迁移到新模块（services/document/, services/extraction/ 等）。
 """
 
-from app.audit.analyzer import OptimizedAuditAnalyzer
-from app.audit.document import OCRProcessor, OptimizedDocumentParser
+from app.services._legacy_audit.analyzer import OptimizedAuditAnalyzer
+from app.services._legacy_audit.document import OCRProcessor, OptimizedDocumentParser
 
 __all__ = [
     "OptimizedAuditAnalyzer",
