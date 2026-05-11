@@ -1,5 +1,5 @@
 import json
-import logging
+from app.core.logger import logger
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -11,9 +11,7 @@ from app.database import User, UserRole
 from app.integrations.backup_restore import backup_restore_manager
 
 router = APIRouter(prefix="/api/backup", tags=["备份还原"])
-logger = logging.getLogger("api.backup_restore")
-
-
+# logger migrated to app.core.logger
 @router.get("/systems")
 def list_supported_systems(
     current_user: User = Depends(require_roles(UserRole.ADMIN)),

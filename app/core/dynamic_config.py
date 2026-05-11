@@ -7,7 +7,7 @@
 
 import hashlib
 import json
-import logging
+from app.core.logger import logger
 import os
 import threading
 from dataclasses import dataclass, field
@@ -19,9 +19,7 @@ import yaml
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 @dataclass
 class ConfigSchema:
     """配置模式定义"""

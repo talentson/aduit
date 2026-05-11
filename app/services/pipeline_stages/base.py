@@ -7,11 +7,8 @@ from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional, Callable
 from dataclasses import dataclass, field
 from enum import Enum
-import logging
-
-logger = logging.getLogger(__name__)
-
-
+from app.core.logger import logger
+# logger migrated to app.core.logger
 class StageStatus(Enum):
     """阶段执行状态"""
     PENDING = "pending"

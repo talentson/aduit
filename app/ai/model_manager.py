@@ -3,12 +3,10 @@ ML模型管理器
 提供模型单例管理，确保每个模型生命周期内仅加载一次
 """
 
-import logging
+from app.core.logger import logger
 from typing import Any, Dict, Optional, Callable
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class ModelManager:
     """ML模型单例管理器，管理所有ML模型的生命周期"""
 

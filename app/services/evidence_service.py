@@ -9,7 +9,7 @@ from typing import Dict, Any, Optional, List, Tuple
 from uuid import UUID
 
 import numpy as np
-from loguru import logger
+from app.core.logger import logger
 from sqlalchemy import select, and_, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 

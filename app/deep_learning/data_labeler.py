@@ -5,7 +5,7 @@
 
 import hashlib
 import json
-import logging
+from app.core.logger import logger
 import os
 import random
 import re
@@ -18,9 +18,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 @dataclass
 class LabeledSample:
     """标注样本"""
@@ -397,4 +395,4 @@ def prepare_training_data(
 
 
 if __name__ == "__main__":
-    print("数据标注模块已加载")
+    logger.info("数据标注模块已加载")

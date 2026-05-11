@@ -5,7 +5,7 @@
 确保系统在部分组件失效时仍能正常运行。
 """
 
-import logging
+from app.core.logger import logger
 import threading
 import time
 import traceback
@@ -16,8 +16,7 @@ from functools import wraps
 from typing import Any, Callable, Optional, TypeVar, Union
 
 # 配置日志
-logger = logging.getLogger(__name__)
-
+# logger migrated to app.core.logger
 T = TypeVar("T")
 
 

@@ -5,7 +5,7 @@ AI自我学习模块
 
 import asyncio
 import json
-import logging
+from app.core.logger import logger
 import schedule
 import time
 from datetime import datetime, timedelta
@@ -17,9 +17,7 @@ from app.data_collection.sources.audit_official import AuditOfficialCollector
 from app.data_collection.sources.social_media import SocialMediaCollector
 from app.core.config import config as app_config
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class AISelfLearning:
     """AI自我学习系统"""
 

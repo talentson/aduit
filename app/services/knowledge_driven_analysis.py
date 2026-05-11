@@ -6,7 +6,7 @@
 import asyncio
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timezone
-from loguru import logger
+from app.core.logger import logger
 
 from .unified_knowledge_base import get_knowledge_base, UnifiedKnowledgeBase
 from .vector_index import get_vector_index, FAISSVectorIndex
@@ -384,6 +384,6 @@ if __name__ == "__main__":
         
         # 执行分析
         result = await service.analyze(audit_data)
-        print(f"分析结果: {result}")
+        logger.info(f"分析结果: {result}")
     
     asyncio.run(test_analysis())

@@ -6,7 +6,7 @@ ChromaDB向量存储
 import os
 import threading
 from typing import Any, Dict, List, Optional, Callable
-from loguru import logger
+from app.core.logger import logger
 
 
 class ChromaVectorStore:

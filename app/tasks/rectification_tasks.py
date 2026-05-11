@@ -6,7 +6,7 @@
 from typing import Dict, Any, List
 from datetime import datetime
 
-from loguru import logger
+from app.core.logger import logger
 
 from app.tasks.celery_app import celery_app
 from app.database import SessionLocal

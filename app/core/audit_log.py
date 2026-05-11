@@ -1,14 +1,12 @@
 import json
-import logging
+from app.core.logger import logger
 import os
 import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-logger = logging.getLogger("core.audit_log")
-
-
+# logger migrated to app.core.logger
 class AuditLogger:
     """审计操作日志记录器"""
 

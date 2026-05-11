@@ -6,16 +6,14 @@
 import json
 import uuid
 import time
-import logging
+from app.core.logger import logger
 from enum import Enum
 from typing import Any, Dict, List, Optional, Callable
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
 from pathlib import Path
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class AnalysisStep(Enum):
     """分析流程步骤"""
     PARSING = "parsing"           # 文档解析中

@@ -6,15 +6,13 @@ v5.0.0 新增模块
 """
 
 import os
-import logging
+from app.core.logger import logger
 from typing import List, Dict, Any, Optional
 from pathlib import Path
 import chromadb
 from chromadb.config import Settings
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class ChromaVectorStore):
     """
     ChromaDB向量存储实现

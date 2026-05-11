@@ -1,13 +1,11 @@
-import logging
+from app.core.logger import logger
 import os
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from app.audit.document import OCRProcessor, OptimizedDocumentParser
 
-logger = logging.getLogger("data_collection.document")
-
-
+# logger migrated to app.core.logger
 class DocumentDataCollector:
     """文档数据采集器"""
 

@@ -199,7 +199,7 @@ def main():
 
     def progress_callback(stage: str, current: int, total: int):
         percentage = (current / total * 100) if total > 0 else 0
-        print(f"[{stage}] {current}/{total} ({percentage:.1f}%)")
+        logger.info(f"[{stage}] {current}/{total} ({percentage:.1f}%)")
 
     system = BidReviewSystem()
 
@@ -209,13 +209,13 @@ def main():
             args.output,
             progress_callback
         )
-        print(f"\n审查完成！报告已保存至: {args.output}")
+        logger.info(f"\n审查完成！报告已保存至: {args.output}")
         if 'overall_report' in results:
-            print(f"综合风险等级: {results['overall_report'].overall_risk_level.value}")
+            logger.info(f"综合风险等级: {results['overall_report'].overall_risk_level.value}")
     else:
         if args.mode in ["compliance", "full"]:
             if not args.tender or not args.bids:
-                print("错误: 符合性审查需要 --tender 和 --bids 参数")
+                logger.info("错误: 符合性审查需要 --tender 和 --bids 参数")
                 return
             report = system.review_compliance(
                 args.tender,
@@ -223,23 +223,23 @@ def main():
                 args.output,
                 progress_callback
             )
-            print(f"\n符合性审查完成！")
-            print(f"总要求项数: {report.total_requirements}")
-            print(f"报告已保存至: {args.output}")
+            logger.info(f"\n符合性审查完成！")
+            logger.info(f"总要求项数: {report.total_requirements}")
+            logger.info(f"报告已保存至: {args.output}")
 
         if args.mode in ["collusion", "full"]:
             if not args.bids or len(args.bids) < 2:
-                print("警告: 串标检测需要至少2份投标文件")
+                logger.info("警告: 串标检测需要至少2份投标文件")
                 return
             report = system.detect_collusion(
                 args.bids,
                 args.output,
                 progress_callback
             )
-            print(f"\n串标检测完成！")
-            print(f"分析投标对数: {report.total_pairs}")
-            print(f"高风险对数: {report.risk_distribution.get('高风险', 0)}")
-            print(f"报告已保存至: {args.output}")
+            logger.info(f"\n串标检测完成！")
+            logger.info(f"分析投标对数: {report.total_pairs}")
+            logger.info(f"高风险对数: {report.risk_distribution.get('高风险', 0)}")
+            logger.info(f"报告已保存至: {args.output}")
 
 
 if __name__ == "__main__":

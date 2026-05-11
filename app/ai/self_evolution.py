@@ -5,16 +5,14 @@
 
 import hashlib
 import json
-import logging
+from app.core.logger import logger
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 @dataclass
 class EvolutionConfig:
     learning_rate: float = 0.01

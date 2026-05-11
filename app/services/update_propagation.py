@@ -6,7 +6,7 @@
 import asyncio
 from typing import Optional, Dict, Any, List
 from datetime import datetime
-from loguru import logger
+from app.core.logger import logger
 
 from .message_queue import get_mq_manager, MessageQueueManager, CloudEvent
 from .cache_manager import get_cache_manager, RedisCacheManager
@@ -300,7 +300,7 @@ if __name__ == "__main__":
             updated_fields=["content", "tags"],
             updated_by="user-123"
         )
-        print(f"传播结果: {'成功' if success else '失败'}")
+        logger.info(f"传播结果: {'成功' if success else '失败'}")
         
         # 等待事件处理
         await asyncio.sleep(2)

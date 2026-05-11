@@ -21,11 +21,11 @@ def _get_logger():
     global logger
     if logger is None:
         try:
-            from loguru import logger as _logger
+            from app.core.logger import logger as _logger
             logger = _logger
         except ImportError:
             import logging
-            logger = logging.getLogger(__name__)
+            logger = logger
     return logger
 
 

@@ -8,7 +8,7 @@ import pickle
 from typing import Any, Optional, Dict, List
 from datetime import timedelta
 import redis.asyncio as redis
-from loguru import logger
+from app.core.logger import logger
 from functools import lru_cache
 
 
@@ -336,11 +336,11 @@ if __name__ == "__main__":
         # 测试设置和获取
         await cache.set("test_key", {"data": "test_value"})
         value = await cache.get("test_key")
-        print(f"获取缓存: {value}")
+        logger.info(f"获取缓存: {value}")
         
         # 测试统计
         stats = await cache.get_stats()
-        print(f"缓存统计: {stats}")
+        logger.info(f"缓存统计: {stats}")
         
         await close_cache_manager()
     

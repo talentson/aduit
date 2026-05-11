@@ -7,11 +7,8 @@ from abc import ABC, abstractmethod
 from typing import Dict, Any, Optional, List
 from datetime import datetime
 from enum import Enum
-import logging
-
-logger = logging.getLogger(__name__)
-
-
+from app.core.logger import logger
+# logger migrated to app.core.logger
 class SkillPriority(Enum):
     """技能优先级"""
     P0 = "P0"  # 核心，必须实现

@@ -4,14 +4,12 @@
 """
 
 import json
-import logging
+from app.core.logger import logger
 import random
 from dataclasses import dataclass, field
 from typing import Dict, List, Any, Optional, Callable
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 @dataclass
 class ProcessStep:
     """流程步骤"""

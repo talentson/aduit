@@ -38,7 +38,7 @@ class RerankModel:
                 # 使用基于关键词匹配的重排序
                 return self._keyword_based_rerank(query, documents, top_k)
         except Exception as e:
-            print(f"重排序失败: {e}")
+            logger.info(f"重排序失败: {e}")
             return self._keyword_based_rerank(query, documents, top_k)
 
     def _keyword_based_rerank(

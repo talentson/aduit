@@ -100,7 +100,7 @@ class BaseTask(celery_app.Task):
 
     def on_retry(self, exc, task_id, args, kwargs, einfo):
         """Called when task is retried"""
-        from loguru import logger
+        from app.core.logger import logger
         logger.warning(
             f"Task {self.name} retrying (attempt {self.request.retries + 1}/{self.max_retries})",
             task_id=task_id,
@@ -109,7 +109,7 @@ class BaseTask(celery_app.Task):
 
     def on_failure(self, exc, task_id, args, kwargs, einfo):
         """Called when task fails"""
-        from loguru import logger
+        from app.core.logger import logger
         logger.error(
             f"Task {self.name} failed",
             task_id=task_id,
@@ -119,7 +119,7 @@ class BaseTask(celery_app.Task):
 
     def on_success(self, retval, task_id, args, kwargs):
         """Called when task succeeds"""
-        from loguru import logger
+        from app.core.logger import logger
         logger.info(
             f"Task {self.name} completed successfully",
             task_id=task_id,

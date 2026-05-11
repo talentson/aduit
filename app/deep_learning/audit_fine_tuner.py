@@ -7,7 +7,7 @@ import json
 import os
 import sys
 import time
-import logging
+from app.core.logger import logger
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Callable
 from dataclasses import dataclass, field
@@ -16,9 +16,7 @@ from enum import Enum
 
 import numpy as np
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class FineTuningStage(str, Enum):
     PRETRAINING = "pretraining"
     INSTRUCTION = "instruction"
@@ -904,5 +902,5 @@ def create_fine_tuning_pipeline(
 
 
 if __name__ == "__main__":
-    print("审计模型微调管道模块已加载")
-    print(f"LoRA默认配置: rank=64, alpha=16, dropout=0.05")
+    logger.info("审计模型微调管道模块已加载")
+    logger.info(f"LoRA默认配置: rank=64, alpha=16, dropout=0.05")

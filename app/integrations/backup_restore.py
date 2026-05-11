@@ -1,5 +1,5 @@
 import json
-import logging
+from app.core.logger import logger
 import os
 import shutil
 import tempfile
@@ -10,9 +10,7 @@ from typing import Any, Dict, List, Optional
 
 from app.core.audit_log import audit_logger
 
-logger = logging.getLogger("integrations.backup_restore")
-
-
+# logger migrated to app.core.logger
 class BackupRestoreBase(ABC):
     """备份还原基类"""
 

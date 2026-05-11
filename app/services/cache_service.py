@@ -11,7 +11,7 @@ from typing import Any, Optional, Dict, List
 from datetime import datetime, timedelta
 
 import redis.asyncio as redis
-from loguru import logger
+from app.core.logger import logger
 
 from app.core.config import config
 

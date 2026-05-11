@@ -3,7 +3,7 @@ import os
 from typing import Optional
 from app.core.container import injectable
 from app.services.interfaces.database_connection import IDatabaseConnection
-from loguru import logger
+from app.core.logger import logger
 
 
 @injectable(lifetime="singleton")

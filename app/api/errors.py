@@ -10,8 +10,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 import traceback
-import logging
-
+from app.core.logger import logger
 from app.core.logger import logger
 from app.core.error_handling import AuditSystemException, ErrorCode
 

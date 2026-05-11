@@ -4,7 +4,7 @@
 提供合同风险分析的RESTful API接口
 """
 import json
-import logging
+from app.core.logger import logger
 import shutil
 import uuid
 from datetime import datetime
@@ -26,8 +26,7 @@ from app.core.rbac import require_permission, Permission
 from app.database.config import get_db
 from sqlalchemy.ext.asyncio import AsyncSession
 
-logger = logging.getLogger(__name__)
-
+# logger migrated to app.core.logger
 router = APIRouter(
     prefix="/contract-risk",
     tags=["contract_risk"],

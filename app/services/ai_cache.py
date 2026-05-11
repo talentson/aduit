@@ -9,13 +9,11 @@ import hashlib
 import json
 import time
 import threading
-import logging
+from app.core.logger import logger
 from collections import OrderedDict
 from typing import Any, Dict, List, Optional
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class AIResponseCache:
     """AI响应缓存 - 使用LRU策略"""
 

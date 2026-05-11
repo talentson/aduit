@@ -5,7 +5,7 @@
 
 import concurrent.futures
 import json
-import logging
+from app.core.logger import logger
 import os
 import re
 from dataclasses import dataclass, field
@@ -18,9 +18,7 @@ import torch
 from transformers import AutoConfig, AutoModel, AutoTokenizer
 
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 @dataclass
 class DetectionResult:
     """检测结果"""
@@ -407,4 +405,4 @@ if __name__ == "__main__":
     results = detector.detect_from_text(test_text)
 
     for r in results:
-        print(f"问题: {r.category}, 置信度: {r.confidence}")
+        logger.info(f"问题: {r.category}, 置信度: {r.confidence}")

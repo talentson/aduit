@@ -5,14 +5,12 @@
 """
 
 import json
-import logging
+from app.core.logger import logger
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import StreamingResponse
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class CacheDegradationMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         response = await call_next(request)

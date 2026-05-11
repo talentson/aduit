@@ -4,15 +4,13 @@ P0核心技能 - 持续学习与灾难性遗忘处理
 """
 
 import time
-import logging
+from app.core.logger import logger
 from typing import Dict, Any, Optional, List
 from collections import deque
 
 from app.skills.base import BaseSkill
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class ContinualLearningSkill(BaseSkill):
     """持续学习与灾难性遗忘处理技能"""
     

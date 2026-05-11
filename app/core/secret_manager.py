@@ -8,7 +8,7 @@ import secrets
 import base64
 from pathlib import Path
 from typing import List, Optional
-from loguru import logger
+from app.core.logger import logger
 from cryptography.fernet import Fernet
 
 

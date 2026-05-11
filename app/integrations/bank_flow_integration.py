@@ -254,6 +254,6 @@ def integrate_bank_flow_to_audit_system(app):
             "timestamp": "2026-03-02T12:30:00Z",
         }
 
-    print("銀行流水分析模块已成功集成到审计系统")
-    print(f"银行流水服务地址: {BANK_FLOW_SERVICE_URL}")
-    print("可通过 /audit/bank-flow/* 端点访问银行流水分析功能")
+    logger.info("銀行流水分析模块已成功集成到审计系统")
+    logger.info(f"银行流水服务地址: {BANK_FLOW_SERVICE_URL}")
+    logger.info("可通过 /audit/bank-flow/* 端点访问银行流水分析功能")

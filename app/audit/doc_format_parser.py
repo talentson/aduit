@@ -246,9 +246,8 @@ def parse_csv(file_path: str) -> Dict[str, Any]:
 
     try:
         import pandas as pd
-import logging
-logger = logging.getLogger(__name__)
-
+from app.core.logger import logger
+# logger migrated to app.core.logger
         chunks = pd.read_csv(file_path, chunksize=1000)
 
         all_records = []

@@ -8,7 +8,7 @@ import uuid
 from typing import List, Dict, Any, Optional, Tuple
 from datetime import datetime
 import asyncpg
-from loguru import logger
+from app.core.logger import logger
 
 from .vector_index import get_vector_index, FAISSVectorIndex
 from .cache_manager import get_cache_manager, RedisCacheManager

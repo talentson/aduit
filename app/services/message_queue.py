@@ -6,7 +6,7 @@ RabbitMQ消息队列配置模块
 import json
 from typing import Any, Dict, Optional, Callable, Awaitable, List
 from datetime import datetime, timezone
-from loguru import logger
+from app.core.logger import logger
 
 # 延迟导入aio_pika，避免依赖问题
 _aio_pika = None
@@ -368,7 +368,7 @@ if __name__ == "__main__":
             updated_fields=["content", "tags"],
             updated_by="user-123"
         )
-        print(f"事件发布: {'成功' if success else '失败'}")
+        logger.info(f"事件发布: {'成功' if success else '失败'}")
         
         await close_mq_manager()
     

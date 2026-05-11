@@ -11,8 +11,7 @@ import os
 from typing import Any, Optional, Dict, List, Union, Tuple
 from datetime import datetime, timedelta
 from collections import OrderedDict
-import logging
-
+from app.core.logger import logger
 try:
     import redis
 

@@ -4,14 +4,12 @@
 """
 
 import json
-import logging
+from app.core.logger import logger
 from typing import Dict, Any, Callable, Optional, List
 from datetime import datetime
 import asyncio
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class SkillMessageBus:
     """技能消息总线，支持多种消息传递模式"""
     

@@ -1,11 +1,9 @@
 import json
-import logging
+from app.core.logger import logger
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-logger = logging.getLogger("data_collection.quality")
-
-
+# logger migrated to app.core.logger
 class DataQualityEvaluator:
     """数据质量评估器"""
 

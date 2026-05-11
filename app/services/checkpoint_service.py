@@ -10,7 +10,7 @@ from typing import Dict, Any, Optional, List
 from enum import Enum
 
 import redis.asyncio as redis
-from loguru import logger
+from app.core.logger import logger
 from sqlalchemy import select, and_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 

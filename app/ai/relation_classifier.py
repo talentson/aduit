@@ -20,11 +20,8 @@ from typing import List, Dict, Any, Optional, Tuple
 from dataclasses import dataclass, field
 from enum import Enum
 from collections import defaultdict
-import logging
-
-logger = logging.getLogger(__name__)
-
-
+from app.core.logger import logger
+# logger migrated to app.core.logger
 class RelationType(Enum):
     FRAUD_OF_AUDIT = "fraud_of_audit"
     ITEM_OF_AUDIT = "item_of_audit"

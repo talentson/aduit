@@ -1,12 +1,10 @@
-import logging
+from app.core.logger import logger
 from collections import Counter, defaultdict
 from typing import Any, Dict, List
 
 from app.services.bank_flow.models import Transaction
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class ReportsMixin:
     def generate_custom_report(self, report_config: Dict[str, Any]) -> Dict[str, Any]:
         logger.info(f"开始生成自定义报表: {report_config.get('report_type', 'default')}")

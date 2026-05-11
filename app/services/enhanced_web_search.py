@@ -26,9 +26,9 @@ class EnhancedWebSearchService:
         if TAVILY_AVAILABLE and self.tavily_api_key:
             try:
                 self.tavily_client = TavilyClient(api_key=self.tavily_api_key)
-                print("[OK] Tavily search service initialized")
+                logger.info("[OK] Tavily search service initialized")
             except Exception as e:
-                print(f"[WARN] Tavily init failed: {e}")
+                logger.info(f"[WARN] Tavily init failed: {e}")
         
         # 备用搜索引擎配置
         self.fallback_engines = [
@@ -58,7 +58,7 @@ class EnhancedWebSearchService:
                 tavily_results = self.tavily_search(keyword, max_results, include_ai_answer)
                 results.update(tavily_results)
             except Exception as e:
-                print(f"Tavily 搜索失败: {e}")
+                logger.info(f"Tavily 搜索失败: {e}")
         
         # 2. 如果 Tavily 不可用或结果不足，使用备用
         if not results["results"] or len(results["results"]) < max_results:
@@ -109,7 +109,7 @@ class EnhancedWebSearchService:
             return results
             
         except Exception as e:
-            print(f"Tavily API 错误: {e}")
+            logger.info(f"Tavily API 错误: {e}")
             return {"ai_answer": None, "results": [], "error": str(e)}
     
     def tavily_research(self, query: str) -> Dict:

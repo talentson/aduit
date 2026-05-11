@@ -1,14 +1,12 @@
 import base64
 import json
-import logging
+from app.core.logger import logger
 import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-logger = logging.getLogger("data_collection.iot")
-
-
+# logger migrated to app.core.logger
 class IoTDataCollector:
     """物联网数据采集器"""
 

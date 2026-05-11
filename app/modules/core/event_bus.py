@@ -1,10 +1,7 @@
 from typing import Dict, List, Callable, Any, Optional
 import threading
-import logging
-
-logger = logging.getLogger(__name__)
-
-
+from app.core.logger import logger
+# logger migrated to app.core.logger
 class Event:
     """事件基类"""
     def __init__(self, event_type: str, data: Any):

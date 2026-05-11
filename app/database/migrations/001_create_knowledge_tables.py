@@ -10,7 +10,7 @@
 from datetime import datetime
 from typing import Optional
 import asyncpg
-from loguru import logger
+from app.core.logger import logger
 
 
 class Migration001CreateKnowledgeTables:
@@ -245,7 +245,7 @@ if __name__ == "__main__":
         try:
             # 执行迁移
             await run_migration(conn, "up")
-            print("迁移执行成功！")
+            logger.info("迁移执行成功！")
         finally:
             await conn.close()
     

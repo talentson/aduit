@@ -5,7 +5,7 @@
 
 import copy
 import json
-import logging
+from app.core.logger import logger
 import os
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -17,9 +17,7 @@ import numpy as np
 import torch
 
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 @dataclass
 class FeedbackRecord:
     """反馈记录"""
@@ -492,4 +490,4 @@ class SelfEvolutionSystem:
 
 
 if __name__ == "__main__":
-    print("学习反馈机制模块已加载")
+    logger.info("学习反馈机制模块已加载")

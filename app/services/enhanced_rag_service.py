@@ -408,8 +408,8 @@ class EnhancedRAGService:
         if llm_service:
             try:
                 import asyncio
-import logging
-logger = logging.getLogger(__name__)
+from app.core.logger import logger
+# logger migrated to app.core.logger
                 if hasattr(llm_service, 'chat') and asyncio.iscoroutinefunction(llm_service.chat):
                     messages = [{"role": "user", "content": prompt}]
                     answer = await llm_service.chat(messages)

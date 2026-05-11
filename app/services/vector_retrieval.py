@@ -42,7 +42,7 @@ class VectorRetrievalService(IVectorRetrieval):
 
             self._initialized = True
         except Exception as e:
-            print(f"向量检索初始化失败: {e}")
+            logger.info(f"向量检索初始化失败: {e}")
 
     def add_documents(self, documents: List[Dict[str, Any]]) -> bool:
         try:
@@ -56,7 +56,7 @@ class VectorRetrievalService(IVectorRetrieval):
             vector_store_manager.add_documents(self.store_name, documents)
             return True
         except Exception as e:
-            print(f"添加文档到向量库失败: {e}")
+            logger.info(f"添加文档到向量库失败: {e}")
             return False
 
     def search(
@@ -92,7 +92,7 @@ class VectorRetrievalService(IVectorRetrieval):
             return filtered_results
 
         except Exception as e:
-            print(f"向量检索失败: {e}")
+            logger.info(f"向量检索失败: {e}")
             return []
 
     def rebuild_index(self) -> bool:
@@ -101,7 +101,7 @@ class VectorRetrievalService(IVectorRetrieval):
             self._initialized = False
             return True
         except Exception as e:
-            print(f"重建向量索引失败: {e}")
+            logger.info(f"重建向量索引失败: {e}")
             return False
 
 

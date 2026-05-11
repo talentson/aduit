@@ -73,7 +73,7 @@ class OCRProcessor:
             self._tesseract_available = True
         except ImportError:
             self._tesseract_available = False
-            print("警告: pytesseract未安装，OCR功能不可用")
+            logger.info("警告: pytesseract未安装，OCR功能不可用")
 
         try:
             from pdf2image import convert_from_path
@@ -81,7 +81,7 @@ class OCRProcessor:
             self._pdf_available = True
         except ImportError:
             self._pdf_available = False
-            print("警告: pdf2image未安装，PDF OCR功能不可用")
+            logger.info("警告: pdf2image未安装，PDF OCR功能不可用")
 
     def is_available(self) -> bool:
         """检查OCR是否可用"""

@@ -210,9 +210,9 @@ if __name__ == "__main__":
     ssl_context = None
     if os.path.exists(ssl_certfile) and os.path.exists(ssl_keyfile):
         ssl_context = {"certfile": ssl_certfile, "keyfile": ssl_keyfile}
-        print(f"HTTPS enabled, using certificate: {ssl_certfile}")
+        logger.info(f"HTTPS enabled, using certificate: {ssl_certfile}")
     else:
-        print("SSL certificate not found, using HTTP")
+        logger.info("SSL certificate not found, using HTTP")
 
     # Start server
     uvicorn.run(

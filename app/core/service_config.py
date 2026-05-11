@@ -24,9 +24,9 @@ def register_services():
             version="1.0",
             metadata={"description": "审计分析器服务", "status": "active"}
         )
-        print("审计分析器服务注册成功")
+        logger.info("审计分析器服务注册成功")
     except Exception as e:
-        print(f"服务注册失败: {e}")
+        logger.info(f"服务注册失败: {e}")
         import traceback
         traceback.print_exc()
     

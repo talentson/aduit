@@ -35,7 +35,7 @@ class VectorModel:
                 # 使用模拟向量
                 return self._generate_mock_embedding(text)
         except Exception as e:
-            print(f"生成向量失败: {e}")
+            logger.info(f"生成向量失败: {e}")
             return self._generate_mock_embedding(text)
 
     def embed_batch(self, texts: List[str]) -> List[List[float]]:
@@ -61,7 +61,7 @@ class VectorModel:
 
             return float(dot_product / (norm1 * norm2))
         except Exception as e:
-            print(f"计算相似度失败: {e}")
+            logger.info(f"计算相似度失败: {e}")
             return 0.0
 
     def _generate_mock_embedding(self, text: str) -> List[float]:

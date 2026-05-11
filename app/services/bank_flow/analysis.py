@@ -1,5 +1,5 @@
 import hashlib
-import logging
+from app.core.logger import logger
 import re
 from collections import Counter, defaultdict
 from typing import Any, Dict, List, Optional
@@ -14,9 +14,7 @@ from app.services.bank_flow.models import (
     TransactionType,
 )
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class AnalysisMixin:
     def _init_default_risk_rules(self) -> Dict[str, Any]:
         return {

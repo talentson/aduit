@@ -2,7 +2,7 @@
 增强版银行流水分析器 - 解析模块
 """
 import hashlib
-import logging
+from app.core.logger import logger
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -15,9 +15,7 @@ from app.services.bank_flow.models import (
     TransactionType,
 )
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class ParserMixin:
     """银行流水解析混合类"""
 

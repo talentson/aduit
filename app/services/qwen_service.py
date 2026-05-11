@@ -400,29 +400,29 @@ def get_qwen_service() -> Optional[Qwen3Service]:
 
 if __name__ == "__main__":
     # 测试Qwen3服务
-    print("=" * 60)
-    print("Qwen3服务测试")
-    print("=" * 60)
+    logger.info("=" * 60)
+    logger.info("Qwen3服务测试")
+    logger.info("=" * 60)
 
     # 检查Ollama
     manager = OllamaManager()
-    print(f"\nOllama服务状态: {'运行中' if manager.is_running() else '未运行'}")
+    logger.info(f"\nOllama服务状态: {'运行中' if manager.is_running() else '未运行'}")
 
     # 获取模型列表
     models = manager.get_models()
-    print(f"已安装模型: {[m['name'] for m in models]}")
+    logger.info(f"已安装模型: {[m['name'] for m in models]}")
 
     # 检查GPU
     gpu_info = manager.get_gpu_info()
     if gpu_info:
-        print(f"GPU信息: {gpu_info}")
+        logger.info(f"GPU信息: {gpu_info}")
     else:
-        print("GPU: 未检测到或不可用")
+        logger.info("GPU: 未检测到或不可用")
 
     # 测试服务
     if manager.is_running() and manager.has_model("qwen3:8b"):
-        print("\n测试Qwen3服务...")
+        logger.info("\n测试Qwen3服务...")
         service = get_qwen_service()
         if service:
             response = service.chat([{"role": "user", "content": "你好，请简单介绍一下你自己。"}])
-            print(f"响应: {response}")
+            logger.info(f"响应: {response}")

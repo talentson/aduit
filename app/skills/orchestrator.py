@@ -4,7 +4,7 @@
 """
 
 import asyncio
-import logging
+from app.core.logger import logger
 from typing import Dict, Any, Optional, List
 from datetime import datetime
 
@@ -15,9 +15,7 @@ from app.skills.base import (
 )
 from app.skills.manager import SkillManager
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class SkillOrchestrator:
     """技能编排器，管理技能执行流程"""
     

@@ -23,11 +23,8 @@ from typing import List, Dict, Any, Optional, Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from collections import defaultdict
-import logging
-
-logger = logging.getLogger(__name__)
-
-
+from app.core.logger import logger
+# logger migrated to app.core.logger
 class TaskType(Enum):
     AUDIT_NER = "audit_ner"
     RELATION_CLASSIFICATION = "relation_classification"

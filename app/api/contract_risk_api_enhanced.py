@@ -3,7 +3,7 @@
 
 支持多文档上传、OCR识别、AI辅助和网络搜索
 """
-import logging
+from app.core.logger import logger
 import shutil
 import uuid
 import asyncio
@@ -28,8 +28,7 @@ from app.core.rbac import require_permission, Permission
 from app.database.config import get_db
 from sqlalchemy.ext.asyncio import AsyncSession
 
-logger = logging.getLogger(__name__)
-
+# logger migrated to app.core.logger
 router = APIRouter(
     prefix="/contract-risk",
     tags=["contract_risk"],

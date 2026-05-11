@@ -3,7 +3,7 @@ System Bootstrap Management Module
 Responsible for system initialization, resource loading, service startup, and monitoring
 """
 
-import logging
+from app.core.logger import logger
 import os
 import sys
 import threading

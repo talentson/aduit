@@ -4,7 +4,7 @@
 """
 
 import json
-import logging
+from app.core.logger import logger
 import re
 import time
 from datetime import datetime
@@ -13,9 +13,7 @@ from typing import Dict, List, Optional, Any
 import requests
 from bs4 import BeautifulSoup
 
-logger = logging.getLogger("data_collection.social_media")
-
-
+# logger migrated to app.core.logger
 class SocialMediaCollector:
     """社交媒体数据采集器"""
 

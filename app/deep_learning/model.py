@@ -4,7 +4,7 @@
 """
 
 import json
-import logging
+from app.core.logger import logger
 import os
 from dataclasses import dataclass
 from datetime import datetime
@@ -29,9 +29,7 @@ from transformers import (
 )
 
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 @dataclass
 class ModelConfig:
     """模型配置"""
@@ -651,4 +649,4 @@ def create_model_pipeline(
 
 
 if __name__ == "__main__":
-    print("模型架构模块已加载")
+    logger.info("模型架构模块已加载")

@@ -2,10 +2,8 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import List, Tuple
-import logging
-logger = logging.getLogger(__name__)
-
-
+from app.core.logger import logger
+# logger migrated to app.core.logger
 @dataclass
 class AuditRule:
     """审计规则数据类"""

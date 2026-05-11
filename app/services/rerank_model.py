@@ -1,5 +1,5 @@
 import asyncio
-import logging
+from app.core.logger import logger
 import os
 from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor
@@ -9,9 +9,7 @@ import numpy as np
 
 from app.services.model_manager import model_manager
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class RerankModel(ABC):
     @abstractmethod
     async def rerank(

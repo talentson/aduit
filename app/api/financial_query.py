@@ -1,5 +1,5 @@
 import json
-import logging
+from app.core.logger import logger
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException
@@ -11,9 +11,7 @@ from app.integrations.erp_integration import erp_integration_manager
 from app.integrations.project_management_integration import project_management_integration_manager
 
 router = APIRouter(prefix="/api/financial", tags=["财务查询"])
-logger = logging.getLogger("api.financial_query")
-
-
+# logger migrated to app.core.logger
 @router.post("/query/voucher")
 def query_voucher(
     system_name: str = Body(..., description="ERP系统名称"),

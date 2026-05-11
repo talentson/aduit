@@ -7,7 +7,7 @@ import asyncio
 from typing import Dict, Any
 from pathlib import Path
 
-from loguru import logger
+from app.core.logger import logger
 
 from app.core.celery_app import celery_app
 from app.services.cache_service import get_cache

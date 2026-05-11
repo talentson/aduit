@@ -4,7 +4,7 @@
 """
 
 import asyncpg
-from loguru import logger
+from app.core.logger import logger
 
 
 class Migration002CreateWorkflowTables:

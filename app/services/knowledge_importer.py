@@ -1,6 +1,6 @@
 import hashlib
 import json
-import logging
+from app.core.logger import logger
 import os
 import re
 from datetime import datetime
@@ -61,7 +61,7 @@ class KnowledgeImporter:
         logging.basicConfig(
             level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
         )
-        self.logger = logging.getLogger("KnowledgeImporter")
+        self.logger = logger
 
     def scan_local_files(self, folder_path: str, extensions: List[str] = None) -> List[Dict]:
         """扫描本地文件夹，查找可导入的知识文件"""
@@ -89,7 +89,7 @@ class KnowledgeImporter:
                     }
                     results.append(file_info)
                 except Exception as e:
-                    print(f"读取文件信息失败: {file_path}, {e}")
+                    logger.info(f"读取文件信息失败: {file_path}, {e}")
 
         return results
 

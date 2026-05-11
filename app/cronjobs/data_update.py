@@ -4,7 +4,7 @@
 
 import time
 import schedule
-import logging
+from app.core.logger import logger
 from app.services.data_updater import get_data_updater
 from app.core.logger import logger
 

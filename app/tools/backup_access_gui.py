@@ -5,7 +5,7 @@
 """
 
 import json
-import logging
+from app.core.logger import logger
 import os
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -17,9 +17,7 @@ from app.tools.backup_access_tool import BackupAccessTool
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
-logger = logging.getLogger("tools.backup_access_gui")
-
-
+# logger migrated to app.core.logger
 class BackupAccessGUI:
     """备份数据访问工具GUI"""
 

@@ -1,5 +1,5 @@
 import json
-import logging
+from app.core.logger import logger
 import os
 import time
 from abc import ABC, abstractmethod
@@ -8,9 +8,7 @@ from typing import Any, Dict, List, Optional
 
 from app.utils.performance import cached
 
-logger = logging.getLogger("integrations.project_management")
-
-
+# logger migrated to app.core.logger
 class ProjectManagementIntegration(ABC):
     """项目管理系统集成基类"""
 

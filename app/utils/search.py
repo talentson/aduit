@@ -59,7 +59,7 @@ class WebSearcher:
 
             return results
         except Exception as e:
-            print(f"Google搜索失败: {e}")
+            logger.info(f"Google搜索失败: {e}")
             return self._search_google_scraper(query, top_k)
 
     def _search_google_scraper(self, query: str, top_k: int = 5) -> List[Dict[str, Any]]:
@@ -91,7 +91,7 @@ class WebSearcher:
 
             return results
         except Exception as e:
-            print(f"Google抓取失败: {e}")
+            logger.info(f"Google抓取失败: {e}")
             return []
 
     def _search_bing(self, query: str, top_k: int = 5) -> List[Dict[str, Any]]:
@@ -121,7 +121,7 @@ class WebSearcher:
 
             return results
         except Exception as e:
-            print(f"Bing搜索失败: {e}")
+            logger.info(f"Bing搜索失败: {e}")
             return self._search_bing_scraper(query, top_k)
 
     def _search_bing_scraper(self, query: str, top_k: int = 5) -> List[Dict[str, Any]]:
@@ -153,7 +153,7 @@ class WebSearcher:
 
             return results
         except Exception as e:
-            print(f"Bing抓取失败: {e}")
+            logger.info(f"Bing抓取失败: {e}")
             return []
 
     def _search_baidu(self, query: str, top_k: int = 5) -> List[Dict[str, Any]]:
@@ -185,7 +185,7 @@ class WebSearcher:
 
             return results
         except Exception as e:
-            print(f"百度搜索失败: {e}")
+            logger.info(f"百度搜索失败: {e}")
             return []
 
     def fetch_page_content(self, url: str) -> Optional[str]:
@@ -205,7 +205,7 @@ class WebSearcher:
             text = soup.get_text(separator="\n", strip=True)
             return text
         except Exception as e:
-            print(f"获取网页内容失败: {e}")
+            logger.info(f"获取网页内容失败: {e}")
             return None
 
 

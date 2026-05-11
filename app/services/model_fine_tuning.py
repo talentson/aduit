@@ -37,7 +37,7 @@ class AuditCorpusCollector:
         with open(saved_path, 'w', encoding='utf-8') as f:
             json.dump(corpus, f, ensure_ascii=False, indent=2)
         
-        print(f"Collected {len(corpus['regulations'])} regulations, {len(corpus['issues'])} issues")
+        logger.info(f"Collected {len(corpus['regulations'])} regulations, {len(corpus['issues'])} issues")
         
         return corpus
     
@@ -121,7 +121,7 @@ class AuditCorpusCollector:
         with open(output_path, 'w', encoding='utf-8') as f:
             json.dump(instruction_data, f, ensure_ascii=False, indent=2)
         
-        print(f"Generated {len(instruction_data)} instruction samples")
+        logger.info(f"Generated {len(instruction_data)} instruction samples")
         
         return instruction_data
     
@@ -232,7 +232,7 @@ class AuditVocabularyBuilder:
         with open(output_path, 'w', encoding='utf-8') as f:
             json.dump(self.get_vocabulary(), f, ensure_ascii=False, indent=2)
         
-        print(f"Saved {self.get_vocabulary()['total_count']} vocabulary terms")
+        logger.info(f"Saved {self.get_vocabulary()['total_count']} vocabulary terms")
 
 
 class AuditLoRAConfig:
@@ -287,14 +287,14 @@ class AuditLoRAConfig:
         with open(output_path, 'w', encoding='utf-8') as f:
             yaml.dump(cls.get_config(), f, default_flow_style=False)
         
-        print(f"Config saved to {output_path}")
+        logger.info(f"Config saved to {output_path}")
 
 
 def prepare_training_pipeline():
     """准备训练流水线"""
-    print("="*50)
-    print("开始准备审计领域模型训练数据")
-    print("="*50)
+    logger.info("="*50)
+    logger.info("开始准备审计领域模型训练数据")
+    logger.info("="*50)
     
     collector = AuditCorpusCollector()
     corpus = collector.collect_all()
@@ -305,15 +305,15 @@ def prepare_training_pipeline():
     vocabulary = vocab_builder.build_from_corpus(corpus)
     vocab_builder.save()
     
-    print(f"\n训练数据准备完成:")
-    print(f"- 法规数量: {len(corpus.get('regulations', []))}")
-    print(f"- 问题数量: {len(corpus.get('issues', []))}")
-    print(f"- 指令样本: {len(instruction_data)}")
-    print(f"- 词汇数量: {vocabulary.get('total_count', 0)}")
+    logger.info(f"\n训练数据准备完成:")
+    logger.info(f"- 法规数量: {len(corpus.get('regulations', []))}")
+    logger.info(f"- 问题数量: {len(corpus.get('issues', []))}")
+    logger.info(f"- 指令样本: {len(instruction_data)}")
+    logger.info(f"- 词汇数量: {vocabulary.get('total_count', 0)}")
     
-    print("\n下一步: 使用llamafactory或unsloth进行LoRA微调")
-    print("命令参考:")
-    print("  llamafactory-cli train examples/audit_lora.yaml")
+    logger.info("\n下一步: 使用llamafactory或unsloth进行LoRA微调")
+    logger.info("命令参考:")
+    logger.info("  llamafactory-cli train examples/audit_lora.yaml")
 
 
 if __name__ == "__main__":

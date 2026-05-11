@@ -6,15 +6,12 @@ Initializes the database with all tables and indexes
 """
 
 import asyncio
-import logging
-
+from app.core.logger import logger
 from app.database.config import init_db, drop_db, engine
 from app.database.models import Base
 
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 async def initialize_database():
     """Initialize the database"""
     try:

@@ -37,21 +37,21 @@ class VectorDatabase:
                 with open(vectors_file, "rb") as f:
                     self.vectors = pickle.load(f)
             except Exception as e:
-                print(f"加载向量数据失败: {e}")
+                logger.info(f"加载向量数据失败: {e}")
 
         if os.path.exists(metadata_file):
             try:
                 with open(metadata_file, "rb") as f:
                     self.metadata = pickle.load(f)
             except Exception as e:
-                print(f"加载元数据失败: {e}")
+                logger.info(f"加载元数据失败: {e}")
 
         if os.path.exists(index_file):
             try:
                 with open(index_file, "rb") as f:
                     self.index = pickle.load(f)
             except Exception as e:
-                print(f"加载索引失败: {e}")
+                logger.info(f"加载索引失败: {e}")
 
     def _save_data(self):
         """保存数据"""
@@ -63,19 +63,19 @@ class VectorDatabase:
             with open(vectors_file, "wb") as f:
                 pickle.dump(self.vectors, f)
         except Exception as e:
-            print(f"保存向量数据失败: {e}")
+            logger.info(f"保存向量数据失败: {e}")
 
         try:
             with open(metadata_file, "wb") as f:
                 pickle.dump(self.metadata, f)
         except Exception as e:
-            print(f"保存元数据失败: {e}")
+            logger.info(f"保存元数据失败: {e}")
 
         try:
             with open(index_file, "wb") as f:
                 pickle.dump(self.index, f)
         except Exception as e:
-            print(f"保存索引失败: {e}")
+            logger.info(f"保存索引失败: {e}")
 
     def add_vector(
         self, vector_id: str, vector: List[float], metadata: Optional[Dict[str, Any]] = None
@@ -128,7 +128,7 @@ class VectorDatabase:
                 similarity = self._calculate_similarity(query_vector, vector)
                 similarities.append((vector_id, similarity))
             except Exception as e:
-                print(f"计算相似度失败: {e}")
+                logger.info(f"计算相似度失败: {e}")
 
         # 按相似度排序
         similarities.sort(key=lambda x: x[1], reverse=True)
@@ -169,7 +169,7 @@ class VectorDatabase:
 
             return float(dot_product / (norm1 * norm2))
         except Exception as e:
-            print(f"计算相似度失败: {e}")
+            logger.info(f"计算相似度失败: {e}")
             return 0.0
 
     def _update_index(self, vector_id: str, vector: List[float]):
@@ -221,14 +221,14 @@ class RerankDatabase:
                 with open(results_file, "rb") as f:
                     self.rerank_results = pickle.load(f)
             except Exception as e:
-                print(f"加载重排序结果失败: {e}")
+                logger.info(f"加载重排序结果失败: {e}")
 
         if os.path.exists(configs_file):
             try:
                 with open(configs_file, "rb") as f:
                     self.model_configs = pickle.load(f)
             except Exception as e:
-                print(f"加载模型配置失败: {e}")
+                logger.info(f"加载模型配置失败: {e}")
 
     def _save_data(self):
         """保存数据"""
@@ -239,13 +239,13 @@ class RerankDatabase:
             with open(results_file, "wb") as f:
                 pickle.dump(self.rerank_results, f)
         except Exception as e:
-            print(f"保存重排序结果失败: {e}")
+            logger.info(f"保存重排序结果失败: {e}")
 
         try:
             with open(configs_file, "wb") as f:
                 pickle.dump(self.model_configs, f)
         except Exception as e:
-            print(f"保存模型配置失败: {e}")
+            logger.info(f"保存模型配置失败: {e}")
 
     def save_rerank_result(
         self, query: str, results: List[Tuple[str, float]], model_name: str = "default"

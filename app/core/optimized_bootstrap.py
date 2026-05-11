@@ -309,8 +309,8 @@ def shutdown_system_optimized():
 
     try:
         from app.ai.enhanced_ai_learning import enhanced_ai_learning
-import logging
-logger = logging.getLogger(__name__)
+from app.core.logger import logger
+# logger migrated to app.core.logger
         if enhanced_ai_learning:
             enhanced_ai_learning.stop()
     except Exception as e:

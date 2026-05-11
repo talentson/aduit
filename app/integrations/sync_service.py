@@ -1,5 +1,5 @@
 import json
-import logging
+from app.core.logger import logger
 import os
 import threading
 import time
@@ -10,9 +10,7 @@ from typing import Any, Dict, List, Optional
 from app.integrations.erp_integration import erp_integration_manager
 from app.integrations.project_management_integration import project_management_integration_manager
 
-logger = logging.getLogger("integrations.sync_service")
-
-
+# logger migrated to app.core.logger
 class SyncService:
     """数据同步服务"""
 

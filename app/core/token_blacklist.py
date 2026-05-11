@@ -6,7 +6,7 @@ Token黑名单管理模块
 import os
 from datetime import datetime, timedelta
 from typing import Optional
-from loguru import logger
+from app.core.logger import logger
 
 
 class TokenBlacklist:

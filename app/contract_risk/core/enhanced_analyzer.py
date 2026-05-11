@@ -3,7 +3,7 @@
 
 集成OCR识别、AI辅助分析和网络搜索功能
 """
-import logging
+from app.core.logger import logger
 import asyncio
 import time
 from typing import List, Dict, Optional, Any, Tuple
@@ -17,9 +17,7 @@ from app.contract_risk.models import (
 )
 from app.contract_risk.core.analyzer import ContractRiskAnalyzer
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 @dataclass
 class AnalysisProgress:
     """分析进度"""

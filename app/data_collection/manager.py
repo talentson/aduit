@@ -1,5 +1,5 @@
 import concurrent.futures
-import logging
+from app.core.logger import logger
 import os
 import queue
 import threading
@@ -11,9 +11,7 @@ from typing import Any, Callable, Dict, List, Optional
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
-logger = logging.getLogger("data_collection")
-
-
+# logger migrated to app.core.logger
 class DataCollectionTask:
     """数据采集任务类"""
 

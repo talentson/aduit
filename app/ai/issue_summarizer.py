@@ -15,11 +15,8 @@ import json
 from typing import List, Dict, Any, Optional
 from dataclasses import dataclass, field
 from collections import Counter
-import logging
-
-logger = logging.getLogger(__name__)
-
-
+from app.core.logger import logger
+# logger migrated to app.core.logger
 @dataclass
 class AuditIssueSummary:
     issue_summary: str

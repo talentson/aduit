@@ -4,7 +4,7 @@
 """
 
 import json
-import logging
+from app.core.logger import logger
 import os
 from dataclasses import dataclass
 from datetime import datetime
@@ -14,9 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 @dataclass
 class SystemConfig:
     """系统配置"""
@@ -323,6 +321,6 @@ if __name__ == "__main__":
 
     system = create_system(base_path=base_path)
 
-    print("\n系统状态:")
+    logger.info("\n系统状态:")
     status = system.get_system_status()
     print(json.dumps(status, ensure_ascii=False, indent=2, default=str))

@@ -12,10 +12,8 @@ from app.core.optional_deps import redis, REDIS_AVAILABLE
 
 from app.core.logger import logger
 from app.core.settings import settings
-import logging
-logger = logging.getLogger(__name__)
-
-
+from app.core.logger import logger
+# logger migrated to app.core.logger
 @dataclass
 class SessionData:
     """会话数据结构"""

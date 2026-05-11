@@ -67,8 +67,8 @@ except ImportError as exc:
 
 try:
     from app.api import enhanced_ai
-import logging
-logger = logging.getLogger(__name__)
+from app.core.logger import logger
+# logger migrated to app.core.logger
     _optional_routers.append(("enhanced-ai", enhanced_ai.router))
 except ImportError as exc:
     logger.warning(f"[api.unified_router] Unhandled ImportError: {exc}", exc_info=True)

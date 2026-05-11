@@ -6,7 +6,7 @@
 import json
 import os
 import sys
-import logging
+from app.core.logger import logger
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from dataclasses import dataclass, field
@@ -15,9 +15,7 @@ import re
 
 import numpy as np
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 @dataclass
 class EvaluationMetrics:
     accuracy: float = 0.0
@@ -605,4 +603,4 @@ def run_benchmark_evaluation(
 
 
 if __name__ == "__main__":
-    print("审计模型评估模块已加载")
+    logger.info("审计模型评估模块已加载")

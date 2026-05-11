@@ -3,7 +3,7 @@
 
 整合规则引擎和语义分析，提供完整的合同风险分析能力
 """
-import logging
+from app.core.logger import logger
 import uuid
 from datetime import datetime
 from typing import List, Dict, Optional, Any
@@ -20,9 +20,7 @@ from app.contract_risk.core.semantic_analyzer import (
     ContractSemanticAnalyzer
 )
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class ContractRiskAnalyzer:
     """合同风险分析器"""
 

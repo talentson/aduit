@@ -77,7 +77,7 @@ class AuditEvaluator:
         """加载测试用例"""
         path = Path(file_path)
         if not path.exists():
-            print(f"测试文件不存在: {file_path}")
+            logger.info(f"测试文件不存在: {file_path}")
             return
 
         with open(file_path, "r", encoding="utf-8") as f:
@@ -94,7 +94,7 @@ class AuditEvaluator:
             )
             self.test_cases.append(test_case)
 
-        print(f"加载了 {len(self.test_cases)} 个测试用例")
+        logger.info(f"加载了 {len(self.test_cases)} 个测试用例")
 
     def evaluate(self, test_case: TestCase) -> EvaluationMetrics:
         """评估单个测试用例"""
@@ -175,14 +175,14 @@ class AuditEvaluator:
     def run_full_evaluation(self) -> Dict[str, Any]:
         """运行完整评估"""
         if not self.test_cases:
-            print("没有测试用例，请先加载")
+            logger.info("没有测试用例，请先加载")
             return {}
 
         all_metrics = []
         detailed_results = []
 
         for test_case in self.test_cases:
-            print(f"评估: {test_case.name}")
+            logger.info(f"评估: {test_case.name}")
             metrics = self.evaluate(test_case)
             all_metrics.append(metrics)
 
@@ -228,7 +228,7 @@ class AuditEvaluator:
     def export_report(self, output_path: str):
         """导出评估报告"""
         if not self.results:
-            print("没有评估结果，请先运行评估")
+            logger.info("没有评估结果，请先运行评估")
             return
 
         # JSON报告
@@ -272,7 +272,7 @@ class AuditEvaluator:
                     ]
                 )
 
-        print(f"报告已导出: {json_path}, {csv_path}")
+        logger.info(f"报告已导出: {json_path}, {csv_path}")
 
 
 # 创建示例测试用例
@@ -353,7 +353,7 @@ def save_sample_test_cases(output_path: str = "test_cases.json"):
     with open(output_path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
 
-    print(f"示例测试用例已保存: {output_path}")
+    logger.info(f"示例测试用例已保存: {output_path}")
 
 
 if __name__ == "__main__":

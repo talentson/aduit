@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Dict, List, Any
 
 from app.modules.core.config import config
-from app.modules.core.logger import logger
+from app.core.logger import logger
 
 
 class AuditRulesDatabase:

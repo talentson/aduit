@@ -4,7 +4,7 @@
 """
 
 import asyncio
-import logging
+from app.core.logger import logger
 from typing import Dict, Any, Optional, List
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
@@ -20,9 +20,7 @@ from app.skills.base import (
     SkillStatus
 )
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class SkillManager:
     """技能管理器，统一管理所有技能"""
     

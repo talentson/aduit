@@ -3,7 +3,7 @@
 
 利用大语言模型进行深度语义理解和风险识别
 """
-import logging
+from app.core.logger import logger
 import json
 import re
 from typing import List, Dict, Optional, Any
@@ -14,9 +14,7 @@ from app.contract_risk.models import (
     ContractDocument, RiskAssessment, ClauseType
 )
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 @dataclass
 class SemanticAnalysisResult:
     """语义分析结果"""

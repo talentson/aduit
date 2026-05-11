@@ -263,7 +263,7 @@ async def collect_user_behavior_data(
     try:
         import logging
 
-        logger = logging.getLogger(__name__)
+        logger = logger
 
         # 验证事件数据
         if not events or not isinstance(events, list):

@@ -10,7 +10,7 @@ from typing import Optional, Dict, Any, List, BinaryIO
 
 from minio import Minio
 from minio.error import S3Error
-from loguru import logger
+from app.core.logger import logger
 
 from app.core.config import settings
 

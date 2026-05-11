@@ -7,14 +7,12 @@ v5.0.0 新增模块
 
 import os
 import pickle
-import logging
+from app.core.logger import logger
 from pathlib import Path
 from typing import List, Dict, Any
 from app.services.vector_store import ChromaVectorStore
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class VectorDBMigrator:
     """向量数据库迁移器"""
     
@@ -254,15 +252,15 @@ if __name__ == "__main__":
     
     source_type = sys.argv[1] if len(sys.argv) > 1 else "pickle"
     
-    print(f"开始迁移,源类型: {source_type}")
+    logger.info(f"开始迁移,源类型: {source_type}")
     report = run_migration(source_type)
     
-    print("\n迁移报告:")
-    print(f"总计: {report['total']}")
-    print(f"成功: {report['success']}")
-    print(f"失败: {report['failed']}")
+    logger.info("\n迁移报告:")
+    logger.info(f"总计: {report['total']}")
+    logger.info(f"成功: {report['success']}")
+    logger.info(f"失败: {report['failed']}")
     
     if report['errors']:
-        print("\n错误列表:")
+        logger.info("\n错误列表:")
         for error in report['errors']:
-            print(f"  - {error}")
+            logger.info(f"  - {error}")

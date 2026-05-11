@@ -37,7 +37,7 @@ class SimpleKnowledgeBase:
                     elif isinstance(data, list):
                         self.knowledge_data = data
         except Exception as e:
-            print(f"加载知识库数据失败: {e}")
+            logger.info(f"加载知识库数据失败: {e}")
             self.knowledge_data = []
 
     def _convert_new_format(self, data: Dict):
@@ -91,7 +91,7 @@ class SimpleKnowledgeBase:
                 }
             })
 
-        print(f"知识库转换完成: {len(self.knowledge_data)} 条记录")
+        logger.info(f"知识库转换完成: {len(self.knowledge_data)} 条记录")
 
     def search_knowledge(self, query: str = "", top_k: int = 10, category: Optional[str] = None) -> List[Dict]:
         """搜索知识"""

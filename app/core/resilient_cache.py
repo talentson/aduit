@@ -6,7 +6,7 @@ Redis不可用时自动降级至内存缓存，支持Redis恢复后自动切回
 import asyncio
 import hashlib
 import json
-import logging
+from app.core.logger import logger
 import pickle
 import threading
 import time
@@ -21,9 +21,7 @@ except ImportError:
     redis = None
 
 from app.core.logger import logger
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class _VolatileLRUCache:
     """易失性内存缓存，降级时使用"""
 

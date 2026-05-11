@@ -1,7 +1,5 @@
-import logging
-
-logger = logging.getLogger(__name__)
-
+from app.core.logger import logger
+# logger migrated to app.core.logger
 try:
     import faiss
     FAISS_AVAILABLE = True

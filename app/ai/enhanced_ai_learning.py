@@ -1,6 +1,6 @@
 import asyncio
 import json
-import logging
+from app.core.logger import logger
 import os
 import schedule
 import time
@@ -15,9 +15,7 @@ from app.core.config import config as app_config
 from app.services.document_parser_optimized import OptimizedDocumentParser
 from app.services.rag_system import rag_system
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class EnhancedAILearning:
     """增强版AI学习系统"""
 

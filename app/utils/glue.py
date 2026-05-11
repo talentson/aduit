@@ -6,15 +6,13 @@ following the Glue Programming approach from Vibe Coding Guide.
 """
 
 import hashlib
-import logging
+from app.core.logger import logger
 import re
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 def extract_text_from_data(data: Dict[str, Any]) -> str:
     """
     Extract all text from parsed data

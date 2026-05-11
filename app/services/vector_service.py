@@ -10,7 +10,7 @@ from typing import List, Tuple, Optional, Dict, Any
 import numpy as np
 
 import faiss
-from loguru import logger
+from app.core.logger import logger
 
 from app.core.config import settings
 

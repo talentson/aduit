@@ -4,7 +4,7 @@
 基于关键词匹配、正则表达式和语义分析识别合同风险
 """
 import re
-import logging
+from app.core.logger import logger
 from typing import List, Dict, Optional, Tuple
 from dataclasses import dataclass
 
@@ -13,9 +13,7 @@ from app.contract_risk.models import (
     ContractClause, ClauseType
 )
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 @dataclass
 class RuleMatch:
     """规则匹配结果"""

@@ -10,7 +10,7 @@ from typing import List, Optional, Dict, Any
 from datetime import datetime, timedelta
 from collections import defaultdict
 import json
-import logging
+from app.core.logger import logger
 import asyncio
 import csv
 import io
@@ -33,9 +33,7 @@ from app.database import User
 
 router = APIRouter(prefix="/api/v1/dashboard", tags=["可视化仪表盘"])
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class TimeRange(str):
     """时间范围选项"""
     TODAY = "today"

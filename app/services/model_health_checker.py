@@ -7,14 +7,12 @@ v5.0.0 新增模块
 
 import os
 import httpx
-import logging
+from app.core.logger import logger
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, List
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 @dataclass
 class HealthStatus:
     """健康状态"""

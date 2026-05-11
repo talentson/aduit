@@ -62,7 +62,7 @@ class KnowledgeBase:
         # 为了向后兼容，我们返回空结果并记录警告
         import logging
 
-        logger = logging.getLogger(__name__)
+        logger = logger
         logger.warning("使用了过时的search方法，请使用带文本查询的search_knowledge方法")
         return []
 
@@ -134,7 +134,7 @@ class KnowledgeBase:
         """更新文档 - 向后兼容接口"""
         import logging
 
-        logger = logging.getLogger(__name__)
+        logger = logger
         logger.warning(
             "update_document方法在新实现中未完全实现，请使用统一知识库的update_knowledge方法"
         )
@@ -144,7 +144,7 @@ class KnowledgeBase:
         """删除文档 - 向后兼容接口"""
         import logging
 
-        logger = logging.getLogger(__name__)
+        logger = logger
         logger.warning(
             "delete_document方法在新实现中未完全实现，请使用统一知识库的delete_knowledge方法"
         )

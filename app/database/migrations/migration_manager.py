@@ -8,7 +8,7 @@ import asyncpg
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional, Dict, Any
-from loguru import logger
+from app.core.logger import logger
 
 
 class MigrationManager:
@@ -263,21 +263,21 @@ async def run_migrations(database_url: str, command: str = "migrate", **kwargs):
             await manager.rollback(steps)
         elif command == "status":
             status = await manager.status()
-            print("\n迁移状态:")
-            print(f"已执行迁移: {status['executed_count']}")
-            print(f"待执行迁移: {status['pending_count']}")
-            print(f"最新版本: {status['last_version'] or '无'}")
+            logger.info("\n迁移状态:")
+            logger.info(f"已执行迁移: {status['executed_count']}")
+            logger.info(f"待执行迁移: {status['pending_count']}")
+            logger.info(f"最新版本: {status['last_version'] or '无'}")
             
             if status['executed_migrations']:
-                print("\n已执行的迁移:")
+                logger.info("\n已执行的迁移:")
                 for m in status['executed_migrations']:
                     status_str = "✓" if m['success'] else "✗"
-                    print(f"  {status_str} {m['version']}: {m['name']} ({m['execution_time_ms']}ms)")
+                    logger.info(f"  {status_str} {m['version']}: {m['name']} ({m['execution_time_ms']}ms)")
             
             if status['pending_migrations']:
-                print("\n待执行的迁移:")
+                logger.info("\n待执行的迁移:")
                 for m in status['pending_migrations']:
-                    print(f"  - {m}")
+                    logger.info(f"  - {m}")
         else:
             raise ValueError(f"未知命令: {command}")
     

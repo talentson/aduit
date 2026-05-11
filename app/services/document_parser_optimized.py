@@ -108,7 +108,7 @@ class OCRProcessor:
             self._tesseract_available = True
         except ImportError:
             self._tesseract_available = False
-            print("警告: pytesseract未安装，OCR功能不可用")
+            logger.info("警告: pytesseract未安装，OCR功能不可用")
 
     def is_available(self) -> bool:
         """检查OCR是否可用"""

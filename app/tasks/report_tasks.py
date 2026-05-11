@@ -8,7 +8,7 @@ from typing import Dict, Any, Optional, List
 from datetime import datetime
 from pathlib import Path
 
-from loguru import logger
+from app.core.logger import logger
 
 from app.tasks.celery_app import celery_app
 from app.core.config import Config

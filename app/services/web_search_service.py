@@ -209,8 +209,8 @@ class WebSearchService:
             )
             if result.returncode == 0 and result.stdout:
                 import json
-import logging
-logger = logging.getLogger(__name__)
+from app.core.logger import logger
+# logger migrated to app.core.logger
                 data = json.loads(result.stdout)
                 items = data.get("results", [])
                 return [

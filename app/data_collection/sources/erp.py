@@ -1,14 +1,12 @@
 import json
-import logging
+from app.core.logger import logger
 import os
 from datetime import datetime
 from typing import Any, Dict, Optional
 
 from app.accounting.interface import AccountingDataManager
 
-logger = logging.getLogger("data_collection.erp")
-
-
+# logger migrated to app.core.logger
 class ERPDataCollector:
     """ERP数据采集器"""
 

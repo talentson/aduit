@@ -4,7 +4,7 @@
 """
 
 import json
-import logging
+from app.core.logger import logger
 from pathlib import Path
 from typing import List, Dict, Any
 

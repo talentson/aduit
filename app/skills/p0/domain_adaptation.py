@@ -4,14 +4,12 @@ P0核心技能 - 迁移学习与领域自适应
 """
 
 import time
-import logging
+from app.core.logger import logger
 from typing import Dict, Any, Optional, List
 
 from app.skills.base import BaseSkill, SkillStatus
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class DomainAdaptationSkill(BaseSkill):
     """迁移学习与领域自适应技能"""
     

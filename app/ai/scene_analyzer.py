@@ -4,13 +4,11 @@
 """
 
 import json
-import logging
+from app.core.logger import logger
 from dataclasses import dataclass, field
 from typing import Dict, List, Any, Optional
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 @dataclass
 class UserProfile:
     """用户画像"""

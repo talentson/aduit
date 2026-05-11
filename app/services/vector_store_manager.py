@@ -34,8 +34,8 @@ class VectorStoreManager:
         """初始化底层向量存储"""
         try:
             from app.services.vector_store import FAISSVectorStore
-import logging
-logger = logging.getLogger(__name__)
+from app.core.logger import logger
+# logger migrated to app.core.logger
             persist_dir = os.path.join(self._config.INDEX_DIR, "faiss_store")
             self._store = FAISSVectorStore(persist_dir=persist_dir)
             logger.info(f"VectorStoreManager: 使用FAISS引擎(FAISSVectorStore), 维度={self._config.VECTOR_DIM}")

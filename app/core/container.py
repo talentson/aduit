@@ -3,9 +3,7 @@ import inspect
 import asyncio
 from contextlib import asynccontextmanager
 from functools import wraps
-import logging
-
-
+from app.core.logger import logger
 class Container:
     """依赖注入容器 - 支持自动解析、生命周期管理、作用域隔离和自动注册"""
 
@@ -19,7 +17,7 @@ class Container:
         self._disposers: Dict[type, Callable] = {}
         # 自动注册相关
         self._auto_register_types: Set[type] = set()
-        self._logger = logging.getLogger(__name__)
+        self._logger = logger
 
     def register(
         self,

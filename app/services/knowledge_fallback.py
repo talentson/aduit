@@ -5,7 +5,7 @@
 
 import re
 import json
-import logging
+from app.core.logger import logger
 from typing import List, Dict, Any, Optional, Tuple
 from datetime import datetime
 from collections import defaultdict

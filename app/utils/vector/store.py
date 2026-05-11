@@ -99,9 +99,8 @@ class VectorStore:
         try:
             import faiss
             import asyncio
-import logging
-logger = logging.getLogger(__name__)
-
+from app.core.logger import logger
+# logger migrated to app.core.logger
             query_array = np.array([query_vector]).astype("float32")
             faiss.normalize_L2(query_array)
 

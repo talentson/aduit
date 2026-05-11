@@ -4,16 +4,14 @@
 """
 
 import time
-import logging
+from app.core.logger import logger
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Type
 from dataclasses import dataclass, field
 from functools import wraps
 import asyncio
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class ErrorType(Enum):
     """异常类型分类"""
     TRANSIENT = "transient"      # 临时性错误，可重试

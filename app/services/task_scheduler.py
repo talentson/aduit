@@ -10,7 +10,7 @@ from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
 from dataclasses import dataclass, field
 from datetime import datetime
-from loguru import logger
+from app.core.logger import logger
 
 
 class TaskStatus(str, Enum):

@@ -1,5 +1,5 @@
 import json
-import logging
+from app.core.logger import logger
 import os
 import re
 from datetime import datetime
@@ -9,9 +9,7 @@ import pymysql
 import psycopg2
 import sqlite3
 
-logger = logging.getLogger("data_collection.database")
-
-
+# logger migrated to app.core.logger
 class DatabaseDataCollector:
     """数据库数据采集器"""
 

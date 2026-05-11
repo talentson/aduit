@@ -10,7 +10,7 @@ from typing import Optional, Dict, Any, List
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 import asyncpg
-from loguru import logger
+from app.core.logger import logger
 from fastapi import HTTPException, Request
 from app.core.container import injectable
 from app.services.interfaces.database_connection import IDatabaseConnection
@@ -496,15 +496,15 @@ if __name__ == "__main__":
         token = controller.generate_token(
             user_id="user-123", username="test_user", role="知识管理员"
         )
-        print(f"生成令牌: {token[:50]}...")
+        logger.info(f"生成令牌: {token[:50]}...")
 
         # 验证令牌
         user_info = controller.verify_token(token)
         if user_info:
-            print(f"验证成功: {user_info.username}, 角色: {user_info.role}")
+            logger.info(f"验证成功: {user_info.username}, 角色: {user_info.role}")
 
         # 检查权限
         has_perm = await controller.check_permission(user_info, "法规", False)
-        print(f"权限检查: {'通过' if has_perm else '拒绝'}")
+        logger.info(f"权限检查: {'通过' if has_perm else '拒绝'}")
 
     asyncio.run(test_access_controller())

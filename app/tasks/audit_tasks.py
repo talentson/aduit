@@ -7,7 +7,7 @@ import asyncio
 from typing import Dict, Any, Optional
 from datetime import datetime
 
-from loguru import logger
+from app.core.logger import logger
 
 from app.tasks.celery_app import celery_app
 

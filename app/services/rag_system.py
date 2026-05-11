@@ -31,7 +31,7 @@ class RAGSystem:
                 # 向向量存储添加知识库内容
                 self._add_knowledge_to_vector_store()
         except Exception as e:
-            print(f"初始化向量存储失败: {e}")
+            logger.info(f"初始化向量存储失败: {e}")
 
     def _add_knowledge_to_vector_store(self):
         """向向量存储添加知识库内容"""
@@ -86,7 +86,7 @@ class RAGSystem:
             
             return enriched_results
         except Exception as e:
-            print(f"搜索失败: {e}")
+            logger.info(f"搜索失败: {e}")
             # 回退到传统搜索
             return self._fallback_search(query, k)
 
@@ -252,7 +252,7 @@ class RAGSystem:
             
             return True
         except Exception as e:
-            print(f"添加文档失败: {e}")
+            logger.info(f"添加文档失败: {e}")
             return False
 
     def get_related_knowledge(self, query: str, k: int = 3) -> Dict[str, List[Any]]:
@@ -300,7 +300,7 @@ class AIAssistant:
             from app.services.llm_service import llm_manager
             self.llm_manager = llm_manager
         except Exception as e:
-            print(f"初始化LLM管理器失败: {e}")
+            logger.info(f"初始化LLM管理器失败: {e}")
 
     def answer_question(self, question: str) -> Dict[str, Any]:
         """回答审计相关问题"""
@@ -316,7 +316,7 @@ class AIAssistant:
                 # 使用Ollama Qwen3:8B模型
                 answer = self.llm_manager.generate("ollama-qwen3-8b", prompt)
             except Exception as e:
-                print(f"LLM调用失败: {e}")
+                logger.info(f"LLM调用失败: {e}")
                 answer = self._fallback_answer(question, related_knowledge)
         else:
             answer = self._fallback_answer(question, related_knowledge)

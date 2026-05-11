@@ -3,13 +3,11 @@ Migration 004: Add rectification tracking tables
 Adds tables for rectification items, milestones, and alerts
 """
 
-import logging
+from app.core.logger import logger
 from sqlalchemy import text
 from app.database.config import engine
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 def upgrade():
     """Create new tables for rectification tracking"""
     try:

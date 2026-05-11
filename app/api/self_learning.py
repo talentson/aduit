@@ -3,7 +3,7 @@ AI自我学习模块API
 """
 
 import json
-import logging
+from app.core.logger import logger
 import os
 import shutil
 import tempfile
@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from app.api.deps import get_current_active_user
 
-logger = logging.getLogger(__name__)
+# logger migrated to app.core.logger
 router = APIRouter(
     dependencies=[Depends(get_current_active_user)]
 )

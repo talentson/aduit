@@ -40,7 +40,7 @@ class BM25RetrievalService(IBM25Retrieval):
             self._initialize(documents)
             return True
         except Exception as e:
-            print(f"BM25索引文档失败: {e}")
+            logger.info(f"BM25索引文档失败: {e}")
             return False
 
     def search(

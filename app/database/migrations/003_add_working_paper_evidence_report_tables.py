@@ -3,13 +3,11 @@ Migration 003: Add working paper, evidence form, and report tables
 Adds tables for audit working papers, evidence forms, and reports
 """
 
-import logging
+from app.core.logger import logger
 from sqlalchemy import text
 from app.database.config import engine
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 def upgrade():
     """Create new tables for working papers, evidence forms, and reports"""
     try:

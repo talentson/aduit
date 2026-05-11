@@ -6,7 +6,7 @@
 
 import argparse
 import json
-import logging
+from app.core.logger import logger
 import os
 import sys
 from pathlib import Path
@@ -19,9 +19,7 @@ from app.integrations.backup_restore import backup_restore_manager
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
-logger = logging.getLogger("tools.backup_access")
-
-
+# logger migrated to app.core.logger
 class BackupAccessTool:
     """备份数据访问工具"""
 

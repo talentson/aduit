@@ -6,7 +6,7 @@
 import concurrent.futures
 import hashlib
 import json
-import logging
+from app.core.logger import logger
 import os
 import re
 from collections import defaultdict
@@ -20,9 +20,7 @@ from docx import Document
 from pypdf import PdfReader
 
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 @dataclass
 class AuditDocument:
     """审计文档数据结构"""
@@ -495,6 +493,6 @@ if __name__ == "__main__":
     base_path = Path(__file__).parent.parent.parent.parent
     documents, issues = collect_audit_data(str(base_path))
 
-    print(f"\n数据收集完成!")
-    print(f"文档数量: {len(documents)}")
-    print(f"问题数量: {len(issues)}")
+    logger.info(f"\n数据收集完成!")
+    logger.info(f"文档数量: {len(documents)}")
+    logger.info(f"问题数量: {len(issues)}")

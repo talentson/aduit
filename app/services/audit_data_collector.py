@@ -9,7 +9,7 @@
 """
 
 import json
-import logging
+from app.core.logger import logger
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field

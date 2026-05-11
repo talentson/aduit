@@ -1,14 +1,12 @@
 import hashlib
 import json
-import logging
+from app.core.logger import logger
 import os
 import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-logger = logging.getLogger("data_collection.utils")
-
-
+# logger migrated to app.core.logger
 def generate_task_id() -> str:
     """生成任务ID"""
     timestamp = datetime.now().strftime("%Y%m%d%H%M%S")

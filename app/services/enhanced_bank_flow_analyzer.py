@@ -5,7 +5,7 @@
 
 import hashlib
 import json
-import logging
+from app.core.logger import logger
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -22,9 +22,7 @@ from scipy import stats
 from sklearn.cluster import DBSCAN
 from sklearn.preprocessing import StandardScaler
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class AccountType(Enum):
     """账户类型枚举"""
 

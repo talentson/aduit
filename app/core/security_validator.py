@@ -60,10 +60,10 @@ class SecurityValidator:
 
     def validate(self) -> bool:
         """执行验证"""
-        print("=" * 70)
-        print("安全配置验证器")
-        print("=" * 70)
-        print(f"验证时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
+        logger.info("=" * 70)
+        logger.info("安全配置验证器")
+        logger.info("=" * 70)
+        logger.info(f"验证时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
 
         # 执行所有检查
         self._check_default_keys()
@@ -86,7 +86,7 @@ class SecurityValidator:
 
     def _check_default_keys(self):
         """检查默认密钥"""
-        print("[1/8] 检查默认密钥...")
+        logger.info("[1/8] 检查默认密钥...")
 
         default_keys = [
             ("SECRET_KEY", "your-super-secret-key-change-in-production"),
@@ -114,11 +114,11 @@ class SecurityValidator:
                     auto_fixable=True
                 ))
 
-        print("  OK 检查完成")
+        logger.info("  OK 检查完成")
 
     def _check_debug_mode(self):
         """检查DEBUG模式"""
-        print("[2/8] 检查DEBUG模式...")
+        logger.info("[2/8] 检查DEBUG模式...")
 
         debug_mode = os.getenv("DEBUG_MODE", "false").lower() == "true"
         environment = os.getenv("ENVIRONMENT", "development")
@@ -132,11 +132,11 @@ class SecurityValidator:
                 auto_fixable=True
             ))
 
-        print("  OK 检查完成")
+        logger.info("  OK 检查完成")
 
     def _check_cors_config(self):
         """检查CORS配置"""
-        print("[3/8] 检查CORS配置...")
+        logger.info("[3/8] 检查CORS配置...")
 
         cors_origins = os.getenv("CORS_ORIGINS", "")
 
@@ -149,11 +149,11 @@ class SecurityValidator:
                 auto_fixable=False
             ))
 
-        print("  OK 检查完成")
+        logger.info("  OK 检查完成")
 
     def _check_password_policy(self):
         """检查密码策略"""
-        print("[4/8] 检查密码策略...")
+        logger.info("[4/8] 检查密码策略...")
 
         password_rounds = int(os.getenv("PASSWORD_HASH_ROUNDS", "12"))
 
@@ -166,11 +166,11 @@ class SecurityValidator:
                 auto_fixable=True
             ))
 
-        print("  OK 检查完成")
+        logger.info("  OK 检查完成")
 
     def _check_token_settings(self):
         """检查Token设置"""
-        print("[5/8] 检查Token设置...")
+        logger.info("[5/8] 检查Token设置...")
 
         token_expire = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
 
@@ -183,11 +183,11 @@ class SecurityValidator:
                 auto_fixable=False
             ))
 
-        print("  OK 检查完成")
+        logger.info("  OK 检查完成")
 
     def _check_file_upload(self):
         """检查文件上传配置"""
-        print("[6/8] 检查文件上传配置...")
+        logger.info("[6/8] 检查文件上传配置...")
 
         max_file_size = int(os.getenv("MAX_FILE_SIZE", "10485760"))  # 10MB
 
@@ -204,11 +204,11 @@ class SecurityValidator:
         if not os.path.isabs(upload_dir):
             self.warnings.append(f"UPLOAD_DIR使用了相对路径: {upload_dir}")
 
-        print("  OK 检查完成")
+        logger.info("  OK 检查完成")
 
     def _check_database_config(self):
         """检查数据库配置"""
-        print("[7/8] 检查数据库配置...")
+        logger.info("[7/8] 检查数据库配置...")
 
         db_url = os.getenv("DATABASE_URL", "")
 
@@ -228,11 +228,11 @@ class SecurityValidator:
                         auto_fixable=False
                     ))
 
-        print("  OK 检查完成")
+        logger.info("  OK 检查完成")
 
     def _check_ssl_config(self):
         """检查SSL配置"""
-        print("[8/8] 检查SSL配置...")
+        logger.info("[8/8] 检查SSL配置...")
 
         enable_https = os.getenv("ENABLE_HTTPS", "false").lower() == "true"
         environment = os.getenv("ENVIRONMENT", "development")
@@ -246,13 +246,13 @@ class SecurityValidator:
                 auto_fixable=False
             ))
 
-        print("  OK 检查完成")
+        logger.info("  OK 检查完成")
 
     def _show_results(self):
         """显示检查结果"""
-        print("\n" + "=" * 70)
-        print("验证结果")
-        print("=" * 70)
+        logger.info("\n" + "=" * 70)
+        logger.info("验证结果")
+        logger.info("=" * 70)
 
         # 按严重程度统计
         critical = [i for i in self.issues if i.level == SecurityLevel.CRITICAL]
@@ -261,41 +261,41 @@ class SecurityValidator:
         low = [i for i in self.issues if i.level == SecurityLevel.LOW]
 
         if not self.issues and not self.warnings:
-            print("\nOK 未发现安全问题，配置安全合规\n")
+            logger.info("\nOK 未发现安全问题，配置安全合规\n")
             return
 
-        print(f"\n发现 {len(self.issues)} 个安全问题, {len(self.warnings)} 个警告\n")
+        logger.info(f"\n发现 {len(self.issues)} 个安全问题, {len(self.warnings)} 个警告\n")
 
         if critical:
-            print(f"CRITICAL 严重问题 ({len(critical)}):")
+            logger.info(f"CRITICAL 严重问题 ({len(critical)}):")
             for i, issue in enumerate(critical, 1):
-                print(f"  {i}. [{issue.category}] {issue.message}")
-                print(f"     -> {issue.suggestion}")
+                logger.info(f"  {i}. [{issue.category}] {issue.message}")
+                logger.info(f"     -> {issue.suggestion}")
                 if issue.auto_fixable:
-                    print(f"     OK 可自动修复")
+                    logger.info(f"     OK 可自动修复")
 
         if high:
-            print(f"\nHIGH 高危问题 ({len(high)}):")
+            logger.info(f"\nHIGH 高危问题 ({len(high)}):")
             for i, issue in enumerate(high, 1):
-                print(f"  {i}. [{issue.category}] {issue.message}")
-                print(f"     -> {issue.suggestion}")
+                logger.info(f"  {i}. [{issue.category}] {issue.message}")
+                logger.info(f"     -> {issue.suggestion}")
 
         if medium:
-            print(f"\nMEDIUM 中危问题 ({len(medium)}):")
+            logger.info(f"\nMEDIUM 中危问题 ({len(medium)}):")
             for i, issue in enumerate(medium, 1):
-                print(f"  {i}. [{issue.category}] {issue.message}")
-                print(f"     -> {issue.suggestion}")
+                logger.info(f"  {i}. [{issue.category}] {issue.message}")
+                logger.info(f"     -> {issue.suggestion}")
 
         if low:
-            print(f"\nLOW 低危问题 ({len(low)}):")
+            logger.info(f"\nLOW 低危问题 ({len(low)}):")
             for i, issue in enumerate(low, 1):
-                print(f"  {i}. [{issue.category}] {issue.message}")
-                print(f"     -> {issue.suggestion}")
+                logger.info(f"  {i}. [{issue.category}] {issue.message}")
+                logger.info(f"     -> {issue.suggestion}")
 
         if self.warnings:
-            print(f"\nWARNING 警告 ({len(self.warnings)}):")
+            logger.info(f"\nWARNING 警告 ({len(self.warnings)}):")
             for i, warning in enumerate(self.warnings, 1):
-                print(f"  {i}. {warning}")
+                logger.info(f"  {i}. {warning}")
 
         print()
 
@@ -304,21 +304,21 @@ class SecurityValidator:
         auto_fixable = [i for i in self.issues if i.auto_fixable]
 
         if auto_fixable:
-            print("=" * 70)
-            print("自动修复")
-            print("=" * 70)
-            print(f"\n发现 {len(auto_fixable)} 个可自动修复的问题\n")
+            logger.info("=" * 70)
+            logger.info("自动修复")
+            logger.info("=" * 70)
+            logger.info(f"\n发现 {len(auto_fixable)} 个可自动修复的问题\n")
 
             response = input("是否执行自动修复? (y/n): ").strip().lower()
 
             if response == 'y':
                 self._auto_fix(auto_fixable)
             else:
-                print("\n已跳过自动修复。您可以手动修复或稍后重新运行。")
+                logger.info("\n已跳过自动修复。您可以手动修复或稍后重新运行。")
 
     def _auto_fix(self, issues: List[SecurityIssue]):
         """自动修复问题"""
-        print("\n开始自动修复...\n")
+        logger.info("\n开始自动修复...\n")
 
         env_file = PROJECT_ROOT / ".env"
         env_content = env_file.read_text() if env_file.exists() else ""
@@ -334,7 +334,7 @@ class SecurityValidator:
                         f"SECRET_KEY={secret_key}",
                         env_content
                     )
-                    print(f"OK 已生成新的SECRET_KEY: {secret_key[:20]}...")
+                    logger.info(f"OK 已生成新的SECRET_KEY: {secret_key[:20]}...")
                     fixed_count += 1
 
                 if "FERNET_KEY" in issue.message:
@@ -349,7 +349,7 @@ class SecurityValidator:
                             )
                         else:
                             env_content += f"\nFERNET_KEY={fernet_key}"
-                        print(f"OK 已生成新的FERNET_KEY: {fernet_key[:20]}...")
+                        logger.info(f"OK 已生成新的FERNET_KEY: {fernet_key[:20]}...")
                         fixed_count += 1
                     except ImportError:
                         fernet_key = secrets.token_urlsafe(44)
@@ -361,7 +361,7 @@ class SecurityValidator:
                             )
                         else:
                             env_content += f"\nFERNET_KEY={fernet_key}"
-                        print(f"OK 已生成新的FERNET_KEY: {fernet_key[:20]}...")
+                        logger.info(f"OK 已生成新的FERNET_KEY: {fernet_key[:20]}...")
                         fixed_count += 1
 
                 if "AES_ENCRYPTION_KEY" in issue.message:
@@ -375,7 +375,7 @@ class SecurityValidator:
                         )
                     else:
                         env_content += f"\nAES_ENCRYPTION_KEY={aes_key}"
-                    print(f"OK 已生成新的AES_ENCRYPTION_KEY: {aes_key[:20]}...")
+                    logger.info(f"OK 已生成新的AES_ENCRYPTION_KEY: {aes_key[:20]}...")
                     fixed_count += 1
 
             elif issue.category == "运行环境":
@@ -385,7 +385,7 @@ class SecurityValidator:
                         "DEBUG_MODE=false",
                         env_content
                     )
-                    print("OK 已关闭DEBUG模式")
+                    logger.info("OK 已关闭DEBUG模式")
                     fixed_count += 1
 
             elif issue.category == "密码安全":
@@ -395,44 +395,44 @@ class SecurityValidator:
                         "PASSWORD_HASH_ROUNDS=12",
                         env_content
                     )
-                    print("OK 已设置密码哈希轮次为12")
+                    logger.info("OK 已设置密码哈希轮次为12")
                     fixed_count += 1
 
         # 保存修改
         env_file.write_text(env_content)
 
-        print(f"\nOK 自动修复完成，共修复 {fixed_count} 个问题")
-        print("\n请重新加载环境变量或重启服务以使更改生效")
+        logger.info(f"\nOK 自动修复完成，共修复 {fixed_count} 个问题")
+        logger.info("\n请重新加载环境变量或重启服务以使更改生效")
 
 
 def generate_secure_keys():
     """生成安全密钥"""
-    print("=" * 70)
-    print("生成安全密钥")
-    print("=" * 70)
+    logger.info("=" * 70)
+    logger.info("生成安全密钥")
+    logger.info("=" * 70)
 
-    print("\n1. SECRET_KEY (JWT签名密钥)")
+    logger.info("\n1. SECRET_KEY (JWT签名密钥)")
     secret_key = secrets.token_urlsafe(32)
-    print(f"   {secret_key}")
+    logger.info(f"   {secret_key}")
 
-    print("\n2. FERNET_KEY (Fernet加密密钥)")
+    logger.info("\n2. FERNET_KEY (Fernet加密密钥)")
     try:
         from cryptography.fernet import Fernet
         fernet_key = Fernet.generate_key().decode()
-        print(f"   {fernet_key}")
+        logger.info(f"   {fernet_key}")
     except ImportError:
-        print("   (需要安装 cryptography 库)")
+        logger.info("   (需要安装 cryptography 库)")
         fernet_key = secrets.token_urlsafe(44)
-        print(f"   {fernet_key} (备选)")
+        logger.info(f"   {fernet_key} (备选)")
 
-    print("\n3. AES_ENCRYPTION_KEY (AES加密密钥)")
+    logger.info("\n3. AES_ENCRYPTION_KEY (AES加密密钥)")
     import base64
     aes_key = base64.b64encode(os.urandom(32)).decode()
-    print(f"   {aes_key}")
+    logger.info(f"   {aes_key}")
 
-    print("\n" + "=" * 70)
-    print("请将以上密钥添加到 .env 文件中")
-    print("=" * 70)
+    logger.info("\n" + "=" * 70)
+    logger.info("请将以上密钥添加到 .env 文件中")
+    logger.info("=" * 70)
 
 
 def main():
@@ -456,7 +456,7 @@ def main():
         if auto_fixable:
             validator._auto_fix(auto_fixable)
         else:
-            print("没有可自动修复的问题")
+            logger.info("没有可自动修复的问题")
 
     validator.validate()
 

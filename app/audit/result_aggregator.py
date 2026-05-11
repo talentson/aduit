@@ -1,9 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
-import logging
-logger = logging.getLogger(__name__)
-
-
+from app.core.logger import logger
+# logger migrated to app.core.logger
 @dataclass
 class AuditIssue:
     """审计问题数据类"""

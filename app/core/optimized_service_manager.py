@@ -262,8 +262,8 @@ class OptimizedServiceManager:
 
             if service.start_func:
                 import threading
-import logging
-logger = logging.getLogger(__name__)
+from app.core.logger import logger
+# logger migrated to app.core.logger
                 def start_in_background(svc: ServiceInfo):
                     success = svc.start_func()
                     svc.status = ServiceStatus.RUNNING if success else ServiceStatus.ERROR

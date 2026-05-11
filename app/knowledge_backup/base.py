@@ -53,7 +53,7 @@ class KnowledgeBase:
                     with open(docs_path, "r", encoding="utf-8") as f:
                         self.documents = json.load(f)
             except Exception as e:
-                print(f"加载索引失败: {e}")
+                logger.info(f"加载索引失败: {e}")
                 self._create_new_index()
         else:
             self._create_new_index()
@@ -255,7 +255,7 @@ class KnowledgeBase:
                 with open(categories_path, "r", encoding="utf-8") as f:
                     self.categories = json.load(f)
             except Exception as e:
-                print(f"加载分类体系失败: {e}")
+                logger.info(f"加载分类体系失败: {e}")
 
     def clear(self):
         """清空知识库"""
@@ -278,7 +278,7 @@ class KnowledgeBase:
                     json.dump(self.documents, f, ensure_ascii=False, indent=2)
             return True
         except Exception as e:
-            print(f"导出失败: {e}")
+            logger.info(f"导出失败: {e}")
             return False
 
     def import_knowledge(self, input_path: str, vectorizer) -> int:
@@ -305,7 +305,7 @@ class KnowledgeBase:
             
             return imported_count
         except Exception as e:
-            print(f"导入失败: {e}")
+            logger.info(f"导入失败: {e}")
             return 0
 
 
@@ -333,7 +333,7 @@ class KnowledgeImporter:
             self.knowledge_base.save()
             return True
         except Exception as e:
-            print(f"导入失败: {e}")
+            logger.info(f"导入失败: {e}")
             return False
 
     def import_from_directory(
@@ -362,7 +362,7 @@ class KnowledgeImporter:
                             self.knowledge_base.add_document(content, metadata, vector)
                             imported_count += 1
                     except Exception as e:
-                        print(f"导入文件失败 {file_path}: {e}")
+                        logger.info(f"导入文件失败 {file_path}: {e}")
 
         if imported_count > 0:
             self.knowledge_base.save()
@@ -392,7 +392,7 @@ class KnowledgeImporter:
             self.knowledge_base.save()
             return True
         except Exception as e:
-            print(f"导入审计规则失败: {e}")
+            logger.info(f"导入审计规则失败: {e}")
             return False
 
 
@@ -413,7 +413,7 @@ class AuditRulesDatabase:
                 with open(self.rules_path, "r", encoding="utf-8") as f:
                     self.rules = json.load(f)
             except Exception as e:
-                print(f"加载规则失败: {e}")
+                logger.info(f"加载规则失败: {e}")
                 self.rules = []
 
     def get_rules(self) -> List[Dict[str, Any]]:

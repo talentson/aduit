@@ -6,15 +6,13 @@ enabling multiple AI agents to work together under human coordination.
 """
 
 import asyncio
-import logging
+from app.core.logger import logger
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class AgentType(Enum):
     """AI Agent types"""
 

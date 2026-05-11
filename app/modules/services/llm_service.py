@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Union
 
 import requests
-from app.modules.core.logger import logger
+from app.core.logger import logger
 
 
 @dataclass

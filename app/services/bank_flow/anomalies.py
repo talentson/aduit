@@ -1,4 +1,4 @@
-import logging
+from app.core.logger import logger
 from collections import defaultdict
 from typing import List
 
@@ -8,9 +8,7 @@ from sklearn.preprocessing import StandardScaler
 
 from app.services.bank_flow.models import Transaction
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class AnomaliesMixin:
     def detect_anomalies(self, method: str = "statistical") -> List[Transaction]:
         logger.info(f"开始使用 {method} 方法检测异常交易")

@@ -1,5 +1,5 @@
 import json
-import logging
+from app.core.logger import logger
 import re
 import time
 from datetime import datetime
@@ -8,9 +8,7 @@ from typing import Any, Dict, List, Optional
 import requests
 from bs4 import BeautifulSoup
 
-logger = logging.getLogger("data_collection.web")
-
-
+# logger migrated to app.core.logger
 class WebDataCollector:
     """网络数据采集器"""
 

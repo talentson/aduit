@@ -8,11 +8,8 @@ from datetime import datetime
 from typing import List, Dict, Any, Optional, Callable
 from dataclasses import dataclass, field
 from enum import Enum
-import logging
-
-logger = logging.getLogger(__name__)
-
-
+from app.core.logger import logger
+# logger migrated to app.core.logger
 class PipelineStatus(Enum):
     """管道执行状态"""
     PENDING = "pending"

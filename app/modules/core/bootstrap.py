@@ -3,7 +3,7 @@
 负责系统的初始化、资源加载、服务启动和监控
 """
 
-import logging
+from app.core.logger import logger
 import os
 import sys
 import threading
@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from app.modules.core.config import config
-from app.modules.core.logger import logger
+from app.core.logger import logger
 from app.modules.core.container import container
 from app.modules.core.registry import service_registry
 from app.modules.core.event_bus import event_bus

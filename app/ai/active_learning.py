@@ -194,7 +194,7 @@ class ActiveLearningModule:
                 self.add_to_rules_database(item)
 
         except Exception as e:
-            print(f"整合到知识库失败: {e}")
+            logger.info(f"整合到知识库失败: {e}")
 
     def add_to_rules_database(self, item: Dict[str, Any]):
         """添加到规则数据库"""
@@ -209,13 +209,13 @@ class ActiveLearningModule:
             # 分析识别率并生成报告
             stats = self.analyze_recognition_rate(standardized_rules)
             report = self.generate_recognition_report(stats)
-            print("\n" + report)
+            logger.info("\n" + report)
             self.save_recognition_stats(stats)
 
             # 与审计业务流程集成，生成标准化文书
             self.integrate_with_audit_process(standardized_rules)
         except Exception as e:
-            print(f"添加到规则数据库失败: {e}")
+            logger.info(f"添加到规则数据库失败: {e}")
 
     def extract_rules_from_content(self, content: str) -> List[Dict[str, Any]]:
         """从内容中提取规则"""
@@ -450,10 +450,10 @@ class ActiveLearningModule:
         try:
             with open(filename, "w", encoding="utf-8") as f:
                 json.dump(stats, f, ensure_ascii=False, indent=2)
-            print(f"识别率统计数据已保存到: {filename}")
+            logger.info(f"识别率统计数据已保存到: {filename}")
             return True
         except Exception as e:
-            print(f"保存识别率统计数据失败: {e}")
+            logger.info(f"保存识别率统计数据失败: {e}")
             return False
 
     def generate_audit_evidence_form(self, rules: List[Dict[str, Any]]) -> str:
@@ -524,26 +524,26 @@ class ActiveLearningModule:
             evidence_filename = f"audit_evidence_{datetime.now().strftime('%Y%m%d_%H%M%S')}.md"
             with open(evidence_filename, "w", encoding="utf-8") as f:
                 f.write(evidence_form)
-            print(f"审计取证单已生成: {evidence_filename}")
+            logger.info(f"审计取证单已生成: {evidence_filename}")
 
             # 生成审计报告
             audit_report = self.generate_audit_report(rules)
             report_filename = f"audit_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.md"
             with open(report_filename, "w", encoding="utf-8") as f:
                 f.write(audit_report)
-            print(f"审计报告已生成: {report_filename}")
+            logger.info(f"审计报告已生成: {report_filename}")
 
             # 这里可以添加更多与审计业务流程集成的逻辑
             # 例如：将结果推送到审计管理系统、发送通知等
 
             return True
         except Exception as e:
-            print(f"与审计业务流程集成失败: {e}")
+            logger.info(f"与审计业务流程集成失败: {e}")
             return False
 
     def integrate_knowledge(self):
         """整合知识"""
-        print(f"[{datetime.now()}] 开始整合知识")
+        logger.info(f"[{datetime.now()}] 开始整合知识")
 
         # 1. 清理重复内容
         self.cleanup_duplicate_knowledge()
@@ -579,11 +579,11 @@ class ActiveLearningModule:
 
         thread = threading.Thread(target=scheduler_thread, daemon=True)
         thread.start()
-        print("主动学习调度器已启动")
+        logger.info("主动学习调度器已启动")
 
     def manual_learn(self):
         """手动触发学习"""
-        print("手动触发主动学习任务")
+        logger.info("手动触发主动学习任务")
         self.start_learning()
 
 

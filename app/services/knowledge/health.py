@@ -6,10 +6,8 @@ from typing import Any, Callable, Dict, List, Optional
 
 from app.core.logger import logger
 from app.services.knowledge.models import ComponentStatus
-import logging
-logger = logging.getLogger(__name__)
-
-
+from app.core.logger import logger
+# logger migrated to app.core.logger
 class UnifiedKnowledgeBaseHealthMixin:
     """Health monitoring functionality for UnifiedKnowledgeBase.
 

@@ -1,4 +1,4 @@
-import logging
+from app.core.logger import logger
 from collections import defaultdict
 
 import numpy as np
@@ -9,9 +9,7 @@ from app.services.bank_flow.models import (
     TransactionType,
 )
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class PatternsMixin:
     def recognize_transaction_patterns(self) -> list[TransactionPatternResult]:
         logger.info("开始识别交易模式")

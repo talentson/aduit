@@ -5,7 +5,7 @@
 
 import hashlib
 import json
-import logging
+from app.core.logger import logger
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -17,9 +17,7 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class AccountType(Enum):
     """账户类型枚举"""
 

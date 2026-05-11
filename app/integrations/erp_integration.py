@@ -1,5 +1,5 @@
 import json
-import logging
+from app.core.logger import logger
 import os
 import time
 from abc import ABC, abstractmethod
@@ -9,9 +9,7 @@ from typing import Any, Dict, List, Optional
 from app.accounting.interface import AccountingDataManager
 from app.utils.performance import cached
 
-logger = logging.getLogger("integrations.erp")
-
-
+# logger migrated to app.core.logger
 class ERPIntegration(ABC):
     """ERP系统集成基类"""
 

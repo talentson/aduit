@@ -6,7 +6,7 @@
 import os
 from typing import Optional
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from loguru import logger
+from app.core.logger import logger
 
 
 class VectorConfig(BaseSettings):

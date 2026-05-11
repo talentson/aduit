@@ -43,9 +43,9 @@ class EnhancedCacheManager:
             sys.stderr = old_stderr
         
         if redis_connected:
-            print("Redis连接成功")
+            logger.info("Redis连接成功")
         else:
-            print("Redis连接失败，将使用本地缓存")
+            logger.info("Redis连接失败，将使用本地缓存")
 
     def _generate_key(self, key: str) -> str:
         """生成缓存键"""
@@ -77,7 +77,7 @@ class EnhancedCacheManager:
                         self.local_cache[cache_key] = (value, time.time())
                     return value
             except Exception as e:
-                print(f"Redis获取缓存失败: {e}")
+                logger.info(f"Redis获取缓存失败: {e}")
         
         return None
 
@@ -97,7 +97,7 @@ class EnhancedCacheManager:
                 serialized_value = json.dumps(value, ensure_ascii=False)
                 self.redis_client.setex(cache_key, ttl, serialized_value)
             except Exception as e:
-                print(f"Redis设置缓存失败: {e}")
+                logger.info(f"Redis设置缓存失败: {e}")
 
     def delete(self, key: str) -> None:
         """删除缓存，同时删除本地缓存和Redis中的缓存"""
@@ -113,7 +113,7 @@ class EnhancedCacheManager:
             try:
                 self.redis_client.delete(cache_key)
             except Exception as e:
-                print(f"Redis删除缓存失败: {e}")
+                logger.info(f"Redis删除缓存失败: {e}")
 
     def clear(self) -> None:
         """清空缓存，同时清空本地缓存和Redis中的缓存"""
@@ -128,7 +128,7 @@ class EnhancedCacheManager:
                 if keys:
                     self.redis_client.delete(*keys)
             except Exception as e:
-                print(f"Redis清空缓存失败: {e}")
+                logger.info(f"Redis清空缓存失败: {e}")
 
     def size(self) -> Dict[str, int]:
         """获取缓存大小"""
@@ -139,7 +139,7 @@ class EnhancedCacheManager:
             try:
                 redis_size = len(self.redis_client.keys("audit_system:*"))
             except Exception as e:
-                print(f"Redis获取缓存大小失败: {e}")
+                logger.info(f"Redis获取缓存大小失败: {e}")
         
         return {
             "local": local_size,
@@ -192,7 +192,7 @@ def measure_performance(func: Callable) -> Callable:
         result = func(*args, **kwargs)
         end_time = time.time()
         execution_time = end_time - start_time
-        print(f"{func.__name__} 执行时间: {execution_time:.4f} 秒")
+        logger.info(f"{func.__name__} 执行时间: {execution_time:.4f} 秒")
         return result
 
     return wrapper

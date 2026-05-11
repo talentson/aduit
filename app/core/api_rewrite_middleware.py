@@ -5,11 +5,8 @@ API路径重写中间件
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-import logging
-
-logger = logging.getLogger(__name__)
-
-
+from app.core.logger import logger
+# logger migrated to app.core.logger
 class APIRouterRewriteMiddleware(BaseHTTPMiddleware):
     """
     API路径重写中间件

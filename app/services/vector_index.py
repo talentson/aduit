@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import faiss
 from sentence_transformers import SentenceTransformer
-from loguru import logger
+from app.core.logger import logger
 from app.core.vector_config import get_vector_config
 
 
@@ -464,10 +464,10 @@ if __name__ == "__main__":
 
         # 测试搜索
         results = await index.search("测试文本", top_k=5)
-        print(f"搜索结果: {results}")
+        logger.info(f"搜索结果: {results}")
 
         # 测试统计
         stats = await index.get_stats()
-        print(f"索引统计: {stats}")
+        logger.info(f"索引统计: {stats}")
 
     asyncio.run(test_vector_index())

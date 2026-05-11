@@ -40,7 +40,7 @@ class Neo4jKnowledgeGraphService(IKnowledgeGraphStorage):
 
     def _connect(self):
         if not NEO4J_AVAILABLE:
-            print("Neo4j驱动未安装，使用内存知识图谱")
+            logger.info("Neo4j驱动未安装，使用内存知识图谱")
             self._use_neo4j = False
             return
 
@@ -52,9 +52,9 @@ class Neo4jKnowledgeGraphService(IKnowledgeGraphStorage):
             self._driver.verify_connectivity()
             self._use_neo4j = True
             self._init_schema()
-            print("Neo4j连接成功")
+            logger.info("Neo4j连接成功")
         except Exception as e:
-            print(f"Neo4j连接失败，使用内存知识图谱: {e}")
+            logger.info(f"Neo4j连接失败，使用内存知识图谱: {e}")
             self._use_neo4j = False
 
     def _init_schema(self):
@@ -86,7 +86,7 @@ class Neo4jKnowledgeGraphService(IKnowledgeGraphStorage):
                 """, **entity)
             return True
         except Exception as e:
-            print(f"添加实体失败: {e}")
+            logger.info(f"添加实体失败: {e}")
             return False
 
     def _in_memory_add_entity(self, entity: Dict[str, Any]) -> bool:
@@ -102,7 +102,7 @@ class Neo4jKnowledgeGraphService(IKnowledgeGraphStorage):
             self._in_memory_service.graph.entities[ent.id] = ent
             return True
         except Exception as e:
-            print(f"内存模式添加实体失败: {e}")
+            logger.info(f"内存模式添加实体失败: {e}")
             return False
 
     def add_relation(self, relation: Dict[str, Any]) -> bool:
@@ -122,7 +122,7 @@ class Neo4jKnowledgeGraphService(IKnowledgeGraphStorage):
                 """, **relation)
             return True
         except Exception as e:
-            print(f"添加关系失败: {e}")
+            logger.info(f"添加关系失败: {e}")
             return False
 
     def _in_memory_add_relation(self, relation: Dict[str, Any]) -> bool:
@@ -139,7 +139,7 @@ class Neo4jKnowledgeGraphService(IKnowledgeGraphStorage):
             self._in_memory_service.graph.relations[rel.id] = rel
             return True
         except Exception as e:
-            print(f"内存模式添加关系失败: {e}")
+            logger.info(f"内存模式添加关系失败: {e}")
             return False
 
     def query_entity(self, name: str) -> List[Dict[str, Any]]:
@@ -160,7 +160,7 @@ class Neo4jKnowledgeGraphService(IKnowledgeGraphStorage):
                     entities.append(dict(record))
                 return entities
         except Exception as e:
-            print(f"查询实体失败: {e}")
+            logger.info(f"查询实体失败: {e}")
             return []
 
     def _in_memory_query_entity(self, name: str) -> List[Dict[str, Any]]:
@@ -204,7 +204,7 @@ class Neo4jKnowledgeGraphService(IKnowledgeGraphStorage):
                     paths.append(path_data)
                 return paths
         except Exception as e:
-            print(f"查询路径失败: {e}")
+            logger.info(f"查询路径失败: {e}")
             return []
 
     def _in_memory_query_path(self, source_id: str, target_id: str, max_depth: int) -> List[List[Dict[str, Any]]]:
@@ -228,7 +228,7 @@ class Neo4jKnowledgeGraphService(IKnowledgeGraphStorage):
                     entities.append(dict(record))
                 return entities
         except Exception as e:
-            print(f"查询相关实体失败: {e}")
+            logger.info(f"查询相关实体失败: {e}")
             return []
 
     def _in_memory_get_related_entities(self, entity_id: str, max_hops: int) -> List[Dict[str, Any]]:

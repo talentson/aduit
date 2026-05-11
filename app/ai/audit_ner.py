@@ -13,11 +13,8 @@ import json
 from typing import List, Dict, Any, Optional, Tuple
 from dataclasses import dataclass
 from enum import Enum
-import logging
-
-logger = logging.getLogger(__name__)
-
-
+from app.core.logger import logger
+# logger migrated to app.core.logger
 class EntityType(Enum):
     AUDIT_ISSUE = "audit-issue"
     AUDIT_BASIS = "audit-basis"

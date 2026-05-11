@@ -79,7 +79,7 @@ class HybridSearchService:
                     self._web_search = mod.WebSearchService()
             except Exception as e:
                 import logging
-                logging.getLogger().warning(f"联网搜索服务加载失败: {e}")
+                logger.warning(f"联网搜索服务加载失败: {e}")
                 self._web_search = None
         return self._web_search
 

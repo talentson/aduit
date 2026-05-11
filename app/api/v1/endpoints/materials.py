@@ -184,9 +184,8 @@ async def extract_evidence(
     """从资料中提取审计证据"""
     try:
         from app.services.evidence_service import evidence_service
-import logging
-logger = logging.getLogger(__name__)
-
+from app.core.logger import logger
+# logger migrated to app.core.logger
         evidence_list = []
 
         for file_path in file_paths:

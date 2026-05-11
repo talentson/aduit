@@ -8,7 +8,7 @@ from datetime import datetime
 from enum import Enum
 
 from celery.result import AsyncResult
-from loguru import logger
+from app.core.logger import logger
 
 from app.tasks.celery_app import celery_app
 

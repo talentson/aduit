@@ -4,7 +4,7 @@ AI模型优化模块
 """
 
 import json
-import logging
+from app.core.logger import logger
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -20,9 +20,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import RandomForestClassifier, VotingClassifier
 from sklearn.svm import SVC
 
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 @dataclass
 class ModelOptimizationConfig:
     """模型优化配置"""

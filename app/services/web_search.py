@@ -25,7 +25,7 @@ class WebSearchService:
             results.extend(search_results)
 
         except Exception as e:
-            print(f"搜索出错: {e}")
+            logger.info(f"搜索出错: {e}")
 
         return results[:max_results]
 

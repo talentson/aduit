@@ -80,7 +80,7 @@ async def compliance_review(
         system = BidReviewSystem()
 
         def progress_callback(stage: str, current: int, total: int) -> None:
-            print(f"[{stage}] {current}/{total}")
+            logger.info(f"[{stage}] {current}/{total}")
 
         report = system.review_compliance(
             str(tender_path),
@@ -154,7 +154,7 @@ async def collusion_detection(
         system = BidReviewSystem()
 
         def progress_callback(stage: str, current: int, total: int) -> None:
-            print(f"[{stage}] {current}/{total}")
+            logger.info(f"[{stage}] {current}/{total}")
 
         report = system.detect_collusion(
             [str(p) for p in bid_paths],
@@ -240,7 +240,7 @@ async def full_review(
         system = BidReviewSystem()
 
         def progress_callback(stage: str, current: int, total: int) -> None:
-            print(f"[{stage}] {current}/{total}")
+            logger.info(f"[{stage}] {current}/{total}")
 
         report = system.full_review(
             str(tender_path) if tender_path else None,

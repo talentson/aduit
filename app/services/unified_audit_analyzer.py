@@ -13,7 +13,7 @@
 
 import concurrent.futures
 import hashlib
-import logging
+from app.core.logger import logger
 import re
 import time
 from collections import defaultdict
@@ -29,9 +29,7 @@ from app.services.audit_data_collector import audit_data_collector
 from app.services.audit_rules_manager import audit_rules_manager
 
 # 配置日志
-logger = logging.getLogger(__name__)
-
-
+# logger migrated to app.core.logger
 class AnalysisStrategy(Enum):
     """分析策略枚举"""
 
