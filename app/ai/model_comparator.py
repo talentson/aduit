@@ -102,7 +102,13 @@ class ModelComparator:
     def __init__(self, config: Optional[CompareConfig] = None):
         self.config = config or CompareConfig()
         self.benchmark = AuditBenchmark()
-        self.llm = get_llm_manager()
+        self._llm = None
+
+    @property
+    def llm(self):
+        if self._llm is None:
+            self._llm = get_llm_manager()
+        return self._llm
 
     async def run_comparison(self) -> CompareReport:
         logger.info("=" * 60)
@@ -537,6 +543,3 @@ class ModelComparator:
                 * len(sample_inputs),
             }
         return all_data
-
-
-model_comparator = ModelComparator()
