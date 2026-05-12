@@ -74,7 +74,38 @@ class Settings(BaseSettings):
 
     # Ollama / LLM
     OLLAMA_BASE_URL: str = "http://localhost:11434"
-    OLLAMA_MODEL: str = "qwen2.5:8b"
+    OLLAMA_MODEL: str = "qwen2.5:3b"
+
+    # Fine-tuned model
+    OLLAMA_FINETUNED_MODEL: str = "audit-qwen:3b"
+    USE_FINETUNED_MODEL: bool = False
+
+    # LLM fallback
+    LLM_FALLBACK_PROVIDERS: str = ""
+    LLM_PRIMARY_TIMEOUT: int = 60
+    LLM_FALLBACK_TIMEOUT: int = 120
+
+    # Ollama models
+    OLLAMA_AUDITWEN_MODEL: str = "auditwen:latest"
+    OLLAMA_LLAMA_MODEL: str = "llama3:8b"
+    OLLAMA_PHI_MODEL: str = "phi3:mini"
+    OLLAMA_GEMMA_MODEL: str = "gemma:7b"
+
+    # External models
+    OPENAI_MODEL: str = "gpt-4o"
+    OPENAI_MINI_MODEL: str = "gpt-4o-mini"
+    OPENAI_BASE_URL: str = "https://api.openai.com/v1"
+    DEEPSEEK_MODEL: str = "deepseek-chat"
+    DEEPSEEK_CODER_MODEL: str = "deepseek-coder"
+    DEEPSEEK_BASE_URL: str = "https://api.deepseek.com"
+    MOONSHOT_MODEL: str = "moonshot-v1-8k"
+    MOONSHOT_32K_MODEL: str = "moonshot-v1-32k"
+    MOONSHOT_BASE_URL: str = "https://api.moonshot.cn/v1"
+    BAIDU_MODEL: str = "ernie-bot"
+    BAIDU_BASE_URL: str = "https://aip.baidubce.com"
+    ALIBABA_MODEL: str = "qwen-turbo"
+    ALIBABA_PLUS_MODEL: str = "qwen-plus"
+    ALIBABA_BASE_URL: str = "https://dashscope.aliyuncs.com/api/v1"
 
     @property
     def cors_origins_list(self) -> List[str]:

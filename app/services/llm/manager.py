@@ -359,6 +359,19 @@ class LLMManager:
                 )
                 self.registry.register_model("ollama-gemma", OllamaService(config_gemma))
 
+                if settings.OLLAMA_FINETUNED_MODEL:
+                    config_ft = ModelConfig(
+                        model_name=settings.OLLAMA_FINETUNED_MODEL,
+                        api_key="",
+                        base_url=ollama_host,
+                    )
+                    self.registry.register_model(
+                        "audit-qwen-3b-finetuned", OllamaService(config_ft)
+                    )
+                    logger.info(
+                        f"已注册微调模型: audit-qwen-3b-finetuned ({settings.OLLAMA_FINETUNED_MODEL})"
+                    )
+
                 logger.info(f"Ollama服务已连接，已注册模型: {self.list_models()}")
             except Exception as e:
                 logger.error(f"Ollama模型注册失败: {e}")
