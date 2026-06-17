@@ -33,7 +33,7 @@ export class AuditError extends Error {
   }
 }
 
-function parseError(error: unknown): AuditError {
+export function parseError(error: unknown): AuditError {
   if (error instanceof AuditError) {
     return error
   }
@@ -138,7 +138,9 @@ export function handleError(
 ): AuditError {
   const auditError = parseError(error)
 
-  console.error('[AuditError]', auditError.code, auditError.message, auditError.details)
+  if (import.meta.env.DEV) {
+    console.error('[AuditError]', auditError.code, auditError.message, auditError.details)
+  }
 
   if (shouldShowMessage) {
     message.error(auditError.message)
@@ -149,6 +151,38 @@ export function handleError(
   }
 
   return auditError
+}
+
+export function isRetryableError(error: unknown): boolean {
+  if (axios.isAxiosError(error)) {
+    if (!error.response) {
+      return true
+    }
+    if (error.code === 'ECONNABORTED') {
+      return true
+    }
+    const status = error.response.status
+    if (status === 429 || (status >= 500 && status <= 599)) {
+      return true
+    }
+    return false
+  }
+
+  if (error instanceof AuditError) {
+    const retryableCodes = [
+      AuditErrorCode.NETWORK_ERROR,
+      AuditErrorCode.TIMEOUT,
+      AuditErrorCode.SERVER_ERROR,
+      AuditErrorCode.SERVICE_UNAVAILABLE,
+    ]
+    return retryableCodes.includes(error.code)
+  }
+
+  if (error instanceof Error) {
+    return false
+  }
+
+  return false
 }
 
 export async function safeExecute<T>(

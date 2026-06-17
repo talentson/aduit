@@ -5,23 +5,21 @@ global:
 alerting:
   alertmanagers:
     - static_configs:
-        - targets: []
+        - targets:
+            - 'alertmanager:9093'
 
+# 规则文件列表（告警规则 + 录制规则）
 rule_files:
-  # - "first_rules.yml"
-  # - "second_rules.yml"
+  - 'alert_rules.yml'
+  - 'recording_rules.yml'
 
 scrape_configs:
   - job_name: 'prometheus'
     static_configs:
       - targets: ['localhost:9090']
 
-  - job_name: 'audit-system'
+  - job_name: 'backend'
     static_configs:
-      - targets: ['audit-api:8080']
+      - targets: ['backend:8000']
     metrics_path: '/metrics'
     scrape_interval: 10s
-
-  - job_name: 'redis'
-    static_configs:
-      - targets: ['redis:6379']

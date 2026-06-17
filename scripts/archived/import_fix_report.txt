@@ -1,0 +1,148 @@
+File: ai\active_learning.py
+  Line 15: from app.knowledge.base import knowledge_manager
+  Replace with: from app.knowledge.manager import
+
+File: ai\enhanced_ai_learning.py
+  Line 14: from app.core.config import config as app_config
+  Replace with: from app.core.settings import settings
+  Line 16: from app.services.rag_system import rag_system
+  Replace with: from app.services.rag import RAGService; rag_system = RAGService.get_instance()
+
+File: ai\self_evolution.py
+  Line 54: from app.core.config import config as app_config
+  Replace with: from app.core.settings import settings
+
+File: ai\self_learning.py
+  Line 18: from app.core.config import config as app_config
+  Replace with: from app.core.settings import settings
+
+File: api\backup_restore.py
+  Line 64: from app.core.config import config as app_config
+  Replace with: from app.core.settings import settings
+  Line 106: from app.core.config import config as app_config
+  Replace with: from app.core.settings import settings
+
+File: api\health_check.py
+  Line 45: from app.infrastructure.knowledge_base.hybrid_search import HybridSearchEngine
+  Replace with: from app.services.rag.hybrid_search import
+  Line 69: from app.infrastructure.knowledge_base.vector_store import get_vector_store
+  Replace with: from app.services.rag.vector_store import
+
+File: api\startup_status.py
+  Line 51: from app.ai.optimized_service import lazy_ai_service
+  Replace with: from app.ai.llm.manager import
+
+File: core\__init__.py
+  Line 1: from app.core.config import config
+  Replace with: from app.core.settings import settings
+
+File: core\bootstrap.py
+  Line 14: from app.core.config import config
+  Replace with: from app.core.settings import settings
+
+File: core\file_validator.py
+  Line 41: from app.core.config import config
+  Replace with: from app.core.settings import settings
+
+File: core\health.py
+  Line 224: from app.knowledge.base import KnowledgeBase
+  Replace with: from app.knowledge.manager import
+
+File: core\optimized_bootstrap.py
+  Line 148: from app.ai.optimized_service import lazy_ai_service
+  Replace with: from app.ai.llm.manager import
+
+File: core\upload_security.py
+  Line 217: from app.core.config import config
+  Replace with: from app.core.settings import settings
+
+File: infrastructure\knowledge_base\__init__.py
+  Line 2: from app.infrastructure.knowledge_base.vector_store import VectorStore, get_vector_store, reset_vector_store
+  Replace with: from app.services.rag.vector_store import
+  Line 3: from app.infrastructure.knowledge_base.hybrid_search import HybridSearchEngine, SearchDocument, SearchResult
+  Replace with: from app.services.rag.hybrid_search import
+  Line 4: from app.infrastructure.knowledge_base.reranker import CrossEncoderReranker, RerankResult
+  Replace with: from app.services.rag.reranker import
+
+File: services\cache_service.py
+  Line 16: from app.core.config import config
+  Replace with: from app.core.settings import settings
+
+File: services\hybrid_retrieval.py
+  Line 3: from app.infrastructure.knowledge_base.hybrid_search import HybridSearchEngine
+  Replace with: from app.services.rag.hybrid_search import
+
+File: services\hybrid_search.py
+  Line 3: from app.infrastructure.knowledge_base.hybrid_search import HybridSearchEngine
+  Replace with: from app.services.rag.hybrid_search import
+
+File: services\hybrid_search_engine.py
+  Line 3: from app.infrastructure.knowledge_base.hybrid_search import HybridSearchEngine
+  Replace with: from app.services.rag.hybrid_search import
+
+File: services\hybrid_search_service.py
+  Line 3: from app.infrastructure.knowledge_base.hybrid_search import HybridSearchEngine
+  Replace with: from app.services.rag.hybrid_search import
+
+File: services\knowledge_base.py
+  Line 26: from app.infrastructure.knowledge_base.vector_store import VectorStore, get_vector_store
+  Replace with: from app.services.rag.vector_store import
+
+File: services\knowledge_service.py
+  Line 8: from app.infrastructure.knowledge_base.hybrid_search import (
+  Replace with: from app.services.rag.hybrid_search import
+  Line 13: from app.infrastructure.knowledge_base.vector_store import VectorStore
+  Replace with: from app.services.rag.vector_store import
+
+File: services\optimized_knowledge_service.py
+  Line 8: from app.infrastructure.knowledge_base.hybrid_search import (
+  Replace with: from app.services.rag.hybrid_search import
+  Line 13: from app.infrastructure.knowledge_base.vector_store import VectorStore
+  Replace with: from app.services.rag.vector_store import
+
+File: services\performance_optimizer.py
+  Line 10: from app.core.cache import cache_manager
+  Replace with: from app.core.unified_cache import UnifiedCacheManager; cache_manager = UnifiedCacheManager.get_instance()
+
+File: services\rag_system.py
+  Line 6: from app.infrastructure.knowledge_base.vector_store import get_vector_store
+  Replace with: from app.services.rag.vector_store import
+
+File: services\unified_knowledge_base.py
+  Line 8: from app.infrastructure.knowledge_base.hybrid_search import (
+  Replace with: from app.services.rag.hybrid_search import
+  Line 13: from app.infrastructure.knowledge_base.vector_store import VectorStore
+  Replace with: from app.services.rag.vector_store import
+
+File: services\vector_chroma.py
+  Line 13: from app.infrastructure.knowledge_base.vector_store import VectorStore, get_vector_store, reset_vector_store
+  Replace with: from app.services.rag.vector_store import
+
+File: services\vector_model.py
+  Line 13: from app.infrastructure.knowledge_base.vector_store import VectorStore, get_vector_store, reset_vector_store
+  Replace with: from app.services.rag.vector_store import
+
+File: services\vector_retrieval.py
+  Line 13: from app.infrastructure.knowledge_base.vector_store import VectorStore, get_vector_store, reset_vector_store
+  Replace with: from app.services.rag.vector_store import
+
+File: services\vector_service.py
+  Line 13: from app.infrastructure.knowledge_base.vector_store import VectorStore, get_vector_store, reset_vector_store
+  Replace with: from app.services.rag.vector_store import
+
+File: services\vector_store.py
+  Line 13: from app.infrastructure.knowledge_base.vector_store import VectorStore, get_vector_store, reset_vector_store
+  Replace with: from app.services.rag.vector_store import
+
+File: services\vector_store_manager.py
+  Line 13: from app.infrastructure.knowledge_base.vector_store import VectorStore, get_vector_store, reset_vector_store
+  Replace with: from app.services.rag.vector_store import
+
+File: tasks\index_tasks.py
+  Line 15: from app.infrastructure.knowledge_base.vector_store import get_vector_store, VectorStore
+  Replace with: from app.services.rag.vector_store import
+
+File: utils\vector\search.py
+  Line 14: from app.infrastructure.knowledge_base.vector_store import get_vector_store
+  Replace with: from app.services.rag.vector_store import
+

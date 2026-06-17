@@ -75,7 +75,7 @@ function Select-Environment {
             Write-Info "部署环境: 测试环境"
         }
         'prod' {
-            $script:ComposeFile = "docker-compose.prod.yml"
+            $script:ComposeFile = "docker-compose.yml"
             Write-Info "部署环境: 生产环境"
         }
     }
@@ -120,7 +120,7 @@ function Wait-ForServices {
 
     while ($attempt -le $maxAttempts) {
         try {
-            $response = Invoke-WebRequest -Uri "http://localhost:8080/health" -UseBasicParsing -ErrorAction SilentlyContinue
+            $response = Invoke-WebRequest -Uri "http://localhost:4080/health" -UseBasicParsing -ErrorAction SilentlyContinue
             if ($response.StatusCode -eq 200) {
                 Write-Success "服务已就绪"
                 return $true
@@ -143,8 +143,8 @@ function Show-Status {
     docker-compose -f $ComposeFile ps
 
     Write-Info "`n访问地址:"
-    Write-Host "  - 应用: http://localhost:8080"
-    Write-Host "  - API文档: http://localhost:8080/docs"
+    Write-Host "  - 应用: http://localhost:4080"
+    Write-Host "  - API文档: http://localhost:4080/docs"
 
     if ($Environment -eq 'prod') {
         Write-Host "  - Grafana: http://localhost:3000 (admin/admin)"

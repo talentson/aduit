@@ -1,255 +1,409 @@
-"""
-性能测试脚本
+"""Tests for Performance - Batch 10 (Round 91-100)."""
+from __future__ import annotations
 
-该测试脚本测试系统的性能指标：
-1. 处理速度（分析时间）
-2. 内存使用情况
-3. CPU使用情况
-4. 可扩展性
-"""
-
-import json
-import os
-import sys
+import asyncio
 import time
-import unittest
-from pathlib import Path
 
-# Add project root to path
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-os.chdir(PROJECT_ROOT)
+import pytest
 
-import psutil
+from app.performance import (
+    AsyncPool,
+    AsyncScheduler,
+    Benchmark,
+    BenchmarkResult,
+    LRUCache,
+    PerformanceMonitor,
+    SemaphorePool,
+    TTLCache,
+    async_cached,
+    benchmark,
+    cached,
+    chunked,
+    compare_runs,
+    gather_with_limit,
+    get_scheduler,
+    make_key,
+    measure_time,
+    memoize,
+    run_benchmark,
+    run_in_batches,
+    schedule_delayed,
+    schedule_periodic,
+    default_monitor,
+    IndexAdvice,
+    QueryTimer,
+    SlowQueryLog,
+    suggest_indexes,
+)
 
-from app.ai.self_evolution import evolution_engine
-from app.services.unified_audit_analyzer import unified_analyzer
+
+# ─── Cache ───
+class TestLRUCache:
+    def test_basic_set_get(self):
+        c = LRUCache[str, int](max_size=3)
+        c.set("a", 1)
+        assert c.get("a") == 1
+        assert c.get("b") is None
+        assert c.stats()["misses"] == 1
+
+    def test_eviction(self):
+        c = LRUCache[str, int](max_size=2)
+        c.set("a", 1)
+        c.set("b", 2)
+        c.set("c", 3)
+        assert c.get("a") is None  # 被淘汰
+        assert c.get("b") == 2
+        assert c.get("c") == 3
+        assert c.stats()["evictions"] == 1
+
+    def test_lru_order(self):
+        c = LRUCache[str, int](max_size=2)
+        c.set("a", 1)
+        c.set("b", 2)
+        _ = c.get("a")  # 访问 a,b 是 LRU
+        c.set("c", 3)
+        assert c.get("a") == 1
+        assert c.get("b") is None  # 被淘汰
+        assert c.get("c") == 3
+
+    def test_delete(self):
+        c = LRUCache[str, int](max_size=2)
+        c.set("a", 1)
+        assert c.delete("a") is True
+        assert c.get("a") is None
+        assert c.delete("a") is False
+
+    def test_invalid_size(self):
+        with pytest.raises(ValueError):
+            LRUCache(max_size=0)
+
+    def test_decorator(self):
+        calls = []
+
+        @cached(LRUCache(max_size=4), prefix="f")
+        def add(a, b):
+            calls.append((a, b))
+            return a + b
+
+        assert add(1, 2) == 3
+        assert add(1, 2) == 3
+        assert len(calls) == 1  # 第二次命中缓存
+
+    def test_memoize(self):
+        @memoize()
+        def square(x):
+            return x * x
+
+        assert square(5) == 25
+        assert square(5) == 25
 
 
-class TestPerformance(unittest.TestCase):
-    """测试系统性能"""
+class TestTTLCache:
+    def test_ttl_expire(self):
+        c = TTLCache[str, int](max_size=10, default_ttl=0.1)
+        c.set("a", 1)
+        assert c.get("a") == 1
+        time.sleep(0.15)
+        assert c.get("a") is None
+        assert c.stats()["expirations"] == 1
 
-    def setUp(self):
-        """设置测试环境"""
-        # 准备测试数据
-        self.test_project = "性能测试项目"
-        self.test_target = "测试单位"
-        self.test_period = "2023年度"
+    def test_custom_ttl(self):
+        c = TTLCache[str, int](max_size=10, default_ttl=10.0)
+        c.set("a", 1, ttl=0.05)
+        time.sleep(0.1)
+        assert c.get("a") is None
 
-        # 准备不同大小的测试数据
-        self.small_data = {"documents": [{"text": "发现虚列支出100万元"}]}
+    def test_overflow(self):
+        c = TTLCache[str, int](max_size=2, default_ttl=10.0)
+        c.set("a", 1)
+        c.set("b", 2)
+        c.set("c", 3)
+        assert len(c) == 2
 
-        self.medium_data = {
-            "documents": [
-                {"text": "发现虚列支出100万元，超预算支出50万元，资产闲置达1年以上"},
-                {"text": "未招标采购，违规发放津补贴，公款旅游"},
-            ]
-        }
 
-        # 生成大尺寸测试数据
-        large_text = "发现虚列支出100万元 " * 100  # 重复100次
-        self.large_data = {"documents": [{"text": large_text}]}
+class TestMakeKey:
+    def test_stable(self):
+        k1 = make_key("a", 1, prefix="x")
+        k2 = make_key("a", 1, prefix="x")
+        assert k1 == k2
 
-    def _measure_performance(self, data):
-        """测量性能"""
-        # 记录开始时间
-        start_time = time.time()
+    def test_different_args(self):
+        k1 = make_key("a", 1)
+        k2 = make_key("a", 2)
+        assert k1 != k2
 
-        # 记录开始内存使用
-        start_memory = psutil.Process().memory_info().rss / 1024 / 1024  # MB
 
-        # 执行分析
-        result = unified_analyzer.analyze(
-            parsed_data=data,
-            project_name=self.test_project,
-            audit_target=self.test_target,
-            audit_period=self.test_period,
+class TestAsyncCached:
+    @pytest.mark.asyncio
+    async def test_caches_result(self):
+        cache = LRUCache[str, int](max_size=4)
+        calls = []
+
+        @async_cached(cache, prefix="f")
+        async def compute(x):
+            calls.append(x)
+            return x * 2
+
+        assert await compute(3) == 6
+        assert await compute(3) == 6
+        assert len(calls) == 1
+
+
+# ─── Batch ───
+class TestChunked:
+    def test_even(self):
+        assert list(chunked([1, 2, 3, 4], 2)) == [[1, 2], [3, 4]]
+
+    def test_odd(self):
+        assert list(chunked([1, 2, 3, 4, 5], 2)) == [[1, 2], [3, 4], [5]]
+
+    def test_invalid(self):
+        with pytest.raises(ValueError):
+            list(chunked([1, 2], 0))
+
+
+class TestGatherLimit:
+    @pytest.mark.asyncio
+    async def test_order_preserved(self):
+        async def slow(i: int) -> int:
+            await asyncio.sleep(0.01)
+            return i * 10
+
+        coros = [slow(i) for i in range(10)]
+        results = await gather_with_limit(coros, limit=3)
+        assert results == [i * 10 for i in range(10)]
+
+
+class TestRunInBatches:
+    @pytest.mark.asyncio
+    async def test_processes_all(self):
+        async def handler(x):
+            return x + 1
+
+        results = await run_in_batches([1, 2, 3, 4, 5], handler, batch_size=2, concurrency=2)
+        assert sorted(results) == [2, 3, 4, 5, 6]
+
+
+# ─── Pool ───
+class TestAsyncPool:
+    @pytest.mark.asyncio
+    async def test_reuse(self):
+        created = []
+
+        def factory():
+            o = object()
+            created.append(o)
+            return o
+
+        pool = AsyncPool(factory, max_size=2)
+        try:
+            v1 = await pool.acquire()
+            await pool.release(v1)
+            v2 = await pool.acquire()
+            assert v1 is v2
+            assert len(created) == 1
+            assert pool.stats()["created"] == 1
+        finally:
+            await pool.close()
+
+    @pytest.mark.asyncio
+    async def test_max_size(self):
+        def factory():
+            return object()
+
+        pool = AsyncPool(factory, max_size=2)
+        try:
+            a = await pool.acquire()
+            b = await pool.acquire()
+            assert pool.size == 2
+            assert pool.in_use == 2
+        finally:
+            await pool.close()
+
+
+class TestSemaphorePool:
+    @pytest.mark.asyncio
+    async def test_concurrency_limit(self):
+        pool = SemaphorePool(2)
+        active = 0
+        peak = 0
+
+        async def task():
+            nonlocal active, peak
+            async with pool:
+                active += 1
+                peak = max(peak, active)
+                await asyncio.sleep(0.02)
+                active -= 1
+
+        await asyncio.gather(*[task() for _ in range(10)])
+        assert peak <= 2
+
+
+# ─── Profiler ───
+class TestPerformanceMonitor:
+    def test_record_and_stats(self):
+        mon = PerformanceMonitor()
+        for _ in range(100):
+            mon.record("op", 10.0)
+        s = mon.stats("op")
+        assert s is not None
+        assert s.count == 100
+        assert s.min_ms == 10.0
+        assert s.max_ms == 10.0
+
+    def test_percentiles(self):
+        mon = PerformanceMonitor()
+        for i in range(1, 101):
+            mon.record("op", float(i))
+        s = mon.stats("op")
+        assert s is not None
+        assert s.p50_ms == 50.0 or s.p50_ms == 51.0
+
+    def test_measure_time(self):
+        mon = PerformanceMonitor()
+        with measure_time("x", mon):
+            time.sleep(0.01)
+        s = mon.stats("x")
+        assert s is not None
+        assert s.count == 1
+        assert s.max_ms >= 10
+
+    def test_decorator(self):
+        mon = PerformanceMonitor()
+
+        @mon.record_call("compute")
+        def compute(x):
+            return x * 2
+
+        compute(5)
+        compute(10)
+        s = mon.stats("compute")
+        assert s is not None
+        assert s.count == 2
+
+
+# ─── Benchmark ───
+class TestBenchmark:
+    def test_run(self):
+        def f():
+            return sum(range(100))
+
+        result = run_benchmark(f, iterations=50, warmup=5, name="sum")
+        assert result.iterations == 50
+        assert result.mean_ms >= 0
+        assert result.ops_per_sec > 0
+
+    def test_benchmark_context(self):
+        with Benchmark("ctx") as b:
+            _ = sum(range(100))
+        assert b.elapsed_ms >= 0
+
+    def test_compare(self):
+        a = BenchmarkResult("a", 10, 100, 10, 10, 10, 10, 10, 0, 100)
+        b = BenchmarkResult("b", 10, 50, 5, 5, 5, 5, 5, 0, 200)
+        cmp = compare_runs(a, b)
+        assert "b" in cmp
+        assert cmp["b"]["speedup"] == 2.0
+
+
+# ─── Index ───
+class TestIndex:
+    def test_suggest(self):
+        advices = suggest_indexes("users", ["id", "email", "phone", "random_col"])
+        cols = [a.column for a in advices]
+        assert "id" in cols
+        assert "email" in cols
+        assert "phone" in cols
+        assert "random_col" not in cols
+
+    def test_to_sql(self):
+        a = IndexAdvice(table="users", column="email", index_type="unique", reason="r")
+        sql = a.to_sql()
+        assert "UNIQUE" in sql
+        assert "users" in sql
+        assert "email" in sql
+
+    def test_slow_query_log(self):
+        log = SlowQueryLog(threshold_ms=10.0)
+        log.record("SELECT * FROM users WHERE id=1", 5.0)  # 不记录
+        log.record("SELECT * FROM users WHERE id=2", 50.0)  # 记录
+        log.record("SELECT * FROM users WHERE id=3", 100.0)  # 记录
+        assert len(log.recent()) == 2
+        top = log.top()
+        assert len(top) >= 1
+
+    def test_query_timer(self):
+        log = SlowQueryLog(threshold_ms=1.0)
+        with QueryTimer("SELECT 1", log):
+            time.sleep(0.005)
+        assert len(log.recent()) == 1
+
+
+# ─── Scheduler ───
+class TestScheduler:
+    @pytest.mark.asyncio
+    async def test_delayed(self):
+        sch = AsyncScheduler()
+        executed = []
+
+        async def task():
+            executed.append(1)
+
+        t = await sch.schedule(task, delay=0.05, name="t1")
+        assert t.task_id
+        await asyncio.sleep(0.2)
+        assert executed == [1]
+
+    @pytest.mark.asyncio
+    async def test_periodic(self):
+        sch = AsyncScheduler()
+        count = [0]
+
+        async def task():
+            count[0] += 1
+
+        await sch.schedule(task, interval=0.02, name="periodic")
+        await asyncio.sleep(0.15)
+        assert count[0] >= 3
+        await sch.shutdown()
+
+    @pytest.mark.asyncio
+    async def test_cancel(self):
+        sch = AsyncScheduler()
+
+        async def task():
+            await asyncio.sleep(10)
+
+        t = await sch.schedule(task, delay=0.01)
+        assert await sch.cancel(t.task_id) is True
+        assert t.cancelled is True
+
+    @pytest.mark.asyncio
+    async def test_get_scheduler_singleton(self):
+        a = await get_scheduler()
+        b = await get_scheduler()
+        assert a is b
+
+
+# ─── Imports ───
+class TestImports:
+    def test_all(self):
+        from app.performance import (
+            LRUCache, TTLCache, cached, async_cached, make_key, memoize,
+            BatchExecutor, chunked, gather_with_limit, run_in_batches,
+            AsyncPool, PooledResource, SemaphorePool,
+            PerformanceMonitor, TimingContext, measure_time, default_monitor,
+            Benchmark, BenchmarkResult, compare_runs, run_benchmark, run_async_benchmark,
+            IndexAdvice, QueryTimer, SlowQuery, SlowQueryLog, suggest_indexes,
+            AsyncScheduler, ScheduledTask, get_scheduler, schedule_delayed, schedule_periodic, background,
         )
-
-        # 记录结束时间
-        end_time = time.time()
-
-        # 记录结束内存使用
-        end_memory = psutil.Process().memory_info().rss / 1024 / 1024  # MB
-
-        # 计算性能指标
-        processing_time = end_time - start_time
-        memory_used = end_memory - start_memory
-
-        return {
-            "processing_time": processing_time,
-            "memory_used": memory_used,
-            "total_issues": len(result.get("issues", [])),
-            "prioritized_issues": len(result.get("prioritized_issues", [])),
-            "strategy": result.get("statistics", {}).get("strategy", "unknown"),
-        }
-
-    def test_small_data_performance(self):
-        """测试小数据性能"""
-        performance = self._measure_performance(self.small_data)
-
-        # 验证处理时间
-        self.assertLess(performance["processing_time"], 5.0, "小数据处理时间不应超过5秒")
-
-        # 验证内存使用
-        self.assertLess(performance["memory_used"], 100.0, "小数据内存使用不应超过100MB")
-
-        print(f"小数据性能测试结果:")
-        print(f"  处理时间: {performance['processing_time']:.4f}秒")
-        print(f"  内存使用: {performance['memory_used']:.2f}MB")
-        print(f"  发现问题数: {performance['total_issues']}")
-
-    def test_medium_data_performance(self):
-        """测试中等数据性能"""
-        performance = self._measure_performance(self.medium_data)
-
-        # 验证处理时间
-        self.assertLess(performance["processing_time"], 10.0, "中等数据处理时间不应超过10秒")
-
-        # 验证内存使用
-        self.assertLess(performance["memory_used"], 200.0, "中等数据内存使用不应超过200MB")
-
-        print(f"中等数据性能测试结果:")
-        print(f"  处理时间: {performance['processing_time']:.4f}秒")
-        print(f"  内存使用: {performance['memory_used']:.2f}MB")
-        print(f"  发现问题数: {performance['total_issues']}")
-
-    def test_large_data_performance(self):
-        """测试大数据性能"""
-        performance = self._measure_performance(self.large_data)
-
-        # 验证处理时间
-        self.assertLess(performance["processing_time"], 50.0, "大数据处理时间不应超过50秒")
-
-        # 验证内存使用
-        self.assertLess(performance["memory_used"], 300.0, "大数据内存使用不应超过300MB")
-
-        print(f"大数据性能测试结果:")
-        print(f"  处理时间: {performance['processing_time']:.4f}秒")
-        print(f"  内存使用: {performance['memory_used']:.2f}MB")
-        print(f"  发现问题数: {performance['total_issues']}")
-
-    def test_scalability(self):
-        """测试系统可扩展性"""
-        # 测试多次执行的性能
-        execution_times = []
-        memory_usages = []
-
-        for i in range(5):
-            performance = self._measure_performance(self.medium_data)
-            execution_times.append(performance["processing_time"])
-            memory_usages.append(performance["memory_used"])
-
-        # 计算平均值和标准差
-        avg_time = sum(execution_times) / len(execution_times)
-        avg_memory = sum(memory_usages) / len(memory_usages)
-
-        # 验证性能稳定性
-        max_time = max(execution_times)
-        min_time = min(execution_times)
-        time_variation = (max_time - min_time) / avg_time if avg_time > 0 else 0
-
-        self.assertLess(time_variation, 0.5, "处理时间波动不应超过50%")
-
-        print(f"可扩展性测试结果:")
-        print(f"  平均处理时间: {avg_time:.4f}秒")
-        print(f"  平均内存使用: {avg_memory:.2f}MB")
-        print(f"  时间波动: {time_variation:.2f}%")
-
-    def test_evolution_engine_performance(self):
-        """测试进化引擎性能"""
-        # 准备测试问题数据
-        test_issues = [
-            {
-                "issue_id": "issue_1",
-                "category": "财务违规",
-                "description": "发现虚列支出问题",
-                "severity": "重大",
-                "confidence": 0.9,
-                "evidence": ["虚列支出100万元"],
-                "amount": 1000000,
-            },
-            {
-                "issue_id": "issue_2",
-                "category": "预算管理",
-                "description": "超预算支出",
-                "severity": "重要",
-                "confidence": 0.8,
-                "evidence": ["超预算支出50万元"],
-                "amount": 500000,
-            },
-        ]
-
-        # 测试优先级排序性能
-        start_time = time.time()
-        prioritized = evolution_engine.prioritize_issues(test_issues)
-        priority_time = time.time() - start_time
-
-        # 测试风险评估性能
-        start_time = time.time()
-        risk_assessment = evolution_engine.assess_risk(test_issues)
-        risk_time = time.time() - start_time
-
-        # 验证性能
-        self.assertLess(priority_time, 1.0, "优先级排序时间不应超过1秒")
-        self.assertLess(risk_time, 1.0, "风险评估时间不应超过1秒")
-
-        print(f"进化引擎性能测试结果:")
-        print(f"  优先级排序时间: {priority_time:.4f}秒")
-        print(f"  风险评估时间: {risk_time:.4f}秒")
-
-    def test_rule_update_performance(self):
-        """测试规则更新性能"""
-        # 准备测试数据
-        test_issues = [
-            {
-                "issue_id": "issue_1",
-                "category": "财务违规",
-                "description": "发现虚列支出问题",
-                "severity": "重大",
-                "confidence": 0.9,
-                "evidence": ["虚列支出100万元"],
-                "amount": 1000000,
-            }
-        ]
-
-        # 添加学习数据
-        for i in range(3):
-            evolution_engine.add_learning_data(
-                audit_id=f"test_audit_{i}",
-                project_name=self.test_project,
-                audit_target=self.test_target,
-                audit_period=self.test_period,
-                issues=test_issues,
-            )
-
-        # 测试规则更新性能
-        start_time = time.time()
-        evolution_engine.update_rules()
-        update_time = time.time() - start_time
-
-        # 验证性能
-        self.assertLess(update_time, 5.0, "规则更新时间不应超过5秒")
-
-        print(f"规则更新性能测试结果:")
-        print(f"  规则更新时间: {update_time:.4f}秒")
-
-    def test_throughput(self):
-        """测试系统吞吐量"""
-        # 测试10次连续执行的总时间
-        start_time = time.time()
-
-        for i in range(10):
-            self._measure_performance(self.small_data)
-
-        total_time = time.time() - start_time
-        avg_time_per_request = total_time / 10
-
-        print(f"吞吐量测试结果:")
-        print(f"  总执行时间: {total_time:.4f}秒")
-        print(f"  平均每次请求时间: {avg_time_per_request:.4f}秒")
-        print(f"  每秒处理请求数: {10 / total_time:.2f}")
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert all([
+            LRUCache, TTLCache, cached, async_cached, make_key, memoize,
+            BatchExecutor, chunked, gather_with_limit, run_in_batches,
+            AsyncPool, PooledResource, SemaphorePool,
+            PerformanceMonitor, TimingContext, measure_time, default_monitor,
+            Benchmark, BenchmarkResult, compare_runs, run_benchmark, run_async_benchmark,
+            IndexAdvice, QueryTimer, SlowQuery, SlowQueryLog, suggest_indexes,
+            AsyncScheduler, ScheduledTask, get_scheduler, schedule_delayed, schedule_periodic, background,
+        ])

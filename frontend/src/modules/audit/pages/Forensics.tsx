@@ -23,7 +23,8 @@ import {
 } from '@ant-design/icons'
 import { forensicsAPI } from '../../../api'
 import type { ColumnsType } from 'antd/es/table'
-import { PageHeader, DataTable } from '../../../components/common'
+import { PageHeader, DataTable, PageSkeleton } from '../../../components/common'
+import type { DataTableColumn } from '../../../components/common/DataTable'
 import styles from './Forensics.module.css'
 
 const { TextArea } = Input
@@ -63,7 +64,7 @@ export default function Forensics() {
     setLoading(true)
     try {
       const response = await forensicsAPI.list()
-      const responseData = response.data?.data || response.data || []
+      const responseData = (response as any)?.data || response || []
       setData(Array.isArray(responseData) ? responseData : [])
     } catch {
       message.error('获取取证单列表失败')
@@ -144,7 +145,7 @@ export default function Forensics() {
     return matchesSearch && matchesStatus
   })
 
-  const columns: ColumnsType<ForensicsItem> = [
+  const columns: DataTableColumn<ForensicsItem>[] = [
     {
       title: 'ID',
       dataIndex: 'id',
@@ -217,6 +218,10 @@ export default function Forensics() {
       ),
     },
   ]
+
+  if (loading && data.length === 0) {
+    return <PageSkeleton layout="table" headerTitle="审计取证单管理" />
+  }
 
   return (
     <div className={styles.container}>
@@ -316,7 +321,7 @@ export default function Forensics() {
             <Descriptions.Item label="审计期间">{selectedItem.audit_period}</Descriptions.Item>
             <Descriptions.Item label="审计事项">{selectedItem.matters}</Descriptions.Item>
             <Descriptions.Item label="状态">
-              <Tag color={statusMap[selectedItem.status].color}>{statusMap[selectedItem.status].text}</Tag>
+              <Tag color={statusMap[selectedItem.status]?.color ?? 'default'}>{statusMap[selectedItem.status]?.text ?? selectedItem.status}</Tag>
             </Descriptions.Item>
             <Descriptions.Item label="创建时间">{selectedItem.created_at}</Descriptions.Item>
             <Descriptions.Item label="更新时间">{selectedItem.updated_at}</Descriptions.Item>

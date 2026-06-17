@@ -1,3 +1,6 @@
+# DEPRECATED: 已归档,使用方案:已被 app/services/knowledge/incremental.py 替代
+# 生成于: 2026-06-05T14:40:06.755368
+
 #!/usr/bin/env python3
 """
 统一向量索引 - 使用FAISS 768维（nomic-embed-text）

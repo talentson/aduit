@@ -1,0 +1,538 @@
+"""R46-R55: 报告生成 API - 持久化报告 + 模板 + 多格式。
+
+路径: /api/v1/report-v2
+  - POST /                       创建报告(从 issues 直接生成)
+  - POST /from-project/{id}      从项目自动汇总生成
+  - GET  /                       列出报告(可按项目过滤)
+  - GET  /{id}                   获取报告详情
+  - GET  /{id}/download          下载报告(markdown/html/json)
+  - POST /{id}/finalize          定稿
+  - POST /{id}/archive           归档
+  - DELETE /{id}                 删除
+  - GET  /templates              列出模板
+  - POST /templates              创建自定义模板
+  - POST /templates/{id}/preview 预览模板
+"""
+from __future__ import annotations
+
+import json
+import re
+import uuid
+from typing import Any
+
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import get_current_user, get_db, get_db_transaction, get_report_service
+from app.api.response import api_success
+from app.core.errors import bad_request, not_found
+from app.core.logging import get_logger
+from app.core.resilience import (
+    get_idempotency_store,
+    make_idempotency_key,
+)
+from app.core.task_progress import (
+    TaskProgressTracker, track_task, publish_task_progress,
+    publish_task_completion,
+)
+from app.core.utils import to_uuid_str
+from app.infrastructure.models import Project, Report
+from app.services.report_generation_service import ReportGenerationService
+
+logger = get_logger("audit.report_v2_api")
+
+router = APIRouter()
+
+
+# ──────────────────────────────────────────────────────────
+# Pydantic schemas
+# ──────────────────────────────────────────────────────────
+
+class GenerateReportRequest(BaseModel):
+    """生成报告请求"""
+
+    project_id: str = Field(..., min_length=1, description="项目 ID")
+    project_name: str = Field(..., min_length=1, description="项目名称")
+    issues: list[dict] = Field(default_factory=list)
+    total_amount: float = Field(default=0.0, ge=0)
+    risk_level: str = Field(default="low", pattern="^(low|medium|high)$")
+    summary: str = Field(default="", max_length=10000)
+    workpaper_conclusion: str = Field(default="", max_length=10000)
+    audit_period: str | None = Field(default=None, max_length=200)
+    template_id: str | None = None
+    format: str = Field(default="markdown", pattern="^(markdown|html|json)$")
+    title: str | None = Field(default=None, max_length=200)
+
+
+class CreateTemplateRequest(BaseModel):
+    """创建自定义模板"""
+
+    name: str = Field(..., min_length=2, max_length=100)
+    description: str = Field(default="", max_length=500)
+    format: str = Field(default="markdown", pattern="^(markdown|html)$")
+    content: str = Field(..., min_length=1, max_length=100000)
+    variables: list[str] = Field(default_factory=list)
+
+
+class ReportResponse(BaseModel):
+    """报告响应"""
+
+    id: str
+    project_id: str
+    title: str
+    summary: str
+    risk_level: str
+    format: str
+    byte_size: int
+    issues_count: int
+    high_severity_count: int
+    medium_severity_count: int
+    total_amount: float
+    status: str
+    version: int
+    generated_by: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class TemplateResponse(BaseModel):
+    """模板响应"""
+
+    id: str
+    name: str
+    description: str
+    format: str
+    is_builtin: bool
+    variables: list[str] = []
+    content: str = ""
+    created_at: str | None = None
+
+    model_config = {"from_attributes": True}
+
+
+def _to_report_response(r: Report) -> ReportResponse:
+    return ReportResponse(
+        id=str(r.id),
+        project_id=str(r.project_id),
+        title=r.title,
+        summary=r.summary or "",
+        risk_level=r.risk_level or "low",
+        format=r.format or "markdown",
+        byte_size=int(r.byte_size or 0),
+        issues_count=int(r.issues_count or 0),
+        high_severity_count=int(r.high_severity_count or 0),
+        medium_severity_count=int(r.medium_severity_count or 0),
+        total_amount=float(r.total_amount or 0),
+        status=r.status or "draft",
+        version=int(r.version or 1),
+        generated_by=r.generated_by,
+        created_at=r.created_at.isoformat() if r.created_at else None,
+        updated_at=r.updated_at.isoformat() if r.updated_at else None,
+    )
+
+
+def _to_template_response(t) -> TemplateResponse:
+    variables: list[str] = []
+    if t.variables:
+        try:
+            variables = json.loads(t.variables)
+        except Exception:
+            variables = []
+    return TemplateResponse(
+        id=str(t.id),
+        name=t.name,
+        description=t.description or "",
+        format=t.format or "markdown",
+        is_builtin=bool(t.is_builtin),
+        variables=variables,
+        content=t.content or "",
+        created_at=t.created_at.isoformat() if t.created_at else None,
+    )
+
+
+# ──────────────────────────────────────────────────────────
+# 报告生成
+# ──────────────────────────────────────────────────────────
+
+@router.post("/", summary="R46 生成报告")
+async def generate_report(
+    request: Request,
+    body: GenerateReportRequest,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
+    svc: ReportGenerationService = Depends(get_report_service),
+):
+    report = await svc.generate_report(
+        session,
+        project_id=to_uuid_str(body.project_id),
+        project_name=body.project_name,
+        issues=body.issues,
+        total_amount=body.total_amount,
+        risk_level=body.risk_level,
+        summary=body.summary,
+        workpaper_conclusion=body.workpaper_conclusion,
+        audit_period=body.audit_period,
+        template_id=to_uuid_str(body.template_id) if body.template_id else None,
+        format=body.format,
+        title=body.title,
+        generated_by=to_uuid_str(user["id"]) if user.get("id") else None,
+    )
+    return api_success(data=_to_report_response(report).model_dump())
+
+
+@router.post("/from-project/{project_id}", summary="R47 从项目自动生成")
+async def generate_from_project(
+    request: Request,
+    project_id: str,
+    format: str = Query("markdown", pattern="^(markdown|html|json)$"),
+    template_id: str | None = Query(None),
+    idempotency_key: str | None = Query(
+        None, max_length=128,
+        description="R103 幂等键 - 相同键的请求只产生一份报告",
+    ),
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
+    svc: ReportGenerationService = Depends(get_report_service),
+):
+    """从项目自动汇总 evidence + workpaper,生成报告。
+
+    R103 幂等性: 若传入 idempotency_key,相同键的重复请求将返回同一份报告。
+    R188 实时进度: 通过 SSE 推送任务进度(订阅 task:{id} 频道)。
+    """
+    pid = to_uuid_str(project_id)
+    user_id = user.get("id", "")
+    task_id = f"report-{project_id[:8]}-{uuid.uuid4().hex[:8]}"
+
+    # R103: 幂等键检查
+    idem_store = get_idempotency_store()
+    cache_key: str | None = None
+    if idempotency_key:
+        cache_key = make_idempotency_key(
+            "report_v2.from_project",
+            user.get("id", ""),
+            project_id,
+            format,
+            template_id or "",
+            idempotency_key,
+        )
+        try:
+            cached = idem_store.start(cache_key)
+        except ValueError:
+            raise bad_request("该幂等键正在处理中,请稍后重试")
+        if cached is not None and cached.completed:
+            logger.info(
+                "R103 幂等命中: key=%s report_id=%s",
+                idempotency_key, cached.response.get("id"),
+            )
+            return api_success(
+                data=cached.response,
+                meta={"idempotent": True, "idempotency_key": idempotency_key},
+            )
+
+    # R188: 报告进度跟踪
+    tracker = TaskProgressTracker(task_id=task_id, user_id=user_id, total_steps=4)
+
+    try:
+        # 步骤 1: 加载项目
+        await tracker.update(1, "加载项目数据")
+        project_row = (await session.execute(
+            select(Project).where(Project.id == pid)
+        )).scalar_one_or_none()
+        if not project_row:
+            if cache_key:
+                idem_store.abort(cache_key)
+            raise not_found("项目", project_id)
+
+        # 步骤 2: 汇总证据
+        await tracker.update(2, "汇总证据材料")
+        from app.infrastructure.models import Evidence
+        ev_rows = (await session.execute(
+            select(Evidence).where(Evidence.project_id == pid).order_by(Evidence.created_at.desc())
+        )).scalars().all()
+        evidences = [
+            {
+                "id": str(e.id),
+                "issue": e.issue,
+                "amount": e.amount or 0,
+                "regulation_basis": e.regulation_basis or "",
+                "status": e.status,
+                "created_at": e.created_at.isoformat() if e.created_at else None,
+            }
+            for e in ev_rows
+        ]
+
+        # 步骤 3: 汇总工作底稿
+        await tracker.update(3, "汇总工作底稿")
+        from app.infrastructure.models import WorkPaper
+        wp_rows = (await session.execute(
+            select(WorkPaper).where(WorkPaper.project_id == pid).order_by(WorkPaper.updated_at.desc())
+        )).scalars().all()
+        workpapers = [
+            {
+                "id": str(w.id),
+                "conclusion": w.conclusion or "",
+                "findings": w.findings or "[]",
+            }
+            for w in wp_rows
+        ]
+
+        # 步骤 4: 生成报告
+        await tracker.update(4, "生成报告内容")
+        report = await svc.generate_from_project(
+            session,
+            project_id=pid,
+            project_name=project_row.name,
+            evidences=evidences,
+            workpapers=workpapers,
+            format=format,
+            template_id=to_uuid_str(template_id) if template_id else None,
+            generated_by=to_uuid_str(user["id"]) if user.get("id") else None,
+        )
+        resp = _to_report_response(report).model_dump()
+        resp["task_id"] = task_id
+        # R103: 缓存结果
+        if cache_key:
+            idem_store.finish(cache_key, response=resp, status_code=200)
+        # R188: 任务完成推送
+        await tracker.complete({"report_id": resp.get("id"), "task_id": task_id})
+        return api_success(
+            data=resp,
+            meta={"idempotent": False, "idempotency_key": idempotency_key, "task_id": task_id} if idempotency_key else {"task_id": task_id},
+        )
+    except Exception as e:
+        if cache_key:
+            idem_store.abort(cache_key)
+        await tracker.fail(str(e))
+        raise
+
+
+# ──────────────────────────────────────────────────────────
+# 报告 CRUD
+# ──────────────────────────────────────────────────────────
+
+@router.get("/", summary="列出报告")
+async def list_reports(
+    request: Request,
+    project_id: str | None = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+    svc: ReportGenerationService = Depends(get_report_service),
+):
+    """列出报告(可按项目过滤)。"""
+    items, total = await svc.list_reports(
+        session,
+        project_id=to_uuid_str(project_id) if project_id else None,
+        limit=page_size,
+        offset=(page - 1) * page_size,
+    )
+    return api_success(data={
+        "items": [_to_report_response(r).model_dump() for r in items],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    })
+
+
+@router.get("/{report_id}", summary="获取报告")
+async def get_report(
+    request: Request,
+    report_id: str,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+    svc: ReportGenerationService = Depends(get_report_service),
+):
+    """获取报告详情(包含 content)。"""
+    r = await svc.get_report(session, report_id)
+    if not r:
+        raise not_found("报告", report_id)
+    data = _to_report_response(r).model_dump()
+    data["content"] = r.content or ""
+    return api_success(data=data)
+
+
+@router.get("/{report_id}/download", summary="R50 下载报告")
+async def download_report(
+    request: Request,
+    report_id: str,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+    svc: ReportGenerationService = Depends(get_report_service),
+):
+    """下载报告(原始内容,Content-Disposition 触发浏览器下载)。"""
+    r = await svc.get_report(session, report_id)
+    if not r:
+        raise not_found("报告", report_id)
+    fmt = (r.format or "markdown").lower()
+    media_types = {
+        "markdown": "text/markdown; charset=utf-8",
+        "html": "text/html; charset=utf-8",
+        "json": "application/json; charset=utf-8",
+    }
+    extensions = {"markdown": "md", "html": "html", "json": "json"}
+    safe_title = re.sub(r"[^\w\-\u4e00-\u9fff]+", "_", r.title)[:80]
+    filename = f"{safe_title}.{extensions.get(fmt, 'md')}"
+    # R56 修复: 中文文件名用 RFC 5987 编码(latin-1 header 不支持中文)
+    from urllib.parse import quote
+    quoted = quote(filename, safe="")
+    return Response(
+        content=r.content or "",
+        media_type=media_types.get(fmt, "text/plain; charset=utf-8"),
+        headers={
+            "Content-Disposition": (
+                f"attachment; filename=report.{extensions.get(fmt, 'md')}; "
+                f"filename*=UTF-8''{quoted}"
+            ),
+            "Content-Length": str(len((r.content or "").encode("utf-8"))),
+        },
+    )
+
+
+@router.post("/{report_id}/finalize", summary="R48 定稿")
+async def finalize_report(
+    request: Request,
+    report_id: str,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
+    svc: ReportGenerationService = Depends(get_report_service),
+):
+    """报告定稿(draft → final)。"""
+    r = await svc.finalize_report(session, report_id)
+    if not r:
+        raise not_found("报告", report_id)
+    return api_success(data=_to_report_response(r).model_dump())
+
+
+@router.post("/{report_id}/archive", summary="R49 归档")
+async def archive_report(
+    request: Request,
+    report_id: str,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
+    svc: ReportGenerationService = Depends(get_report_service),
+):
+    """报告归档(final → archived)。"""
+    r = await svc.archive_report(session, report_id)
+    if not r:
+        raise not_found("报告", report_id)
+    return api_success(data=_to_report_response(r).model_dump())
+
+
+@router.delete("/{report_id}", summary="删除报告")
+async def delete_report(
+    request: Request,
+    report_id: str,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
+    svc: ReportGenerationService = Depends(get_report_service),
+):
+    """删除报告。"""
+    ok = await svc.delete_report(session, report_id)
+    if not ok:
+        raise not_found("报告", report_id)
+    return api_success(data={"deleted": True, "id": report_id})
+
+
+# ──────────────────────────────────────────────────────────
+# 模板管理
+# ──────────────────────────────────────────────────────────
+
+@router.get("/templates", summary="R51 列出模板")
+async def list_templates(
+    request: Request,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+    svc: ReportGenerationService = Depends(get_report_service),
+):
+    """列出所有报告模板(内置 + 自定义)。"""
+    await svc.ensure_builtin_templates(session)
+    templates = await svc.list_templates(session)
+    return api_success(data={
+        "items": [_to_template_response(t).model_dump() for t in templates],
+        "total": len(templates),
+    })
+
+
+@router.post("/templates", summary="R52 创建模板")
+async def create_template(
+    request: Request,
+    body: CreateTemplateRequest,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
+):
+    """创建自定义报告模板。"""
+    from app.infrastructure.models import ReportTemplate
+    existing = (await session.execute(
+        select(ReportTemplate).where(ReportTemplate.name == body.name)
+    )).scalar_one_or_none()
+    if existing:
+        raise bad_request("模板名称已存在")
+    tpl = ReportTemplate(
+        id=str(uuid.uuid4()),
+        name=body.name,
+        description=body.description,
+        format=body.format,
+        content=body.content,
+        variables=json.dumps(body.variables, ensure_ascii=False),
+        is_builtin=False,
+    )
+    session.add(tpl)
+    await session.commit()
+    await session.refresh(tpl)
+    return api_success(data=_to_template_response(tpl).model_dump())
+
+
+@router.post("/templates/{template_id}/preview", summary="R53 模板预览")
+async def preview_template(
+    request: Request,
+    template_id: str,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+    svc: ReportGenerationService = Depends(get_report_service),
+):
+    """用示例数据预览模板渲染结果。"""
+    tpl = await svc.get_template(session, template_id)
+    if not tpl:
+        raise not_found("模板", template_id)
+
+    # 构造示例变量
+    sample = {
+        "title": "示例项目审计报告",
+        "project_name": "示例项目",
+        "summary": "本次审计识别 5 个问题,涉及金额 300 万元。",
+        "issues": [
+            {"issue": "超概算", "severity": "high", "amount": "1,000,000.00", "regulation_basis": "《政府投资条例》", "description": "实际支出超概算"},
+            {"issue": "往来款长期挂账", "severity": "medium", "amount": "500,000.00", "regulation_basis": "《企业会计准则》", "description": "往来款挂账超 2 年"},
+        ],
+        "issues_count": 2,
+        "total_amount": "1,500,000.00",
+        "risk_level": "high",
+        "conclusion": "建议被审计单位重视并限期整改。",
+        "audit_period": "2024 年度",
+    }
+
+    # 替换 {{var}}
+    def _replace(m):
+        path = m.group(1)
+        cur: Any = sample
+        for part in path.split("."):
+            if isinstance(cur, dict):
+                cur = cur.get(part, m.group(0))
+            else:
+                return m.group(0)
+        return str(cur) if cur is not None else ""
+    rendered = re.sub(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_.\[\] \|]*)\s*\}\}", _replace, tpl.content)
+
+    return api_success(data={
+        "template_id": template_id,
+        "template_name": tpl.name,
+        "format": tpl.format,
+        "content": rendered,
+        "byte_size": len(rendered.encode("utf-8")),
+    })

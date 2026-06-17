@@ -89,11 +89,11 @@ function AIAssistant() {
       if (selectedContext === 'audit') context.audit_id = 'current'
       if (selectedContext === 'knowledge') context.knowledge_id = 'current'
 
-      const response = await aiAPI.chat(userMessage.content, context)
+      const response = await aiAPI.chat({ message: userMessage.content, context: context.knowledge_id ? [context.knowledge_id] : undefined })
       const assistantMessage: ChatMessage = {
         id: (Date.now() + 1).toString(),
         role: 'assistant',
-        content: response.data?.response || response.data || '抱歉，我无法处理这个请求。',
+        content: (response as any)?.response || (response as any)?.data || response?.answer || '抱歉，我无法处理这个请求。',
         timestamp: new Date(),
       }
       setMessages((prev) => [...prev, assistantMessage])

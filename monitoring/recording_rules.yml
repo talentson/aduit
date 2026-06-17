@@ -1,0 +1,194 @@
+# Prometheus Recording Rules（录制规则）
+# 
+# 用途: 预计算常用指标，提升查询性能
+# 评估周期: 与全局 evaluation_interval 一致（15s）
+#
+# 使用方式: Grafana仪表盘可直接引用这些预计算指标
+
+groups:
+  # ==================== HTTP API 监控 ====================
+  - name: http_api_metrics
+    interval: 15s
+    rules:
+      # HTTP请求速率（按job和handler分组）
+      - record: job:http_requests_5m:rate5m
+        expr: sum(rate(http_requests_total[5m])) by (job, handler)
+        
+      # HTTP请求P50延迟
+      - record: job:http_request_duration_p50_5m
+        expr: histogram_quantile(0.50, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))
+        
+      # HTTP请求P90延迟
+      - record: job:http_request_duration_p90_5m
+        expr: histogram_quantile(0.90, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))
+        
+      # HTTP请求P95延迟
+      - record: job:http_request_duration_p95_5m
+        expr: histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))
+        
+      # HTTP请求P99延迟
+      - record: job:http_request_duration_p99_5m
+        expr: histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))
+        
+      # HTTP错误率（5xx状态码）
+      - record: job:http_error_rate_5m
+        expr: |
+          sum(rate(http_requests_total{status=~"5.."}[5m])) 
+          / sum(rate(http_requests_total[5m])) * 100
+          
+      # 按HTTP方法分组的请求量
+      - record: job:http_requests_by_method_5m
+        expr: sum(rate(http_requests_total[5m])) by (method)
+
+  # ==================== 数据库监控 ====================
+  - name: database_metrics
+    interval: 15s
+    rules:
+      # 数据库查询QPS（按操作类型分组）
+      - record: job:db_queries_rate5m
+        expr: sum(rate(db_query_total[5m])) by (operation)
+        
+      # 数据库查询P50延迟
+      - record: job:db_query_duration_p50_5m
+        expr: histogram_quantile(0.50, sum(rate(db_query_duration_seconds_bucket[5m])) by (le))
+        
+      # 数据库查询P90延迟
+      - record: job:db_query_duration_p90_5m
+        expr: histogram_quantile(0.90, sum(rate(db_query_duration_seconds_bucket[5m])) by (le))
+        
+      # 数据库查询P99延迟
+      - record: job:db_query_duration_p99_5m
+        expr: histogram_quantile(0.99, sum(rate(db_query_duration_seconds_bucket[5m])) by (le))
+        
+      # 连接池使用率
+      - record: job:db_pool_usage_ratio
+        expr: |
+          (db_pool_active_connections / db_pool_max_connections) * 100
+          
+      # 慢查询数量（>1秒的查询）
+      - record: job:db_slow_queries_count_5m
+        expr: >
+          increase(db_slow_queries_total{duration_seconds > 1}[5m])
+          
+      # 锁等待速率
+      - record: job:db_lock_waits_rate5m
+        expr: rate(db_lock_waits_total[5m])
+
+  # ==================== LLM/AI服务监控 ====================
+  - name: llm_metrics
+    interval: 15s
+    rules:
+      # LLM请求速率（按Provider分组）
+      - record: job:llm_requests_rate5m
+        expr: sum(rate(llm_requests_total[5m])) by (provider)
+        
+      # LLM Token使用速率
+      - record: job:llm_tokens_rate5m
+        expr: sum(rate(llm_tokens_used_total[5m])) by (provider)
+        
+      # LLM P50延迟
+      - record: job:llm_request_duration_p50_5m
+        expr: histogram_quantile(0.50, sum(rate(llm_request_duration_seconds_bucket[5m])) by (le, provider))
+        
+      # LLM P90延迟
+      - record: job:llm_request_duration_p90_5m
+        expr: histogram_quantile(0.90, sum(rate(llm_request_duration_seconds_bucket[5m])) by (le, provider))
+        
+      # LLM P99延迟
+      - record: job:llm_request_duration_p99_5m
+        expr: histogram_quantile(0.99, sum(rate(llm_request_duration_seconds_bucket[5m])) by (le, provider))
+        
+      # LLM错误率
+      - record: job:llm_error_rate_5m
+        expr: |
+          sum(rate(llm_errors_total[5m])) by (provider) 
+          / sum(rate(llm_requests_total[5m])) by (provider) * 100
+          
+      # LLM缓存命中率
+      - record: job:llm_cache_hit_rate_5m
+        expr: |
+          rate(llm_cache_hits_total[5m]) 
+          / (rate(llm_cache_hits_total[5m]) + rate(llm_cache_misses_total[5m])) * 100
+          
+      # LLM成本速率（每小时）
+      - record: job:llm_cost_rate1h
+        expr: sum(increase(llm_cost_total[1h])) by (provider)
+
+  # ==================== 知识库/RAG监控 ====================
+  - name: knowledge_metrics
+    interval: 15s
+    rules:
+      # 知识库检索QPS
+      - record: job:knowledge_search_qps5m
+        expr: sum(rate(knowledge_search_queries_total[5m]))
+        
+      # 知识库检索P50延迟
+      - record: job:knowledge_search_duration_p50_5m
+        expr: histogram_quantile(0.50, sum(rate(knowledge_search_duration_seconds_bucket[5m])) by (le))
+        
+      # 知识库检索P90延迟
+      - record: job:knowledge_search_duration_p90_5m
+        expr: histogram_quantile(0.90, sum(rate(knowledge_search_duration_seconds_bucket[5m])) by (le))
+        
+      # 知识库检索P99延迟
+      - record: job:knowledge_search_duration_p99_5m
+        expr: histogram_quantile(0.99, sum(rate(knowledge_search_duration_seconds_bucket[5m])) by (le))
+        
+      # 平均相似度分数
+      - record: job:knowledge_avg_similarity_score
+        expr: avg(knowledge_search_similarity_score)
+        
+      # 文档导入速率
+      - record: job:knowledge_import_rate5m
+        expr: rate(knowledge_documents_imported_total[5m])
+        
+      # 导入成功率
+      - record: job:knowledge_import_success_rate_5m
+        expr: |
+          rate(knowledge_import_tasks_total{status="success"}[5m]) 
+          / rate(knowledge_import_tasks_total[5m]) * 100
+          
+      # 嵌入模型调用速率
+      - record: job:knowledge_embedding_calls_rate5m
+        expr: sum(rate(knowledge_embedding_calls_total[5m])) by (model)
+
+  # ==================== WebSocket监控 ====================
+  - name: websocket_metrics
+    interval: 15s
+    rules:
+      # 当前活跃WebSocket连接数
+      - record: job:websocket_active_connections
+        expr: websocket_active_connections
+        
+      # WebSocket消息接收速率
+      - record: job:websocket_messages_received_rate5m
+        expr: rate(websocket_messages_received_total[5m])
+        
+      # WebSocket消息发送速率
+      - record: job:websocket_messages_sent_rate5m
+        expr: rate(websocket_messages_sent_total[5m])
+        
+      # WebSocket连接/断开速率
+      - record: job:websocket_connects_rate5m
+        expr: rate(websocket_connections_total{status="connected"}[5m])
+        
+      - record: job:websocket_disconnects_rate5m
+        expr: rate(websocket_connections_total{status="disconnected"}[5m])
+
+  # ==================== 业务指标聚合 ====================
+  - name: business_metrics
+    interval: 30s
+    rules:
+      # 分析任务完成速率
+      - record: job:analysis_completed_rate5m
+        expr: rate(analysis_tasks_total{status="completed"}[5m])
+        
+      # 今日分析任务总数
+      - record: job:analysis_tasks_today
+        expr: increase(analysis_tasks_total{status="completed"}[24h])
+        
+      # 分析任务成功率
+      - record: job:analysis_success_rate_5m
+        expr: |
+          rate(analysis_tasks_total{status="completed"}[5m]) 
+          / rate(analysis_tasks_total[5m]) * 100

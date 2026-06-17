@@ -1,3 +1,6 @@
+# DEPRECATED: 已归档,使用方案:已被 app/api/* 的修复 round 替代
+# 生成于: 2026-06-05T14:40:06.740662
+
 #!/usr/bin/env python3
 """全能审计流程修复 - 替换所有问题端点"""
 import os, shutil
@@ -22,7 +25,7 @@ from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from app.models.user import User
-from app.core.dependencies import get_current_user
+from app.api.deps import get_current_user
 import uuid
 from datetime import datetime
 
@@ -87,7 +90,7 @@ from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from app.models.user import User
-from app.core.dependencies import get_current_user
+from app.api.deps import get_current_user
 import os, uuid
 from pathlib import Path
 

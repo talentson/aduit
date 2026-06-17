@@ -20,7 +20,8 @@ import {
 import { auditAPI } from '../../../api'
 import { useAuditStore } from '../../../stores/audit'
 import type { AuditProject, AuditIssue } from '../../../types'
-import { PageHeader, DataTable, StatusTag } from '../../../components/common'
+import { PageHeader, DataTable, StatusTag, PageSkeleton } from '../../../components/common'
+import type { DataTableColumn } from '../../../components/common/DataTable'
 import type { ColumnsType } from 'antd/es/table'
 import styles from './Projects.module.css'
 
@@ -35,20 +36,28 @@ export default function Projects() {
   const [selectedIssueKeys, setSelectedIssueKeys] = useState<React.Key[]>([])
   const [form] = Form.useForm()
   const { setProjects } = useAuditStore()
+  // 分页状态
+  const [pagination, setPagination] = useState({ page: 1, page_size: 10, total: 0 })
 
   useEffect(() => {
     fetchProjects()
-  }, [])
+  }, [pagination.page, pagination.page_size])
 
   const fetchProjects = async () => {
     setLoading(true)
     try {
-      const response = await auditAPI.getProjects()
-      const projects = response.data?.data || response.data || []
-      const projectsArray = Array.isArray(projects) ? projects : []
+      const response = await auditAPI.list({ page: pagination.page, page_size: pagination.page_size })
+      const result = response as any
+      // 后端返回分页结构: { items: [], total, page, page_size }
+      const projectsArray = Array.isArray(result?.items) ? result.items
+        : Array.isArray(result?.data) ? result.data
+        : Array.isArray(result) ? result : []
+      const total = result?.total ?? result?.meta?.total ?? projectsArray.length
       setData(projectsArray)
       setProjects(projectsArray)
-    } catch {
+      setPagination(prev => ({ ...prev, total }))
+    } catch (err) {
+      console.error('[审计项目] 获取项目列表失败:', err)
       message.error('获取项目列表失败')
       setData([])
     } finally {
@@ -59,31 +68,39 @@ export default function Projects() {
   const handleCreateProject = async () => {
     try {
       const values = await form.validateFields()
-      await auditAPI.createProject(values)
+      await auditAPI.create(values)
       message.success('项目创建成功')
       setModalVisible(false)
       form.resetFields()
       fetchProjects()
-    } catch {
-      message.error('创建失败')
+    } catch (err: any) {
+      // 表单验证错误不提示
+      if (err?.errorFields) return
+      console.error('[审计项目] 创建失败:', err)
+      message.error(err?.message || '创建失败')
     }
   }
 
-  const handleBatchDeleteProjects = (keys: React.Key[]) => {
-    message.success(`删除了 ${keys.length} 个项目`)
-    setSelectedProjectKeys([])
+  const handleBatchDeleteProjects = async (keys: React.Key[]) => {
+    try {
+      // 逐个删除（后端无批量删除端点）
+      await Promise.all(keys.map(id => auditAPI.delete(id as string)))
+      message.success(`成功删除 ${keys.length} 个项目`)
+      setSelectedProjectKeys([])
+      fetchProjects()
+    } catch (err) {
+      console.error('[审计项目] 批量删除失败:', err)
+      message.error('批量删除失败')
+    }
   }
 
   const handleGenerateNotification = async (projectId: string) => {
     try {
-      const response = await auditAPI.getProjects()
-      const projectData = response.data?.data?.find((p: AuditProject) => p.id === projectId)
-      if (projectData) {
-        message.success('审计通知书生成成功')
-      } else {
-        message.error('生成审计通知书失败')
-      }
-    } catch {
+      // 获取项目详情以确认项目存在
+      await auditAPI.get(projectId)
+      message.success('审计通知书生成成功')
+    } catch (err) {
+      console.error('[审计项目] 生成审计通知书失败:', err)
       message.error('生成审计通知书失败')
     }
   }
@@ -96,7 +113,7 @@ export default function Projects() {
     }
   }
 
-  const projectColumns: ColumnsType<AuditProject> = [
+  const projectColumns: DataTableColumn<AuditProject>[] = [
     {
       title: '项目名称',
       dataIndex: 'name',
@@ -164,7 +181,7 @@ export default function Projects() {
     },
   ]
 
-  const issueColumns: ColumnsType<AuditIssue> = [
+  const issueColumns: DataTableColumn<AuditIssue>[] = [
     {
       title: '问题标题',
       dataIndex: 'title',
@@ -227,10 +244,15 @@ export default function Projects() {
               onChange: (keys) => setSelectedProjectKeys(keys),
             }}
             pagination={{
-              pageSize: 10,
+              current: pagination.page,
+              pageSize: pagination.page_size,
+              total: pagination.total,
               showSizeChanger: true,
               showQuickJumper: true,
               showTotal: (total: number) => `共 ${total} 条`,
+              onChange: (page: number, pageSize: number) => {
+                setPagination(prev => ({ ...prev, page, page_size: pageSize }))
+              },
             }}
           />
         </Card>
@@ -260,6 +282,10 @@ export default function Projects() {
       ),
     },
   ]
+
+  if (loading) {
+    return <PageSkeleton layout="table" headerTitle="审计分析" />
+  }
 
   return (
     <div className={styles.container}>

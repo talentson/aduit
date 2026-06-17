@@ -1,3 +1,6 @@
+# DEPRECATED: 已归档,使用方案:已被 e2e_smoke_test.py 替代
+# 生成于: 2026-06-05T14:40:06.721828
+
 import sqlite3
 DB = r'E:\audit\audit_system.db'
 c = sqlite3.connect(DB)

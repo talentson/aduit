@@ -3,7 +3,7 @@
 
 $ErrorActionPreference = "Stop"
 
-$projectRoot = "C:\Users\talen\Documents\opencode\audit_system"
+$projectRoot = Split-Path -Parent $PSScriptRoot
 $frontendDist = "$projectRoot\frontend\dist"
 
 Write-Host "========================================" -ForegroundColor Cyan

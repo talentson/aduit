@@ -36,7 +36,7 @@ redis:
     tag: 7-alpine
   architecture: standalone
   auth:
-    enabled: false
+    enabled: true
   resources:
     requests:
       memory: 128Mi
@@ -50,14 +50,14 @@ app:
   replicaCount: 2
   
   image:
-    repository: audit_system
+    repository: audit-system
     tag: latest
     pullPolicy: IfNotPresent
   
   service:
     type: ClusterIP
     port: 80
-    targetPort: 8000
+    targetPort: 4080
   
   ingress:
     enabled: true

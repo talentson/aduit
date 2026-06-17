@@ -1,69 +1,95 @@
-FROM python:3.12-slim as builder
+# 审计系统 Dockerfile (R131)
+# 多阶段构建:依赖缓存 + 运行时最小化
 
-WORKDIR /app
+# ============ Stage 1: 依赖构建 ============
+FROM python:3.12-slim AS builder
 
-# 安装编译依赖
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# 安装系统依赖(构建期)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
-    g++ \
-    libffi-dev \
-    libxml2-dev \
-    libxslt1-dev \
+        build-essential \
+        gcc \
+        g++ \
+        libffi-dev \
+        libssl-dev \
+        curl \
     && rm -rf /var/lib/apt/lists/*
 
-# 复制依赖文件
-COPY requirements.txt .
+WORKDIR /build
 
-# 安装Python依赖到虚拟环境
-RUN python -m venv /opt/venv
-ENV PATH="/opt/venv/bin:$PATH"
-RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt
+# 先 copy 依赖清单(利用 Docker 缓存)
+COPY pyproject.toml ./
+COPY app ./app
+COPY scripts ./scripts
 
-# 生产镜像
-FROM python:3.12-slim as production
+# 安装运行时依赖到 /install
+RUN pip install --prefix=/install --no-cache-dir \
+    fastapi uvicorn[standard] python-multipart \
+    sqlalchemy[asyncio] aiosqlite asyncpg alembic \
+    pydantic pydantic-settings email-validator \
+    jinja2 markdown \
+    requests httpx \
+    beautifulsoup4 lxml \
+    python-jose[cryptography] bcrypt cryptography \
+    slowapi redis aiocache \
+    openai chromadb \
+    jieba aiofiles tenacity loguru python-dotenv psutil \
+    pytesseract Pillow
 
-WORKDIR /app
+# ============ Stage 2: 运行时 ============
+FROM python:3.12-slim AS runtime
 
-# 安装运行时依赖
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    APP_HOME=/app \
+    PORT=8000 \
+    WORKERS=2
+
+# 安装运行时系统依赖(精简)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libxml2 \
-    libxslt1.1 \
-    curl \
+        tesseract-ocr \
+        tesseract-ocr-chi-sim \
+        libpq5 \
+        curl \
+        dumb-init \
     && rm -rf /var/lib/apt/lists/*
 
-# 从builder复制虚拟环境
-COPY --from=builder /opt/venv /opt/venv
-ENV PATH="/opt/venv/bin:$PATH"
+# 创建非 root 用户
+RUN groupadd -r audit && useradd -r -g audit audit
 
-# 创建非root用户
-RUN groupadd -r appuser && useradd -r -g appuser appuser
+WORKDIR $APP_HOME
+
+# 从 builder 复制 Python 依赖
+COPY --from=builder /install /usr/local
 
 # 复制应用代码
-COPY --chown=appuser:appuser . .
+COPY --chown=audit:audit pyproject.toml ./
+COPY --chown=audit:audit app ./app
+COPY --chown=audit:audit scripts ./scripts
+COPY --chown=audit:audit alembic ./alembic 2>/dev/null || true
 
-# 创建必要的目录
-RUN mkdir -p /app/app/data /app/app/data/evolution/training_data \
-    /app/app/static /app/app/templates /app/logs /app/uploads \
-    && chown -R appuser:appuser /app
+# 数据目录
+RUN mkdir -p /app/data /app/data/chroma /app/logs \
+    && chown -R audit:audit /app
 
-# 设置环境变量
-ENV PYTHONPATH=/app
-ENV PYTHONDONTWRITEBYTECODE=1
-ENV PYTHONUNBUFFERED=1
-ENV HF_ENDPOINT=https://hf-mirror.com
-ENV PORT=8080
-ENV HOST=0.0.0.0
+USER audit
 
-# 切换到非root用户
-USER appuser
+EXPOSE 8000
 
 # 健康检查
-HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
-    CMD curl -f http://localhost:8080/health || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:${PORT}/api/_health_ping || exit 1
 
-# 暴露端口
-EXPOSE 8080
-
-# 启动命令
-CMD ["python", "app/main.py"]
+# 启动应用
+ENTRYPOINT ["dumb-init", "--"]
+CMD ["python", "-m", "uvicorn", "app.main:app", \
+     "--host", "0.0.0.0", "--port", "8000", \
+     "--workers", "2", \
+     "--proxy-headers", \
+     "--forwarded-allow-ips", "*", \
+     "--access-log", \
+     "--log-level", "info"]

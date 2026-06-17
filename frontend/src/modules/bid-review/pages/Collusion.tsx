@@ -21,7 +21,7 @@ import {
   PlayCircleOutlined,
 } from '@ant-design/icons'
 import { bidReviewAPI } from '../../../api'
-import { PageHeader, DataTable, StatusTag } from '../../../components/common'
+import { PageHeader, DataTable, StatusTag, PageSkeleton } from '../../../components/common'
 import styles from './Collusion.module.css'
 
 const COLLUSION_TYPES: Record<string, { color: string; text: string }> = {
@@ -48,7 +48,7 @@ function Collusion() {
   const fetchList = async () => {
     setLoading(true)
     try {
-      const response = await bidReviewAPI.collusion.list()
+      const response = await bidReviewAPI.collusion.list() as any
       setItems(response.data?.data || response.data || [])
     } catch {
       message.error('加载串标检测列表失败')
@@ -86,7 +86,7 @@ function Collusion() {
       const [resultsRes, matrixRes] = await Promise.all([
         bidReviewAPI.collusion.getResults(projectId),
         bidReviewAPI.collusion.getSimilarityMatrix(projectId),
-      ])
+      ]) as any
       setItems(resultsRes.data?.data || resultsRes.data || [])
       setMatrixData(matrixRes.data?.data || matrixRes.data || [])
     } catch {
@@ -163,6 +163,10 @@ function Collusion() {
     },
   ]
 
+  if (loading && items.length === 0) {
+    return <PageSkeleton layout="table" headerTitle="串标检测" />
+  }
+
   return (
     <div className={styles.container}>
       <PageHeader
@@ -175,22 +179,22 @@ function Collusion() {
         }
       />
 
-      <Row gutter={16} className={styles.statsRow}>
+      <Row gutter={16} className={styles.statsRow ?? ''}>
         <Col span={6}>
-          <Card className={styles.statCard}>
-            <div className={styles.statValue}>{items.reduce((sum, i) => sum + (i.anomaly_count || 0), 0)}</div>
-            <div className={styles.statLabel}>异常总数</div>
+          <Card className={styles.statCard ?? ''}>
+            <div className={styles.statValue ?? ''}>{items.reduce((sum, i) => sum + (i.anomaly_count || 0), 0)}</div>
+            <div className={styles.statLabel ?? ''}>异常总数</div>
           </Card>
         </Col>
         <Col span={6}>
-          <Card className={styles.statCard}>
-            <div className={styles.statValue}>{items.filter(i => i.anomaly_count > 0).length}</div>
-            <div className={styles.statLabel}>异常项目</div>
+          <Card className={styles.statCard ?? ''}>
+            <div className={styles.statValue ?? ''}>{items.filter(i => i.anomaly_count > 0).length}</div>
+            <div className={styles.statLabel ?? ''}>异常项目</div>
           </Card>
         </Col>
         <Col span={6}>
-          <Card className={styles.statCard}>
-            <div className={styles.statValue}>
+          <Card className={styles.statCard ?? ''}>
+            <div className={styles.statValue ?? ''}>
               {items.length > 0 ? Math.round(items.reduce((sum, i) => sum + (i.similarity_score || 0), 0) / items.length) : 0}%
             </div>
             <div className={styles.statLabel}>平均相似度</div>
@@ -263,7 +267,8 @@ function Collusion() {
                 key: 'type',
                 width: 150,
                 render: (type: string) => {
-                  const { color, text } = COLLUSION_TYPES[type] || { color: 'default', text: type }
+                  const typeInfo = COLLUSION_TYPES[type] ?? { color: 'default', text: type }
+                  const { color, text } = typeInfo
                   return <Tag color={color}>{text}</Tag>
                 },
               },

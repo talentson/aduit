@@ -1,0 +1,101 @@
+{
+  "timestamp": "2026-06-08T13:18:24",
+  "base_url": "http://127.0.0.1:8000",
+  "concurrency_results": [
+    {
+      "concurrency": 10,
+      "qps": 228.88480460814435,
+      "errors": 0,
+      "success": 20
+    },
+    {
+      "concurrency": 50,
+      "qps": 225.33235960629588,
+      "errors": 0,
+      "success": 100
+    },
+    {
+      "concurrency": 100,
+      "qps": 203.23315495831622,
+      "errors": 0,
+      "success": 200
+    },
+    {
+      "concurrency": 200,
+      "qps": 175.27301730514623,
+      "errors": 0,
+      "success": 400
+    }
+  ],
+  "baseline_ms": {
+    "/api/_health_ping": 2.4818699981551617,
+    "/api/v1/health/ready": 3.6799400055315346,
+    "/api/v1/knowledge/list-cursor?limit=10": 5.917259998386726,
+    "/api/v1/knowledge/regulations?keyword=工程&top_k=5": 12.482949998229742,
+    "/api/v1/knowledge/cases?keyword=审计&top_k=5": 4.733850003685802,
+    "/api/v1/knowledge/issues?keyword=审计&top_k=5": 4.469820001395419,
+    "/api/v1/knowledge/items?page=1&page_size=10": 5.784349993336946
+  },
+  "results": [
+    {
+      "name": "R121 单请求基线",
+      "ok": true,
+      "detail": "基线已建立 (7 端点)",
+      "ms": 57.93030001223087
+    },
+    {
+      "name": "R122 P50/P90/P99",
+      "ok": true,
+      "detail": "P99 全部 < 1500ms",
+      "ms": 0
+    },
+    {
+      "name": "R123 并发扩展性",
+      "ok": true,
+      "detail": "最高 QPS=228.9",
+      "ms": 0
+    },
+    {
+      "name": "R124 内存稳定性",
+      "ok": true,
+      "detail": "1000次请求后 Python 内存增长 60.5KB (目标 < 5MB)",
+      "ms": 3695.6672000233084
+    },
+    {
+      "name": "R125 报告生成吞吐",
+      "ok": true,
+      "detail": "平均 16ms/份 (目标 < 30s)",
+      "ms": 47.98520001349971
+    },
+    {
+      "name": "R126 知识库搜索 QPS",
+      "ok": true,
+      "detail": "综合 QPS=795.1",
+      "ms": 0
+    },
+    {
+      "name": "R127 持续负载",
+      "ok": true,
+      "detail": "10s 内 2250 请求, QPS=224.8, P99=123ms, err=0.00%",
+      "ms": 0
+    },
+    {
+      "name": "R128 缓存/复用效益",
+      "ok": true,
+      "detail": "比率 1.85x (允许 < 5x)",
+      "ms": 0
+    },
+    {
+      "name": "R129 慢请求检测",
+      "ok": true,
+      "detail": "慢请求 0/200 (0.0%)",
+      "ms": 0
+    },
+    {
+      "name": "R130 性能回归",
+      "ok": true,
+      "detail": "无回归",
+      "ms": 0
+    }
+  ]
+}

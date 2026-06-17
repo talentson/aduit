@@ -1,0 +1,28 @@
+{
+  "base_model": "mock-3b",
+  "lora_r": 8,
+  "lora_alpha": 16,
+  "lora_dropout": 0.05,
+  "target_modules": [
+    "q_proj",
+    "v_proj"
+  ],
+  "output_dir": "E:\\audit\\data\\lora_dryrun",
+  "num_epochs": 1,
+  "batch_size": 2,
+  "gradient_accumulation_steps": 2,
+  "learning_rate": 0.0002,
+  "max_seq_length": 2048,
+  "warmup_ratio": 0.03,
+  "weight_decay": 0.01,
+  "lr_scheduler_type": "cosine",
+  "save_steps": 50,
+  "logging_steps": 2,
+  "use_4bit": true,
+  "bnb_4bit_compute_dtype": "float16",
+  "bnb_4bit_quant_type": "nf4",
+  "eval_split": 0.1,
+  "eval_steps": 50,
+  "device": "auto",
+  "seed": 42
+}

@@ -1,0 +1,80 @@
+{
+  "mode": "dry-run",
+  "config": {
+    "base_model": "mock-3b",
+    "lora_r": 8,
+    "lora_alpha": 16,
+    "lora_dropout": 0.05,
+    "target_modules": [
+      "q_proj",
+      "v_proj"
+    ],
+    "output_dir": "E:\\audit\\data\\lora_dryrun",
+    "num_epochs": 1,
+    "batch_size": 2,
+    "gradient_accumulation_steps": 2,
+    "learning_rate": 0.0002,
+    "max_seq_length": 2048,
+    "warmup_ratio": 0.03,
+    "weight_decay": 0.01,
+    "lr_scheduler_type": "cosine",
+    "save_steps": 50,
+    "logging_steps": 2,
+    "use_4bit": true,
+    "bnb_4bit_compute_dtype": "float16",
+    "bnb_4bit_quant_type": "nf4",
+    "eval_split": 0.1,
+    "eval_steps": 50,
+    "device": "auto",
+    "seed": 42
+  },
+  "train_data_size": 29,
+  "eval_data_size": 3,
+  "total_steps": 7,
+  "final_loss": 0.6693824938075446,
+  "train_runtime_sec": 0.0,
+  "metrics_history": [
+    {
+      "step": 1,
+      "epoch": 0.14285714285714285,
+      "loss": 3.4485264181880866,
+      "learning_rate": 0.0001900968867902419,
+      "elapsed_sec": 0.0,
+      "samples_per_sec": 2000.0
+    },
+    {
+      "step": 3,
+      "epoch": 0.42857142857142855,
+      "loss": 1.8413348479187055,
+      "learning_rate": 0.00012225209339563145,
+      "elapsed_sec": 0.0,
+      "samples_per_sec": 6000.0
+    },
+    {
+      "step": 5,
+      "epoch": 0.7142857142857143,
+      "loss": 1.0545476193830867,
+      "learning_rate": 3.7651019814126654e-05,
+      "elapsed_sec": 0.0,
+      "samples_per_sec": 10000.0
+    },
+    {
+      "step": 7,
+      "epoch": 1.0,
+      "loss": 0.6693824938075446,
+      "learning_rate": 0.0,
+      "elapsed_sec": 0.0,
+      "samples_per_sec": 14000.0
+    }
+  ],
+  "eval": {
+    "eval_loss": 0.6693824938075446,
+    "perplexity": 1.953030939501164,
+    "accuracy": 0.8661235012384911,
+    "bleu": 0.6062864508669438,
+    "rouge_l": 0.6495926259288684,
+    "eval_samples": 3,
+    "eval_time_sec": 0.0
+  },
+  "note": "未安装 transformers+peft,执行 dry-run"
+}

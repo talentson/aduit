@@ -21,7 +21,7 @@ import {
   PlayCircleOutlined,
 } from '@ant-design/icons'
 import { bidReviewAPI } from '../../../api'
-import { PageHeader, DataTable, StatusTag } from '../../../components/common'
+import { PageHeader, DataTable, StatusTag, PageSkeleton } from '../../../components/common'
 import styles from './FullReview.module.css'
 
 function FullReview() {
@@ -39,7 +39,7 @@ function FullReview() {
   const fetchList = async () => {
     setLoading(true)
     try {
-      const response = await bidReviewAPI.fullReview.list()
+      const response = await bidReviewAPI.fullReview.list() as any
       setItems(response.data?.data || response.data || [])
     } catch {
       message.error('加载完整审查列表失败')
@@ -72,7 +72,7 @@ function FullReview() {
 
   const handleView = async (id: string) => {
     try {
-      const response = await bidReviewAPI.fullReview.getById(id)
+      const response = await bidReviewAPI.fullReview.getById(id) as any
       setDetailData(response.data?.data || response.data)
       setDetailOpen(true)
     } catch {
@@ -166,6 +166,10 @@ function FullReview() {
       ),
     },
   ]
+
+  if (loading && items.length === 0) {
+    return <PageSkeleton layout="table" headerTitle="完整审查" />
+  }
 
   return (
     <div className={styles.container}>

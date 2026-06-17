@@ -7,28 +7,62 @@ import {
   AuditOutlined,
   BookOutlined,
   FileTextOutlined,
-  SyncOutlined,
-  BankOutlined,
   RobotOutlined,
   SettingOutlined,
-  SafetyCertificateOutlined,
+  BankOutlined,
+  FileProtectOutlined,
+  SearchOutlined,
+  ApartmentOutlined,
+  LinkOutlined,
+  SafetyOutlined,
+  ThunderboltOutlined,
+  CloudSyncOutlined,
+  DatabaseOutlined,
+  ToolOutlined,
+  FolderOutlined,
+  AppstoreOutlined,
+  CheckCircleOutlined,
+  GlobalOutlined,
+  ControlOutlined,
 } from '@ant-design/icons'
 
 const iconMap: Record<string, React.ReactNode> = {
-  workspace: <DashboardOutlined />,
-  audit: <AuditOutlined />,
-  'bid-review': <SafetyCertificateOutlined />,
-  knowledge: <BookOutlined />,
+  dashboard: <DashboardOutlined />,
+  'audit-work': <AuditOutlined />,
+  projects: <AuditOutlined />,
   documents: <FileTextOutlined />,
-  'data-sync': <SyncOutlined />,
+  evidence: <FileProtectOutlined />,
+  'evidence-chain': <LinkOutlined />,
+  forensics: <SearchOutlined />,
+  'working-paper': <FileTextOutlined />,
+  reports: <FileProtectOutlined />,
+  'ai-capability': <RobotOutlined />,
+  analysis: <RobotOutlined />,
+  'web-search': <GlobalOutlined />,
+  'knowledge-mgmt': <BookOutlined />,
+  'knowledge': <BookOutlined />,
+  'regulation-versions': <ApartmentOutlined />,
+  'rule-engine': <ControlOutlined />,
+  'data-analysis': <BankOutlined />,
   'bank-flow': <BankOutlined />,
-  'ai-assistant': <RobotOutlined />,
+  'data-collection': <DatabaseOutlined />,
+  'bid-review': <SafetyOutlined />,
+  'bid-collusion': <ThunderboltOutlined />,
+  'bid-compliance': <CheckCircleOutlined />,
+  'bid-full-review': <SearchOutlined />,
+  tools: <ToolOutlined />,
+  materials: <FolderOutlined />,
+  'case-categories': <AppstoreOutlined />,
+  rectification: <CheckCircleOutlined />,
+  'data-sync': <CloudSyncOutlined />,
+  system: <SettingOutlined />,
   settings: <SettingOutlined />,
+  'system-settings': <ControlOutlined />,
 }
 
 function mapMenuItems(items: MenuItem[]) {
   return items.map((item) => {
-    if (item.children) {
+    if (item.children && item.children.length > 0) {
       return {
         key: item.key,
         label: item.label,
@@ -48,20 +82,41 @@ function mapMenuItems(items: MenuItem[]) {
   })
 }
 
-const pathToKey: Record<string, string> = {}
-SIDEBAR_MENU.forEach((item) => {
-  if (item.path) pathToKey[item.path] = item.key
-  item.children?.forEach((child) => {
-    if (child.path) pathToKey[child.path] = child.key
-  })
-})
+function findOpenKeys(path: string, menu: MenuItem[]): string[] {
+  for (const item of menu) {
+    if (item.children) {
+      for (const child of item.children) {
+        if (child.path === path) {
+          return [item.key]
+        }
+      }
+    }
+  }
+  return []
+}
 
 export default function AppSidebar({ collapsed }: { collapsed: boolean }) {
   const location = useLocation()
   const navigate = useNavigate()
-  const [openKeys, setOpenKeys] = useState<string[]>(['workspace', 'audit', 'bid-review', 'knowledge'])
 
-  const selectedKey = pathToKey[location.pathname] || 'dashboard'
+  const currentPath = location.pathname
+
+  const defaultOpenKeys = findOpenKeys(currentPath, SIDEBAR_MENU)
+  const [openKeys, setOpenKeys] = useState<string[]>(defaultOpenKeys)
+
+  const findSelectedKey = (items: MenuItem[]): string => {
+    for (const item of items) {
+      if (item.path === currentPath) return item.key
+      if (item.children) {
+        for (const child of item.children) {
+          if (child.path === currentPath) return child.key
+        }
+      }
+    }
+    return 'dashboard'
+  }
+
+  const selectedKey = findSelectedKey(SIDEBAR_MENU)
 
   const handleMenuClick = ({ key }: { key: string }) => {
     for (const item of SIDEBAR_MENU) {

@@ -115,8 +115,8 @@ if ($useDocker) {
         
         if ($LASTEXITCODE -eq 0) {
             Write-Host "  Docker服务启动成功" -ForegroundColor Green
-            Write-Host "  服务地址: http://localhost:8080" -ForegroundColor Green
-            Write-Host "  API文档: http://localhost:8080/docs" -ForegroundColor Green
+            Write-Host "  服务地址: http://localhost:4080" -ForegroundColor Green
+            Write-Host "  API文档: http://localhost:4080/docs" -ForegroundColor Green
         } else {
             Write-Host "✗ Docker服务启动失败" -ForegroundColor Red
             exit 1

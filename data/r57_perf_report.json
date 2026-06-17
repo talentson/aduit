@@ -1,0 +1,123 @@
+{
+  "timestamp": "2026-06-07T16:01:46",
+  "concurrency": 10,
+  "duration_s": 5,
+  "baseline_thresholds": {
+    "p50_max_ms": 200.0,
+    "p90_max_ms": 500.0,
+    "p99_max_ms": 1500.0,
+    "min_qps": 30.0,
+    "error_rate_max": 0.01
+  },
+  "baseline": [
+    {
+      "path": "/api/_health_ping",
+      "method": "GET",
+      "avg_ms": 3.11,
+      "errors": 0
+    },
+    {
+      "path": "/api/v1/health/ready",
+      "method": "GET",
+      "avg_ms": 4.62,
+      "errors": 0
+    },
+    {
+      "path": "/api/v1/knowledge/list-cursor?limit=20",
+      "method": "GET",
+      "avg_ms": 7.25,
+      "errors": 0
+    },
+    {
+      "path": "/api/v1/knowledge/regulations?keyword=工程&top_k=5",
+      "method": "GET",
+      "avg_ms": 6.16,
+      "errors": 0
+    },
+    {
+      "path": "/api/v1/knowledge/cases?keyword=审计&top_k=5",
+      "method": "GET",
+      "avg_ms": 6.27,
+      "errors": 0
+    }
+  ],
+  "load_test": [
+    {
+      "endpoint": "GET /api/_health_ping",
+      "total": 2036,
+      "success": 2036,
+      "errors": 0,
+      "qps": 399.89,
+      "p50_ms": 23.92,
+      "p90_ms": 25.74,
+      "p99_ms": 50.16,
+      "avg_ms": 24.93,
+      "min_ms": 7.14,
+      "max_ms": 119.63,
+      "error_rate": 0.0
+    },
+    {
+      "endpoint": "GET /api/v1/health/ready",
+      "total": 1465,
+      "success": 1465,
+      "errors": 0,
+      "qps": 291.83,
+      "p50_ms": 33.33,
+      "p90_ms": 36.62,
+      "p99_ms": 43.71,
+      "avg_ms": 34.16,
+      "min_ms": 18.96,
+      "max_ms": 135.5,
+      "error_rate": 0.0
+    },
+    {
+      "endpoint": "GET /api/v1/knowledge/list-cursor?limit=20",
+      "total": 943,
+      "success": 943,
+      "errors": 0,
+      "qps": 184.64,
+      "p50_ms": 51.59,
+      "p90_ms": 58.23,
+      "p99_ms": 153.07,
+      "avg_ms": 53.95,
+      "min_ms": 36.56,
+      "max_ms": 162.06,
+      "error_rate": 0.0
+    },
+    {
+      "endpoint": "GET /api/v1/knowledge/regulations?keyword=工程&top_k=5",
+      "total": 4891,
+      "success": 41,
+      "errors": 4850,
+      "qps": 976.33,
+      "p50_ms": 40.81,
+      "p90_ms": 50.58,
+      "p99_ms": 65.11,
+      "avg_ms": 41.49,
+      "min_ms": 27.53,
+      "max_ms": 65.11,
+      "error_rate": 0.9916
+    },
+    {
+      "endpoint": "GET /api/v1/knowledge/cases?keyword=审计&top_k=5",
+      "total": 4908,
+      "success": 0,
+      "errors": 4908,
+      "qps": 979.74,
+      "p50_ms": 0.0,
+      "p90_ms": 0.0,
+      "p99_ms": 0.0,
+      "avg_ms": 0,
+      "min_ms": 0,
+      "max_ms": 0,
+      "error_rate": 1.0
+    }
+  ],
+  "summary": {
+    "total_qps": 2832.43,
+    "avg_p50_ms": 29.93,
+    "avg_p90_ms": 34.23,
+    "avg_error_rate": 0.3983,
+    "passed": false
+  }
+}

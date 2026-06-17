@@ -1,65 +1,52 @@
-# Git
-.git
-.gitignore
-
-# Documentation
-*.md
-docs/
-
-# Python cache
-__pycache__/
+# Docker 忽略(减小构建上下文)
+__pycache__
 *.py[cod]
 *$py.class
-*.pyo
-
-# Virtual environments
-.venv/
-venv/
+*.so
+.Python
+.venv
+venv
 env/
+.env
+.env.*
+!.env.example
+
+# 数据
+data/
+data/*
+!data/.gitkeep
+!data/README.md
+
+# 日志
+logs/
+*.log
+
+# 测试
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
 
 # IDE
 .idea/
 .vscode/
 *.swp
+*.swo
 
-# Testing
-.pytest_cache/
-.coverage
-htmlcov/
-.tox/
-tests/
+# Git
+.git/
+.gitignore
+.gitattributes
 
-# Logs
-logs/
-*.log
+# 文档(不打包)
+docs/
+*.md
+!README.md
 
-# Uploads and outputs (keep structure)
-uploads/*
-outputs/*
+# 归档
+scripts/archived/
 
-# Environment
-.env
-.env.*
-
-# OS
+# 杂项
 .DS_Store
 Thumbs.db
-
-# Build artifacts
-build/
-dist/
-*.egg-info/
-
-# Cache
-.cache/
-.mypy_cache/
-
-# Temporary
-temp/
-tmp/
-*.tmp
 *.bak
-
-# Large files
-*.exe
-*.msi

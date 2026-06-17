@@ -1,187 +1,143 @@
-"""
-Token黑名单管理模块
-实现Token的主动吊销和黑名单检查
-"""
+"""令牌黑名单 (R92) — 支持 token 主动吊销/到期回收。
 
-import os
-from datetime import datetime, timedelta
-from typing import Optional
-from app.core.logger import logger
+设计目标:
+  - JWT 本身无状态,但需要支持主动登出、踢人、密码重置后吊销
+  - 黑名单基于 jti,O(1) 查询
+  - 自动清理过期条目,避免内存泄漏
+  - 单进程内存模式(可对接 Redis)
+
+用法:
+    from app.core.token_blacklist import get_blacklist
+    bl = get_blacklist()
+    bl.add(jti, exp_ts, reason="logout")
+    if bl.is_revoked(jti):
+        raise AuthError("token has been revoked")
+"""
+from __future__ import annotations
+
+import threading
+import time
+from collections import OrderedDict
+from typing import Any
 
 
 class TokenBlacklist:
-    """Token黑名单管理器"""
-    
-    def __init__(self, redis_client=None):
-        """
-        初始化Token黑名单
-        
-        Args:
-            redis_client: Redis客户端实例(可选)
-        """
-        self.redis_client = redis_client
-        self._use_redis = redis_client is not None
-        
-        # 如果没有Redis,使用内存存储(仅用于开发环境)
-        if not self._use_redis:
-            self._memory_blacklist = {}
-            logger.warning("未配置Redis,使用内存存储Token黑名单(仅适用于开发环境)")
-    
-    async def add(self, token: str, expires_in: int = 3600) -> bool:
-        """
-        将Token加入黑名单
-        
-        Args:
-            token: JWT Token
-            expires_in: 过期时间(秒),默认1小时
-        
-        Returns:
-            是否成功加入黑名单
-        """
-        try:
-            if self._use_redis:
-                # 使用Redis存储
-                key = f"token_blacklist:{token}"
-                await self.redis_client.setex(key, expires_in, "1")
-                logger.info(f"Token已加入黑名单,过期时间:{expires_in}秒")
-                return True
+    """基于 jti 的令牌黑名单。"""
+
+    def __init__(self, max_size: int = 50_000) -> None:
+        self._lock = threading.Lock()
+        # OrderedDict 保证插入顺序,可按 LRU 淘汰
+        self._revoked: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
+        self._max_size = max_size
+        self._last_gc = 0.0
+        self._gc_interval = 30.0
+        self._total_revoked = 0
+        self._total_hits = 0
+
+    # ─── 写入 ───
+    def add(
+        self,
+        jti: str,
+        exp_ts: float | None = None,
+        reason: str = "manual",
+        actor_id: str | None = None,
+    ) -> None:
+        """添加 jti 到黑名单。"""
+        if not jti:
+            return
+        with self._lock:
+            # 重复添加只更新 reason
+            if jti in self._revoked:
+                entry = self._revoked[jti]
+                entry["reason"] = reason
+                entry["revoked_at"] = time.time()
             else:
-                # 使用内存存储
-                expire_time = datetime.now() + timedelta(seconds=expires_in)
-                self._memory_blacklist[token] = expire_time
-                logger.info(f"Token已加入黑名单(内存),过期时间:{expires_in}秒")
-                return True
-        except Exception as e:
-            logger.error(f"Token加入黑名单失败:{e}")
+                self._revoked[jti] = {
+                    "jti": jti,
+                    "exp_ts": float(exp_ts) if exp_ts else 0.0,
+                    "reason": reason,
+                    "revoked_at": time.time(),
+                    "actor_id": actor_id,
+                }
+                self._total_revoked += 1
+            # LRU: 最新操作放末尾
+            self._revoked.move_to_end(jti)
+            # 字典维度 LRU 淘汰
+            while len(self._revoked) > self._max_size:
+                self._revoked.popitem(last=False)
+
+    # ─── 查询 ───
+    def is_revoked(self, jti: str) -> bool:
+        """检查 jti 是否被吊销。命中计数。"""
+        if not jti:
             return False
-    
-    async def is_blacklisted(self, token: str) -> bool:
-        """
-        检查Token是否在黑名单中
-        
-        Args:
-            token: JWT Token
-        
-        Returns:
-            是否在黑名单中
-        """
-        try:
-            if self._use_redis:
-                # 使用Redis检查
-                key = f"token_blacklist:{token}"
-                result = await self.redis_client.exists(key)
-                return bool(result)
-            else:
-                # 使用内存检查
-                if token in self._memory_blacklist:
-                    expire_time = self._memory_blacklist[token]
-                    # 检查是否过期
-                    if datetime.now() < expire_time:
-                        return True
-                    else:
-                        # 已过期,从黑名单中移除
-                        del self._memory_blacklist[token]
-                        return False
+        with self._lock:
+            entry = self._revoked.get(jti)
+            if entry is None:
                 return False
-        except Exception as e:
-            logger.error(f"Token黑名单检查失败:{e}")
-            return False
-    
-    async def remove(self, token: str) -> bool:
-        """
-        从黑名单中移除Token
-        
-        Args:
-            token: JWT Token
-        
-        Returns:
-            是否成功移除
-        """
-        try:
-            if self._use_redis:
-                key = f"token_blacklist:{token}"
-                await self.redis_client.delete(key)
-                logger.info("Token已从黑名单中移除")
-                return True
-            else:
-                if token in self._memory_blacklist:
-                    del self._memory_blacklist[token]
-                    logger.info("Token已从黑名单中移除(内存)")
-                    return True
-                return False
-        except Exception as e:
-            logger.error(f"Token从黑名单移除失败:{e}")
-            return False
-    
-    async def cleanup_expired(self) -> int:
-        """
-        清理过期的Token(仅用于内存存储)
-        
-        Returns:
-            清理的Token数量
-        """
-        if self._use_redis:
-            # Redis会自动清理过期键
+            self._total_hits += 1
+            # 主动访问 → 移到末尾
+            self._revoked.move_to_end(jti)
+            return True
+
+    # ─── 清理 ───
+    def _gc_expired(self, now: float) -> int:
+        """清理已过期的条目,返回清理数量。"""
+        removed = 0
+        for jti in list(self._revoked.keys()):
+            entry = self._revoked[jti]
+            exp = entry.get("exp_ts", 0.0) or 0.0
+            if exp and exp < now:
+                self._revoked.pop(jti, None)
+                removed += 1
+        return removed
+
+    def gc(self, force: bool = False) -> int:
+        """周期性清理过期条目。force=True 无视间隔。"""
+        now = time.time()
+        if not force and (now - self._last_gc) < self._gc_interval:
             return 0
-        
-        now = datetime.now()
-        expired_tokens = [
-            token for token, expire_time in self._memory_blacklist.items()
-            if now >= expire_time
-        ]
-        
-        for token in expired_tokens:
-            del self._memory_blacklist[token]
-        
-        if expired_tokens:
-            logger.info(f"清理了{len(expired_tokens)}个过期Token")
-        
-        return len(expired_tokens)
-    
-    async def get_blacklist_size(self) -> int:
-        """
-        获取黑名单大小
-        
-        Returns:
-            黑名单中的Token数量
-        """
-        try:
-            if self._use_redis:
-                # 使用Redis扫描
-                keys = await self.redis_client.keys("token_blacklist:*")
-                return len(keys)
-            else:
-                # 清理过期Token
-                await self.cleanup_expired()
-                return len(self._memory_blacklist)
-        except Exception as e:
-            logger.error(f"获取黑名单大小失败:{e}")
-            return 0
+        with self._lock:
+            self._last_gc = now
+            return self._gc_expired(now)
+
+    # ─── 统计 ───
+    def stats(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "size": len(self._revoked),
+                "max_size": self._max_size,
+                "total_revoked": self._total_revoked,
+                "total_hits": self._total_hits,
+            }
+
+    def clear(self) -> None:
+        """清空(测试用)。"""
+        with self._lock:
+            self._revoked.clear()
+            self._total_revoked = 0
+            self._total_hits = 0
 
 
-# 全局Token黑名单实例
-token_blacklist: Optional[TokenBlacklist] = None
+# ─── 全局单例 ───
+_DEFAULT: "TokenBlacklist | None" = None
+_DEFAULT_LOCK = threading.Lock()
 
 
-def get_token_blacklist() -> TokenBlacklist:
-    """获取Token黑名单实例"""
-    global token_blacklist
-    if token_blacklist is None:
-        # 尝试初始化Redis连接
-        try:
-            import redis.asyncio as aioredis
-            redis_url = os.getenv("REDIS_URL", "redis://localhost:6379")
-            redis_client = aioredis.from_url(redis_url, decode_responses=True)
-            token_blacklist = TokenBlacklist(redis_client)
-            logger.info("Token黑名单已初始化(Redis)")
-        except Exception as e:
-            logger.warning(f"Redis连接失败,使用内存存储:{e}")
-            token_blacklist = TokenBlacklist()
-    return token_blacklist
+def get_blacklist() -> TokenBlacklist:
+    global _DEFAULT
+    if _DEFAULT is None:
+        with _DEFAULT_LOCK:
+            if _DEFAULT is None:
+                _DEFAULT = TokenBlacklist()
+    return _DEFAULT
 
 
-async def initialize_token_blacklist():
-    """初始化Token黑名单"""
-    global token_blacklist
-    token_blacklist = get_token_blacklist()
-    logger.info("Token黑名单初始化完成")
+def reset_blacklist() -> None:
+    """重置全局黑名单(测试用)。"""
+    global _DEFAULT
+    with _DEFAULT_LOCK:
+        _DEFAULT = None
+
+
+__all__ = ["TokenBlacklist", "get_blacklist", "reset_blacklist"]

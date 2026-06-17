@@ -1,38 +1,17 @@
-import { Tag, type TagProps } from 'antd'
+import { Tag } from 'antd'
 
-const statusMap: Record<string, { color: string; text: string }> = {
-  draft: { color: 'default', text: '草稿' },
-  active: { color: 'processing', text: '进行中' },
-  completed: { color: 'success', text: '已完成' },
-  archived: { color: 'default', text: '已归档' },
-  pending: { color: 'warning', text: '待处理' },
-  processing: { color: 'processing', text: '处理中' },
-  confirmed: { color: 'success', text: '已确认' },
-  resolved: { color: 'success', text: '已解决' },
-  failed: { color: 'error', text: '失败' },
-  cancelled: { color: 'default', text: '已取消' },
-  synced: { color: 'success', text: '已同步' },
-  syncing: { color: 'processing', text: '同步中' },
-
-  low: { color: 'default', text: '低' },
-  medium: { color: 'warning', text: '中' },
-  high: { color: 'orange', text: '高' },
-  critical: { color: 'error', text: '严重' },
-
-  generated: { color: 'success', text: '已生成' },
-  approved: { color: 'success', text: '已审批' },
+const colorMap: Record<string, string> = {
+  draft: 'default', confirmed: 'green', rejected: 'red',
+  pending: 'default', syncing: 'processing', completed: 'success', failed: 'error',
+  active: 'green', inactive: 'default',
 }
 
-export interface StatusTagProps {
-  status: string
-  label?: string
+const labelMap: Record<string, string> = {
+  draft: '草稿', confirmed: '已确认', rejected: '已拒绝',
+  pending: '待同步', syncing: '同步中', completed: '已完成', failed: '失败',
+  active: '启用', inactive: '停用',
 }
 
-export default function StatusTag({ status, label }: StatusTagProps) {
-  const config = statusMap[status.toLowerCase()] || { color: 'default', text: status }
-  return (
-    <Tag color={config.color as TagProps['color']}>
-      {label || config.text}
-    </Tag>
-  )
+export default function StatusTag({ status }: { status: string }) {
+  return <Tag color={colorMap[status] || 'default'}>{labelMap[status] || status}</Tag>
 }

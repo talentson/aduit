@@ -1,3 +1,6 @@
+# DEPRECATED: 已归档,使用方案:已被 scripts/import_knowledge_batch.py 替代
+# 生成于: 2026-06-05T14:40:06.754363
+
 import sys, os, sqlite3, json, time, requests
 sys.stdout.reconfigure(encoding='utf-8')
 

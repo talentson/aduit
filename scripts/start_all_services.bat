@@ -271,21 +271,8 @@ REM 数据库初始化函数
 REM ==============================================================================
 
 :initialize_database
-call :log_info "初始化数据库..."
-
-if exist "%PROJECT_ROOT%\init_database.py" (
-    python "%PROJECT_ROOT%\init_database.py" >nul 2>&1
-    if %errorlevel% equ 0 (
-        call :log_success "数据库初始化成功"
-        exit /b 0
-    ) else (
-        call :log_error "数据库初始化失败"
-        exit /b 1
-    )
-) else (
-    call :log_warning "init_database.py 不存在，跳过数据库初始化"
-    exit /b 0
-)
+call :log_info "数据库将在服务启动时自动初始化(通过 lifespan)"
+exit /b 0
 
 REM ==============================================================================
 REM 健康检查函数
@@ -304,7 +291,7 @@ if %ATTEMPT% gtr %MAX_ATTEMPTS% (
     exit /b 1
 )
 
-curl -s http://localhost:%PORT%/health >nul 2>&1
+curl -s http://localhost:%PORT%/api/_health_ping >nul 2>&1
 if %errorlevel% equ 0 (
     call :log_success "服务启动成功！"
     exit /b 0
@@ -328,7 +315,7 @@ for /f "tokens=1,2 delims==" %%a in ('type "%PROJECT_ROOT%\.env" ^| findstr /v "
 )
 
 set "PORT=%PORT%"
-if "%PORT%"=="" set "PORT=8080"
+if "%PORT%"=="" set "PORT=8000"
 
 REM 检查端口（Windows）
 netstat -ano | findstr ":%PORT%" | findstr "LISTENING" >nul
@@ -358,7 +345,7 @@ REM 启动服务
 call :log_info "正在启动服务..."
 
 REM 使用start在后台启动服务
-start /b python "%PROJECT_ROOT%\app\main.py" > "%LOG_DIR%\service.log" 2>&1
+start /b python -m app.main > "%LOG_DIR%\service.log" 2>&1
 
 REM 保存PID
 timeout /t 2 >nul
@@ -377,12 +364,12 @@ if %errorlevel% equ 0 (
     call :log_success "========================================"
     call :log_success "服务已就绪！"
     call :log_success "========================================"
-    call :log_info "访问地址: http://localhost:%PORT%"
-    call :log_info "API文档: http://localhost:%PORT%/docs"
-    call :log_info "健康检查: http://localhost:%PORT%/health"
+    call :log_info "API地址: http://localhost:%PORT%/api/docs"
+    call :log_info "前端地址: http://localhost:8080"
+    call :log_info "健康检查: http://localhost:%PORT%/api/_health_ping"
     
     REM 尝试打开浏览器
-    start http://localhost:%PORT%
+    start http://localhost:8080
     
     exit /b 0
 ) else (

@@ -931,4 +931,5 @@ class CodeSecurityScanner:
             f.write(f"- **命令注入**: {summary['command_injections']}\n")
             f.write(f"- **文件问题**: {summary['file_issues']}\n")
             f.write(f"- **高优先级问题**: {summary['high_severity_issues']}\n")
-            f.write(f"- **中优先级问题
+            f.write(f"- **中优先级问题**: {summary['medium_severity_issues']}\n")
+            f.write(f"- **低优先级问题**: {summary['low_severity_issues']}\n")

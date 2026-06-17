@@ -1,3 +1,6 @@
+# DEPRECATED: 已归档,使用方案:已被 app/api/* 的修复 round 替代
+# 生成于: 2026-06-05T14:40:06.743930
+
 #!/usr/bin/env python3
 """全能流程修复"""
 import os, shutil
@@ -9,7 +12,7 @@ os.makedirs(BK, exist_ok=True)
 def bak(name):
     src = os.path.join(API, name)
     if os.path.exists(src):
-        shutil.copy2(src, os.path.join(BK, name + ".bak")
+        shutil.copy2(src, os.path.join(BK, name + ".bak"))
 
 # forensics.py
 bak("forensics.py")

@@ -1,0 +1,63 @@
+"""R13: HTTP 异常快速抛出工具。
+
+业务层在 service / repository 中应使用 AppError 子类。
+在 API 层需要把异常快速翻成 HTTP 状态码时,使用本模块的 helper。
+
+设计原则:
+  - service 抛 AppError(语义明确)
+  - API 层可选:捕获后 raise HTTP 兼容,或直接 raise AppError 由全局 handler 兜底
+  - 简单辅助函数减少样板代码
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from app.core.exceptions import (
+    AppError,
+    AuthError,
+    ConflictError,
+    DatabaseError,
+    ForbiddenError,
+    NotFoundError,
+    ServiceError,
+    ValidationError,
+)
+
+
+def not_found(resource: str = "资源", resource_id: Any = None, message: str | None = None) -> NotFoundError:
+    return NotFoundError(message=message or f"{resource}不存在", resource=resource, resource_id=resource_id)
+
+
+def bad_request(message: str = "参数错误", details: dict | None = None) -> ValidationError:
+    return ValidationError(message=message, details=details)
+
+
+def unauthorized(message: str = "未认证") -> AuthError:
+    return AuthError(message=message)
+
+
+def forbidden(message: str = "权限不足") -> ForbiddenError:
+    return ForbiddenError(message=message)
+
+
+def conflict(message: str = "资源冲突", details: dict | None = None) -> ConflictError:
+    return ConflictError(message=message, details=details)
+
+
+def db_error(op: str, message: str = "数据库错误", details: dict | None = None) -> DatabaseError:
+    return DatabaseError(message=message, op=op, details=details)
+
+
+def service_error(service: str, message: str = "服务错误", details: dict | None = None) -> ServiceError:
+    return ServiceError(message=message, service=service, details=details)
+
+
+__all__ = [
+    "not_found",
+    "bad_request",
+    "unauthorized",
+    "forbidden",
+    "conflict",
+    "db_error",
+    "service_error",
+]

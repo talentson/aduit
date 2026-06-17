@@ -1,37 +1,29 @@
-"""
-知识管理模块
-"""
+"""知识库 RAG 子包 - Round 31 增强。
 
-from app.knowledge.search_engine import (
-    KnowledgeSearchEngine,
-    OptimizedVectorIndex,
-    SearchResultCache,
-    QueryOptimizer,
-    knowledge_search_engine
-)
-from app.knowledge.graph_evolution import (
-    KnowledgeGraph,
-    KnowledgeNode,
-    KnowledgeRelation,
-    NodeType,
-    RelationType,
-    KnowledgeGraphEvolver,
-    knowledge_graph_evolver
+模块划分:
+  - tokenizer:中文分词 + 停用词
+  - embedder:Embedding 抽象层(带缓存)
+  - chunker:文档分块策略
+  - ranker:BM25 + 向量混合排序
+  - retriever:混合检索器(向量 + 关键词)
+  - reranker:Cross-encoder 重排序
+  - loader:从 JSON/Markdown 加载知识
+  - synthesizer:上下文合成(答案生成)
+"""
+from app.knowledge.tokenizer import (
+    Tokenizer,
+    chinese_tokenize,
+    default_tokenizer,
+    get_stopwords,
+    is_chinese_char,
+    remove_stopwords,
 )
 
 __all__ = [
-    # 检索引擎
-    "KnowledgeSearchEngine",
-    "OptimizedVectorIndex",
-    "SearchResultCache",
-    "QueryOptimizer",
-    "knowledge_search_engine",
-    # 知识图谱
-    "KnowledgeGraph",
-    "KnowledgeNode",
-    "KnowledgeRelation",
-    "NodeType",
-    "RelationType",
-    "KnowledgeGraphEvolver",
-    "knowledge_graph_evolver"
+    "Tokenizer",
+    "chinese_tokenize",
+    "default_tokenizer",
+    "get_stopwords",
+    "is_chinese_char",
+    "remove_stopwords",
 ]

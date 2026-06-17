@@ -1,0 +1,90 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "liveNow": false,
+  "panels": [
+    {
+      "title": "审计分析任务完成趋势",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+      "targets": [
+        {
+          "expr": "sum(rate(celery_task_total{task_name=~\"audit.*\",status=\"success\"}[5m]))",
+          "legendFormat": "成功/分钟"
+        },
+        {
+          "expr": "sum(rate(celery_task_total{task_name=~\"audit.*\",status=\"failed\"}[5m]))",
+          "legendFormat": "失败/分钟"
+        }
+      ]
+    },
+    {
+      "title": "知识库检索热度",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+      "targets": [
+        {
+          "expr": "sum by (mode) (rate(kb_search_total[5m]))",
+          "legendFormat": "{{mode}}"
+        }
+      ]
+    },
+    {
+      "title": "LLM提供商使用占比",
+      "type": "piechart",
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 8},
+      "targets": [
+        {
+          "expr": "sum by (provider) (rate(llm_call_total[5m]))",
+          "legendFormat": "{{provider}}"
+        }
+      ]
+    },
+    {
+      "title": "LLM调用延迟P95",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 8},
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, provider) (rate(llm_call_duration_seconds_bucket[5m])))",
+          "legendFormat": "{{provider}} P95"
+        }
+      ]
+    },
+    {
+      "title": "系统健康状态",
+      "type": "stat",
+      "gridPos": {"h": 4, "w": 8, "x": 16, "y": 8},
+      "targets": [
+        {
+          "expr": "avg(kb_subsystem_available)",
+          "legendFormat": "知识库可用性"
+        }
+      ],
+      "thresholds": {
+        "steps": [
+          {"color": "red", "value": null},
+          {"color": "yellow", "value": 0.5},
+          {"color": "green", "value": 0.9}
+        ]
+      }
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 38,
+  "style": "dark",
+  "tags": ["audit-platform"],
+  "templating": {"list": []},
+  "time": {"from": "now-1h", "to": "now"},
+  "timepicker": {},
+  "timezone": "",
+  "title": "审计工作平台监控",
+  "uid": "audit-platform-dashboard",
+  "version": 1
+}

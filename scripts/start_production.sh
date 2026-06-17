@@ -83,8 +83,8 @@ if result['status'] == 'success':
         export DEBUG_MODE=false
         
         # Security checks
-        if [ -z "$SECRET_KEY" ] || [ "$SECRET_KEY" = "dev_secret_key_change_in_production" ]; then
-            echo "ERROR: SECRET_KEY is not set or uses default value!"
+        if [ -z "$SECURITY_SECRET_KEY" ] || [ "$SECURITY_SECRET_KEY" = "dev_secret_key_change_in_production" ]; then
+            echo "ERROR: SECURITY_SECRET_KEY is not set or uses default value!"
             echo "Generate a secure key: python -c 'import secrets; print(secrets.token_urlsafe(32))'"
             exit 1
         fi

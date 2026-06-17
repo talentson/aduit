@@ -1,0 +1,28 @@
+# Git
+.git/
+.gitignore
+
+# Documentation
+*.md
+!README.md
+docs/
+.trae/
+
+# IDE
+.vscode/
+.idea/
+
+# Node
+node_modules/
+
+# Docker
+Dockerfile
+.dockerignore
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log

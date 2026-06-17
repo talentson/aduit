@@ -1,0 +1,5 @@
+"""Rate limiting constants."""
+TIER_RELAXED = "100/minute"
+TIER_MODERATE = "30/minute"
+TIER_STRICT = "10/minute"
+TIER_LOGIN = "5/minute"

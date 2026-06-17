@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import {
   Card,
   Button,
@@ -22,7 +22,8 @@ import {
   CloudUploadOutlined,
 } from '@ant-design/icons'
 import { knowledgeAPI } from '../../../api'
-import { PageHeader, DataTable, UploadCard } from '../../../components/common'
+import { PageHeader, DataTable, UploadCard, ErrorBoundary, EmptyState, PageSkeleton } from '../../../components/common'
+import type { DataTableColumn } from '../../../components/common/DataTable'
 import type { Knowledge } from '../../../types'
 import styles from './KnowledgeBase.module.css'
 
@@ -48,81 +49,103 @@ function KnowledgeBase() {
   const [viewItem, setViewItem] = useState<Knowledge | null>(null)
   const [form] = Form.useForm()
 
-  useEffect(() => {
-    fetchData()
-  }, [selectedCategory])
-
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     setLoading(true)
     try {
       const response = await knowledgeAPI.getList({ limit: 100, category: selectedCategory })
-      const result = response.data?.data || response.data || []
-      setData(Array.isArray(result) ? result : [])
-    } catch {
+      const result = response as any
+      // 后端返回分页结构: { items: [], total, page, page_size }
+      const itemsArray = Array.isArray(result?.items) ? result.items
+        : Array.isArray(result?.data) ? result.data
+        : Array.isArray(result) ? result : []
+      setData(itemsArray)
+    } catch (err) {
+      console.error('[知识库] 加载失败:', err)
       message.error('加载知识库失败')
       setData([])
     } finally {
       setLoading(false)
     }
-  }
+  }, [selectedCategory])
 
-  const handleSearch = async () => {
+  useEffect(() => {
+    fetchData()
+  }, [fetchData])
+
+  const handleSearch = useCallback(async () => {
     if (!searchQuery.trim()) {
       fetchData()
       return
     }
     setLoading(true)
     try {
-      const response = await knowledgeAPI.search(searchQuery, 100)
-      const result = response.data?.data || []
-      setData(Array.isArray(result) ? result : [])
-    } catch {
-      message.error('搜索失败')
+      // 使用搜索 API（已内置 fallback: 向量搜索失败时回退到关键词搜索）
+      const response = await knowledgeAPI.search({
+        keyword: searchQuery,
+        limit: 100,
+        category: selectedCategory || null,
+      })
+      const result = response as any
+      // 搜索返回: { total, results: [{id, title, content, category, score}] }
+      const searchResults = Array.isArray(result?.results) ? result.results
+        : Array.isArray(result?.items) ? result.items
+        : Array.isArray(result) ? result : []
+      setData(searchResults)
+    } catch (err) {
+      console.error('[知识库] 搜索失败:', err)
+      message.error('搜索失败，请稍后重试')
+      setData([])
     } finally {
       setLoading(false)
     }
-  }
+  }, [searchQuery, selectedCategory, fetchData])
 
-  const handleAdd = () => {
+  const handleAdd = useCallback(() => {
     setEditingItem(null)
     form.resetFields()
     setModalVisible(true)
-  }
+  }, [form])
 
-  const handleEdit = (record: Knowledge) => {
+  const handleEdit = useCallback((record: Knowledge) => {
     setEditingItem(record)
     form.setFieldsValue(record)
     setModalVisible(true)
-  }
+  }, [form])
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = useCallback(async (id: string) => {
     try {
-      await knowledgeAPI.delete(id)
+      await knowledgeAPI.deleteItem(id)
       message.success('删除成功')
       fetchData()
-    } catch {
+    } catch (err) {
+      console.error('[知识库] 删除失败:', err)
       message.error('删除失败')
     }
-  }
+  }, [fetchData])
 
-  const handleSubmit = async () => {
+  const handleSubmit = useCallback(async () => {
     try {
       const values = await form.validateFields()
       if (editingItem) {
-        await knowledgeAPI.update(editingItem.id, values)
+        // 更新 — 对应 PUT /knowledge/items/{id}
+        await knowledgeAPI.updateItem(editingItem.id, values)
         message.success('更新成功')
       } else {
+        // 创建 — 对应 POST /knowledge/items
         await knowledgeAPI.create(values)
         message.success('创建成功')
       }
       setModalVisible(false)
       fetchData()
-    } catch {
-      message.error('操作失败')
+    } catch (err: any) {
+      // 表单验证错误不提示
+      if (err?.errorFields) return
+      console.error('[知识库] 操作失败:', err)
+      message.error(err?.message || '操作失败')
     }
-  }
+  }, [form, editingItem, fetchData])
 
-  const columns = [
+  const columns: DataTableColumn<Knowledge>[] = [
     {
       title: '标题',
       dataIndex: 'title',
@@ -195,135 +218,149 @@ function KnowledgeBase() {
     },
   ]
 
+  if (loading && data.length === 0) {
+    return <PageSkeleton layout="cards" headerTitle="知识库" />
+  }
+
   return (
-    <div className={styles.container}>
-      <PageHeader
-        title="知识库管理"
-        subtitle="管理审计准则、法律法规、内部控制等知识内容"
-        extra={
+    <ErrorBoundary>
+      <div className={styles.container}>
+        <PageHeader
+          title="知识库管理"
+          subtitle="管理审计准则、法律法规、内部控制等知识内容"
+          extra={
+            <Space>
+              <Button icon={<CloudUploadOutlined />} onClick={() => setUploadVisible(true)}>
+                批量上传
+              </Button>
+              <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
+                新建知识
+              </Button>
+            </Space>
+          }
+        />
+
+        <Card className={styles.filterCard}>
           <Space>
-            <Button icon={<CloudUploadOutlined />} onClick={() => setUploadVisible(true)}>
-              批量上传
-            </Button>
-            <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
-              新建知识
+            <Input
+              placeholder="搜索知识库..."
+              prefix={<SearchOutlined />}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onPressEnter={handleSearch}
+              style={{ width: 300 }}
+              allowClear
+            />
+            <Select
+              placeholder="选择分类"
+              style={{ width: 150 }}
+              allowClear
+              value={selectedCategory}
+              onChange={setSelectedCategory}
+              options={CATEGORIES}
+            />
+            <Button type="primary" icon={<SearchOutlined />} onClick={handleSearch}>
+              搜索
             </Button>
           </Space>
-        }
-      />
+        </Card>
 
-      <Card className={styles.filterCard}>
-        <Space>
-          <Input
-            placeholder="搜索知识库..."
-            prefix={<SearchOutlined />}
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onPressEnter={handleSearch}
-            style={{ width: 300 }}
-            allowClear
+        {!loading && data.length === 0 ? (
+          <EmptyState
+            description="暂无知识库数据"
+            actionText="新建知识"
+            onAction={handleAdd}
           />
-          <Select
-            placeholder="选择分类"
-            style={{ width: 150 }}
-            allowClear
-            value={selectedCategory}
-            onChange={setSelectedCategory}
-            options={CATEGORIES}
+        ) : (
+          <DataTable
+            columns={columns}
+            data={data}
+            loading={loading}
+            rowKey="id"
+            scroll={{ x: 1200, y: 'calc(100vh - 360px)' }}
+            pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (total: number) => `共 ${total} 条` }}
           />
-          <Button type="primary" icon={<SearchOutlined />} onClick={handleSearch}>
-            搜索
-          </Button>
-        </Space>
-      </Card>
-
-      <DataTable
-        columns={columns}
-        data={data}
-        loading={loading}
-        rowKey="id"
-        scroll={{ x: 1200, y: 'calc(100vh - 360px)' }}
-        pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (total: number) => `共 ${total} 条` }}
-      />
-
-      <Modal
-        title={editingItem ? '编辑知识' : '新建知识'}
-        open={modalVisible}
-        onOk={handleSubmit}
-        onCancel={() => setModalVisible(false)}
-        width={600}
-      >
-        <Form form={form} layout="vertical">
-          <Form.Item
-            name="title"
-            label="标题"
-            rules={[{ required: true, message: '请输入标题' }]}
-          >
-            <Input placeholder="请输入知识标题" />
-          </Form.Item>
-          <Form.Item
-            name="category"
-            label="分类"
-            rules={[{ required: true, message: '请选择分类' }]}
-          >
-            <Select placeholder="选择分类" options={CATEGORIES} />
-          </Form.Item>
-          <Form.Item name="content" label="内容" rules={[{ required: true, message: '请输入内容' }]}>
-            <Input.TextArea rows={6} placeholder="请输入知识内容" />
-          </Form.Item>
-          <Form.Item name="tags" label="标签">
-            <Select mode="tags" placeholder="输入标签并回车" />
-          </Form.Item>
-        </Form>
-      </Modal>
-
-      <Modal
-        title={viewItem?.title}
-        open={!!viewItem}
-        onCancel={() => setViewItem(null)}
-        footer={null}
-        width={600}
-      >
-        {viewItem && (
-          <div>
-            <Paragraph>
-              <strong>分类：</strong>
-              <Tag color={CATEGORIES.find((c) => c.value === viewItem.category)?.color}>
-                {viewItem.category}
-              </Tag>
-            </Paragraph>
-            <Paragraph>
-              <strong>标签：</strong>
-              {viewItem.tags?.map((tag) => (
-                <Tag key={tag}>{tag}</Tag>
-              ))}
-            </Paragraph>
-            <Paragraph>
-              <strong>创建时间：</strong>
-              {viewItem.created_at}
-            </Paragraph>
-            <Paragraph style={{ whiteSpace: 'pre-wrap' }}>{viewItem.content}</Paragraph>
-          </div>
         )}
-      </Modal>
 
-      <Modal
-        title="批量上传知识"
-        open={uploadVisible}
-        onCancel={() => setUploadVisible(false)}
-        footer={null}
-        width={500}
-      >
-        <UploadCard
-          accept=".doc,.docx,.pdf,.txt"
-          maxSize={20}
-          onFilesReady={(files: File[]) => {
-            message.info(`已选择 ${files.length} 个文件，批量上传功能需要后端支持`)
-            setUploadVisible(false)
-          }}
-        />
-      </Modal>
-    </div>
+        <Modal
+          title={editingItem ? '编辑知识' : '新建知识'}
+          open={modalVisible}
+          onOk={handleSubmit}
+          onCancel={() => setModalVisible(false)}
+          width={600}
+        >
+          <Form form={form} layout="vertical">
+            <Form.Item
+              name="title"
+              label="标题"
+              rules={[{ required: true, message: '请输入标题' }]}
+            >
+              <Input placeholder="请输入知识标题" />
+            </Form.Item>
+            <Form.Item
+              name="category"
+              label="分类"
+              rules={[{ required: true, message: '请选择分类' }]}
+            >
+              <Select placeholder="选择分类" options={CATEGORIES} />
+            </Form.Item>
+            <Form.Item name="content" label="内容" rules={[{ required: true, message: '请输入内容' }]}>
+              <Input.TextArea rows={6} placeholder="请输入知识内容" />
+            </Form.Item>
+            <Form.Item name="tags" label="标签">
+              <Select mode="tags" placeholder="输入标签并回车" />
+            </Form.Item>
+          </Form>
+        </Modal>
+
+        <Modal
+          title={viewItem?.title}
+          open={!!viewItem}
+          onCancel={() => setViewItem(null)}
+          footer={null}
+          width={600}
+        >
+          {viewItem && (
+            <div>
+              <Paragraph>
+                <strong>分类：</strong>
+                <Tag color={CATEGORIES.find((c) => c.value === viewItem.category)?.color}>
+                  {viewItem.category}
+                </Tag>
+              </Paragraph>
+              <Paragraph>
+                <strong>标签：</strong>
+                {viewItem.tags?.map((tag) => (
+                  <Tag key={tag}>{tag}</Tag>
+                ))}
+              </Paragraph>
+              <Paragraph>
+                <strong>创建时间：</strong>
+                {viewItem.created_at}
+              </Paragraph>
+              <Paragraph style={{ whiteSpace: 'pre-wrap' }}>{viewItem.content}</Paragraph>
+            </div>
+          )}
+        </Modal>
+
+        <Modal
+          title="批量上传知识"
+          open={uploadVisible}
+          onCancel={() => setUploadVisible(false)}
+          footer={null}
+          width={500}
+        >
+          <UploadCard
+            accept=".doc,.docx,.pdf,.txt"
+            maxSize={20}
+            onFilesReady={(files: File[]) => {
+              message.info(`已选择 ${files.length} 个文件，批量上传功能需要后端支持`)
+              setUploadVisible(false)
+            }}
+          />
+        </Modal>
+      </div>
+    </ErrorBoundary>
   )
 }
 

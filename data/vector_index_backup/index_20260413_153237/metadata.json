@@ -1,9 +1,0 @@
-{
-  "embedding_model": "nomic-embed-text:latest",
-  "vector_dim": 768,
-  "index_type": "IndexFlatIP",
-  "total_documents": 1042,
-  "updated_at": "2026-04-13T15:31:02",
-  "unified_index": true,
-  "note": "仅案例索引"
-}

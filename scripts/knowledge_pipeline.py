@@ -17,6 +17,7 @@ EMBED_MODEL = "qwen3-embedding:latest"
 OLLAMA_URL = "http://localhost:11434/api/embeddings"
 DB_PATH = str(PROJECT_ROOT / "audit_system.db")
 VECTOR_DIR = str(PROJECT_ROOT / "data" / "vector_index")
+KNOWLEDGE_BASE_DIR = PROJECT_ROOT / "knowledge_base"
 
 
 class KnowledgePipeline:
@@ -154,14 +155,159 @@ class KnowledgePipeline:
 
         return {'status': 'success', 'docs': db_count, 'vectors': vec_count}
 
+    def _format_case_content(self, case: dict) -> str:
+        parts = [
+            f"案例名称：{case.get('case_name', '')}",
+            f"案例类型：{case.get('case_type', '')}",
+            f"审计对象：{case.get('audit_target', '')}",
+            f"审计期间：{case.get('audit_period', '')}",
+        ]
+        issues = case.get('issues', [])
+        if issues:
+            parts.append("发现问题：")
+            for issue in issues:
+                parts.append(f"  - {issue.get('description', '')}（严重程度：{issue.get('severity', '')}）")
+        methods = case.get('methods', [])
+        if methods:
+            parts.append(f"审计方法：{'、'.join(methods)}")
+        regulations = case.get('regulations', [])
+        if regulations:
+            parts.append(f"涉及法规：{'、'.join(regulations)}")
+        lessons = case.get('lessons', '')
+        if lessons:
+            parts.append(f"经验教训：{lessons}")
+        tags = case.get('tags', [])
+        if tags:
+            parts.append(f"标签：{'、'.join(tags)}")
+        return '\n'.join(parts)
+
+    def _format_regulation_content(self, regulation: dict) -> str:
+        parts = [
+            f"法规名称：{regulation.get('regulation_name', '')}",
+            f"法规类型：{regulation.get('regulation_type', '')}",
+            f"发布机构：{regulation.get('promulgation_authority', '')}",
+            f"发布日期：{regulation.get('promulgation_date', '')}",
+            f"生效日期：{regulation.get('effective_date', '')}",
+            f"状态：{regulation.get('status', '')}",
+        ]
+        articles = regulation.get('articles', [])
+        if articles:
+            parts.append("相关条款：")
+            for article in articles:
+                parts.append(f"  {article.get('number', '')} {article.get('content', '')}")
+        tags = regulation.get('tags', [])
+        if tags:
+            parts.append(f"标签：{'、'.join(tags)}")
+        return '\n'.join(parts)
+
+    def _format_method_content(self, method: dict) -> str:
+        parts = [
+            f"方法名称：{method.get('method_name', '')}",
+            f"方法类型：{method.get('method_type', '')}",
+            f"描述：{method.get('description', '')}",
+        ]
+        steps = method.get('steps', [])
+        if steps:
+            parts.append("实施步骤：")
+            for i, step in enumerate(steps, 1):
+                parts.append(f"  {i}. {step}")
+        scenarios = method.get('applicable_scenarios', [])
+        if scenarios:
+            parts.append(f"适用场景：{'、'.join(scenarios)}")
+        advantages = method.get('advantages', '')
+        if advantages:
+            parts.append(f"优势：{advantages}")
+        limitations = method.get('limitations', '')
+        if limitations:
+            parts.append(f"局限性：{limitations}")
+        tags = method.get('tags', [])
+        if tags:
+            parts.append(f"标签：{'、'.join(tags)}")
+        return '\n'.join(parts)
+
+    def load_seed_data(self) -> List[Dict]:
+        docs = []
+
+        json_files = {
+            KNOWLEDGE_BASE_DIR / "cases" / "cases.json": ("case", self._format_case_content),
+            KNOWLEDGE_BASE_DIR / "regulations" / "regulations.json": ("regulation", self._format_regulation_content),
+            KNOWLEDGE_BASE_DIR / "methods" / "methods.json": ("method", self._format_method_content),
+        }
+
+        for filepath, (category, formatter) in json_files.items():
+            if not filepath.exists():
+                print(f"  Seed file not found: {filepath}")
+                continue
+
+            try:
+                data = json.loads(filepath.read_text(encoding='utf-8'))
+                print(f"  Loading {filepath.name}: {len(data)} entries")
+
+                for key, item in data.items():
+                    content = formatter(item)
+                    doc_id = item.get('case_id') or item.get('regulation_id') or item.get('method_id') or key
+                    title = item.get('case_name') or item.get('regulation_name') or item.get('method_name') or key
+                    docs.append({
+                        'id': doc_id,
+                        'title': title,
+                        'content': content,
+                        'source': str(filepath),
+                        'type': category,
+                    })
+            except Exception as e:
+                print(f"  Error loading {filepath.name}: {e}")
+
+        return docs
+
+    def import_seed(self) -> Dict:
+        t0 = time.time()
+        print(f"\n{'=' * 50}")
+        print(f"Import Seed Data from knowledge_base/")
+        print(f"{'=' * 50}")
+
+        print("\n[1] Loading seed JSON files...")
+        docs = self.load_seed_data()
+        print(f"  Total seed documents: {len(docs)}")
+
+        if not docs:
+            return {'status': 'empty', 'docs': 0}
+
+        print("\n[2] Importing to DB...")
+        db_count = 0
+        for doc in docs:
+            cat = f"seed_{doc['type']}"
+            count = self.import_to_db([doc], cat)
+            db_count += count
+        print(f"  Imported: {db_count}")
+
+        print("\n[3] Vectorizing...")
+        vec_count = self.vectorize(docs)
+        print(f"  Vectorized: {vec_count}")
+
+        elapsed = time.time() - t0
+        print(f"\n{'=' * 50}")
+        print(f"Done in {elapsed:.1f}s")
+        print(f"{'=' * 50}")
+
+        return {'status': 'success', 'docs': db_count, 'vectors': vec_count}
+
 
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument('folder', help='Folder to import')
+    parser.add_argument('folder', nargs='?', help='Folder to import')
     parser.add_argument('--category', default='imported', help='Category tag')
+    parser.add_argument('--seed', action='store_true', help='Import seed data from knowledge_base/ JSON files')
     args = parser.parse_args()
 
     pipeline = KnowledgePipeline()
-    result = pipeline.import_folder(args.folder, args.category)
+
+    if args.seed:
+        result = pipeline.import_seed()
+    elif args.folder:
+        result = pipeline.import_folder(args.folder, args.category)
+    else:
+        parser.print_help()
+        sys.exit(1)
+
     print(f"\nResult: {result}")

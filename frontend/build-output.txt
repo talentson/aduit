@@ -1,0 +1,87 @@
+﻿[36mvite v5.4.21 [32mbuilding for production...[36m[39m
+transforming...
+[32m鉁?[39m 3954 modules transformed.
+node.exe : Circular chunk: vendor-antd-core -> vendor-antd-rc -> vendor-antd-core. Please adjust the manual chunk logic
+ for these chunks.
+所在位置 行:1 字符: 1
++ & "C:\Program Files\nodejs/node.exe" "C:\Users\talen\AppData\Roaming\ ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Circular chunk:...r these chunks.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+Circular chunk: vendor-antd-core -> vendor-antd-icons -> vendor-antd-core. Please adjust the manual chunk logic for the
+se chunks.
+rendering chunks...
+
+<--- Last few GCs --->
+
+[24652:000001B03B20A000]     7368 ms: Scavenge 605.2 (671.0) -> 558.3 (674.0) MB, pooled: 0 MB, 4.45 / 0.00 ms  (averag
+e mu = 0.989, current mu = 0.990) allocation failure; 
+[24652:000001B03B20A000]     7486 ms: Scavenge 609.3 (674.7) -> 571.3 (688.0) MB, pooled: 0 MB, 5.84 / 0.00 ms  (averag
+e mu = 0.989, current mu = 0.990) allocation failure; 
+
+
+<--- Last few GCs --->
+
+[24652:000001B03B20A000]     7368 ms: Scavenge 605.2 (671.0) -> 558.3 (674.0) MB, pooled: 0 MB, 4.45 / 0.00 ms  (averag
+e mu = 0.989, current mu = 0.990) allocation failure; 
+[24652:000001B03B20A000]     7486 ms: Scavenge 609.3 (674.7) -> 571.3 (688.0) MB, pooled: 0 MB, 5.84 / 0.00 ms  (averag
+e mu = 0.989, current mu = 0.990) allocation failure; 
+
+FATAL ERROR: Zone Allocation failed - process out of memory
+FATAL ERROR: Zone Allocation failed - process out of memory
+----- Native stack trace -----
+
+----- Native stack trace -----
+
+ 1: 00007FF652D9B6AF 
+ 2: 00007FF6539E3257 
+ 3: 00007FF65335E096 
+ 4: 00007FF653256947 
+ 1: 00007FF652D9B6AF 
+ 5: 00007FF65335FC62 
+ 6: 00007FF653360596 
+ 2: 00007FF6539E3257 
+ 7: 00007FF653360661 
+ 3: 00007FF65335E096 
+ 8: 00007FF6541539C3 
+ 4: 00007FF653188152 
+ 9: 00007FF654181D18 
+ 5: 00007FF653188112 
+10: 00007FF654193AB1 
+ 6: 00007FF653188112 
+11: 00007FF654194EC3 
+ 7: 00007FF653188013 
+12: 00007FF654191E7C 
+ 8: 00007FF653187F5D 
+13: 00007FF654181CC8 
+ 9: 00007FF653182474 
+14: 00007FF65320A459 
+10: 00007FF65318A52E 
+15: 00007FF65419D0FD 
+11: 00007FF65318D29E 
+16: 00007FF6531E767F 
+12: 00007FF6532372A2 
+17: 00007FF6531E974A 
+13: 00007FF653236090 
+18: 00007FF6531BF20B 
+14: 00007FF653233E8A 
+19: 00007FF653237376 
+15: 00007FF653956E8F 
+20: 00007FF653236090 
+16: 00007FF65323596B 
+21: 00007FF653233E8A 
+17: 00007FF6541BC7DF 
+22: 00007FF653956E8F 
+23: 00007FF65323596B 
+18: 00007FF652CEC76E 
+24: 00007FF6541BC7DF 
+19: 00007FF653A385C6 
+25: 00007FF652CEC76E 
+20: 00007FF654C90373 
+26: 00007FF653A385C6 
+21: 00007FF8CDC5E957 
+27: 00007FF654C90373 
+22: 00007FF8CFBA7C1C 
+28: 00007FF8CDC5E957 
+29: 00007FF8CFBA7C1C 

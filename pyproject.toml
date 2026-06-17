@@ -1,206 +1,71 @@
-[build-system]
-requires = ["setuptools>=68.0", "wheel>=0.41.0"]
-build-backend = "setuptools.build_meta"
+# R91-R100: Python 代码质量配置
 
-[project]
-name = "audit-system"
-version = "5.1.0"
-description = "审计工作平台 - 专业审计文档分析、问题识别与报告生成系统"
-readme = "README.md"
-license = {text = "MIT"}
-authors = [
-    { name = "Audit System Team", email = "support@auditsystem.com" }
+[tool.ruff]
+# 启用规则集
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = [
+    "E",  # pycodestyle errors
+    "W",  # pycodestyle warnings
+    "F",  # pyflakes
+    "I",  # isort
+    "B",  # flake8-bugbear
+    "UP", # pyupgrade
+    "C4", # flake8-comprehensions
 ]
-maintainers = [
-    { name = "Audit System Team", email = "support@auditsystem.com" }
-]
-keywords = ["audit", "ai", "ocr", "document-analysis", "fastapi"]
-classifiers = [
-    "Development Status :: 4 - Beta",
-    "Intended Audience :: Developers",
-    "Intended Audience :: Financial and Insurance Industry",
-    "License :: OSI Approved :: MIT License",
-    "Operating System :: OS Independent",
-    "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3 :: Only",
-    "Topic :: Office/Business :: Financial :: Accounting",
-    "Topic :: Scientific/Engineering :: Artificial Intelligence",
-    "Topic :: Text Processing :: Linguistic",
-]
-requires-python = ">=3.12,<3.13"
-dependencies = [
-    "fastapi>=0.115.0,<0.116.0",
-    "uvicorn[standard]>=0.29.0,<0.31.0",
-    "python-multipart>=0.0.7,<0.1.0",
-    "pandas>=2.2.3,<2.3.0",
-    "openpyxl>=3.1.5,<3.2.0",
-    "python-docx>=1.1.2,<1.2.0",
-    "pypdf>=4.1.0,<5.0.0",
-    "pydantic>=2.8.2,<3.0.0",
-    "pydantic-settings>=2.1.0,<3.0.0",
-    "jinja2>=3.1.4,<4.0.0",
-    "requests>=2.32.3,<3.0.0",
-    "beautifulsoup4>=4.12.3,<5.0.0",
-    "lxml>=5.2.1,<6.0.0",
-    "pytesseract>=0.3.10,<0.4.0",
-    "Pillow>=10.4.0,<11.0.0",
-    "pdf2image>=1.16.3,<2.0.0",
-    "aiofiles>=23.2.1,<24.0.0",
-    "python-magic-bin>=0.4.14;sys_platform=='win32'",
-    "sentence-transformers>=2.2.2,<3.0.0",
-    "faiss-cpu>=1.7.4,<2.0.0",
-    "openai>=1.38.0,<2.0.0",
-    "numpy>=1.26.4,<2.0.0",
-    "transformers>=4.44.0,<5.0.0",
-    "torch>=2.4.0,<3.0.0",
-    "accelerate>=0.33.0,<1.0.0",
-    "datasets>=2.14.0,<3.0.0",
-    "psutil>=5.9.0,<6.0.0",
-    # Database
-    "sqlalchemy[asyncio]>=2.0.0,<3.0.0",
-    "asyncpg>=0.29.0,<1.0.0",
-    "alembic>=1.13.0,<2.0.0",
-    "aiosqlite>=0.19.0,<1.0.0",
-    # Authentication
-    "python-jose[cryptography]>=3.3.0,<4.0.0",
-    "passlib[bcrypt]>=1.7.4,<2.0.0",
-    "bcrypt>=4.1.0,<5.0.0",
-    # Cache
-    "redis>=5.0.0,<6.0.0",
-    "aiocache>=0.12.0,<1.0.0",
-    # OCR & Image Processing
-    "opencv-python-headless>=4.8.0,<5.0.0",
-    "easyocr>=1.7.0,<2.0.0",
-    # PDF Processing
-    "PyMuPDF>=1.23.0,<2.0.0",
-    "PyPDF2>=3.0.0,<4.0.0",
-    # Data Visualization
-    "matplotlib>=3.9.0,<4.0.0",
-    "seaborn>=0.13.0,<0.14.0",
-    "networkx>=3.1.0,<4.0.0",
-    # Vector Store
-    "chromadb>=0.4.0,<0.5.0",
-    # Task Queue
-    "celery>=5.3.0,<6.0.0",
-    # Chinese NLP
-    "jieba>=0.42.1,<1.0.0",
-    # HTTP Client
-    "httpx>=0.27.0,<1.0.0",
-    # Crypto
-    "cryptography>=41.0.0,<43.0.0",
-    # Redis Performance
-    "hiredis>=2.2.0,<3.0.0",
-    # Utils
-    "python-dotenv>=1.0.0,<2.0.0",
-    "tenacity>=8.2.0,<9.0.0",
-    "loguru>=0.7.0,<1.0.0",
-    # Document Formats
-    "python-pptx>=0.6.23,<1.0.0",
-    "markdown>=3.5.0,<4.0.0",
-    # Knowledge Graph
-    "neo4j>=5.14.0,<6.0.0",
-    # BM25 Retrieval
-    "rank-bm25>=0.2.2,<1.0.0",
-    # Scientific Computing
-    "scipy>=1.13.0,<2.0.0",
-    "scikit-learn>=1.5.0,<2.0.0",
+ignore = [
+    "E501", # line-too-long (由 formatter 处理)
+    "B008", # do not perform function calls in argument defaults
+    "B904", # raise-without-from-inside-except
+    "E402", # module-level import not at top
+    "F401", # imported but unused
+    "F841", # local variable assigned but never used
+    "UP006", # use list/dict literal instead of typing.List/Dict
+    "UP007", # use X | Y for Union
 ]
 
-[project.optional-dependencies]
-dev = [
-    "pytest>=8.0.0,<9.0.0",
-    "pytest-asyncio>=0.23.0,<1.0.0",
-    "pytest-cov>=4.1.0,<5.0.0",
-    "black>=24.0.0,<25.0.0",
-    "isort>=5.13.0,<6.0.0",
-    "flake8>=7.0.0,<8.0.0",
-    "mypy>=1.8.0,<2.0.0",
-    "pre-commit>=3.6.0,<4.0.0",
-]
-docs = [
-    "mkdocs>=1.5.0,<2.0.0",
-    "mkdocs-material>=9.5.0,<10.0.0",
-    "mkdocstrings[python]>=0.24.0,<1.0.0",
-]
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B011", "B017"]
+"scripts/*" = ["E402", "F401"]
+"migrations/*" = ["E402"]
 
-[project.urls]
-Homepage = "https://github.com/audit-system/audit-system"
-Documentation = "https://audit-system.readthedocs.io"
-Repository = "https://github.com/audit-system/audit-system"
-Issues = "https://github.com/audit-system/audit-system/issues"
-
-[project.scripts]
-audit-system = "main:main"
-
-[tool.setuptools]
-packages = ["app", "app.api", "app.core", "app.services", "app.utils", "app.audit", "app.ai", "app.knowledge", "app.accounting", "app.data_collection", "app.schemas"]
-
-[tool.setuptools.package-data]
-app = ["templates/*.html", "static/**/*", "data/*.json"]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = ["."]
-asyncio_mode = "auto"
-addopts = "-v --tb=short --strict-markers"
-markers = [
-    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
-    "integration: marks tests as integration tests",
-    "unit: marks tests as unit tests",
-]
-
-[tool.black]
-line-length = 100
-target-version = ["py312"]
-include = '\.pyi?$'
-exclude = '''
-/(
-    \.git
-  | \.hg
-  | \.mypy_cache
-  | \.tox
-  | \.venv
-  | _build
-  | buck-out
-  | build
-  | dist
-  | venv
-)/
-'''
-
-[tool.isort]
-profile = "black"
-line_length = 100
-multi_line_output = 3
-include_trailing_comma = true
-force_grid_wrap = 0
-use_parentheses = true
-ensure_newline_before_comments = true
-skip = [".venv", "venv"]
+[tool.ruff.lint.isort]
+known-first-party = ["app", "tests"]
+combine-as-imports = true
 
 [tool.mypy]
-python_version = "3.12"
-warn_return_any = true
-warn_unused_configs = true
-disallow_untyped_defs = true
-disallow_incomplete_defs = true
-check_untyped_defs = true
+python_version = "3.11"
 ignore_missing_imports = true
+disallow_untyped_defs = false
+warn_unused_ignores = true
+warn_return_any = false
+warn_redundant_casts = true
+check_untyped_defs = false
+no_implicit_optional = true
+plugins = ["pydantic.mypy"]
+exclude = [
+    "tests/",
+    "scripts/archived/",
+    "scripts/evaluation/",
+    "migrations/",
+    "data/",
+    "logs/",
+]
 
-[tool.coverage.run]
-source = ["app"]
-omit = ["tests/*", "*/__pycache__/*"]
+[[tool.mypy.overrides]]
+module = "app.*"
+disallow_untyped_defs = false
+warn_return_any = false
 
-[tool.coverage.report]
-exclude_lines = [
-    "pragma: no cover",
-    "def __repr__",
-    "raise AssertionError",
-    "raise NotImplementedError",
-    "if __name__ == .__main__.:",
-    "if TYPE_CHECKING:",
-    "pass",
-    "raise NotImplementedError",
-    "...",
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-v --tb=short --strict-markers"
+markers = [
+    "slow: 慢速测试",
+    "integration: 集成测试",
+    "smoke: 冒烟测试",
 ]

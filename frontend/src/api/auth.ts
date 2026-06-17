@@ -1,15 +1,28 @@
 import api from './client'
+import type { LoginRequest, LoginResponse, RegisterRequest, User } from '../types'
 
 export const authAPI = {
-  login: (username: string, password: string) =>
-    api.post('/auth/login', { username, password }),
-  register: (data: { username: string; email: string; password: string }) =>
-    api.post('/auth/register', data),
-  logout: () => api.post('/auth/logout'),
-  getCurrentUser: () => api.get('/auth/me'),
-  changePassword: (oldPassword: string, newPassword: string) =>
-    api.post('/auth/change-password', { old_password: oldPassword, new_password: newPassword }),
-  setupMFA: () => api.post('/auth/mfa/setup'),
-  enableMFA: (token: string) => api.post('/auth/mfa/enable', { token }),
-  disableMFA: (password: string) => api.post('/auth/mfa/disable', { password }),
+  login: (data: LoginRequest) =>
+    api.post<LoginResponse>('/auth/login', data),
+
+  register: (data: RegisterRequest) =>
+    api.post<{ message: string; user_id: string }>('/auth/register', data),
+
+  refresh: (refreshToken: string) =>
+    api.post<{ access_token: string }>('/auth/refresh', { refresh_token: refreshToken }),
+
+  getCurrentUser: () =>
+    api.get<User>('/auth/me'),
+
+  /** 设置双因素认证 — 对应 POST /auth/mfa/setup */
+  setupMFA: () =>
+    api.post<{ secret: string; qr_code_url: string }>('/auth/mfa/setup'),
+
+  /** 启用双因素认证 — 对应 POST /auth/mfa/enable */
+  enableMFA: (token: string) =>
+    api.post<{ message: string }>('/auth/mfa/enable', { token }),
+
+  /** 禁用双因素认证 — 对应 POST /auth/mfa/disable */
+  disableMFA: (password: string) =>
+    api.post<{ message: string }>('/auth/mfa/disable', { password }),
 }

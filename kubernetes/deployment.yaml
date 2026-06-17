@@ -13,7 +13,7 @@ data:
   # Application settings
   PORT: "8000"
   HOST: "0.0.0.0"
-  LOG_LEVEL: "INFO"
+  MONITORING_LOG_LEVEL: "INFO"
   DEBUG_MODE: "false"
   
   # Database settings (will be overridden by secrets)
@@ -25,8 +25,8 @@ data:
   REDIS_PORT: "6379"
   
   # JWT settings
-  SECRET_KEY: "changeme-in-production"
-  ACCESS_TOKEN_EXPIRE_MINUTES: "30"
+  SECURITY_SECRET_KEY: "changeme-in-production"
+  SECURITY_ACCESS_TOKEN_EXPIRE_MINUTES: "30"
   REFRESH_TOKEN_EXPIRE_DAYS: "7"
   
   # Model settings
@@ -47,15 +47,15 @@ stringData:
   POSTGRES_PASSWORD: changeme
   POSTGRES_DB: audit_system
   
-  # Redis password (if needed)
-  REDIS_PASSWORD: ""
+  # Redis password
+  REDIS_PASSWORD: "redis_secure_password_change_me"
   
   # JWT secret
   JWT_SECRET_KEY: super-secret-key-change-in-production
   
   # API keys
   OPENAI_API_KEY: ""
-  DEEPSEEK_API_KEY: ""
+  LLM_DEEPSEEK_API_KEY: ""
 
 ---
 # PostgreSQL deployment
@@ -164,8 +164,18 @@ spec:
             - containerPort: 6379
           command:
             - redis-server
-            - --maxmemory 256mb
-            - --maxmemory-policy allkeys-lru
+            - --requirepass
+            - "$(REDIS_PASSWORD)"
+            - --maxmemory
+            - 256mb
+            - --maxmemory-policy
+            - allkeys-lru
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: audit-system-secret
+                  key: REDIS_PASSWORD
           resources:
             requests:
               memory: "128Mi"
@@ -220,7 +230,7 @@ spec:
     spec:
       containers:
         - name: audit-system-api
-          image: audit_system:latest
+          image: audit-system:latest
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8000

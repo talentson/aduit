@@ -1,11 +1,4 @@
-# ==============================================================================
-# 审计工作平台 v4.0.0 - Kubernetes完整部署配置
-# ==============================================================================
-# 使用方法：
-#   kubectl apply -f kubernetes/full-deployment.yaml
-#   kubectl delete -f kubernetes/full-deployment.yaml
-#   kubectl get pods -n audit-system
-# ==============================================================================
+# 审计工作平台 v4.0.0 - Kubernetes完整部署配置 (已统一端口为4080)
 
 apiVersion: v1
 kind: Namespace
@@ -26,10 +19,10 @@ metadata:
   namespace: audit-system
 data:
   # 服务配置
-  PORT: "8080"
+  PORT: "8000"
   HOST: "0.0.0.0"
   DEBUG_MODE: "false"
-  LOG_LEVEL: "INFO"
+  MONITORING_LOG_LEVEL: "INFO"
   
   # 数据库配置
   DB_POOL_SIZE: "20"
@@ -43,8 +36,8 @@ data:
   CACHE_DEFAULT_TTL: "3600"
   
   # JWT配置
-  ALGORITHM: "HS256"
-  ACCESS_TOKEN_EXPIRE_MINUTES: "30"
+  SECURITY_ALGORITHM: "HS256"
+  SECURITY_ACCESS_TOKEN_EXPIRE_MINUTES: "30"
   REFRESH_TOKEN_EXPIRE_DAYS: "7"
   
   # LLM配置
@@ -82,7 +75,7 @@ stringData:
   REDIS_PASSWORD: "redis_secure_password_change_me"
   
   # JWT密钥（生产环境请修改）
-  SECRET_KEY: "change-this-to-a-secure-secret-key-in-production"
+  SECURITY_SECRET_KEY: "change-this-to-a-secure-secret-key-in-production"
   
   # 加密密钥（生产环境请修改）
   AES_ENCRYPTION_KEY: ""
@@ -90,7 +83,7 @@ stringData:
   
   # API密钥（可选）
   OPENAI_API_KEY: ""
-  DEEPSEEK_API_KEY: ""
+  LLM_DEEPSEEK_API_KEY: ""
   MOONSHOT_API_KEY: ""
 
 ---
@@ -163,6 +156,83 @@ spec:
 
 ---
 # ==============================================================================
+# Deployment - Ollama (LLM服务)
+# ==============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ollama
+  namespace: audit-system
+  labels:
+    app: ollama
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ollama
+  template:
+    metadata:
+      labels:
+        app: ollama
+    spec:
+      containers:
+      - name: ollama
+        image: ollama/ollama:latest
+        ports:
+        - containerPort: 11434
+        volumeMounts:
+        - name: ollama-models
+          mountPath: /root/.ollama
+        resources:
+          requests:
+            memory: "4Gi"
+            cpu: "2000m"
+          limits:
+            memory: "16Gi"
+            cpu: "8000m"
+        livenessProbe:
+          httpGet:
+            path: /
+            port: 11434
+          initialDelaySeconds: 30
+          periodSeconds: 30
+          timeoutSeconds: 10
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 11434
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+      volumes:
+      - name: ollama-models
+        persistentVolumeClaim:
+          claimName: ollama-pvc
+
+---
+# ==============================================================================
+# Service - Ollama
+# ==============================================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: ollama-service
+  namespace: audit-system
+  labels:
+    app: ollama
+spec:
+  type: ClusterIP
+  ports:
+  - port: 11434
+    targetPort: 11434
+    protocol: TCP
+  selector:
+    app: ollama
+
+---
+# ==============================================================================
 # Deployment - PostgreSQL
 # ==============================================================================
 apiVersion: apps/v1
@@ -184,7 +254,7 @@ spec:
     spec:
       containers:
       - name: postgres
-        image: postgres:15-alpine
+        image: postgres:16-alpine
         ports:
         - containerPort: 5432
         env:
@@ -378,10 +448,10 @@ spec:
     spec:
       containers:
       - name: audit-api
-        image: audit-platform:4.0.0
+        image: audit-system:latest
         imagePullPolicy: IfNotPresent
         ports:
-        - containerPort: 8080
+        - containerPort: 8000
           name: http
           protocol: TCP
         env:
@@ -401,15 +471,15 @@ spec:
             configMapKeyRef:
               name: audit-config
               key: DEBUG_MODE
-        - name: LOG_LEVEL
+        - name: MONITORING_LOG_LEVEL
           valueFrom:
             configMapKeyRef:
               name: audit-config
-              key: LOG_LEVEL
+              key: MONITORING_LOG_LEVEL
         
         # 数据库配置
         - name: DATABASE_URL
-          value: "postgresql://audit_user:$(POSTGRES_PASSWORD)@postgres-service:5432/audit_system"
+          value: "postgresql+asyncpg://audit_user:$(POSTGRES_PASSWORD)@postgres-service:5432/audit_system"
         - name: DB_POOL_SIZE
           valueFrom:
             configMapKeyRef:
@@ -449,21 +519,21 @@ spec:
               key: CACHE_DEFAULT_TTL
         
         # JWT配置
-        - name: SECRET_KEY
+        - name: SECURITY_SECRET_KEY
           valueFrom:
             secretKeyRef:
               name: audit-secrets
-              key: SECRET_KEY
-        - name: ALGORITHM
+              key: SECURITY_SECRET_KEY
+        - name: SECURITY_ALGORITHM
           valueFrom:
             configMapKeyRef:
               name: audit-config
-              key: ALGORITHM
-        - name: ACCESS_TOKEN_EXPIRE_MINUTES
+              key: SECURITY_ALGORITHM
+        - name: SECURITY_ACCESS_TOKEN_EXPIRE_MINUTES
           valueFrom:
             configMapKeyRef:
               name: audit-config
-              key: ACCESS_TOKEN_EXPIRE_MINUTES
+              key: SECURITY_ACCESS_TOKEN_EXPIRE_MINUTES
         
         # 加密配置
         - name: AES_ENCRYPTION_KEY
@@ -539,7 +609,7 @@ spec:
         livenessProbe:
           httpGet:
             path: /health
-            port: 8080
+            port: 8000
           initialDelaySeconds: 60
           periodSeconds: 30
           timeoutSeconds: 10
@@ -547,7 +617,7 @@ spec:
         readinessProbe:
           httpGet:
             path: /health
-            port: 8080
+            port: 8000
           initialDelaySeconds: 30
           periodSeconds: 10
           timeoutSeconds: 5
@@ -555,7 +625,7 @@ spec:
         startupProbe:
           httpGet:
             path: /health
-            port: 8080
+            port: 8000
           initialDelaySeconds: 10
           periodSeconds: 10
           timeoutSeconds: 5
@@ -587,7 +657,7 @@ spec:
   type: LoadBalancer
   ports:
   - port: 80
-    targetPort: 8080
+    targetPort: 8000
     protocol: TCP
     name: http
   selector:
@@ -689,7 +759,7 @@ data:
         keepalive_timeout 65;
         
         upstream audit_api {
-            server audit-api-service:8080;
+            server audit-api-service:8000;
         }
         
         server {

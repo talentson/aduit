@@ -1,64 +1,119 @@
-# -*- coding: utf-8 -*-
-import sys
-import io
-if sys.platform == 'win32':
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+"""API endpoint tests."""
+from __future__ import annotations
 
-import requests
+from fastapi.testclient import TestClient
 
-BASE_URL = "http://127.0.0.1:8000"
-session = requests.Session()
+from app.main import create_app
 
-print("=" * 60)
-print("Audit System API Test")
-print("=" * 60)
 
-tests = [
-    ("GET", "/", "Root"),
-    ("GET", "/health", "Health"),
-    ("GET", "/test", "Test Page"),
-    ("GET", "/docs", "API Docs"),
-    ("GET", "/status", "Status"),
-    ("GET", "/services", "Services"),
-    ("GET", "/regulations", "Regulations"),
-    ("GET", "/categories", "Categories"),
-    ("GET", "/bank-flow/stats", "Bank Stats"),
-    ("GET", "/issues", "Issues"),
-    ("GET", "/analytics", "Analytics"),
-    ("POST", "/auth/login", "Login", {"username": "admin", "password": "admin"}),
-    ("POST", "/auth/register", "Register", {"username": "test", "password": "test123", "email": "test@test.com"}),
-    ("POST", "/chat/message", "Chat", {"message": "Hello"}),
-    ("POST", "/ai/summary", "AI Summary", {"text": "Test"}),
-    ("POST", "/upload", "Upload", None),
-]
+class TestHealthAPI:
+    """Test health check endpoints."""
 
-passed = 0
-failed = 0
+    def setup_method(self):
+        from app.core.container import reset_container
+        reset_container()
+        self.app = create_app()
+        self.client = TestClient(self.app)
 
-for item in tests:
-    if len(item) == 3:
-        method, endpoint, name = item
-        payload = {}
-    else:
-        method, endpoint, name, payload = item
-    
-    try:
-        if method == "GET":
-            resp = session.get(f"{BASE_URL}{endpoint}", timeout=10)
-        else:
-            resp = session.post(f"{BASE_URL}{endpoint}", json=payload, timeout=10)
-        
-        status = "PASS" if resp.status_code < 500 else "FAIL"
-        if status == "PASS":
-            passed += 1
-        else:
-            failed += 1
-        print(f"[{status}] {name} ({endpoint}) - {resp.status_code}")
-        
-    except Exception as e:
-        failed += 1
-        print(f"[FAIL] {name} - {str(e)[:40]}")
+    def test_live_endpoint(self):
+        response = self.client.get("/api/v1/health/live")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["data"]["status"] == "ok"
 
-print("\n" + "=" * 60)
-print(f"Results: {passed} passed, {failed} failed")
-print(f"Rate: {passed/(passed+failed)*100:.1f}%")
+    def test_ping_endpoint(self):
+        response = self.client.get("/api/v1/health/ping")
+        assert response.status_code == 200
+        assert response.json()["data"]["ping"] == "pong"
+
+
+class TestAuthAPI:
+    """Test auth endpoints."""
+
+    def setup_method(self):
+        from app.core.container import reset_container
+        reset_container()
+        self.app = create_app()
+        self.client = TestClient(self.app)
+
+    def test_login_missing_fields(self):
+        response = self.client.post("/api/v1/auth/login", json={})
+        assert response.status_code == 422  # validation error
+
+    def test_register_validation(self):
+        response = self.client.post("/api/v1/auth/register", json={
+            "username": "u",
+            "email": "not-an-email",
+            "password": "12",
+        })
+        assert response.status_code == 422  # validation error
+
+
+class TestProjectAPI:
+    """Test project endpoints."""
+
+    def setup_method(self):
+        from app.core.container import reset_container
+        reset_container()
+        self.app = create_app()
+        self.client = TestClient(self.app)
+
+    def test_list_projects_unauthorized(self):
+        response = self.client.get("/api/v1/projects/")
+        assert response.status_code == 401  # no auth header
+
+    def test_create_project_unauthorized(self):
+        response = self.client.post("/api/v1/projects/", json={
+            "name": "Test Project",
+        })
+        assert response.status_code == 401
+
+
+class TestAnalysisAPI:
+    """Test analysis endpoints."""
+
+    def setup_method(self):
+        from app.core.container import reset_container
+        reset_container()
+        self.app = create_app()
+        self.client = TestClient(self.app)
+
+    def test_chat_unauthorized(self):
+        response = self.client.post("/api/v1/analysis/chat", json={
+            "message": "Hello",
+        })
+        assert response.status_code == 401
+
+    def test_analyze_unauthorized(self):
+        response = self.client.post("/api/v1/analysis/analyze", json={
+            "document_text": "This is a test document with enough text for analysis.",
+        })
+        assert response.status_code == 401
+
+
+class TestKnowledgeAPI:
+    """Test knowledge endpoints."""
+
+    def setup_method(self):
+        from app.core.container import reset_container
+        reset_container()
+        self.app = create_app()
+        self.client = TestClient(self.app)
+
+    def test_search_regulations_unauthorized(self):
+        response = self.client.get("/api/v1/knowledge/regulations")
+        assert response.status_code == 401
+
+
+class TestSystemAPI:
+    """Test system endpoints."""
+
+    def setup_method(self):
+        from app.core.container import reset_container
+        reset_container()
+        self.app = create_app()
+        self.client = TestClient(self.app)
+
+    def test_list_settings_unauthorized(self):
+        response = self.client.get("/api/v1/system/settings")
+        assert response.status_code == 401

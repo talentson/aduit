@@ -1,81 +1,96 @@
 import { lazy, Suspense, type ComponentType } from 'react'
-import { Routes, Route, Navigate } from 'react-router-dom'
-import { Spin } from 'antd'
+import { Layout } from 'antd'
+import { Routes, Route, Navigate, Outlet } from 'react-router-dom'
+import { PageLoading } from '../components/common/PageLoading'
+import ErrorBoundary from '../components/common/ErrorBoundary'
+import { ProtectedRoute, GuestRoute } from '../components/auth/ProtectedRoute'
+import AppSidebar from '../components/common/Sidebar'
+import GlobalSearch, { useGlobalSearchHotkey } from '../components/common/GlobalSearch'
 import { ROUTES } from '../lib/routes'
-import { useAuthStore } from '../stores/auth'
+import { usePreferencesStore } from '../stores/preferences'
+
+const { Content } = Layout
 
 const Lazy = (importFn: () => Promise<{ default: ComponentType }>) => {
   const Component = lazy(importFn)
   return () => (
-    <Suspense fallback={<Spin size="large" style={{ display: 'block', margin: '120px auto' }} />}>
-      <Component />
-    </Suspense>
+    <ErrorBoundary>
+      <Suspense fallback={<PageLoading />}>
+        <Component />
+      </Suspense>
+    </ErrorBoundary>
   )
 }
 
 const Dashboard = Lazy(() => import('../modules/dashboard/pages/Dashboard'))
-const AuditProjects = Lazy(() => import('../modules/audit/pages/Projects'))
-const WorkingPaper = Lazy(() => import('../modules/audit/pages/WorkingPaper'))
-const Forensics = Lazy(() => import('../modules/audit/pages/Forensics'))
-const DataCollection = Lazy(() => import('../modules/audit/pages/DataCollection'))
-const SyncStatus = Lazy(() => import('../modules/audit/pages/SyncStatus'))
-const Compliance = Lazy(() => import('../modules/bid-review/pages/Compliance'))
-const Collusion = Lazy(() => import('../modules/bid-review/pages/Collusion'))
-const FullReview = Lazy(() => import('../modules/bid-review/pages/FullReview'))
-const BidReports = Lazy(() => import('../modules/bid-review/pages/Reports'))
+const Projects = Lazy(() => import('../modules/audit/pages/Projects'))
 const KnowledgeBase = Lazy(() => import('../modules/knowledge/pages/KnowledgeBase'))
-const KnowledgeGraph = Lazy(() => import('../modules/knowledge/pages/KnowledgeGraph'))
 const Documents = Lazy(() => import('../modules/documents/pages/Documents'))
-const DataSync = Lazy(() => import('../modules/data-sync/pages/DataSync'))
-const BankFlow = Lazy(() => import('../modules/bank-flow/pages/BankFlow'))
-const AIAssistant = Lazy(() => import('../modules/ai-assistant/pages/AIAssistant'))
 const Settings = Lazy(() => import('../modules/settings/pages/Settings'))
+const Analysis = Lazy(() => import('../modules/ai-assistant/pages/AIAssistant'))
+const Login = Lazy(() => import('../modules/auth/pages/Login'))
+const Register = Lazy(() => import('../modules/auth/pages/Register'))
 
-function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated } = useAuthStore()
-  if (!isAuthenticated) {
-    return <Navigate to={ROUTES.LOGIN} replace />
-  }
-  return <>{children}</>
+function ProtectedLayout() {
+  const sidebarState = usePreferencesStore((s) => s.sidebarState)
+  const setSidebarState = usePreferencesStore((s) => s.setSidebarState)
+  const collapsed = sidebarState === 'collapsed'
+  const setCollapsed = (collapsed: boolean) => setSidebarState(collapsed ? 'collapsed' : 'expanded')
+  const { open, close } = useGlobalSearchHotkey()
+
+  return (
+    <ProtectedRoute>
+      <Layout style={{ minHeight: '100vh' }}>
+        <Layout.Sider
+          collapsible
+          collapsed={collapsed}
+          onCollapse={setCollapsed}
+          width={240}
+          theme="dark"
+          style={{ position: 'fixed', left: 0, top: 0, bottom: 0, overflow: 'auto', zIndex: 100 }}
+        >
+          <AppSidebar collapsed={collapsed} />
+        </Layout.Sider>
+        <Layout style={{ marginLeft: collapsed ? 80 : 240, transition: 'margin-left 0.2s' }}>
+          <Content style={{ margin: 16, minHeight: 280 }}>
+            <Outlet />
+          </Content>
+        </Layout>
+        <GlobalSearch open={open} onClose={close} />
+      </Layout>
+    </ProtectedRoute>
+  )
 }
 
 export default function AppRoutes() {
   return (
     <Routes>
-      <Route path={ROUTES.LOGIN} element={Lazy(() => import('../modules/auth/pages/Login'))()} />
-
       <Route
-        path="/*"
+        path={ROUTES.LOGIN}
         element={
-          <ProtectedRoute>
-            <Routes>
-              <Route path={ROUTES.DASHBOARD.replace('/', '')} element={<Dashboard />} />
-
-              <Route path={ROUTES.AUDIT_PROJECTS.replace('/', '')} element={<AuditProjects />} />
-              <Route path={ROUTES.AUDIT_WORKING_PAPER.replace('/', '')} element={<WorkingPaper />} />
-              <Route path={ROUTES.AUDIT_FORENSICS.replace('/', '')} element={<Forensics />} />
-              <Route path={ROUTES.AUDIT_DATA_COLLECTION.replace('/', '')} element={<DataCollection />} />
-              <Route path={ROUTES.AUDIT_SYNC_STATUS.replace('/', '')} element={<SyncStatus />} />
-
-              <Route path={ROUTES.BID_REVIEW_COMPLIANCE.replace('/', '')} element={<Compliance />} />
-              <Route path={ROUTES.BID_REVIEW_COLLUSION.replace('/', '')} element={<Collusion />} />
-              <Route path={ROUTES.BID_REVIEW_FULL.replace('/', '')} element={<FullReview />} />
-              <Route path={ROUTES.BID_REVIEW_REPORTS.replace('/', '')} element={<BidReports />} />
-
-              <Route path={ROUTES.KNOWLEDGE_BASE.replace('/', '')} element={<KnowledgeBase />} />
-              <Route path={ROUTES.KNOWLEDGE_GRAPH.replace('/', '')} element={<KnowledgeGraph />} />
-
-              <Route path={ROUTES.DOCUMENTS.replace('/', '')} element={<Documents />} />
-              <Route path={ROUTES.DATA_SYNC.replace('/', '')} element={<DataSync />} />
-              <Route path={ROUTES.BANK_FLOW.replace('/', '')} element={<BankFlow />} />
-              <Route path={ROUTES.AI_ASSISTANT.replace('/', '')} element={<AIAssistant />} />
-              <Route path={ROUTES.SETTINGS.replace('/', '')} element={<Settings />} />
-
-              <Route path="*" element={<Navigate to={ROUTES.DASHBOARD} replace />} />
-            </Routes>
-          </ProtectedRoute>
+          <GuestRoute>
+            <Login />
+          </GuestRoute>
         }
       />
+      <Route
+        path="/register"
+        element={
+          <GuestRoute>
+            <Register />
+          </GuestRoute>
+        }
+      />
+
+      <Route element={<ProtectedLayout />}>
+        <Route path={ROUTES.DASHBOARD} element={<Dashboard />} />
+        <Route path={ROUTES.PROJECTS} element={<Projects />} />
+        <Route path={ROUTES.KNOWLEDGE} element={<KnowledgeBase />} />
+        <Route path={ROUTES.DOCUMENTS} element={<Documents />} />
+        <Route path={ROUTES.SETTINGS} element={<Settings />} />
+        <Route path={ROUTES.ANALYSIS} element={<Analysis />} />
+        <Route path="*" element={<Navigate to={ROUTES.DASHBOARD} replace />} />
+      </Route>
     </Routes>
   )
 }

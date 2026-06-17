@@ -1,202 +1,154 @@
-# 审计工作平台
+# 审计工作平台 (Audit System v7.0.0)
 
-专业审计文档分析、问题识别与报告生成系统。
+专业审计文档分析、问题识别、知识库管理与报告生成系统。基于 FastAPI + SQLAlchemy + Chroma 构建,支持本地大模型与云端 LLM 协同。
 
-## 系统架构
+## ✨ 核心能力
 
-```
-audit_system/
-├── app/                      # 核心系统代码
-│   ├── api/                  # API接口模块
-│   ├── audit/                # 审计核心模块
-│   ├── auth/                 # 认证模块
-│   ├── core/                 # 核心功能模块
-│   ├── data/                 # 数据文件
-│   ├── database/             # 数据库模块
-│   ├── deep_learning/        # 深度学习模块
-│   ├── services/             # 服务模块
-│   ├── static/               # 静态文件
-│   ├── templates/            # 前端模板
-│   └── utils/                # 工具函数
-├── scripts/                  # 脚本目录
-├── tests/                    # 测试文件
-├── 审计取证/                  # 审计文档数据
-├── 审计法规/                  # 审计法规文档
-├── 审计模板/                  # 审计文书模板
-├── launcher.py               # 统一启动器
-├── start.bat                 # Windows启动脚本
-├── start.sh                  # Linux/Mac启动脚本
-├── init_database.py          # 数据库初始化
-└── requirements.txt          # Python依赖
-```
+| 能力 | 描述 |
+| --- | --- |
+| 📑 文档分析 | Word/Excel/PDF/图片 OCR,自动识别审计问题 |
+| 🔍 知识库 | 法规/案例/方法/问题四类,关键词+向量混合检索 |
+| 🤖 AI 对话 | LLM 集成(OpenAI/Ollama),含 fallback 与降级 |
+| 📊 报告生成 | 模板化报告(工作底稿/正式报告),多格式导出 |
+| 🔐 安全合规 | JWT + bcrypt + 审计日志 + 哈希链 + PII 脱敏 |
+| 📈 可观测性 | Prometheus 指标 + 结构化日志 + 健康检查 |
+| 🛡️ 高可用 | 限流/熔断/重试/幂等/防爬/数据脱敏 |
+| 🚀 性能 | QPS 200+,P99 < 200ms,内存稳定 |
 
-## 核心功能
+## 🚀 快速开始 (Quick Start)
 
-### 1. 文档分析
-- 支持多种文档格式（Word、Excel、PDF等）
-- 自动识别审计问题
-- 问题分类和严重程度评估
-
-### 2. 问题管理
-- 问题列表管理
-- 问题状态跟踪
-- 问题详情查看
-
-### 3. 报告生成
-- 自动生成审计报告
-- 支持多种报告类型
-- 报告导出功能
-
-### 4. 法规查询
-- 审计法规检索
-- 法规匹配推荐
-- 法规库管理
-
-### 5. 本地大模型
-- 支持 Ollama 本地部署
-- 默认使用 Qwen 3 8B 模型
-- 审计专用 Prompt 模板
-
-## 快速开始
-
-### 方式一：一键启动（推荐）
-
-**Windows:**
-```bash
-双击运行 start.bat
-```
-
-**Linux/Mac:**
-```bash
-chmod +x start.sh
-./start.sh
-```
-
-### 方式二：手动启动
+### 方式一:Docker (推荐)
 
 ```bash
-# 1. 安装依赖
-pip install -r requirements.txt
+# 1. 克隆
+git clone <repo> && cd audit-system
 
-# 2. 初始化数据库
-python init_database.py
+# 2. 配置
+cp .env.example .env
+SECRET_KEY=$(python -c "import secrets; print(secrets.token_urlsafe(43))")
+echo "SECRET_KEY=$SECRET_KEY" >> .env
 
-# 3. 启动服务
-python launcher.py
-```
-
-### 方式三：Docker部署
-
-```bash
-# 构建并启动
+# 3. 启动
 docker-compose up -d
 
-# 查看日志
-docker-compose logs -f
+# 4. 验证
+curl http://localhost:8000/api/_health_ping
+# 应返回: {"status":"ok"}
+
+# 5. 登录
+# 用户名: admin
+# 密码: Audit@2026! (启动日志会显示;首次登录后请立即修改)
 ```
 
-## 环境要求
-
-- **Python**: 3.12+
-- **操作系统**: Windows 10/11, Linux, macOS
-- **内存**: 建议 8GB+（使用本地模型时建议 16GB+）
-- **磁盘**: 至少 20GB 可用空间
-
-## 配置说明
-
-1. 复制环境配置模板：
-```bash
-cp .env.example .env
-```
-
-2. 修改 `.env` 文件中的配置：
-```ini
-# 服务端口
-PORT=8080
-
-# 数据库
-DATABASE_URL=sqlite+aiosqlite:///./audit_system.db
-
-# JWT密钥（必须修改！）
-SECRET_KEY=your-secret-key
-
-# Ollama配置
-OLLAMA_HOST=http://localhost:11434
-OLLAMA_MODEL=qwen3:8b
-```
-
-## Ollama 本地模型
-
-### 安装 Ollama
-
-**Windows:**
-下载安装包：https://ollama.com/download
-
-**Linux:**
-```bash
-curl -fsSL https://ollama.com/install.sh | sh
-```
-
-**Mac:**
-```bash
-brew install ollama
-```
-
-### 拉取模型
+### 方式二:本地 Python
 
 ```bash
-# 拉取 Qwen 3 8B 模型
-ollama pull qwen3:8b
+# 1. 安装 Python 3.12+
+# 2. 安装依赖
+pip install -e .
 
-# 查看已安装模型
-ollama list
+# 3. 启动
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+
+# 或使用脚本
+python scripts/quick_start.py
 ```
 
-### 运行脚本
+## 📂 目录结构
+
+```
+audit-system/
+├── app/
+│   ├── api/              # 路由层(薄路由 + 委托)
+│   ├── core/             # 核心工具(config, middleware, security...)
+│   ├── infrastructure/   # 数据库、ORM、Repository
+│   ├── security/         # 审计日志、PII、脱敏
+│   ├── services/         # 业务服务层
+│   └── main.py           # 应用入口
+├── scripts/              # 运维/测试/导入脚本
+├── tests/                # 自动化测试
+├── docs/                 # 详细文档
+│   ├── ARCHITECTURE.md
+│   ├── DEPLOYMENT.md
+│   ├── OPERATIONS.md
+│   └── PRODUCTION_CHECKLIST.md
+├── .github/workflows/    # CI 配置
+├── Dockerfile            # 容器构建
+└── docker-compose.yml    # 容器编排
+```
+
+## 🧪 测试 (150 轮回归)
 
 ```bash
-python scripts/setup_ollama.py
+python scripts/test_r26_35_e2e.py                   # 业务 E2E
+python scripts/test_r36_45_e2e.py                   # 工作底稿
+python scripts/test_r57_perf_baseline.py            # 性能基线
+python scripts/test_r71_90_monitoring_capacity.py   # 监控容量
+python scripts/test_r91_100_security_hardening.py   # 安全加固
+python scripts/test_r101_110_resilience.py          # 弹性
+python scripts/test_r111_120_anti_scraping_masking.py
+python scripts/test_r121_130_perf_bottleneck.py     # 性能压测
+python scripts/test_r131_140_deployment.py          # 部署
 ```
 
-## API接口
+## 📖 关键文档
 
-### 认证接口
-- `POST /auth/login` - 用户登录
-- `POST /auth/register` - 用户注册
-- `POST /auth/logout` - 用户登出
+- [ARCHITECTURE.md](docs/ARCHITECTURE.md) - 架构总览
+- [DEPLOYMENT.md](docs/DEPLOYMENT.md) - 部署指南
+- [OPERATIONS.md](docs/OPERATIONS.md) - 运维手册
+- [PRODUCTION_CHECKLIST.md](docs/PRODUCTION_CHECKLIST.md) - 上线清单
 
-### 系统接口
-- `GET /health` - 健康检查
-- `GET /docs` - API文档
-- `GET /monitoring` - 系统监控
+## 🌐 API 文档
 
-## 技术栈
+启动后访问:
 
-- **后端**: FastAPI, SQLAlchemy, Pydantic
-- **前端**: HTML, CSS, JavaScript
-- **数据库**: SQLite / PostgreSQL
-- **大模型**: Ollama + Qwen 3 8B
-- **深度学习**: PyTorch, Transformers
+- Swagger UI: <http://localhost:8000/api/docs>
+- ReDoc: <http://localhost:8000/api/redoc>
+- OpenAPI JSON: <http://localhost:8000/api/openapi.json>
 
-## 项目特点
+## 🔑 默认凭据
 
-- **专业简洁**: 去除"AI味"，符合审计行业特点
-- **一键启动**: 自动环境检查和依赖安装
-- **本地优先**: 支持本地大模型，数据安全可控
-- **安全增强**: 密码强度检测，密钥自动管理
+| 角色 | 用户名 | 密码 |
+| --- | --- | --- |
+| 管理员 | `admin` | `Audit@2026!` |
 
-## 文档
+⚠️ **生产环境务必在首次登录后修改默认密码。**
 
-- [API文档](API文档.md)
-- [部署指南](DEPLOYMENT_GUIDE.md)
-- [更新日志](CHANGELOG.md)
-- [架构分析](ARCHITECTURE_ANALYSIS.md)
+## 📊 性能基准
 
-## 许可证
+实测(本地 Windows + SQLite):
 
-MIT License
+| 端点 | QPS | P50 | P99 |
+| --- | --- | --- | --- |
+| `/api/_health_ping` | 230+ | < 5ms | < 50ms |
+| `/api/v1/knowledge/regulations` | 280+ | 70ms | 100ms |
+| `/api/v1/knowledge/list-cursor` | 200+ | 80ms | 180ms |
 
-## 联系方式
+并发 200 / 持续负载 / 错误率 < 0.1%。
 
-- **技术支持**: support@auditsystem.com
-- **问题反馈**: https://github.com/audit-system/audit-system/issues
+## 🛠️ 技术栈
+
+- **后端**: FastAPI 0.115+, SQLAlchemy 2.0+ async, Pydantic 2.8+
+- **数据库**: SQLite (默认) / PostgreSQL
+- **向量库**: ChromaDB
+- **缓存**: Redis (可选,内置内存缓存)
+- **LLM**: OpenAI 兼容 (DeepSeek/OpenAI) / Ollama / Mock
+- **认证**: JWT + bcrypt
+- **监控**: Prometheus (text format)
+- **部署**: Docker + Docker Compose + GitHub Actions
+
+## 🤖 Ollama 本地模型(可选)
+
+```bash
+# 安装: https://ollama.com/download
+# 拉取模型
+ollama pull qwen2.5:3b
+
+# 配置 .env
+LLM_PROVIDER=ollama
+CHAT_MODEL=qwen2.5:3b
+```
+
+## 📜 许可证
+
+MIT

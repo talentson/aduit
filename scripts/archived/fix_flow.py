@@ -1,3 +1,6 @@
+# DEPRECATED: 已归档,使用方案:已被 app/api/* 的修复 round 替代
+# 生成于: 2026-06-05T14:40:06.742874
+
 #!/usr/bin/env python3
 import os, json, base64
 

@@ -20,7 +20,8 @@ import {
 } from '@ant-design/icons'
 import { dataCollectionAPI } from '../../../api'
 import type { ColumnsType } from 'antd/es/table'
-import { PageHeader, DataTable, StatusTag } from '../../../components/common'
+import { PageHeader, DataTable, StatusTag, PageSkeleton } from '../../../components/common'
+import type { DataTableColumn } from '../../../components/common/DataTable'
 import styles from './DataCollection.module.css'
 
 interface CollectionRecord {
@@ -51,7 +52,7 @@ export default function DataCollection() {
     setLoading(true)
     try {
       const response = await dataCollectionAPI.getStatistics()
-      const records = response.data?.data || response.data || []
+      const records = (response as any)?.data || response || []
       setData(Array.isArray(records) ? records : [])
     } catch {
       message.error('获取数据失败')
@@ -104,7 +105,7 @@ export default function DataCollection() {
     }
   }
 
-  const columns: ColumnsType<CollectionRecord> = [
+  const columns: DataTableColumn<CollectionRecord>[] = [
     {
       title: 'ID',
       dataIndex: 'id',
@@ -166,6 +167,10 @@ export default function DataCollection() {
       render: (text: string) => new Date(text).toLocaleString(),
     },
   ]
+
+  if (loading && data.length === 0) {
+    return <PageSkeleton layout="table" headerTitle="数据采集管理" />
+  }
 
   const collectingCount = data.filter((d) => d.status === 'collecting').length
 

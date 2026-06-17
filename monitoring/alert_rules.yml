@@ -1,0 +1,394 @@
+groups:
+  - name: audit_infrastructure
+    rules:
+      - alert: ServiceDown
+        expr: up{job="backend"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: infra
+        annotations:
+          summary: "审计API服务已宕机"
+          description: "{{ $labels.job }} 实例 {{ $labels.instance }} 已停止响应，持续1分钟"
+          runbook: "https://wiki.internal/runbook/service-down"
+
+      - alert: HighErrorRate
+        expr: rate(http_requests_total{status=~"5.."}[5m]) / rate(http_requests_total[5m]) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          team: infra
+        annotations:
+          summary: "HTTP 5xx错误率过高"
+          description: "实例 {{ $labels.instance }} 5xx错误率为 {{ $value | humanizePercentage }}，超过5%阈值，持续5分钟"
+
+      - alert: HighMemoryUsage
+        expr: |
+          (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) > 0.90
+        for: 5m
+        labels:
+          severity: critical
+          team: infra
+        annotations:
+          summary: "内存使用率 > 90%"
+          description: "节点 {{ $labels.instance }} 内存使用率为 {{ $value | humanizePercentage }}，超过90%阈值，持续5分钟\n建议: 检查内存泄漏或增加资源"
+
+      - alert: HighDiskUsage
+        expr: |
+          (1 - (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"})) > 0.85
+        for: 10m
+        labels:
+          severity: warning
+          team: infra
+        annotations:
+          summary: "磁盘使用率 > 85%"
+          description: "节点 {{ $labels.instance }} 磁盘使用率为 {{ $value | humanizePercentage }}，超过85%阈值，持续10分钟\n建议: 清理日志/临时文件或扩容"
+
+      - alert: HighCPUUsage
+        expr: |
+          100 - (avg by(instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 90
+        for: 10m
+        labels:
+          severity: warning
+          team: infra
+        annotations:
+          summary: "CPU使用率 > 90%"
+          description: "节点 {{ $labels.instance }} CPU使用率为 {{ $value | humanizePercentage }}，超过90%阈值，持续10分钟"
+
+  - name: audit_database
+    rules:
+      - alert: DatabaseConnectionPoolHighUsage
+        expr: |
+          (db_pool_checked_out{db="primary"} / db_pool_size{db="primary"}) > 0.80
+        for: 3m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: "数据库连接池使用率 > 80%"
+          description: "数据库连接池使用率为 {{ $value | humanizePercentage }}，超过80%阈值，持续3分钟\n当前借出: {{ $labels.db }}\n建议: 增加连接池大小或优化慢查询"
+
+      - alert: DatabaseConnectionPoolExhausted
+        expr: |
+          (db_pool_checked_out{db="primary"} / db_pool_size{db="primary"}) > 0.95
+        for: 1m
+        labels:
+          severity: critical
+          team: backend
+        annotations:
+          summary: "数据库连接池即将耗尽"
+          description: "数据库连接池使用率为 {{ $value | humanizePercentage }}，超过95%阈值，持续1分钟\n紧急: 系统可能即将无法处理数据库请求"
+
+      - alert: DatabaseSlowQueryRate
+        expr: |
+          rate(db_query_duration_seconds_count[5m]) > 100
+          and
+          histogram_quantile(0.95, rate(db_query_duration_seconds_bucket[5m])) > 1
+        for: 5m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: "数据库慢查询率过高"
+          description: "数据库P95查询耗时为 {{ $value }}秒，超过1秒阈值，持续5分钟\n建议: 检查缺失索引或优化查询"
+
+      - alert: DatabaseConnectionErrors
+        expr: rate(db_connection_errors_total[5m]) > 0.1
+        for: 2m
+        labels:
+          severity: critical
+          team: backend
+        annotations:
+          summary: "数据库连接错误率过高"
+          description: "数据库连接错误率为 {{ $value }}/s，持续2分钟\n建议: 检查数据库服务状态和网络连接"
+
+  - name: audit_api_performance
+    rules:
+      - alert: APIResponseTimeP95High
+        expr: |
+          histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le, method, handler))
+          > 5
+        for: 5m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: "API响应时间 P95 > 5s"
+          description: "API {{ $labels.method }} {{ $labels.handler }} P95延迟为 {{ $value }}秒，超过5秒阈值，持续5分钟\n建议: 检查下游服务延迟或优化接口逻辑"
+
+      - alert: APIResponseTimeP99Critical
+        expr: |
+          histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket[5m])) by (le, method, handler))
+          > 10
+        for: 3m
+        labels:
+          severity: critical
+          team: backend
+        annotations:
+          summary: "API响应时间 P99 > 10s"
+          description: "API {{ $labels.method }} {{ $labels.handler }} P99延迟为 {{ $value }}秒，超过10秒阈值，持续3分钟\n紧急: 严重影响用户体验"
+
+      - alert: APIHighErrorRate
+        expr: |
+          sum(rate(http_requests_total{status=~"5.."}[5m])) by (handler)
+          /
+          sum(rate(http_requests_total[5m])) by (handler)
+          > 0.10
+        for: 3m
+        labels:
+          severity: critical
+          team: backend
+        annotations:
+          summary: "API端点错误率过高"
+          description: "端点 {{ $labels.handler }} 5xx错误率为 {{ $value | humanizePercentage }}，超过10%阈值，持续3分钟"
+
+      - alert: SlowResponseTime
+        expr: |
+          histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m])) > 5
+        for: 10m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: "API响应延迟过高"
+          description: "P95延迟为 {{ $value }}秒，超过5秒阈值，持续10分钟"
+
+  - name: audit_llm
+    rules:
+      - alert: LLMCallFailureRateHigh
+        expr: |
+          (
+            sum(rate(llm_request_total{status="error"}[5m]))
+            /
+            sum(rate(llm_request_total[5m]))
+          ) > 0.30
+        for: 3m
+        labels:
+          severity: critical
+          team: ai
+        annotations:
+          summary: "LLM调用失败率 > 30%"
+          description: "LLM调用失败率为 {{ $value | humanizePercentage }}，超过30%阈值，持续3分钟\n建议: 检查Ollama/DeepSeek服务可用性、网络连接和配额"
+
+      - alert: LLMAPIErrorRateHigh
+        expr: |
+          (
+            sum(rate(llm_errors_total[5m])) /
+            sum(rate(llm_calls_total[5m]))
+          ) > 0.15
+        for: 3m
+        labels:
+          severity: critical
+          team: ai
+        annotations:
+          summary: "LLM API错误率过高"
+          description: "LLM API整体错误率为 {{ $value | humanizePercentage }}，超过15%阈值，持续3分钟\n请检查Ollama/DeepSeek服务可用性"
+
+      - alert: CircuitBreakerOpen
+        expr: llm_circuit_breaker_state >= 2
+        for: 5m
+        labels:
+          severity: critical
+          team: ai
+        annotations:
+          summary: "LLM熔断器已打开"
+          description: "Provider {{ $labels.provider }} 熔断器状态为 {{ $value }}（2=open），已持续5分钟\n系统将降级到备用模型或返回错误"
+
+      - alert: LLMLatencyHigh
+        expr: |
+          histogram_quantile(0.95, rate(llm_request_duration_seconds_bucket[5m])) > 60
+        for: 5m
+        labels:
+          severity: warning
+          team: ai
+        annotations:
+          summary: "LLM调用延迟过高"
+          description: "LLM P95调用延迟为 {{ $value }}秒，超过60秒阈值，持续5分钟\n建议: 检查模型负载和硬件资源"
+
+  - name: audit_outbox
+    rules:
+      - alert: OutboxMessageBacklog
+        expr: outbox_pending_count > 100
+        for: 5m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: "Outbox消息积压 > 100"
+          description: "当前Outbox待处理消息数为 {{ $value }}，超过100条阈值，持续5分钟\n建议: 检查OutboxWorker状态和下游服务可用性"
+
+      - alert: OutboxMessageBacklogCritical
+        expr: outbox_pending_count > 500
+        for: 3m
+        labels:
+          severity: critical
+          team: backend
+        annotations:
+          summary: "Outbox消息严重积压"
+          description: "当前Outbox待处理消息数为 {{ $value }}，超过500条阈值，持续3分钟\n紧急: 可能导致知识库数据不一致"
+
+      - alert: DeadLetterBacklog
+        expr: increase(dead_letter_messages_total[5m]) > 100
+        for: 5m
+        labels:
+          severity: critical
+          team: backend
+        annotations:
+          summary: "死信消息积压过多"
+          description: "过去5分钟内产生 {{ $value }} 条死信消息，超过100条阈值"
+
+  - name: audit_cache
+    rules:
+      - alert: CacheHitRateLow
+        expr: cache_hit_rate < 0.50
+        for: 10m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: "缓存命中率 < 50%"
+          description: "缓存命中率为 {{ $value | humanizePercentage }}，低于50%阈值，持续10分钟\n建议: 检查缓存策略、TTL配置和数据访问模式"
+
+      - alert: CacheHitRateCritical
+        expr: cache_hit_rate < 0.15
+        for: 5m
+        labels:
+          severity: critical
+          team: backend
+        annotations:
+          summary: "缓存命中率严重过低"
+          description: "缓存命中率为 {{ $value | humanizePercentage }}，低于15%阈值，持续5分钟\n紧急: 大量请求穿透到数据库，可能导致级联故障"
+
+      - alert: CacheEvictionRateHigh
+        expr: rate(cache_evictions_total[5m]) > 100
+        for: 5m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: "缓存驱逐率过高"
+          description: "缓存驱逐率为 {{ $value }}/s，持续5分钟\n建议: 增加缓存容量或优化缓存策略"
+
+  - name: audit_business
+    rules:
+      - alert: HighAnalysisFailureRate
+        expr: |
+          rate(http_requests_total{status=~"5..", handler=~".*analy.*"}[5m])
+          /
+          rate(http_requests_total{handler=~".*analy.*"}[5m]) > 0.1
+        for: 2m
+        labels:
+          severity: critical
+          team: ai
+        annotations:
+          summary: "分析任务失败率过高"
+          description: "分析接口5xx失败率为 {{ $value | humanizePercentage }}，超过10%阈值，持续2分钟\n请检查LLM服务和文档解析器状态"
+
+      - alert: KnowledgeSearchLatencyHigh
+        expr: histogram_quantile(0.95, rate(knowledge_search_duration_seconds_bucket[5m])) > 10
+        for: 5m
+        labels:
+          severity: warning
+          team: ai
+        annotations:
+          summary: "知识库搜索延迟过高"
+          description: "知识库搜索P95延迟为 {{ $value }}秒，超过10秒阈值，持续5分钟\n可能原因: ChromaDB性能瓶颈/向量索引需重建"
+
+      - alert: AnalysisTaskTimeoutHigh
+        expr: |
+          rate(analysis_tasks_total{status="timeout"}[5m])
+          /
+          rate(analysis_tasks_total[5m]) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          team: ai
+        annotations:
+          summary: "分析任务超时率过高"
+          description: "分析任务超时率为 {{ $value | humanizePercentage }}，超过5%阈值，持续5分钟\n建议调整超时时间或优化分析流程"
+
+      - alert: DocumentUploadSizeAnomaly
+        expr: histogram_quantile(0.99, rate(document_upload_size_bytes_bucket[1h])) > 104857600
+        for: 10m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: "检测到超大文档上传"
+          description: "P99文档上传大小超过100MB({{ $value }} bytes)，持续10分钟\n请确认是否为正常业务行为或滥用"
+
+      - alert: ActiveUsersSpike
+        expr: active_users_current > 100
+        for: 5m
+        labels:
+          severity: warning
+          team: infra
+        annotations:
+          summary: "在线用户数激增"
+          description: "当前在线用户数为 {{ $value }}人，超过100人阈值，持续5分钟\n请关注系统负载和资源使用情况"
+
+  - name: audit_celery
+    rules:
+      - alert: CeleryTaskHighFailureRate
+        expr: |
+          (
+            sum(rate(celery_task_total{status="failed"}[5m]))
+            /
+            sum(rate(celery_task_total[5m]))
+          ) > 0.10
+        for: 5m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: "Celery任务失败率过高"
+          description: "过去5分钟内Celery任务失败率为 {{ $value | humanizePercentage }}，超过10%阈值"
+
+      - alert: CeleryTaskStuck
+        expr: celery_task_duration_seconds_bucket{le="+Inf"} - celery_task_duration_seconds_count > 50
+        for: 10m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: "Celery任务积压"
+          description: "队列中积压任务超过50个"
+
+  - name: audit_knowledge
+    rules:
+      - alert: KnowledgeSubsystemDown
+        expr: kb_subsystem_available == 0
+        for: 3m
+        labels:
+          severity: warning
+          team: ai
+        annotations:
+          summary: "知识库子系统不可用"
+          description: "子系统 {{ $labels.subsystem }} 不可用，检索质量可能降级"
+
+      - alert: KnowledgeSearchHighFailureRate
+        expr: |
+          (
+            sum(rate(kb_search_total{status="error"}[5m]))
+            /
+            sum(rate(kb_search_total[5m]))
+          ) > 0.10
+        for: 5m
+        labels:
+          severity: warning
+          team: ai
+        annotations:
+          summary: "知识库检索失败率过高"
+          description: "检索失败率为 {{ $value | humanizePercentage }}"
+
+  - name: audit_model
+    rules:
+      - alert: ModelLoadFailed
+        expr: model_load_total{status="error"} > 0
+        for: 1m
+        labels:
+          severity: critical
+          team: ai
+        annotations:
+          summary: "ML模型加载失败"
+          description: "模型 {{ $labels.model_name }} 加载失败"

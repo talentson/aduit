@@ -1,0 +1,156 @@
+# 运维操作手册 (R138)
+
+## 1. 启动与停止
+
+### 本地开发
+
+```bash
+# 启动
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+
+# 或使用脚本
+python scripts/quick_start.py
+```
+
+### Docker
+
+```bash
+# 启动
+docker-compose up -d
+
+# 查看日志
+docker-compose logs -f api
+
+# 停止
+docker-compose down
+
+# 重启
+docker-compose restart api
+```
+
+## 2. 健康检查
+
+| 端点 | 用途 |
+| --- | --- |
+| `GET /api/_health_ping` | 轻量探针(无依赖) |
+| `GET /api/v1/health/live` | 存活探针 |
+| `GET /api/v1/health/ready` | 就绪探针(综合检查) |
+| `GET /api/v1/health/detailed` | 详细健康(含依赖) |
+| `GET /api/v1/system/metrics` | Prometheus 指标 |
+
+## 3. 日志
+
+### 查看实时日志
+
+```bash
+# Docker
+docker-compose logs -f --tail=100 api
+
+# 本地
+tail -f logs/audit.log
+```
+
+### 日志结构
+
+```json
+{
+  "timestamp": "2026-06-08T13:14:56.123Z",
+  "level": "INFO",
+  "logger": "audit.api",
+  "message": "...",
+  "request_id": "uuid",
+  "user_id": "uuid",
+  "duration_ms": 45.2
+}
+```
+
+## 4. 常见问题(故障排查)
+
+### Q1: 启动报 SECRET_KEY 错误
+
+**解决:** 设置 `SECRET_KEY` 环境变量,或留空让系统自动生成并持久化到 `data/.secret_key`。
+
+### Q2: 数据库表不存在
+
+**解决:** 运行 `python -m app.scripts.bootstrap` 或重启服务(自动建表)。
+
+### Q3: 端口被占用
+
+服务会自动 +1 尝试(最多 10 次)。若仍冲突:
+```bash
+lsof -i :8000  # 查看占用
+kill -9 <pid>  # 释放
+```
+
+### Q4: Chroma 损坏
+
+```bash
+# 自动修复(开发模式)
+python scripts/rebuild_vector_index.py
+
+# 手动清理
+rm -rf data/chroma/*
+python scripts/import_seed_knowledge.py
+```
+
+### Q5: 限流太严
+
+- 调整 `RATE_LIMIT_REQUESTS`(默认 60/分钟)
+- 加白名单:在 `app/middleware/__init__.py` 中扩展
+
+### Q6: 慢请求
+
+- 查看 `audit_api_request_duration_ms` 指标
+- `SLOW_REQUEST_THRESHOLD_MS=1000` 触发慢请求日志
+- 检查 DB 慢查询: `audit_db_slow_queries_total`
+
+## 5. 性能调优
+
+### 5.1 数据库
+
+- SQLite: 适合小规模(< 1000 并发)
+- Postgres: 调大连接池 `pool_size=20, max_overflow=40`
+
+### 5.2 缓存
+
+- 启用 Redis:`REDIS_URL=redis://...`
+- 调整 TTL:`CACHE_TTL_SECONDS=600`
+
+### 5.3 Worker 数
+
+- 经验值:`workers = 2 * CPU_cores + 1`
+- 监控:CPU < 70% + QPS 满足即可
+
+## 6. 安全
+
+### 6.1 密钥轮换
+
+```bash
+# 1. 生成新密钥
+python -c "import secrets; print(secrets.token_urlsafe(43))"
+
+# 2. 更新环境变量并重启
+# 3. 旧 JWT 全部失效,用户需重新登录
+```
+
+### 6.2 审计日志
+
+- 自动哈希链校验(R116 已验证)
+- 导出:`GET /api/v1/audit/export`
+
+## 7. 灾难恢复
+
+### RPO / RTO
+
+| 场景 | RPO | RTO |
+| --- | --- | --- |
+| 单实例 | 0(本地持久化) | < 1min(重启) |
+| Postgres | 5min(WAL 归档) | 30min(冷备恢复) |
+
+### 流程
+
+1. 启动备用实例
+2. 恢复数据库(从备份)
+3. 启动 API
+4. 验证健康检查
+5. 切流量

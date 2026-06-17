@@ -46,7 +46,7 @@ function Reports() {
   const fetchList = async () => {
     setLoading(true)
     try {
-      const response = await bidReviewAPI.reports.list()
+      const response = await bidReviewAPI.reports.list() as any
       setReports(response.data?.data || response.data || [])
     } catch {
       message.error('加载报告列表失败')
@@ -79,7 +79,7 @@ function Reports() {
 
   const handleDownload = async (id: string) => {
     try {
-      const response = await bidReviewAPI.reports.download(id)
+      const response = await bidReviewAPI.reports.download(id) as any
       const url = window.URL.createObjectURL(new Blob([response.data]))
       const link = document.createElement('a')
       link.href = url
@@ -95,7 +95,7 @@ function Reports() {
 
   const handleView = async (id: string) => {
     try {
-      const response = await bidReviewAPI.reports.getById(id)
+      const response = await bidReviewAPI.reports.getById(id) as any
       setDetailData(response.data?.data || response.data)
       setDetailOpen(true)
     } catch {

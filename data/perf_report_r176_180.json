@@ -1,0 +1,22 @@
+{
+  "timestamp": "2026-06-08 15:34:17",
+  "results": [
+    {
+      "name": "async_io",
+      "duration_sec": 0.09958039998309687,
+      "operations": 200,
+      "ops_per_sec": 2008.427361548545,
+      "avg_latency_ms": 9.74580500042066,
+      "p50_latency_ms": 8.899100008420646,
+      "p95_latency_ms": 18.59839999815449,
+      "p99_latency_ms": 18.679100030567497,
+      "min_latency_ms": 4.699899989645928,
+      "max_latency_ms": 18.688199983444065,
+      "memory_mb": 0.25,
+      "extra": {
+        "concurrency": 20
+      }
+    }
+  ],
+  "bottlenecks": []
+}

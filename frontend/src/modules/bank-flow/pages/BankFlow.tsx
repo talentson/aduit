@@ -18,7 +18,8 @@ import {
   DollarOutlined,
 } from '@ant-design/icons'
 import { bankFlowAPI } from '../../../api'
-import { PageHeader, DataTable, MetricCard } from '../../../components/common'
+import { PageHeader, DataTable, MetricCard, PageSkeleton } from '../../../components/common'
+import type { DataTableColumn } from '../../../components/common/DataTable'
 import type { BankFlowTransaction } from '../../../types'
 import styles from './BankFlow.module.css'
 
@@ -45,10 +46,10 @@ function BankFlow() {
       message.success('分析完成')
 
       const anomaliesResponse = await bankFlowAPI.getAnomalies()
-      const anomalies = anomaliesResponse.data?.data || anomaliesResponse.data || []
+      const anomalies = (anomaliesResponse as any)?.data || anomaliesResponse || []
 
       const statsResponse = await bankFlowAPI.getStats()
-      const stats = statsResponse.data?.data || statsResponse.data || {}
+      const stats = (statsResponse as any)?.data || statsResponse || {}
 
       const transformedTransactions = Array.isArray(anomalies)
         ? anomalies.map((item: Record<string, unknown>, index: number) => ({
@@ -77,7 +78,7 @@ function BankFlow() {
     return false
   }
 
-  const columns = [
+  const columns: DataTableColumn<BankFlowTransaction>[] = [
     {
       title: '日期',
       dataIndex: 'date',

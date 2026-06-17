@@ -1,9 +1,70 @@
 import api from './client'
+import { sseClient } from '../utils/sseClient'
+import type { AnalysisRequest, AnalysisResponse, AIChatRequest, AIChatResponse } from '../types'
 
+/** AI 分析 API — 对应后端 /analysis 路由 */
+export const analysisAPI = {
+  /** 分析文档 — 对应 POST /analysis/analyze */
+  analyze: (data: AnalysisRequest) =>
+    api.post<AnalysisResponse>('/analysis/analyze', data),
+
+  /** 流式分析 — 对应 POST /analysis/stream (SSE) */
+  analyzeStream: async (
+    data: AnalysisRequest,
+    onChunk: (text: string) => void,
+    onDone: (result: AnalysisResponse) => void,
+    onError: (err: Error) => void,
+  ) => {
+    try {
+      await sseClient.stream<AnalysisResponse>(
+        { url: '/analysis/stream', body: data },
+        { onChunk, onResult: onDone },
+      )
+    } catch (err) {
+      onError(err as Error)
+    }
+  },
+
+  /** AI 对话 — 对应 POST /analysis/chat */
+  chat: (data: { message: string; system_prompt?: string; temperature?: number }, opts?: { signal?: AbortSignal }) =>
+    api.post<{ role: string; content: string }>('/analysis/chat', data, opts),
+
+  /** AI 流式对话 — 对应 POST /analysis/chat/stream (SSE) */
+  chatStream: async (
+    data: { message: string; system_prompt?: string; temperature?: number },
+    onChunk: (text: string) => void,
+    onDone: () => void,
+    onError: (err: Error) => void,
+  ) => {
+    try {
+      await sseClient.stream<void>(
+        { url: '/analysis/chat/stream', body: data },
+        { onChunk, onResult: onDone },
+      )
+    } catch (err) {
+      onError(err as Error)
+    }
+  },
+
+  /** 取证分析 — 对应 POST /analysis/forensics */
+  forensics: (data: { document_text: string; evidence_issues?: string[]; project_context?: string }, opts?: { signal?: AbortSignal }) =>
+    api.post('/analysis/forensics', data, opts),
+
+  /** AI 工作台 — 对应 POST /analysis/workbench */
+  workbench: (data: { document_text: string; project_id?: string; auto_create_evidence?: boolean; knowledge_top_k?: number }, opts?: { signal?: AbortSignal }) =>
+    api.post('/analysis/workbench', data, opts),
+}
+
+/** AI API（兼容旧调用）— 内部转发到 /analysis 路由 */
 export const aiAPI = {
-  chat: (query: string, context?: Record<string, any>) =>
-    api.post('/ai/chat', null, { params: { query, context } }),
-  analyzeData: (data: Record<string, any>) => api.post('/ai/analyze', data),
-  generateContent: (prompt: string, context?: Record<string, any>) =>
-    api.post('/ai/generate', null, { params: { prompt, context } }),
+  /** 对话 — 对应 POST /analysis/chat */
+  chat: (data: AIChatRequest, opts?: { signal?: AbortSignal }) =>
+    api.post<AIChatResponse>('/analysis/chat', {
+      message: data.message,
+      temperature: 0.1,
+    }, opts),
+
+  /** 历史记录（后端无对应端点，返回空数组） */
+  getHistory: (_opts?: { signal?: AbortSignal }) =>
+    Promise.resolve([]),
 }

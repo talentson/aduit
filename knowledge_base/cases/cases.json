@@ -1,28 +1,172 @@
 {
-  "CASE_20260415154305": {
-    "case_id": "CASE_20260415154305",
-    "case_name": "某市财政局预算执行审计案例",
+  "CASE_2026_001": {
+    "case_id": "CASE_2026_001",
+    "case_name": "某市财政局2023年度预算执行审计案例",
     "case_type": "预算执行审计",
     "audit_target": "某市财政局",
     "audit_period": "2023年度",
     "issues": [
-      {
-        "description": "预算执行偏差问题",
-        "severity": "一般"
-      }
+      {"description": "部分专项资金预算执行进度缓慢,年末突击花钱", "severity": "重要"},
+      {"description": "三公经费管理不规范,公务用车运行维护费超预算", "severity": "一般"},
+      {"description": "部分转移支付资金拨付不及时", "severity": "一般"}
     ],
-    "methods": [
-      "检查法",
-      "分析性复核"
+    "methods": ["检查法", "分析性复核", "抽样审计"],
+    "regulations": ["中华人民共和国审计法", "中华人民共和国预算法"],
+    "lessons": "加强预算执行监控,建立预算执行进度定期通报机制,完善三公经费管理制度,优化转移支付资金拨付流程。",
+    "created_at": "2026-05-02T09:00:00",
+    "tags": ["预算执行", "财政", "专项资金"]
+  },
+  "CASE_2026_002": {
+    "case_id": "CASE_2026_002",
+    "case_name": "某国有大型企业2022年度财务收支审计案例",
+    "case_type": "财务收支审计",
+    "audit_target": "某国有大型企业",
+    "audit_period": "2022年度",
+    "issues": [
+      {"description": "存货跌价准备计提不足,虚增资产", "severity": "重大"},
+      {"description": "部分关联交易披露不充分", "severity": "重要"},
+      {"description": "应收账款坏账准备估计不合理", "severity": "一般"}
     ],
-    "regulations": [
-      "中华人民共和国预算法"
+    "methods": ["检查法", "函证法", "重新计算", "分析性复核"],
+    "regulations": ["中华人民共和国审计法", "企业内部控制基本规范"],
+    "lessons": "完善存货跌价测试模型,加强关联交易审批和披露,定期评估应收账款回收风险。",
+    "created_at": "2026-05-02T09:01:00",
+    "tags": ["国有企业", "财务收支", "存货"]
+  },
+  "CASE_2026_003": {
+    "case_id": "CASE_2026_003",
+    "case_name": "某高速公路建设项目跟踪审计案例",
+    "case_type": "建设项目审计",
+    "audit_target": "某高速公路建设指挥部",
+    "audit_period": "2021-2023年",
+    "issues": [
+      {"description": "工程变更管理不规范,部分变更未按规定审批", "severity": "重要"},
+      {"description": "征地拆迁补偿款发放不及时", "severity": "一般"},
+      {"description": "工程监理费用偏高", "severity": "一般"}
     ],
-    "lessons": "加强预算执行监控，及时调整预算",
-    "created_at": "2026-04-15T15:43:05.804311",
-    "tags": [
-      "预算",
-      "执行"
-    ]
+    "methods": ["检查法", "现场观察", "重新计算"],
+    "regulations": ["中华人民共和国审计法", "中华人民共和国招标投标法"],
+    "lessons": "建立工程变更分级审批制度,完善征地拆迁资金支付流程,加强监理费用审核。",
+    "created_at": "2026-05-02T09:02:00",
+    "tags": ["建设项目", "跟踪审计", "工程变更"]
+  },
+  "CASE_2026_004": {
+    "case_id": "CASE_2026_004",
+    "case_name": "某医院2022年度财务审计案例",
+    "case_type": "财务收支审计",
+    "audit_target": "某公立医院",
+    "audit_period": "2022年度",
+    "issues": [
+      {"description": "药品采购价格高于招标价", "severity": "重要"},
+      {"description": "部分医疗收费项目自立项目收费", "severity": "一般"},
+      {"description": "医保结算不规范", "severity": "一般"}
+    ],
+    "methods": ["检查法", "抽样审计", "比较分析"],
+    "regulations": ["中华人民共和国审计法", "医院财务制度"],
+    "lessons": "加强药品采购价格监控,严格执行收费目录管理,规范医保结算流程。",
+    "created_at": "2026-05-02T09:03:00",
+    "tags": ["医院", "卫生", "采购"]
+  },
+  "CASE_2026_005": {
+    "case_id": "CASE_2026_005",
+    "case_name": "某商业银行2022年度信贷资产审计案例",
+    "case_type": "金融审计",
+    "audit_target": "某商业银行",
+    "audit_period": "2022年度",
+    "issues": [
+      {"description": "贷款五级分类不准确,部分不良贷款未及时识别", "severity": "重大"},
+      {"description": "贷后管理不到位", "severity": "重要"},
+      {"description": "内部控制存在缺陷", "severity": "一般"}
+    ],
+    "methods": ["检查法", "函证法", "抽样审计", "穿行测试"],
+    "regulations": ["商业银行风险监管核心指标", "贷款风险分类指引"],
+    "lessons": "完善贷款分类认定机制,加强贷后跟踪管理,优化信贷业务流程控制。",
+    "created_at": "2026-05-02T09:04:00",
+    "tags": ["金融", "银行", "信贷"]
+  },
+  "CASE_2026_006": {
+    "case_id": "CASE_2026_006",
+    "case_name": "某省属高校2022年度财务审计案例",
+    "case_type": "财务收支审计",
+    "audit_target": "某省属高校",
+    "audit_period": "2022年度",
+    "issues": [
+      {"description": "科研经费支出结构不合理,管理费占比偏高", "severity": "一般"},
+      {"description": "部分专项经费结余过大", "severity": "一般"},
+      {"description": "资产处置程序不规范", "severity": "一般"}
+    ],
+    "methods": ["检查法", "分析性复核"],
+    "regulations": ["高等学校财务制度", "中华人民共和国审计法"],
+    "lessons": "优化科研经费管理费计提方式,加强专项经费使用进度管理,规范资产处置审批流程。",
+    "created_at": "2026-05-02T09:05:00",
+    "tags": ["高校", "教育", "科研经费"]
+  },
+  "CASE_2026_007": {
+    "case_id": "CASE_2026_007",
+    "case_name": "某县扶贫专项资金审计案例",
+    "case_type": "专项资金审计",
+    "audit_target": "某县扶贫开发办公室",
+    "audit_period": "2020-2022年",
+    "issues": [
+      {"description": "部分扶贫项目实施进度滞后", "severity": "重要"},
+      {"description": "扶贫资金账务处理不规范", "severity": "一般"},
+      {"description": "部分项目档案资料不完整", "severity": "一般"}
+    ],
+    "methods": ["检查法", "现场观察", "询问"],
+    "regulations": ["中华人民共和国审计法", "财政专项扶贫资金管理办法"],
+    "lessons": "建立扶贫项目进度预警机制,加强资金账务规范化管理,完善项目档案管理。",
+    "created_at": "2026-05-02T09:06:00",
+    "tags": ["扶贫", "专项资金", "民生"]
+  },
+  "CASE_2026_008": {
+    "case_id": "CASE_2026_008",
+    "case_name": "某上市公司2022年度财报审计案例",
+    "case_type": "注册会计师审计",
+    "audit_target": "某上市公司",
+    "audit_period": "2022年度",
+    "issues": [
+      {"description": "商誉减值测试方法不合理", "severity": "重大"},
+      {"description": "收入确认时点存在跨期问题", "severity": "重要"},
+      {"description": "关联方交易披露不充分", "severity": "重要"}
+    ],
+    "methods": ["检查法", "函证法", "重新计算", "穿行测试"],
+    "regulations": ["企业会计准则", "中国注册会计师审计准则"],
+    "lessons": "完善商誉减值测试模型,规范收入确认政策,加强关联方识别和披露。",
+    "created_at": "2026-05-02T09:07:00",
+    "tags": ["上市公司", "财报", "商誉"]
+  },
+  "CASE_2026_009": {
+    "case_id": "CASE_2026_009",
+    "case_name": "某市政府采购专项审计案例",
+    "case_type": "专项审计",
+    "audit_target": "某市政府采购中心",
+    "audit_period": "2022年度",
+    "issues": [
+      {"description": "部分采购方式选择不当", "severity": "重要"},
+      {"description": "采购档案管理不规范", "severity": "一般"},
+      {"description": "供应商资质审核不严", "severity": "一般"}
+    ],
+    "methods": ["检查法", "抽样审计", "比较分析"],
+    "regulations": ["中华人民共和国政府采购法", "中华人民共和国招标投标法"],
+    "lessons": "完善采购方式选择决策机制,加强采购档案规范化管理,严格供应商资质审核。",
+    "created_at": "2026-05-02T09:08:00",
+    "tags": ["政府采购", "招投标", "采购"]
+  },
+  "CASE_2026_010": {
+    "case_id": "CASE_2026_010",
+    "case_name": "某市社保基金审计案例",
+    "case_type": "社保基金审计",
+    "audit_target": "某市社保局",
+    "audit_period": "2022年度",
+    "issues": [
+      {"description": "重复参保人员清理不到位", "severity": "重要"},
+      {"description": "部分待遇支付标准执行不准确", "severity": "一般"},
+      {"description": "历史欠费催缴不力", "severity": "一般"}
+    ],
+    "methods": ["检查法", "数据分析", "抽样审计"],
+    "regulations": ["中华人民共和国社会保险法", "社保基金管理办法"],
+    "lessons": "建立跨部门数据共享机制,加强待遇支付复核,完善欠费催缴制度。",
+    "created_at": "2026-05-02T09:09:00",
+    "tags": ["社保", "民生", "基金"]
   }
 }

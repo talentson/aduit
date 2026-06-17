@@ -3,15 +3,53 @@
   align-items: center;
   justify-content: center;
   min-height: 100vh;
-  background: #f0f2f5;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
 }
 
 .card {
-  width: 400px;
+  width: 420px;
+  border-radius: 12px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.15);
 }
 
-.card :global(.ant-card-head-title) {
+.title {
   text-align: center;
-  font-size: 24px;
-  color: var(--color-primary);
+  font-size: 26px;
+  font-weight: 600;
+  color: var(--color-primary, #1677ff);
+  margin-bottom: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.titleIcon {
+  font-size: 30px;
+}
+
+.strengthBar {
+  margin-top: -16px;
+  margin-bottom: 8px;
+  padding: 0 4px;
+}
+
+.strengthLabel {
+  font-size: 12px;
+  margin-top: 2px;
+  display: inline-block;
+}
+
+.attemptHint {
+  text-align: center;
+  font-size: 12px;
+  color: #ff4d4f;
+  margin-top: -8px;
+}
+
+@media (max-width: 576px) {
+  .card {
+    width: calc(100vw - 32px);
+    margin: 16px;
+  }
 }

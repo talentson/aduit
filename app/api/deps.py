@@ -1,120 +1,252 @@
-"""
-API依赖注入模块
-提供FastAPI依赖注入函数
-"""
+"""API 依赖注入 - 统一入口。
 
-from typing import AsyncGenerator, Optional
-from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+Round 3 增强:
+  - 显式 re-export get_settings 防止循环 import
+  - 删除残留的旧符号注释
+"""
+from __future__ import annotations
+
+from collections.abc import AsyncGenerator
+
+from fastapi import Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import Request
 
-from app.database.config import AsyncSessionLocal
-from app.services.interfaces import IUserService
-from app.services.impl import UserService
-from app.repositories.interfaces import IUserRepository
-from app.repositories.impl import UserRepository
-from app.domain.entities import User
-from app.core.di import get_container, ServiceLifetime
-
-# JWT认证
-security = HTTPBearer(auto_error=False)
+# Round 3: 显式 re-export,让旧代码 `from app.api.deps import get_settings` 仍然工作
+from app.core.config import Settings, get_settings
+from app.core.container import get_container
 
 
+# ─── 配置 ───
+def settings_dep() -> Settings:
+    """Settings 依赖 - 唯一入口。"""
+    return get_settings()
+
+
+# ─── 兼容旧名称 (避免破坏现有 imports) ───
+get_settings_dep = settings_dep
+
+
+# ─── 数据库 ───
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
-    """获取数据库会话"""
-    async with AsyncSessionLocal() as session:
-        try:
-            yield session
-        finally:
-            await session.close()
-
-
-def get_user_repository(db: AsyncSession = Depends(get_db)) -> IUserRepository:
-    """获取用户仓储"""
-    return UserRepository(db)
-
-
-def get_user_service(repo: IUserRepository = Depends(get_user_repository)) -> IUserService:
-    """获取用户服务"""
-    return UserService(repo)
-
-
-async def get_current_user(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
-    user_service: IUserService = Depends(get_user_service)
-) -> User:
-    """
-    获取当前登录用户
-    
-    从JWT Token中解析用户信息
-    """
-    from jose import JWTError, jwt
-    from app.core.config import settings
-    
-    if not credentials:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="未提供认证凭证",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    
+    """获取数据库 session — 只读/无事务场景,session 由上下文管理器自动关闭。"""
+    container = get_container()
+    db = container.database()
+    session: AsyncSession | None = None
     try:
-        payload = jwt.decode(
-            credentials.credentials,
-            settings.SECRET_KEY,
-            algorithms=[settings.ALGORITHM]
-        )
-        user_id: int = payload.get("sub")
-        if user_id is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="无效的认证凭证",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-    except JWTError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="无效的认证凭证",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    
-    user = await user_service.get_user_by_id(user_id)
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="用户不存在",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    
-    if not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="用户已被停用"
-        )
-    
+        async with db.session() as session:
+            yield session
+    except Exception:
+        # session 由 async with 自动回滚和关闭
+        raise
+
+
+async def get_db_transaction() -> AsyncGenerator[AsyncSession, None]:
+    """获取事务 session — 写入场景,事务由上下文管理器自动提交/回滚。"""
+    container = get_container()
+    db = container.database()
+    session: AsyncSession | None = None
+    try:
+        async with db.transaction() as session:
+            yield session
+    except Exception:
+        # transaction 由 async with 自动回滚和关闭
+        raise
+
+
+async def get_db_health() -> dict:
+    db = get_container().database()
+    try:
+        return await db.health()
+    except Exception as e:
+        return {"status": "disconnected", "message": str(e)}
+
+
+# ─── 用户认证 ───
+def _normalize_user_id(value) -> str:
+    """将 JWT sub 字段归一化为字符串。"""
+    from app.core.utils import to_uuid_str
+    if value is None:
+        return ""
+    return to_uuid_str(value)
+
+
+async def get_current_user(request: Request):
+    """从 Bearer Token 解析当前用户信息 (轻量级, 不查 DB)。
+
+    修复要点:
+      - token 提取使用 removeprefix 代替 replace,避免重复替换
+      - token 解析逻辑与 auth.py 的 logout 端点保持一致
+      - 黑名单检查失败不阻塞主流程
+    """
+    if hasattr(request.state, "current_user"):
+        return request.state.current_user
+
+    auth_header = request.headers.get("Authorization", "")
+    if not auth_header.startswith("Bearer "):
+        raise HTTPException(401, "Missing or invalid authorization header")
+
+    from app.core.security import decode_token
+    # 使用 removeprefix 安全提取 token(与 auth.py logout 保持一致)
+    token = auth_header.removeprefix("Bearer ").strip()
+    settings = get_settings()
+    try:
+        payload = decode_token(token, settings.secret_key, expected_type="access")
+    except Exception as e:
+        raise HTTPException(401, "Invalid credentials") from e
+
+    # R92: 检查 token 是否被吊销(与 auth.py check_token_revoked 逻辑一致)
+    try:
+        from app.core.token_blacklist import get_blacklist
+        jti = payload.get("jti")
+        if jti and get_blacklist().is_revoked(jti):
+            raise HTTPException(401, "Token has been revoked")
+    except HTTPException:
+        raise
+    except Exception:
+        # 黑名单不可用不阻塞主流程
+        pass
+
+    user_id = payload.get("sub")
+    role = payload.get("role", "user")
+    if not user_id:
+        raise HTTPException(401, "Invalid credentials")
+
+    user_info = {"id": _normalize_user_id(user_id), "role": role}
+    request.state.current_user = user_info
+    return user_info
+
+
+async def get_active_user(
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+):
+    """验证 token 并从数据库获取完整用户对象。"""
+    from sqlalchemy import select
+    from app.infrastructure.models import User
+
+    user_info = await get_current_user(request)
+    result = await session.execute(select(User).where(User.id == user_info["id"]))
+    user = result.scalar_one_or_none()
+    if not user or not user.is_active:
+        raise HTTPException(401, "User not found or disabled")
     return user
 
 
-async def get_current_active_user(
-    current_user: User = Depends(get_current_user)
-) -> User:
-    """获取当前活跃用户"""
-    if not current_user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="用户已被停用"
-        )
-    return current_user
+async def require_admin(user: dict = Depends(get_current_user)) -> dict:
+    if user.get("role") not in ("admin", "superadmin"):
+        raise HTTPException(403, "Admin privileges required")
+    return user
 
 
-async def get_current_admin_user(
-    current_user: User = Depends(get_current_user)
-) -> User:
-    """获取当前管理员用户"""
-    from app.domain.entities import UserRole
-    if not current_user.is_superuser and current_user.role != UserRole.ADMIN:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="需要管理员权限"
-        )
-    return current_user
+async def get_current_user_optional(request: Request) -> dict | None:
+    """获取当前用户(可选,无 token 时返回 None,用于聚合 API 等允许匿名的端点)。"""
+    try:
+        return await get_current_user(request)
+    except HTTPException:
+        return None
+
+
+# ─── 服务注入 (统一通过容器) ───
+async def get_ai_service():
+    return get_container().ai_service()
+
+
+async def get_knowledge_service():
+    return get_container().knowledge_service()
+
+
+async def get_audit_service():
+    return get_container().audit_service()
+
+
+async def get_report_service():
+    return get_container().report_service()
+
+
+async def get_vector_store():
+    return get_container().vector_store()
+
+
+async def get_llm_manager():
+    return get_container().llm_manager()
+
+
+async def get_evidence_service():
+    return get_container().evidence_service()
+
+
+async def get_document_service():
+    return get_container().document_service()
+
+
+async def get_cache_dep():
+    """Cache 依赖 - 从容器获取单例,避免连接泄漏。"""
+    from app.core.container import get_container
+    return get_container().cache()
+
+
+async def get_embedding_health() -> dict:
+    """Embedding 健康检查 - 真实检查 vector store 状态。"""
+    try:
+        from app.core.container import get_container
+        container = get_container()
+        if not container.has("vector_store"):
+            return {"status": "unavailable", "message": "vector_store not registered"}
+        vs = container.vector_store()
+        if vs is None:
+            return {"status": "unavailable", "message": "vector_store is None"}
+        if not getattr(vs, "_initialized", False):
+            return {"status": "initializing", "message": "vector_store not yet initialized"}
+        return {"status": "ready", "backend": getattr(vs, "_backend", "unknown")}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+async def get_llm_health() -> dict:
+    """LLM 健康检查 - 真实检查 LLM manager 状态。"""
+    try:
+        from app.core.container import get_container
+        container = get_container()
+        if not container.has("llm_manager"):
+            return {"status": "unavailable", "message": "llm_manager not registered"}
+        mgr = container.llm_manager()
+        if mgr is None:
+            return {"status": "unavailable", "message": "llm_manager is None"}
+        primary = getattr(mgr, "primary", None)
+        if primary is None:
+            return {"status": "ready", "provider": "none", "fallback": "rule_engine"}
+        provider = getattr(primary, "provider_name", "unknown")
+        return {"status": "ready", "provider": provider}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+# Round 3: get_settings 已从 app.core.config 显式 re-export,旧代码可用
+# 此处不再保留重复定义
+
+
+__all__ = [
+    "Settings",
+    "get_settings",  # 来自 app.core.config (lru_cache 单例)
+    "settings_dep",
+    "get_settings_dep",
+    "get_db",
+    "get_db_transaction",
+    "get_db_health",
+    "get_current_user",
+    "get_current_user_optional",
+    "get_active_user",
+    "require_admin",
+    "get_ai_service",
+    "get_knowledge_service",
+    "get_audit_service",
+    "get_report_service",
+    "get_vector_store",
+    "get_llm_manager",
+    "get_evidence_service",
+    "get_document_service",
+    "get_cache_dep",
+    "get_embedding_health",
+    "get_llm_health",
+]

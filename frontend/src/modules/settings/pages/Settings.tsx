@@ -51,11 +51,13 @@ function Settings() {
     setProfileLoading(true)
     try {
       const response = await authAPI.getCurrentUser()
-      if (response.data) {
-        setUser(response.data)
+      if (response) {
+        setUser(response)
       }
     } catch {
-      console.error('Failed to fetch current user')
+      if (import.meta.env.DEV) {
+        console.error('Failed to fetch current user')
+      }
     } finally {
       setProfileLoading(false)
     }
@@ -100,10 +102,10 @@ function Settings() {
   const handleMFASetup = async () => {
     try {
       const response = await authAPI.setupMFA()
-      if (response.data) {
+      if (response) {
         setMfaSetupData({
-          secret: response.data.secret,
-          qr_code_url: response.data.qr_code_url,
+          secret: response.secret,
+          qr_code_url: response.qr_code_url,
         })
         setMfaModalVisible(true)
       }

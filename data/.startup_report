@@ -1,0 +1,40 @@
+{
+  "ok": true,
+  "checks": [
+    {
+      "name": "secret_key",
+      "status": "ok",
+      "message": "length=43"
+    },
+    {
+      "name": "database",
+      "status": "ok",
+      "message": "sqlite: sqlite+aiosqlite:///./data/audit.db"
+    },
+    {
+      "name": "llm",
+      "status": "ok",
+      "message": "mock: deepseek-chat"
+    },
+    {
+      "name": "port",
+      "status": "ok",
+      "message": "127.0.0.1:8000"
+    },
+    {
+      "name": "cache",
+      "status": "ok",
+      "message": "redis: redis://localhost:6379/0"
+    },
+    {
+      "name": "container",
+      "status": "ok",
+      "message": "11 services"
+    },
+    {
+      "name": "directories",
+      "status": "ok",
+      "message": "all dirs ready"
+    }
+  ]
+}

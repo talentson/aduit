@@ -1,38 +1,32 @@
 import api from './client'
+import type { AuditProject, CreateProjectRequest } from '../types'
 
+/** 审计项目 API — 对应后端 /projects 路由 */
 export const auditAPI = {
-  getProjects: () => api.get('/audit/projects'),
-  getProject: (id: string) => api.get(`/audit/projects/${id}`),
-  createProject: (data: Record<string, any>) => api.post('/audit/projects', data),
-  analyze: (projectId: string, documents: File[]) => {
-    const formData = new FormData()
-    documents.forEach((doc) => formData.append('files', doc))
-    return api.post(`/audit/projects/${projectId}/analyze`, formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    })
-  },
-  getIssues: (projectId: string) => api.get(`/audit/projects/${projectId}/issues`),
-  updateIssue: (issueId: string, data: Record<string, any>) =>
-    api.put(`/audit/issues/${issueId}`, data),
-}
+  /** 获取项目列表（分页）— 对应 GET /projects/?page=&page_size= */
+  list: (params?: { page?: number; page_size?: number; signal?: AbortSignal }) =>
+    api.get<AuditProject[]>('/projects/', {
+      params: { page: params?.page ?? 1, page_size: params?.page_size ?? 20 },
+      ...(params?.signal ? { signal: params.signal } : {}),
+    }),
 
-export const forensicsAPI = {
-  create: (data: Record<string, any>) => api.post('/forensics/', data),
-  list: (params?: Record<string, any>) => api.get('/forensics/', { params }),
-  getById: (id: string) => api.get(`/forensics/${id}`),
-  update: (id: string, data: Record<string, any>) => api.put(`/forensics/${id}`, data),
-  delete: (id: string) => api.delete(`/forensics/${id}`),
-  generateLegalProvisions: (id: string) => api.post(`/forensics/${id}/legal-provisions`),
-  getAIAssistance: (id: string, query: string) => api.post(`/forensics/${id}/ai-assistance`, { query }),
-}
+  /** 获取项目详情 — 对应 GET /projects/{id} */
+  get: (id: string, opts?: { signal?: AbortSignal }) =>
+    api.get<AuditProject>(`/projects/${id}`, opts),
 
-export const workingPaperAPI = {
-  generateFromForensics: (forensicsId: string, template?: string) =>
-    api.post('/working-paper/from-forensics', null, { params: { forensics_id: forensicsId, template } }),
-  generateCustom: (data: Record<string, any>) => api.post('/working-paper/custom', data),
-  getTemplates: () => api.get('/working-paper/templates'),
-  list: (params?: Record<string, any>) => api.get('/working-paper', { params }),
-  getById: (id: string) => api.get(`/working-paper/${id}`),
-  update: (id: string, data: Record<string, any>) => api.put(`/working-paper/${id}`, data),
-  delete: (id: string) => api.delete(`/working-paper/${id}`),
+  /** 创建项目 — 对应 POST /projects/ */
+  create: (data: CreateProjectRequest, opts?: { signal?: AbortSignal }) =>
+    api.post<AuditProject>('/projects/', data, opts),
+
+  /** 删除项目 — 对应 DELETE /projects/{id} */
+  delete: (id: string, opts?: { signal?: AbortSignal }) =>
+    api.delete(`/projects/${id}`, opts),
+
+  /** 获取项目列表（兼容旧调用）— 内部调用 list */
+  getProjects: (opts?: { signal?: AbortSignal }) =>
+    api.get<AuditProject[]>('/projects/', opts),
+
+  /** 获取项目统计 — 对应 GET /projects/stats */
+  getStats: (opts?: { signal?: AbortSignal }) =>
+    api.get<{ total_projects: number; active_projects: number; total_evidences: number; pending_reviews: number }>('/projects/stats', opts),
 }

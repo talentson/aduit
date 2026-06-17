@@ -1,0 +1,11 @@
+{
+  "total": 100,
+  "success": 100,
+  "failure": 0,
+  "success_rate_pct": 100.0,
+  "total_duration_s": 84.74216700001853,
+  "latency_p50_ms": 816.0,
+  "latency_p95_ms": 921,
+  "latency_p99_ms": 2777,
+  "failures": []
+}

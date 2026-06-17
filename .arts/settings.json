@@ -1,4 +1,6 @@
 {
     "git.ignoreLimitWarning": true,
-    "diffEditor.renderSideBySide": false
+    "diffEditor.renderSideBySide": false,
+    "clawMode.mode": "claw",
+    "workbench.activityBar.location": "default"
 }

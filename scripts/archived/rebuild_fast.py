@@ -1,3 +1,6 @@
+# DEPRECATED: 已归档,使用方案:已被 alembic upgrade head 替代
+# 生成于: 2026-06-05T14:40:06.753052
+
 """
 Efficient Vector Index Rebuild using Ollama batch embedding
 Processes in chunks with parallel requests

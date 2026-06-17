@@ -23,10 +23,10 @@ import {
   SyncOutlined,
 } from '@ant-design/icons'
 import { documentAPI } from '../../../api'
-import { useDocumentsStore } from '../../../stores/documents'
+import { useDocumentStore } from '../../../stores/documents'
 import type { Document } from '../../../types'
-import { PageHeader, DataTable, StatusTag, MetricCard, UploadCard } from '../../../components/common'
-import type { ColumnsType } from 'antd/es/table'
+import { PageHeader, DataTable, StatusTag, MetricCard, UploadCard, PageSkeleton } from '../../../components/common'
+import type { DataTableColumn } from '../../../components/common/DataTable'
 import styles from './Documents.module.css'
 
 const { Text } = Typography
@@ -52,7 +52,7 @@ export default function Documents() {
   const [uploading, setUploading] = useState(false)
   const [uploadProgress, setUploadProgress] = useState(0)
   const [form] = Form.useForm()
-  const { setDocuments } = useDocumentsStore()
+  const { setDocuments } = useDocumentStore()
 
   useEffect(() => {
     fetchDocuments()
@@ -62,8 +62,12 @@ export default function Documents() {
     setLoading(true)
     try {
       const response = await documentAPI.list()
-      const documents = response.data?.data || response.data?.documents || response.data || []
-      const documentsArray = Array.isArray(documents) ? documents : []
+      const result = response as any
+      // 后端可能返回分页结构或数组
+      const documentsArray = Array.isArray(result?.items) ? result.items
+        : Array.isArray(result?.data) ? result.data
+        : Array.isArray(result?.documents) ? result.documents
+        : Array.isArray(result) ? result : []
       setData(documentsArray)
       setDocuments(documentsArray)
 
@@ -76,7 +80,8 @@ export default function Documents() {
       const pending = documentsArray.filter((d: Document) => d.status === 'draft').length
       const completed = documentsArray.filter((d: Document) => d.status === 'approved').length
       setStats({ total, thisMonth, pending, completed })
-    } catch {
+    } catch (err) {
+      console.error('[文档管理] 获取文档列表失败:', err)
       message.error('获取文档列表失败')
       setData([])
     } finally {
@@ -95,30 +100,46 @@ export default function Documents() {
       setGenerateModalVisible(false)
       form.resetFields()
       fetchDocuments()
-    } catch {
-      message.error('文书生成失败，请重试')
+    } catch (err: any) {
+      // 表单验证错误不提示
+      if (err?.errorFields) return
+      console.error('[文档管理] 文书生成失败:', err)
+      message.error(err?.message || '文书生成失败，请重试')
     }
   }
 
   const handlePreview = async (record: Document) => {
     try {
-      const response = await documentAPI.preview(record.id)
-      if (response.data) {
-        setPreviewData(response.data)
+      const response = await documentAPI.preview(record.id) as any
+      if (response) {
+        setPreviewData(response.data || response)
         setPreviewModalVisible(true)
       } else {
-        message.error('预览失败')
+        message.warning('该文档暂不支持预览')
       }
-    } catch {
+    } catch (err) {
+      console.error('[文档管理] 预览失败:', err)
       message.error('预览失败')
     }
   }
 
   const handleDownload = async (record: Document) => {
     try {
-      await documentAPI.download(record.id)
+      const blob = await documentAPI.download(record.id) as any
+      // 创建下载链接
+      if (blob instanceof Blob) {
+        const url = window.URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = record.name || record.filename || 'document'
+        document.body.appendChild(a)
+        a.click()
+        document.body.removeChild(a)
+        window.URL.revokeObjectURL(url)
+      }
       message.success('下载开始')
-    } catch {
+    } catch (err) {
+      console.error('[文档管理] 下载失败:', err)
       message.error('下载失败')
     }
   }
@@ -126,7 +147,7 @@ export default function Documents() {
   const handleDelete = async (record: Document) => {
     Modal.confirm({
       title: '确认删除',
-      content: `确定要删除文档"${record.name}"吗？此操作不可撤销。`,
+      content: `确定要删除文档"${record.name || record.filename}"吗？此操作不可撤销。`,
       okText: '删除',
       okType: 'danger',
       cancelText: '取消',
@@ -135,11 +156,61 @@ export default function Documents() {
           await documentAPI.delete(record.id)
           message.success('删除成功')
           fetchDocuments()
-        } catch {
+        } catch (err) {
+          console.error('[文档管理] 删除失败:', err)
           message.error('删除失败')
         }
       },
     })
+  }
+
+  /**
+   * 处理文件上传 — 使用 documentAPI.upload 并跟踪进度
+   */
+  const handleFileUpload = async (files: File[]) => {
+    if (files.length === 0) return
+    setUploading(true)
+    setUploadProgress(0)
+
+    let successCount = 0
+    let failCount = 0
+
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i]
+      if (!file) continue
+      const formData = new FormData()
+      formData.append('file', file)
+
+      try {
+        await documentAPI.upload(formData, {
+          onUploadProgress: (progressEvent) => {
+            // 计算整体进度: 已完成文件 + 当前文件进度
+            const fileProgress = progressEvent.total
+              ? Math.round((progressEvent.loaded / progressEvent.total) * 100)
+              : 0
+            const overallProgress = Math.round(((i + fileProgress / 100) / files.length) * 100)
+            setUploadProgress(overallProgress)
+          },
+        })
+        successCount++
+      } catch (err: any) {
+        console.error(`[文档管理] 上传 ${file?.name ?? '未知文件'} 失败:`, err)
+        failCount++
+      }
+    }
+
+    setUploading(false)
+    setUploadProgress(100)
+
+    if (successCount > 0 && failCount === 0) {
+      message.success(`全部 ${successCount} 个文件上传成功`)
+    } else if (successCount > 0 && failCount > 0) {
+      message.warning(`${successCount} 个文件上传成功，${failCount} 个文件上传失败`)
+    } else {
+      message.error('文件上传失败，请重试')
+    }
+
+    fetchDocuments()
   }
 
   const formatSize = (bytes: number) => {
@@ -148,7 +219,7 @@ export default function Documents() {
     return `${(bytes / 1024 / 1024).toFixed(1)} MB`
   }
 
-  const columns: ColumnsType<Document> = [
+  const columns: DataTableColumn<Document>[] = [
     {
       title: '文档名称',
       dataIndex: 'name',
@@ -240,17 +311,9 @@ export default function Documents() {
           <UploadCard
             maxSize={50}
             accept={allowedFileTypes.join(',')}
-            onUploadStart={() => {
-              setUploading(true)
-              setUploadProgress(0)
-            }}
-            onUploadComplete={() => {
-              setUploadProgress(100)
-              message.success('上传完成')
-              fetchDocuments()
-            }}
-            onUploadError={(error: Error) => {
-              message.error(`上传失败: ${error.message}`)
+            onFilesReady={(files: File[]) => {
+              // 使用新的上传方法，支持进度跟踪和错误处理
+              handleFileUpload(files)
             }}
             disabled={uploading}
           />
@@ -272,6 +335,10 @@ export default function Documents() {
       ),
     },
   ]
+
+  if (loading && data.length === 0) {
+    return <PageSkeleton layout="table" headerTitle="文档管理" />
+  }
 
   return (
     <div className={styles.container}>

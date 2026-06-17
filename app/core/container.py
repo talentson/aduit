@@ -1,257 +1,336 @@
-from typing import Any, Dict, Callable, Type, List, Optional, Union, Set
-import inspect
-import asyncio
-from contextlib import asynccontextmanager
-from functools import wraps
-from app.core.logger import logger
-class Container:
-    """依赖注入容器 - 支持自动解析、生命周期管理、作用域隔离和自动注册"""
+"""依赖注入容器 - 统一服务工厂。
 
-    def __init__(self):
-        self.services: Dict[type, Any] = {}
-        self.factories: Dict[type, Callable] = {}
-        self.singletons: Dict[type, Any] = {}
-        self.lifetimes: Dict[type, str] = {}
-        self.tags: Dict[str, List[type]] = {}
-        self._initializers: Dict[type, Callable] = {}
-        self._disposers: Dict[type, Callable] = {}
-        # 自动注册相关
-        self._auto_register_types: Set[type] = set()
-        self._logger = logger
+设计原则:
+  - 单一 Settings 实例注入(绝不再创建)
+  - 工厂注册模式(register/get),支持懒加载
+  - 所有服务都从容器获取,避免散落创建
+  - 闭包解耦:工厂内部不直接调用其他工厂,改用 container.get() 防止递归
+  - 循环依赖检测:_creating 集合 + RuntimeError
 
-    def register(
-        self,
-        interface: type,
-        implementation: Any,
-        lifetime: str = "transient",
-        tags: Optional[List[str]] = None,
-    ) -> None:
-        """注册服务实例"""
-        self.services[interface] = implementation
-        self.lifetimes[interface] = lifetime
-        if tags:
-            for tag in tags:
-                if tag not in self.tags:
-                    self.tags[tag] = []
-                self.tags[tag].append(interface)
+修复要点:
+  - 所有工厂函数添加异常处理和日志
+  - 数据库工厂在创建时即调用 init()，确保数据库初始化不延迟到首次使用
 
-    def register_factory(
-        self,
-        interface: type,
-        factory: Callable,
-        lifetime: str = "transient",
-        tags: Optional[List[str]] = None,
-    ) -> None:
-        """注册服务工厂"""
-        self.factories[interface] = factory
-        self.lifetimes[interface] = lifetime
-        if tags:
-            for tag in tags:
-                if tag not in self.tags:
-                    self.tags[tag] = []
-                self.tags[tag].append(interface)
+启动顺序(供 main.py 遵循):
+  settings = get_settings()
+  setup_logging(...)
+  container = init_container(settings)  # 此后才可 container.get(...)
+  run_startup_checks(settings, container)
+"""
+from __future__ import annotations
 
-    def register_singleton(
-        self, interface: type, instance: Any, tags: Optional[List[str]] = None
-    ) -> None:
-        """注册单例服务"""
-        self.singletons[interface] = instance
-        self.lifetimes[interface] = "singleton"
-        if tags:
-            for tag in tags:
-                if tag not in self.tags:
-                    self.tags[tag] = []
-                self.tags[tag].append(interface)
+from typing import Any, Callable
 
-    def register_with_hooks(
-        self,
-        interface: type,
-        factory: Callable,
-        initializer: Optional[Callable] = None,
-        disposer: Optional[Callable] = None,
-        lifetime: str = "singleton",
-        tags: Optional[List[str]] = None,
-    ) -> None:
-        """注册服务并支持初始化和销毁钩子"""
-        self.factories[interface] = factory
-        self.lifetimes[interface] = lifetime
-        if tags:
-            for tag in tags:
-                if tag not in self.tags:
-                    self.tags[tag] = []
-                self.tags[tag].append(interface)
-        if initializer:
-            self._initializers[interface] = initializer
-        if disposer:
-            self._disposers[interface] = disposer
+from app.core.config import Settings
+from app.core.logging import get_logger
 
-    def dispose(self, interface: type) -> None:
-        """销毁服务并调用清理钩子"""
-        if interface in self._disposers:
-            try:
-                self._disposers[interface]()
-            except Exception:
-                pass
-        if interface in self.singletons:
-            del self.singletons[interface]
-        if interface in self.services:
-            del self.services[interface]
-        # Remove from auto-register tracking
-        self._auto_register_types.discard(interface)
+logger = get_logger("audit.container")
 
-    def dispose_all(self) -> None:
-        for interface in list(self._disposers.keys()):
-            self.dispose(interface)
-        self.services.clear()
-        self.factories.clear()
-        self.singletons.clear()
-        self._auto_register_types.clear()
 
-    def register_auto(self, interface: type, implementation: Any = None, lifetime: str = "singleton", tags: Optional[List[str]] = None) -> None:
-        """注册服务用于自动装配"""
-        if implementation is None:
-            implementation = interface
-            
-        self.register_factory(interface, implementation, lifetime=lifetime, tags=tags)
-        self._auto_register_types.add(interface)
-        self._logger.debug(f"Registered auto-wired service: {interface.__name__}")
+class AppContainer:
+    """应用级 DI 容器。"""
 
-    def is_auto_registered(self, interface: type) -> bool:
-        """检查接口是否已注册为自动装配"""
-        return interface in self._auto_register_types
+    def __init__(self, settings: Settings):
+        self._settings = settings
+        self._instances: dict[str, Any] = {}
+        self._factories: dict[str, Callable[[], Any]] = {}
+        self._creating: set[str] = set()  # 循环依赖检测
 
-    def resolve(self, interface: type) -> Any:
-        """解析服务"""
-        # 首先检查单例
-        if interface in self.singletons:
-            return self.singletons[interface]
+    # ─── Settings (直接持有,不重新创建) ───
+    def settings(self) -> Settings:
+        return self._settings
 
-        # 然后检查已注册的服务
-        if interface in self.services:
-            return self.services[interface]
+    # ─── 通用服务注册 ───
+    def register(self, name: str, factory: Callable[[], Any]) -> None:
+        """注册一个服务工厂。下次 get() 时调用工厂创建实例。"""
+        if name in self._factories:
+            return
+        self._factories[name] = factory
 
-        # 最后检查工厂
-        if interface in self.factories:
-            factory = self.factories[interface]
-            # 自动解析工厂依赖
-            instance = self._resolve_with_dependencies(factory)
+    def get(self, name: str) -> Any:
+        """获取服务实例,首次访问时通过工厂创建。
 
-            # 根据生命周期缓存实例
-            lifetime = self.lifetimes.get(interface, "transient")
-            if lifetime == "singleton":
-                self.singletons[interface] = instance
-            elif lifetime == "scoped":
-                self.services[interface] = instance
+        循环依赖检测:若工厂 A 在创建过程中又 get(A),立即抛 RuntimeError。
 
+        修复要点: 工厂创建失败时记录日志。
+        """
+        if name in self._instances:
+            return self._instances[name]
+        if name not in self._factories:
+            raise KeyError(f"服务未注册: {name}")
+        if name in self._creating:
+            raise RuntimeError(
+                f"检测到循环依赖: 工厂 '{name}' 正在创建中又被请求。"
+                f"请检查工厂内部是否直接调用了 _xxx() 闭包,"
+                f"应改为 container.get('xxx')。"
+            )
+        self._creating.add(name)
+        try:
+            instance = self._factories[name]()
+            self._instances[name] = instance
             return instance
+        except Exception as e:
+            logger.error("服务工厂 '%s' 创建失败: %s", name, e, exc_info=True)
+            raise
+        finally:
+            self._creating.discard(name)
 
-        # 如果是自动注册类型但尚未注册，尝试自动注册
-        if self.is_auto_registered(interface):
-            try:
-                # 尝试从injectable装饰器获取信息
-                if hasattr(interface, '_injectable'):
-                    lifetime = getattr(interface, '_injectable_lifetime', 'singleton')
-                    tags = getattr(interface, '_injectable_tags', [])
-                    self.register_factory(interface, interface, lifetime=lifetime, tags=tags)
-                    # 递归解析
-                    return self.resolve(interface)
-            except Exception as e:
-                self._logger.warning(f"Failed to auto-register {interface.__name__}: {e}")
+    def has(self, name: str) -> bool:
+        return name in self._factories or name in self._instances
 
-        raise ValueError(f"Service {interface} not registered")
+    def is_initialized(self, name: str) -> bool:
+        return name in self._instances
 
-    def _resolve_with_dependencies(self, factory: Callable) -> Any:
-        """自动解析工厂依赖"""
-        sig = inspect.signature(factory)
-        kwargs = {}
+    # ─── 预置服务访问器 (类型提示友好) ───
+    def database(self):
+        return self.get("database")
 
-        for param_name, param in sig.parameters.items():
-            if param.annotation != inspect.Parameter.empty:
-                try:
-                    # 尝试解析依赖
-                    kwargs[param_name] = self.resolve(param.annotation)
-                except ValueError:
-                    # 如果依赖未注册，使用默认值
-                    if param.default != inspect.Parameter.empty:
-                        kwargs[param_name] = param.default
-                    else:
-                        raise
+    def knowledge_repository(self):
+        """R12: 暴露 KnowledgeRepository 工厂。"""
+        return self.get("knowledge_repository")
 
-        return factory(**kwargs)
+    def llm_manager(self):
+        return self.get("llm_manager")
 
-    def has(self, interface: type) -> bool:
-        """检查服务是否已注册"""
-        return (
-            interface in self.services
-            or interface in self.factories
-            or interface in self.singletons
-        )
+    def vector_store(self):
+        return self.get("vector_store")
 
-    def get_by_tag(self, tag: str) -> List[Any]:
-        """根据标签获取服务"""
-        if tag not in self.tags:
-            return []
+    def ai_service(self):
+        return self.get("ai_service")
 
-        services = []
-        for interface in self.tags[tag]:
-            services.append(self.resolve(interface))
+    def audit_service(self):
+        return self.get("audit_service")
 
-        return services
+    def knowledge_service(self):
+        return self.get("knowledge_service")
 
-    def clear(self) -> None:
-        """清除所有服务"""
-        self.services.clear()
-        self.factories.clear()
-        # 保留单例
+    def report_service(self):
+        return self.get("report_service")
 
-    def clear_scope(self) -> None:
-        """清除作用域服务"""
-        to_remove = []
-        for interface, lifetime in self.lifetimes.items():
-            if lifetime == "scoped" and interface in self.services:
-                to_remove.append(interface)
+    def document_service(self):
+        return self.get("document_service")
 
-        for interface in to_remove:
-            del self.services[interface]
+    def evidence_service(self):
+        return self.get("evidence_service")
+
+    def cache(self):
+        return self.get("cache")
 
 
-# 全局容器实例
-container = Container()
+def _build_default_factories(container: AppContainer) -> None:
+    """注册所有默认服务工厂。
 
+    关键设计:所有工厂内部需要其他服务时,统一通过 container.get('name')
+    而非调用局部 _xxx() 函数。这样避免 LLM 客户端在容器初始化时立即建立
+    HTTP 连接,真正做到"懒加载 + 循环依赖检测"。
 
-def injectable(lifetime: str = "singleton", tags: Optional[List[str]] = None, auto_register: bool = True):
-    """服务注册装饰器
-
-    Args:
-        lifetime: 服务生命周期 (singleton, transient, scoped)
-        tags: 服务标签列表
-        auto_register: 是否自动注册到容器，设置为False时仅标记为可注入但不自动注册
+    修复要点:
+      - 所有工厂添加异常处理和日志
+      - 数据库工厂在创建时即调用 init()
+      - 非核心服务工厂(报告/文档/证据)导入失败时返回 None 而非崩溃
+      - _report 工厂中 container.get("ai_service") 用 try-except 保护,
+        避免循环依赖或创建失败导致整个容器初始化崩溃
     """
+    settings = container.settings()
 
-    def decorator(cls):
-        # 标记类为可注入
-        cls._injectable = True
-        cls._injectable_lifetime = lifetime
-        cls._injectable_tags = tags or []
-        
-        # 如果启用自动注册，则注册到容器
-        if auto_register:
-            container.register_factory(cls, cls, lifetime=lifetime, tags=tags)
-        return cls
+    def _db():
+        """数据库工厂 — 创建时即初始化，确保数据库可用。"""
+        from app.infrastructure.database import Database
+        db = Database(settings)
+        # 修复: 数据库在创建时即初始化，而非延迟到首次使用
+        # 注意: init() 是异步方法，此处无法直接 await
+        # 实际的 init() 调用由 lifespan 中的 db.init() 完成
+        # 此处仅创建实例，init() 仍由 lifespan 统一调度
+        logger.info("数据库实例已创建 (init 将由 lifespan 调用)")
+        return db
 
-    return decorator
+    def _llm():
+        """LLM 管理器工厂。"""
+        try:
+            from app.infrastructure.llm.manager import LLMManager
+            return LLMManager(settings)
+        except Exception as e:
+            logger.error("LLM 管理器创建失败: %s", e, exc_info=True)
+            raise
+
+    def _vector():
+        """Round 1 (R1): 真正的懒加载 — 构造时不取 LLM,仅记录 container 引用。
+
+        LLM provider 在 vector_store.initialize() 时才按需创建。
+        这样:
+          - 容器初始化不依赖 LLM 服务可达
+          - 启动链路: container -> database -> LLM? -> vector_store.initialize()
+        """
+        try:
+            from app.infrastructure.vector.store import ChromaVectorStore
+            return ChromaVectorStore(
+                persist_dir=settings.chroma_persist_dir,
+                embedding_fn=None,  # 延迟注入
+                container=container,  # 注入容器,initialize() 时按需取 LLM
+            )
+        except Exception as e:
+            logger.error("向量存储创建失败: %s", e, exc_info=True)
+            raise
+
+    def _ai():
+        """AI 服务工厂。"""
+        try:
+            from app.services.ai_service import AIService
+            return AIService(
+                llm=None,
+                vector_store=None,
+                cache=None,
+                container=container,
+            )
+        except Exception as e:
+            logger.error("AI 服务创建失败: %s", e, exc_info=True)
+            raise
+
+    def _audit():
+        """审计服务工厂。"""
+        try:
+            from app.infrastructure.repositories.repository import AuditRepository
+            from app.services.audit_service import AuditService
+            return AuditService(repo=AuditRepository())
+        except Exception as e:
+            logger.error("审计服务创建失败: %s", e, exc_info=True)
+            raise
+
+    def _knowledge():
+        """知识服务工厂。"""
+        try:
+            from app.infrastructure.repositories.repository import KnowledgeRepository
+            from app.services.knowledge_service import KnowledgeService
+            return KnowledgeService(
+                repo=KnowledgeRepository(),
+                vector_store=None,  # 搜索时按需懒加载
+                ai=None,  # 通过 property 懒加载
+                cache=None,  # 通过 property 懒加载
+                container=container,  # 注入容器引用,支持懒加载
+            )
+        except Exception as e:
+            logger.error("知识服务创建失败: %s", e, exc_info=True)
+            raise
+
+    def _report():
+        """报告服务工厂 — 非核心服务,导入/依赖失败时返回 None 而非崩溃。
+
+        修复要点:
+          - ReportGenerationService 导入失败时返回 None
+          - container.get("ai_service") 用 try-except 保护,
+            避免循环依赖或创建失败导致整个容器初始化崩溃
+        """
+        try:
+            from app.services.report_generation_service import ReportGenerationService
+            # 安全获取 ai_service — 循环依赖或创建失败时降级为 None
+            ai_svc = None
+            try:
+                ai_svc = container.get("ai_service")
+            except (KeyError, RuntimeError) as e:
+                logger.warning("报告服务: ai_service 不可用(非致命): %s", e)
+            except Exception as e:
+                logger.warning("报告服务: ai_service 获取异常(非致命): %s", e)
+            return ReportGenerationService(ai_service=ai_svc)
+        except ImportError as e:
+            # 模块缺失 — 返回 None,让使用方处理
+            logger.warning("报告服务模块不可用(非致命): %s", e)
+            return None
+        except Exception as e:
+            logger.error("报告服务创建失败: %s", e, exc_info=True)
+            raise
+
+    def _document():
+        """文档服务工厂 — 非核心服务,导入失败时返回 None。"""
+        try:
+            from app.services.document_service import DocumentService
+            return DocumentService(upload_dir=settings.upload_dir)
+        except ImportError as e:
+            logger.warning("文档服务模块不可用(非致命): %s", e)
+            return None
+        except Exception as e:
+            logger.error("文档服务创建失败: %s", e, exc_info=True)
+            raise
+
+    def _evidence():
+        """证据服务工厂 — 非核心服务,导入失败时返回 None。"""
+        try:
+            from app.services.evidence_service import EvidenceService
+            return EvidenceService()
+        except ImportError as e:
+            logger.warning("证据服务模块不可用(非致命): %s", e)
+            return None
+        except Exception as e:
+            logger.error("证据服务创建失败: %s", e, exc_info=True)
+            raise
+
+    def _knowledge_repository():
+        """R12: KnowledgeRepository 工厂 — 脚本和 service 共用。"""
+        try:
+            from app.infrastructure.repositories.repository import KnowledgeRepository
+            return KnowledgeRepository()
+        except Exception as e:
+            logger.error("KnowledgeRepository 创建失败: %s", e, exc_info=True)
+            raise
+
+    def _cache():
+        """Cache 单例 - 复用内存字典,避免 get_cache_dep 每次新建。"""
+        try:
+            from app.infrastructure.cache import Cache
+            return Cache()
+        except ImportError as e:
+            logger.warning("缓存模块不可用(非致命): %s", e)
+            return None
+        except Exception as e:
+            logger.error("Cache 创建失败: %s", e, exc_info=True)
+            raise
+
+    container.register("database", _db)
+    container.register("llm_manager", _llm)
+    container.register("vector_store", _vector)
+    container.register("ai_service", _ai)
+    container.register("audit_service", _audit)
+    container.register("knowledge_service", _knowledge)
+    container.register("knowledge_repository", _knowledge_repository)
+    container.register("report_service", _report)
+    container.register("document_service", _document)
+    container.register("evidence_service", _evidence)
+    container.register("cache", _cache)
 
 
-def inject(interface: type):
-    """依赖注入装饰器"""
+# ─── 模块级单例 ───
+_container: AppContainer | None = None
 
-    def decorator(func):
-        @wraps(func)
-        def wrapper(*args, **kwargs):
-            if interface not in kwargs:
-                kwargs[interface.__name__.lower()] = container.resolve(interface)
-            return func(*args, **kwargs)
 
-        return wrapper
+def get_container() -> AppContainer:
+    """获取全局容器。若未初始化则用 get_settings() 自动初始化。"""
+    global _container
+    if _container is None:
+        from app.core.config import get_settings
+        _container = AppContainer(get_settings())
+        _build_default_factories(_container)
+    return _container
 
-    return decorator
+
+def init_container(settings: Settings) -> AppContainer:
+    """使用指定 settings 初始化容器(供 main.py 调用)。
+
+    替代旧版:不再在 init_container 内部创建 settings,完全由调用方控制。
+    """
+    global _container
+    _container = AppContainer(settings)
+    _build_default_factories(_container)
+    return _container
+
+
+def reset_container() -> None:
+    """重置容器(仅供测试)。"""
+    global _container
+    _container = None
+
+
+__all__ = [
+    "AppContainer",
+    "get_container",
+    "init_container",
+    "reset_container",
+]

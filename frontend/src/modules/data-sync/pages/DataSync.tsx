@@ -22,7 +22,7 @@ import {
   RedoOutlined,
 } from '@ant-design/icons'
 import { syncAPI } from '../../../api'
-import { PageHeader, MetricCard } from '../../../components/common'
+import { PageHeader, MetricCard, PageSkeleton } from '../../../components/common'
 import type { SyncTask, SyncStats } from '../../../types'
 import styles from './DataSync.module.css'
 
@@ -39,6 +39,10 @@ const STATUS_MAP: Record<string, { color: string; icon: React.ReactNode }> = {
 function DataSync() {
   const [tasks, setTasks] = useState<SyncTask[]>([])
   const [stats, setStats] = useState<SyncStats>({
+    total: 0,
+    completed: 0,
+    failed: 0,
+    pending: 0,
     today_imports: 0,
     today_exports: 0,
     success_rate: 0,
@@ -58,13 +62,13 @@ function DataSync() {
         syncAPI.getExportTasks(),
         syncAPI.getStats(),
       ])
-      const imports = importRes.data?.data || []
-      const exports = exportRes.data?.data || []
+      const imports = (importRes as any)?.data || []
+      const exports = (exportRes as any)?.data || []
       const allTasks = [...imports, ...exports].sort(
         (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
       )
       setTasks(allTasks)
-      setStats(statsRes.data?.data || statsRes.data || {})
+      setStats((statsRes as any)?.data || statsRes || {})
     } catch {
       message.error('加载同步数据失败')
     } finally {
@@ -117,7 +121,9 @@ function DataSync() {
       key: 'status',
       width: 120,
       render: (status: string) => {
-        const { color, icon } = STATUS_MAP[status] || STATUS_MAP.pending
+        const statusInfo = STATUS_MAP[status] ?? STATUS_MAP.pending
+        const color = statusInfo?.color ?? 'default'
+        const icon = statusInfo?.icon ?? <SyncOutlined />
         return (
           <Tag color={color} icon={icon}>
             {status}
@@ -175,6 +181,10 @@ function DataSync() {
     },
   ]
 
+  if (loading && tasks.length === 0) {
+    return <PageSkeleton layout="table" headerTitle="数据同步中心" />
+  }
+
   return (
     <div className={styles.container}>
       <PageHeader
@@ -215,7 +225,7 @@ function DataSync() {
         <Col xs={24} sm={12} lg={6}>
           <MetricCard
             title="总数据量"
-            value={`${(stats.total_size / 1024 / 1024).toFixed(1)} MB`}
+            value={`${((stats.total_size ?? 0) / 1024 / 1024).toFixed(1)} MB`}
             prefix={<SyncOutlined />}
           />
         </Col>

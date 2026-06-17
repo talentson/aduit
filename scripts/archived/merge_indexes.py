@@ -1,3 +1,6 @@
+# DEPRECATED: 已归档,使用方案:已被 app/services/knowledge/incremental.py 替代
+# 生成于: 2026-06-05T14:40:06.748433
+
 #!/usr/bin/env python3
 """合并两个备份索引：法规(FlatIP) + 案例(IDMap)"""
 import sys, os, json, time

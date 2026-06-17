@@ -1,3 +1,6 @@
+# DEPRECATED: 已归档,使用方案:已被 pytest tests/ 替代
+# 生成于: 2026-06-05T14:40:06.751011
+
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Quick verification of Phase 1 optimizations"""

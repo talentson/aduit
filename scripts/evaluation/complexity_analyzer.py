@@ -380,7 +380,7 @@ class ComplexityAnalyzer:
             return "复杂"
         elif complexity <= 20:
             return "非常复杂"
-        elif complexity <=ాలు:
+        elif complexity <= 25:
             return "极其复杂"
         else:
             return "难以维护"

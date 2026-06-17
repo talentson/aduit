@@ -1,79 +1,65 @@
-# API v1 路由管理
-# v5.1.0: 统一路由结构
+"""API v1 router - consolidates all route modules.
 
+修复要点:
+  - 所有路由模块导入使用 try-except 保护,避免模块不存在导致启动失败
+  - 统一路由前缀和标签命名规范
+"""
 from fastapi import APIRouter
-from app.api.v1.endpoints import (
-    ai_assistant,
-    audit,
-    bank_flow,
-    data_collection,
-    document,
-    evidence,
-    evidence_chain,
-    forensics,
-    knowledge,
-    knowledge_graph,
-    rectification,
-    report,
-    working_paper,
-    system,
-    settings,
-    dashboard
-)
-from app.api.ai import router as ai_router
 
-# 创建v1路由
-api_v1_router = APIRouter()
+from app.core.logging import get_logger
 
-# ==================== 业务模块路由 ====================
+logger = get_logger("audit.router")
 
-# 知识库管理
-api_v1_router.include_router(knowledge.router, prefix="/knowledge", tags=["Knowledge"])
+router = APIRouter()
 
-# 知识图谱管理
-api_v1_router.include_router(knowledge_graph.router, prefix="/graph", tags=["Knowledge Graph"])
+# ─── 安全导入路由模块(模块不存在时跳过并记录警告) ───
+_route_modules: list[tuple[str, str, str | None, str | None]] = [
+    # (模块路径, 路由变量名, 前缀, 标签)
+    ("app.api.health", "router", "/health", "健康检查"),
+    ("app.api.auth", "router", "/auth", "认证"),
+    ("app.api.audit", "router", "/projects", "审计项目"),
+    ("app.api.knowledge", "router", "/knowledge", "知识库"),
+    # R101: 批量操作 API(独立前缀,避免与单条 CRUD 路径冲突)
+    ("app.api.knowledge_bulk", "router", "/knowledge/bulk", "知识库批量"),
+    ("app.api.document", "router", "/documents", "文档管理"),
+    ("app.api.analysis", "router", "/analysis", "AI分析"),
+    ("app.api.report_v2", "router", "/reports", "报告生成"),
+    ("app.api.system", "router", "/system", "系统配置"),
+    # R18-R20 业务辅助
+    ("app.api.cases", "router", "/cases", "案例库"),
+    ("app.api.rules", "router", "/rules", "规则引擎"),
+    ("app.api.dashboard", "router", "/dashboard", "业务辅助"),
+    # R141: 综合指标仪表盘
+    ("app.api.dashboard_v2", "router", "/dashboard/v2", "内部仪表盘"),
+    # R181: 平台管理 API(API Key / Webhook / 通知 / 租户)
+    ("app.api.admin", "router", "/admin", "平台管理(管理员)"),
+    # R36-R45 审计工作底稿
+    ("app.api.workpapers", "router", "/workpapers", "审计工作底稿"),
+    # R151-R160 知识图谱
+    ("app.api.graph", "router", "/graph", "知识图谱"),
+    # R181-R190 实时推送
+    ("app.api.realtime", "router", "/realtime", "实时推送"),
+    # R184 聚合 API
+    ("app.api.aggregate", "router", "/aggregate", "聚合 API"),
+    # R191-R195 灰度发布
+    ("app.api.release", "router", "/release", "灰度发布"),
+]
 
-# 审计分析
-api_v1_router.include_router(audit.router, prefix="/audit", tags=["Audit"])
-
-# 文档与文书
-api_v1_router.include_router(document.router, prefix="/document", tags=["Document"])
-api_v1_router.include_router(working_paper.router, prefix="/working-paper", tags=["Working Paper"])
-
-# 证据表单
-api_v1_router.include_router(evidence.router, prefix="/evidence", tags=["Evidence"])
-
-# 证据链追溯
-api_v1_router.include_router(evidence_chain.router, prefix="/evidence-chain", tags=["Evidence Chain"])
-
-# 审计报告 (P1-5: REST路径规范 - 移除 /audit/ 前缀)
-api_v1_router.include_router(report.router, prefix="/reports", tags=["Report"])
-
-# AI助手
-api_v1_router.include_router(ai_assistant.router, prefix="/ai-assistant", tags=["AI Assistant"])
-
-# AuditWen AI模块 (基于2410.10873v1论文)
-api_v1_router.include_router(ai_router, prefix="/ai", tags=["Audit AI"])
-
-# 银行流水分析
-api_v1_router.include_router(bank_flow.router, prefix="/bank-flow", tags=["Bank Flow"])
-
-# 数据采集
-api_v1_router.include_router(data_collection.router, prefix="/data-collection", tags=["Data Collection"])
-
-# 审计取证
-api_v1_router.include_router(forensics.router, prefix="/forensics", tags=["Forensics"])
-
-# 整改跟踪
-api_v1_router.include_router(rectification.router)
-
-# ==================== 系统管理路由 ====================
-
-# 系统管理(健康检查、监控、配置)
-api_v1_router.include_router(system.router, prefix="/system", tags=["System"])
-
-# 用户设置(个人资料、通知、系统配置)
-api_v1_router.include_router(settings.router, prefix="/settings", tags=["Settings"])
-
-# 仪表盘(可视化统计)
-api_v1_router.include_router(dashboard.router, tags=["Dashboard"])
+for module_path, attr_name, prefix, tag in _route_modules:
+    try:
+        import importlib
+        module = importlib.import_module(module_path)
+        sub_router = getattr(module, attr_name, None)
+        if sub_router is None:
+            logger.warning("路由模块 %s 中未找到 %s,跳过注册", module_path, attr_name)
+            continue
+        include_kwargs: dict = {}
+        if prefix:
+            include_kwargs["prefix"] = prefix
+        if tag:
+            include_kwargs["tags"] = [tag]
+        router.include_router(sub_router, **include_kwargs)
+    except ImportError as e:
+        logger.warning("路由模块 %s 导入失败,跳过注册: %s", module_path, e)
+    except Exception as e:
+        logger.warning("路由模块 %s 注册异常,跳过: %s", module_path, e)

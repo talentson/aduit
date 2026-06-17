@@ -1,6 +1,6 @@
-import { useState } from 'react'
-import { Form, Input, Button, Card, message } from 'antd'
-import { UserOutlined, LockOutlined } from '@ant-design/icons'
+import { useState, useCallback, useEffect } from 'react'
+import { Form, Input, Button, Card, message, Progress, Checkbox } from 'antd'
+import { UserOutlined, LockOutlined, SafetyCertificateOutlined } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import { useAuthStore } from '../../../stores/auth'
 import { authAPI } from '../../../api'
@@ -9,44 +9,227 @@ import styles from './Login.module.css'
 interface LoginForm {
   username: string
   password: string
+  remember: boolean
+}
+
+const MAX_LOGIN_ATTEMPTS = 5
+const LOCKOUT_DURATION = 5 * 60 * 1000
+
+// 密码强度评估：与后端规则一致（8位+大写+小写+数字+特殊字符）
+function getPasswordStrength(password: string): { score: number; label: string; color: string } {
+  if (!password) return { score: 0, label: '', color: '' }
+  let score = 0
+  // 长度规则：后端要求至少8位
+  if (password.length >= 8) score += 1
+  if (password.length >= 12) score += 1
+  // 字符类型规则：后端要求大写+小写+数字+特殊字符
+  if (/[A-Z]/.test(password)) score += 1
+  if (/[a-z]/.test(password)) score += 1
+  if (/[0-9]/.test(password)) score += 1
+  if (/[^A-Za-z0-9]/.test(password)) score += 1
+
+  if (score <= 2) return { score: 25, label: '弱', color: '#ff4d4f' }
+  if (score <= 4) return { score: 50, label: '中', color: '#faad14' }
+  return { score: 100, label: '强', color: '#52c41a' }
+}
+
+function getLockoutInfo(): { locked: boolean; remainingMs: number } {
+  const lockedUntil = localStorage.getItem('audit-login-locked-until')
+  if (!lockedUntil) return { locked: false, remainingMs: 0 }
+  const remaining = parseInt(lockedUntil, 10) - Date.now()
+  if (remaining <= 0) {
+    localStorage.removeItem('audit-login-locked-until')
+    localStorage.removeItem('audit-login-attempts')
+    return { locked: false, remainingMs: 0 }
+  }
+  return { locked: true, remainingMs: remaining }
 }
 
 export default function Login() {
   const [loading, setLoading] = useState(false)
+  const [loginAttempts, setLoginAttempts] = useState(() =>
+    parseInt(localStorage.getItem('audit-login-attempts') || '0', 10)
+  )
+  const [locked, setLocked] = useState(() => getLockoutInfo().locked)
+  const [lockCountdown, setLockCountdown] = useState(() => {
+    const info = getLockoutInfo()
+    return info.locked ? Math.ceil(info.remainingMs / 1000) : 0
+  })
+  const [password, setPassword] = useState('')
+  const [rememberUsername, setRememberUsername] = useState(() =>
+    !!localStorage.getItem('audit-remembered-username')
+  )
+
   const navigate = useNavigate()
   const { login } = useAuthStore()
+  const [form] = Form.useForm<LoginForm>()
+
+  useEffect(() => {
+    if (rememberUsername) {
+      const saved = localStorage.getItem('audit-remembered-username')
+      if (saved) {
+        form.setFieldValue('username', saved)
+        form.setFieldValue('remember', true)
+      }
+    }
+  }, [form, rememberUsername])
+
+  useEffect(() => {
+    if (!locked) return
+    const timer = setInterval(() => {
+      const info = getLockoutInfo()
+      if (!info.locked) {
+        setLocked(false)
+        setLockCountdown(0)
+        setLoginAttempts(0)
+        clearInterval(timer)
+      } else {
+        setLockCountdown(Math.ceil(info.remainingMs / 1000))
+      }
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [locked])
+
+  const handleLoginFailure = useCallback(() => {
+    const nextAttempts = loginAttempts + 1
+    setLoginAttempts(nextAttempts)
+    localStorage.setItem('audit-login-attempts', String(nextAttempts))
+
+    if (nextAttempts >= MAX_LOGIN_ATTEMPTS) {
+      const lockedUntil = Date.now() + LOCKOUT_DURATION
+      localStorage.setItem('audit-login-locked-until', String(lockedUntil))
+      setLocked(true)
+      setLockCountdown(Math.ceil(LOCKOUT_DURATION / 1000))
+      message.error(`登录失败次数过多，请${Math.ceil(LOCKOUT_DURATION / 60000)}分钟后重试`)
+    } else {
+      message.error(`用户名或密码错误，还剩${MAX_LOGIN_ATTEMPTS - nextAttempts}次机会`)
+    }
+  }, [loginAttempts])
 
   const handleSubmit = async (values: LoginForm) => {
+    if (locked) {
+      message.warning(`账户已锁定，请${lockCountdown}秒后重试`)
+      return
+    }
+
     setLoading(true)
     try {
-      const response = await authAPI.login(values.username, values.password)
-      const user = response.data?.user || response.data?.data || { username: values.username }
-      const token = response.data?.token || response.data?.access_token || ''
-      login(user, token)
+      const response = await authAPI.login({ username: values.username, password: values.password })
+      const user = response.user
+      const token = response.access_token
+      login(token, response.refresh_token, user)
+
+      if (values.remember) {
+        localStorage.setItem('audit-remembered-username', values.username)
+      } else {
+        localStorage.removeItem('audit-remembered-username')
+      }
+
+      localStorage.removeItem('audit-login-attempts')
+      localStorage.removeItem('audit-login-locked-until')
+      setLoginAttempts(0)
+
       message.success('登录成功')
-      navigate('/dashboard')
-    } catch {
-      message.error('用户名或密码错误')
+      // 使用 replace 防止回退到登录页，确保跳转到仪表盘
+      navigate('/dashboard', { replace: true })
+    } catch (err: any) {
+      // 增强错误处理：区分网络错误/认证错误/锁定/服务端错误
+      const errMsg = err?.message || '未知错误'
+      const errCode = err?.code
+      if (
+        errMsg.includes('Network Error') ||
+        errMsg.includes('timeout') ||
+        errMsg.includes('ECONNREFUSED') ||
+        errMsg.includes('网络连接异常')
+      ) {
+        message.error('无法连接到服务器，请检查后端服务是否启动')
+      } else if (
+        errMsg.includes('401') ||
+        errMsg.includes('用户名或密码错误') ||
+        errMsg.includes('Invalid credentials') ||
+        errMsg.includes('认证失败')
+      ) {
+        handleLoginFailure()
+      } else if (errMsg.includes('403') || errMsg.includes('禁用') || errMsg.includes('disabled')) {
+        message.error('账户已被禁用，请联系管理员')
+      } else if (errMsg.includes('429') || errMsg.includes('过多') || errMsg.includes('too many')) {
+        message.error('请求过于频繁，请稍后再试')
+      } else if (errCode === 401 || errCode === '401') {
+        handleLoginFailure()
+      } else if (errCode === 403 || errCode === '403') {
+        message.error('账户已被禁用，请联系管理员')
+      } else if (errCode === 429 || errCode === '429') {
+        message.error('请求过于频繁，请稍后再试')
+      } else {
+        message.error(`登录失败: ${errMsg}`)
+      }
     } finally {
       setLoading(false)
     }
   }
 
+  const strength = getPasswordStrength(password)
+
   return (
     <div className={styles.container}>
-      <Card className={styles.card} title="审计系统" bordered={false}>
-        <Form onFinish={handleSubmit} size="large">
+      <Card className={styles.card} variant="borderless">
+        <div className={styles.title}>
+          <SafetyCertificateOutlined className={styles.titleIcon} />
+          <span>审计系统</span>
+        </div>
+        <Form
+          form={form}
+          onFinish={handleSubmit}
+          size="large"
+          initialValues={{ remember: rememberUsername }}
+        >
           <Form.Item name="username" rules={[{ required: true, message: '请输入用户名' }]}>
-            <Input prefix={<UserOutlined />} placeholder="用户名" />
+            <Input prefix={<UserOutlined />} placeholder="用户名" disabled={locked} />
           </Form.Item>
           <Form.Item name="password" rules={[{ required: true, message: '请输入密码' }]}>
-            <Input.Password prefix={<LockOutlined />} placeholder="密码" />
+            <Input.Password
+              prefix={<LockOutlined />}
+              placeholder="密码"
+              disabled={locked}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </Form.Item>
+          {password && (
+            <div className={styles.strengthBar}>
+              <Progress
+                percent={strength.score}
+                showInfo={false}
+                strokeColor={strength.color}
+                size="small"
+              />
+              <span className={styles.strengthLabel} style={{ color: strength.color }}>
+                密码强度：{strength.label}
+              </span>
+            </div>
+          )}
+          <Form.Item name="remember" valuePropName="checked">
+            <Checkbox
+              onChange={(e) => setRememberUsername(e.target.checked)}
+            >
+              记住用户名
+            </Checkbox>
           </Form.Item>
           <Form.Item>
-            <Button type="primary" htmlType="submit" loading={loading} block>
-              登录
+            <Button
+              type="primary"
+              htmlType="submit"
+              loading={loading}
+              disabled={locked}
+              block
+            >
+              {locked ? `已锁定（${lockCountdown}s）` : '登录'}
             </Button>
           </Form.Item>
+          {loginAttempts > 0 && !locked && (
+            <div className={styles.attemptHint}>
+              已失败 {loginAttempts}/{MAX_LOGIN_ATTEMPTS} 次
+            </div>
+          )}
         </Form>
       </Card>
     </div>

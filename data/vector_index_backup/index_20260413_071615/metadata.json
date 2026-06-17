@@ -1,8 +1,0 @@
-{
-  "embedding_model": "nomic-embed-text",
-  "vector_dim": 768,
-  "index_type": "IndexFlatIP",
-  "total_documents": 27560,
-  "created_at": "2026-04-07T23:25:56",
-  "updated_at": "2026-04-07T23:25:56"
-}

@@ -1,116 +1,474 @@
 version: '3.8'
 
 services:
-  # 主应用服务
-  audit-api:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: production
-    image: audit-system:4.0.0
-    container_name: audit-system-api
-    restart: unless-stopped
+  nginx:
+    image: nginx:1.25-alpine
+    container_name: audit-nginx
+    restart: always
     ports:
-      - "8080:8080"
-    environment:
-      - PYTHONPATH=/app
-      - HF_ENDPOINT=https://hf-mirror.com
-      - DATABASE_URL=sqlite+aiosqlite:///./data/audit_system.db
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      - LOG_LEVEL=INFO
-      - MAX_WORKERS=4
+      - "${APP_PORT:-4080}:80"
+      - "${APP_PORT_SSL:-443}:443"
     volumes:
-      - ./data:/app/data
-      - ./logs:/app/logs
-      - ./uploads:/app/uploads
-      - ./审计取证:/app/审计取证
-    networks:
-      - audit-network
+      - ./deploy/nginx/audit-system.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./nginx/ssl:/etc/nginx/ssl:ro
+      - frontend_dist:/var/www/audit-system/dist
+      - ./logs/nginx:/var/log/nginx
     depends_on:
-      - redis
-      - prometheus
+      backend:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      test: ["CMD", "nginx", "-t"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 40s
+      start_period: 10s
+    env_file:
+      - .env
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M,mode=1777
+      - /var/cache/nginx:size=64M,mode=1777
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.1'
+          memory: 64M
+    networks:
+      - frontend-network
+      - backend-network
 
-  # Redis缓存服务
+  postgres:
+    image: postgres:16-alpine
+    container_name: audit-postgres
+    restart: always
+    environment:
+      POSTGRES_USER: ${DB_USER:-audit}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-audit}
+      POSTGRES_DB: ${DB_NAME:-audit}
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    command:
+      - "postgres"
+      - "-c"
+      - "max_connections=100"
+      - "-c"
+      - "shared_buffers=256MB"
+      - "-c"
+      - "effective_cache_size=768MB"
+      - "-c"
+      - "work_mem=4MB"
+      - "-c"
+      - "maintenance_work_mem=128MB"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-audit}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    env_file:
+      - .env
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+    networks:
+      - backend-network
+
   redis:
     image: redis:7-alpine
     container_name: audit-redis
-    restart: unless-stopped
+    restart: always
+    command: >
+      redis-server
+      --appendonly yes
+      --appendfsync everysec
+      --save 900 1
+      --save 300 10
+      --save 60 10000
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+      --requirepass ${REDIS_PASSWORD:-}
+      --timeout 0
+      --tcp-keepalive 300
     ports:
-      - "6379:6379"
+      - "${REDIS_PORT:-6379}:6379"
     volumes:
       - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    env_file:
+      - .env
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 384M
+        reservations:
+          cpus: '0.1'
+          memory: 128M
     networks:
-      - audit-network
-    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+      - backend-network
 
-  # Prometheus监控
+  chroma:
+    image: chromadb/chroma:latest
+    container_name: audit-chroma
+    restart: always
+    expose:
+      - "8000"
+    volumes:
+      - chroma_data:/chroma/chroma
+    environment:
+      - IS_PERSISTENT=TRUE
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v2/heartbeat"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 4G
+    networks:
+      - backend-network
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+    container_name: audit-backend
+    restart: always
+    expose:
+      - "8000"
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://${DB_USER:-audit}:${DB_PASSWORD:-audit}@postgres:5432/${DB_NAME:-audit}
+      - REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - CHROMA_PERSIST_DIR=/app/data/chroma
+      - UPLOAD_DIR=/app/output
+      - CHROMA_HOST=chroma
+      - CHROMA_PORT=8000
+      - MONITORING_LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - SECURITY_SECRET_KEY=${SECRET_KEY:-dev-secret-key-change-in-production}
+      - LLM_DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
+      - SECURITY_CORS_ORIGINS=${CORS_ORIGINS:-*}
+      - ENV=production
+      - DEBUG=false
+    env_file:
+      - .env
+    volumes:
+      - chroma_data:/app/data/chroma
+      - uploads_data:/app/output
+      - ./logs:/app/logs
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      chroma:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health/live"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=512M,mode=1777
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: ${BACKEND_MEM_LIMIT:-4G}
+        reservations:
+          cpus: '0.5'
+          memory: 1G
+    networks:
+      - backend-network
+
+  celery-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+    container_name: audit-celery-worker
+    restart: always
+    command: celery -A app.tasks worker --loglevel=${LOG_LEVEL:-INFO} --concurrency=4
+    expose:
+      - "8000"
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://${DB_USER:-audit}:${DB_PASSWORD:-audit}@postgres:5432/${DB_NAME:-audit}
+      - REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0
+      - CELERY_BROKER_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://:${REDIS_PASSWORD:-}@redis:6379/0
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - CHROMA_PERSIST_DIR=/app/data/chroma
+      - MONITORING_LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - SECURITY_SECRET_KEY=${SECRET_KEY:-dev-secret-key-change-in-production}
+      - LLM_DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
+      - SECURITY_CORS_ORIGINS=${CORS_ORIGINS:-*}
+      - ENV=production
+      - DEBUG=false
+    env_file:
+      - .env
+    volumes:
+      - chroma_data:/app/data/chroma
+      - uploads_data:/app/output
+      - ./logs:/app/logs
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=512M,mode=1777
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: ${CELERY_WORKER_MEM_LIMIT:-2G}
+        reservations:
+          cpus: '0.25'
+          memory: 512M
+    networks:
+      - backend-network
+
+  celery-beat:
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+    container_name: audit-celery-beat
+    restart: always
+    command: celery -A app.tasks beat --loglevel=${LOG_LEVEL:-INFO}
+    expose:
+      - "8000"
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://${DB_USER:-audit}:${DB_PASSWORD:-audit}@postgres:5432/${DB_NAME:-audit}
+      - REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0
+      - CELERY_BROKER_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://:${REDIS_PASSWORD:-}@redis:6379/0
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - MONITORING_LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - SECURITY_SECRET_KEY=${SECRET_KEY:-dev-secret-key-change-in-production}
+      - LLM_DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
+      - SECURITY_CORS_ORIGINS=${CORS_ORIGINS:-*}
+      - ENV=production
+      - DEBUG=false
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=256M,mode=1777
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.1'
+          memory: 64M
+    networks:
+      - backend-network
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: audit-frontend
+    restart: always
+    expose:
+      - "80"
+    volumes:
+      - frontend_dist:/usr/share/nginx/html
+    depends_on:
+      backend:
+        condition: service_healthy
+    env_file:
+      - .env
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.1'
+          memory: 64M
+    networks:
+      - frontend-network
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: audit-ollama
+    restart: always
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list || exit 1"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 60s
+    env_file:
+      - .env
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: '4.0'
+          memory: ${OLLAMA_MEM_LIMIT:-8G}
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    networks:
+      - backend-network
+    profiles:
+      - gpu
+
   prometheus:
     image: prom/prometheus:latest
     container_name: audit-prometheus
-    restart: unless-stopped
+    restart: always
     ports:
       - "9090:9090"
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
+      - ./monitoring/recording_rules.yml:/etc/prometheus/recording_rules.yml:ro
       - prometheus_data:/prometheus
-    networks:
-      - audit-network
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
       - '--storage.tsdb.path=/prometheus'
-      - '--web.console.libraries=/etc/prometheus/console_libraries'
-      - '--web.console.templates=/etc/prometheus/consoles'
-      - '--storage.tsdb.retention.time=200h'
-      - '--web.enable-lifecycle'
+      - '--storage.tsdb.retention.time=30d'
+    depends_on:
+      - backend
+    networks:
+      - backend-network
 
-  # Grafana可视化
   grafana:
     image: grafana/grafana:latest
     container_name: audit-grafana
-    restart: unless-stopped
+    restart: always
     ports:
-      - "3000:3000"
+      - "3001:3000"
     environment:
-      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-admin}
       - GF_USERS_ALLOW_SIGN_UP=false
     volumes:
       - grafana_data:/var/lib/grafana
-      - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
       - ./monitoring/grafana/datasources:/etc/grafana/provisioning/datasources:ro
-    networks:
-      - audit-network
+      - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
     depends_on:
       - prometheus
-
-  # Nginx反向代理
-  nginx:
-    image: nginx:alpine
-    container_name: audit-nginx
-    restart: unless-stopped
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./nginx/ssl:/etc/nginx/ssl:ro
-      - ./static:/usr/share/nginx/html/static:ro
     networks:
-      - audit-network
-    depends_on:
-      - audit-api
+      - backend-network
 
 volumes:
+  postgres_data:
+    driver: local
   redis_data:
+    driver: local
+  chroma_data:
+    driver: local
+  uploads_data:
+    driver: local
+  ollama_data:
+    driver: local
+  frontend_dist:
+    driver: local
   prometheus_data:
+    driver: local
   grafana_data:
+    driver: local
 
 networks:
-  audit-network:
+  frontend-network:
     driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "true"
+  backend-network:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "true"
+    internal: true

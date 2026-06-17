@@ -41,12 +41,12 @@ function SyncStatus() {
     setLoading(true)
     try {
       const response = await auditAPI.getProjects()
-      const projectList = response.data?.data || response.data || []
+      const projectList = (response as any)?.data || response || []
       const syncStatuses: ProjectSyncStatus[] = await Promise.all(
         projectList.map(async (p: { id: string; name: string }) => {
           try {
             const syncRes = await projectSyncAPI.getProjectSyncStatus(p.id)
-            const data = syncRes.data?.data || syncRes.data || {}
+            const data = (syncRes as any)?.data || syncRes || {}
             return {
               project_id: p.id,
               project_name: p.name,
@@ -109,7 +109,9 @@ function SyncStatus() {
       render: (_: unknown, record: ProjectSyncStatus) => (
         <Space>
           {record.data_sources.map((s: DataSourceStatus) => {
-            const { color, icon } = SOURCE_STATUS_MAP[s.status] || SOURCE_STATUS_MAP.pending
+            const statusInfo = SOURCE_STATUS_MAP[s.status] ?? SOURCE_STATUS_MAP.pending
+            const color = statusInfo?.color ?? 'default'
+            const icon = statusInfo?.icon ?? <ClockCircleOutlined />
             return (
               <Tag key={s.name} color={color} icon={icon}>
                 {s.name}
@@ -175,7 +177,9 @@ function SyncStatus() {
               <div className={styles.expandContent}>
                 <Descriptions title="数据源详情" bordered column={1} size="small">
                   {record.data_sources.map((source: DataSourceStatus) => {
-                    const { color, icon } = SOURCE_STATUS_MAP[source.status] || SOURCE_STATUS_MAP.pending
+                    const statusInfo = SOURCE_STATUS_MAP[source.status] ?? SOURCE_STATUS_MAP.pending
+                    const color = statusInfo?.color ?? 'default'
+                    const icon = statusInfo?.icon ?? <ClockCircleOutlined />
                     return (
                       <Descriptions.Item key={source.name} label={source.name}>
                         <Space direction="vertical">

@@ -1,3 +1,6 @@
+# DEPRECATED: 已归档,使用方案:已被 pyproject.toml 的 console_scripts 替代
+# 生成于: 2026-06-05T14:40:06.750006
+
 #!/usr/bin/env python3
 """增量式重建统一索引 - 先保存法规embedding到磁盘"""
 import sys, os, json, time, sqlite3, numpy as np

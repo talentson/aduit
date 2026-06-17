@@ -20,7 +20,7 @@ import {
   PlayCircleOutlined,
 } from '@ant-design/icons'
 import { bidReviewAPI } from '../../../api'
-import { PageHeader, DataTable, StatusTag } from '../../../components/common'
+import { PageHeader, DataTable, StatusTag, PageSkeleton } from '../../../components/common'
 import styles from './Compliance.module.css'
 
 const { TextArea } = Input
@@ -50,7 +50,7 @@ function Compliance() {
   const fetchList = async () => {
     setLoading(true)
     try {
-      const response = await bidReviewAPI.compliance.list()
+      const response = await bidReviewAPI.compliance.list() as any
       setItems(response.data?.data || response.data || [])
     } catch {
       message.error('加载符合性审查列表失败')
@@ -83,7 +83,7 @@ function Compliance() {
 
   const handleView = async (id: string) => {
     try {
-      const response = await bidReviewAPI.compliance.getById(id)
+      const response = await bidReviewAPI.compliance.getById(id) as any
       setDetailData(response.data?.data || response.data)
       setDetailOpen(true)
     } catch {
@@ -95,7 +95,7 @@ function Compliance() {
     try {
       await bidReviewAPI.compliance.runCheck(projectId)
       message.success('符合性审查已启动')
-      const response = await bidReviewAPI.compliance.getResults(projectId)
+      const response = await bidReviewAPI.compliance.getResults(projectId) as any
       setResults(response.data?.data || response.data || [])
     } catch {
       message.error('启动审查失败')
@@ -159,6 +159,10 @@ function Compliance() {
       ),
     },
   ]
+
+  if (loading && items.length === 0) {
+    return <PageSkeleton layout="table" headerTitle="符合性审查" />
+  }
 
   return (
     <div className={styles.container}>
@@ -248,7 +252,9 @@ function Compliance() {
                 key: 'result',
                 width: 100,
                 render: (result: string) => {
-                  const { color, text } = RESULT_STATUS_MAP[result] || RESULT_STATUS_MAP.pending
+                  const statusInfo = RESULT_STATUS_MAP[result] ?? RESULT_STATUS_MAP.pending
+                  const color = statusInfo?.color ?? 'default'
+                  const text = statusInfo?.text ?? result
                   return <Tag color={color}>{text}</Tag>
                 },
               },

@@ -1,37 +1,26 @@
 import { Card, Statistic } from 'antd'
-import React from 'react'
+import type { StatisticProps } from 'antd'
 
 export interface MetricCardProps {
   title: string
-  value: number | string
+  value: React.ReactNode
   prefix?: React.ReactNode
   suffix?: React.ReactNode
-  precision?: number
   valueStyle?: React.CSSProperties
-  loading?: boolean
-  trend?: 'up' | 'down'
-  trendValue?: string
 }
 
-export default function MetricCard({
-  title,
-  value,
-  prefix,
-  suffix,
-  precision,
-  valueStyle,
-  loading = false,
-}: MetricCardProps) {
+function MetricCard({ title, value, prefix, suffix, valueStyle }: MetricCardProps) {
   return (
-    <Card loading={loading} bordered={false} hoverable>
+    <Card>
       <Statistic
         title={title}
-        value={value}
+        value={value as StatisticProps['value']}
         prefix={prefix}
         suffix={suffix}
-        precision={precision}
-        valueStyle={{ fontSize: 28, fontWeight: 600, ...valueStyle }}
+        valueStyle={valueStyle}
       />
     </Card>
   )
 }
+
+export default MetricCard

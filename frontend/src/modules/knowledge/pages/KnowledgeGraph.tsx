@@ -67,8 +67,8 @@ function KnowledgeGraph() {
   const fetchGraphData = useCallback(async () => {
     setLoading(true)
     try {
-      const response = await knowledgeGraphAPI.getGraph()
-      const data = response.data?.data || { nodes: [], edges: [] }
+      const response = await knowledgeGraphAPI.getNodes()
+      const data = (response as any)?.data || { nodes: [], edges: [] }
       setGraphData(data)
     } catch {
       message.error('加载知识图谱失败')
@@ -85,8 +85,8 @@ function KnowledgeGraph() {
     }
     setLoading(true)
     try {
-      const response = await knowledgeGraphAPI.searchNodes(searchKeyword)
-      const nodes = response.data?.data || []
+      const response = await knowledgeGraphAPI.search(searchKeyword)
+      const nodes = (response as any)?.data || []
       if (Array.isArray(nodes) && nodes.length > 0) {
         setGraphData((prev) => ({ ...prev, nodes }))
       } else {
@@ -154,7 +154,7 @@ function KnowledgeGraph() {
       <Card className={styles.graphCard}>
         {loading ? (
           <div className={styles.centerContent}>
-            <Spin size="large" tip="加载知识图谱..." />
+            <Spin size="large" />
           </div>
         ) : graphData.nodes.length === 0 ? (
           <Empty description="暂无图谱数据" />

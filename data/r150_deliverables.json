@@ -1,0 +1,36 @@
+{
+  "代码": [
+    "app/api/ (路由层)",
+    "app/services/ (业务服务层)",
+    "app/infrastructure/ (数据库 + Repository)",
+    "app/core/ (核心工具)",
+    "app/security/ (审计 + 脱敏 + PII)",
+    "app/middleware/ (中间件)"
+  ],
+  "测试": [
+    "scripts/test_r26_35_e2e.py",
+    "scripts/test_r36_45_e2e.py",
+    "scripts/test_r57_perf_baseline.py",
+    "scripts/test_r71_90_monitoring_capacity.py",
+    "scripts/test_r91_100_security_hardening.py",
+    "scripts/test_r101_110_resilience.py",
+    "scripts/test_r111_120_anti_scraping_masking.py",
+    "scripts/test_r121_130_perf_bottleneck.py",
+    "scripts/test_r131_140_deployment.py",
+    "scripts/test_r141_150_intelligence.py"
+  ],
+  "文档": [
+    "README.md",
+    "docs/ARCHITECTURE.md",
+    "docs/DEPLOYMENT.md",
+    "docs/OPERATIONS.md",
+    "docs/PRODUCTION_CHECKLIST.md"
+  ],
+  "部署": [
+    "Dockerfile",
+    "docker-compose.yml",
+    ".dockerignore",
+    ".env.example",
+    ".github/workflows/ci.yml"
+  ]
+}
