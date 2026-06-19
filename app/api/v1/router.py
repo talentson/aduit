@@ -43,6 +43,8 @@ _route_modules: list[tuple[str, str, str | None, str | None]] = [
     ("app.api.aggregate", "router", "/aggregate", "聚合 API"),
     # R191-R195 灰度发布
     ("app.api.release", "router", "/release", "灰度发布"),
+    # QW-5 多数据库连接管理
+    ("app.api.dbconn", "router", "/dbconn", "数据库连接"),
 ]
 
 for module_path, attr_name, prefix, tag in _route_modules:
