@@ -1,0 +1,65 @@
+{
+  "common": {
+    "login": "Login",
+    "logout": "Logout",
+    "register": "Register",
+    "submit": "Submit",
+    "cancel": "Cancel",
+    "save": "Save",
+    "delete": "Delete",
+    "edit": "Edit",
+    "loading": "Loading...",
+    "error": "Error",
+    "success": "Success"
+  },
+  "auth": {
+    "username": "Username",
+    "password": "Password",
+    "rememberMe": "Remember me",
+    "forgotPassword": "Forgot password",
+    "systemTitle": "Audit System",
+    "loginButton": "Login",
+    "usernameRequired": "Please enter your username",
+    "passwordRequired": "Please enter your password",
+    "passwordStrength": "Password strength",
+    "passwordStrengthWeak": "Weak",
+    "passwordStrengthMedium": "Medium",
+    "passwordStrengthStrong": "Strong",
+    "rememberUsername": "Remember username",
+    "loginSuccess": "Login successful",
+    "loginFailedPrefix": "Login failed: ",
+    "loginFailedTooManyPrefix": "Too many failed login attempts. Please try again in ",
+    "minutesLaterRetry": " minutes",
+    "wrongCredentialsPrefix": "Wrong username or password. ",
+    "chancesLeftSuffix": " attempts left",
+    "accountLockedPrefix": "Account is locked. Please try again in ",
+    "secondsLaterRetry": " seconds",
+    "lockedSuffix": "s remaining",
+    "lockedButtonPrefix": "Locked (",
+    "lockedButtonSuffix": "s)",
+    "attemptsHintPrefix": "Failed ",
+    "attemptsHintSuffix": " attempts",
+    "attemptsMax": "max",
+    "networkError": "Cannot reach the server. Please check whether the backend is running.",
+    "accountDisabled": "This account has been disabled. Please contact the administrator.",
+    "tooManyRequests": "Too many requests. Please try again later.",
+    "unknownError": "Unknown error"
+  },
+  "dashboard": {
+    "title": "Dashboard",
+    "welcome": "Welcome back",
+    "todayTasks": "Today's tasks",
+    "recentProjects": "Recent projects"
+  },
+  "ai": {
+    "assistant": "AI Assistant",
+    "send": "Send",
+    "thinking": "Thinking...",
+    "inputPlaceholder": "Ask a question..."
+  },
+  "knowledge": {
+    "title": "Knowledge Base",
+    "search": "Search",
+    "addDocument": "Add document"
+  }
+}

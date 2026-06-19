@@ -1,23 +1,20 @@
-import { createContext, useContext, type ReactNode } from 'react'
+import i18n from 'i18next'
+import { initReactI18next } from 'react-i18next'
+import zhCN from '../locales/zh-CN/translation.json'
+import enUS from '../locales/en-US/translation.json'
 
-interface I18nContextType {
-  locale: string
-  t: (key: string) => string
-}
+const STORAGE_KEY = 'app_language'
 
-const I18nContext = createContext<I18nContextType>({
-  locale: 'zh-CN',
-  t: (key: string) => key,
-})
+i18n
+  .use(initReactI18next)
+  .init({
+    resources: {
+      'zh-CN': { translation: zhCN },
+      'en-US': { translation: enUS },
+    },
+    lng: (typeof localStorage !== 'undefined' && localStorage.getItem(STORAGE_KEY)) || 'zh-CN',
+    fallbackLng: 'zh-CN',
+    interpolation: { escapeValue: false },
+  })
 
-export function I18nProvider({ children }: { children: ReactNode }) {
-  return (
-    <I18nContext.Provider value={{ locale: 'zh-CN', t: (k) => k }}>
-      {children}
-    </I18nContext.Provider>
-  )
-}
-
-export function useI18n(): I18nContextType {
-  return useContext(I18nContext)
-}
+export default i18n
