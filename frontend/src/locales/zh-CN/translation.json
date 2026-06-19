@@ -1,0 +1,65 @@
+{
+  "common": {
+    "login": "登录",
+    "logout": "退出",
+    "register": "注册",
+    "submit": "提交",
+    "cancel": "取消",
+    "save": "保存",
+    "delete": "删除",
+    "edit": "编辑",
+    "loading": "加载中...",
+    "error": "错误",
+    "success": "成功"
+  },
+  "auth": {
+    "username": "用户名",
+    "password": "密码",
+    "rememberMe": "记住我",
+    "forgotPassword": "忘记密码",
+    "systemTitle": "审计系统",
+    "loginButton": "登录",
+    "usernameRequired": "请输入用户名",
+    "passwordRequired": "请输入密码",
+    "passwordStrength": "密码强度",
+    "passwordStrengthWeak": "弱",
+    "passwordStrengthMedium": "中",
+    "passwordStrengthStrong": "强",
+    "rememberUsername": "记住用户名",
+    "loginSuccess": "登录成功",
+    "loginFailedPrefix": "登录失败: ",
+    "loginFailedTooManyPrefix": "登录失败次数过多，请",
+    "minutesLaterRetry": "分钟后重试",
+    "wrongCredentialsPrefix": "用户名或密码错误，还剩",
+    "chancesLeftSuffix": "次机会",
+    "accountLockedPrefix": "账户已锁定，请",
+    "secondsLaterRetry": "秒后重试",
+    "lockedSuffix": "秒后重试",
+    "lockedButtonPrefix": "已锁定（",
+    "lockedButtonSuffix": "s）",
+    "attemptsHintPrefix": "已失败 ",
+    "attemptsHintSuffix": " 次",
+    "attemptsMax": "次",
+    "networkError": "无法连接到服务器，请检查后端服务是否启动",
+    "accountDisabled": "账户已被禁用，请联系管理员",
+    "tooManyRequests": "请求过于频繁，请稍后再试",
+    "unknownError": "未知错误"
+  },
+  "dashboard": {
+    "title": "仪表盘",
+    "welcome": "欢迎回来",
+    "todayTasks": "今日任务",
+    "recentProjects": "最近项目"
+  },
+  "ai": {
+    "assistant": "AI 助手",
+    "send": "发送",
+    "thinking": "思考中...",
+    "inputPlaceholder": "请输入您的问题"
+  },
+  "knowledge": {
+    "title": "知识库",
+    "search": "搜索",
+    "addDocument": "添加文档"
+  }
+}
