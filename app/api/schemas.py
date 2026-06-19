@@ -511,6 +511,84 @@ class AuditLogStatsResponse(BaseModel):
     top_actors: list[list[Any]] = Field(default_factory=list)
 
 
+
+# ──────────────────────────────────────────────────────────
+# MT-4 数据脱敏和 PII 检测 schemas
+# ──────────────────────────────────────────────────────────
+
+class MaskingRequest(BaseModel):
+    """数据脱敏请求。"""
+
+    data: Any = Field(..., description="待脱敏的数据(支持 dict/list/str)")
+    deep: bool = Field(default=True, description="是否递归处理嵌套结构")
+
+
+class MaskingResponse(BaseModel):
+    """数据脱敏响应。"""
+
+    masked_data: Any
+    fields_masked: int = 0
+    original_type: str = ""
+
+
+class PIIDetectionRequest(BaseModel):
+    """PII 检测请求。"""
+
+    data: Any = Field(..., description="待检测的数据(支持 dict/list/str)")
+
+
+class PIIMatchItem(BaseModel):
+    """单条 PII 匹配。"""
+
+    category: str
+    value: str
+    start: int
+    end: int
+    masked: str
+    path: str = ""
+
+
+class PIIDetectionResponse(BaseModel):
+    """PII 检测响应。"""
+
+    total_matches: int
+    matches: list[PIIMatchItem]
+    categories_found: list[str] = Field(default_factory=list)
+
+
+class MaskingRuleInfo(BaseModel):
+    """脱敏规则信息。"""
+
+    category: str
+    description: str
+    example_input: str = ""
+    example_output: str = ""
+
+
+class MaskingRulesResponse(BaseModel):
+    """脱敏规则列表响应。"""
+
+    rules: list[MaskingRuleInfo]
+    pii_categories: list[dict[str, str]]
+    secret_keys: list[str] = Field(default_factory=list)
+
+
+class MaskingTestRequest(BaseModel):
+    """脱敏测试请求。"""
+
+    sample_data: Any = Field(..., description="待测试的样本数据")
+    categories: list[str] | None = Field(default=None, description="限定检测的 PII 类别")
+
+
+class MaskingTestResponse(BaseModel):
+    """脱敏测试响应。"""
+
+    original: Any
+    masked: Any
+    pii_detected: list[PIIMatchItem] = Field(default_factory=list)
+    summary: str = ""
+
+
 # 类型别名:分页知识库条目响应
 KnowledgeItemPageResponse = PaginatedResponse[KnowledgeItemResponse]
 
@@ -564,4 +642,13 @@ __all__ = [
     "AuditLogEntryResponse",
     "AuditLogListResponse",
     "AuditLogStatsResponse",
+    "MaskingRequest",
+    "MaskingResponse",
+    "PIIDetectionRequest",
+    "PIIMatchItem",
+    "PIIDetectionResponse",
+    "MaskingRuleInfo",
+    "MaskingRulesResponse",
+    "MaskingTestRequest",
+    "MaskingTestResponse",
 ]

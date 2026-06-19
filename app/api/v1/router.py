@@ -53,6 +53,8 @@ _route_modules: list[tuple[str, str, str | None, str | None]] = [
     ("app.api.state", "router", "/state", "项目状态"),
     # MT-2 审计抽样
     ("app.api.sampling", "router", "/sampling", "审计抽样"),
+    # MT-4 数据脱敏
+    ("app.api.masking", "router", "/masking", "数据脱敏"),
 ]
 
 for module_path, attr_name, prefix, tag in _route_modules:
