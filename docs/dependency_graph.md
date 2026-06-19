@@ -1,86 +1,66 @@
 # 项目依赖图 (Dependency Graph)
 
 - 生成时间: 自动 (R11 审计)
-- 模块总数: 124
-- 循环路径数: 0
-- 最大依赖深度: 0
+- 模块总数: 190
+- 循环路径数: 8
+- 最大依赖深度: 9
 
 ## 1. 模块层级 (按依赖深度)
 
 | 层级 | 模块 |
 |------|------|
 | 0 | `api` |
-| 0 | `api.analysis` |
-| 0 | `api.audit` |
-| 0 | `api.auth` |
-| 0 | `api.cases` |
-| 0 | `api.dashboard` |
-| 0 | `api.deps` |
-| 0 | `api.document` |
-| 0 | `api.error_handler` |
-| 0 | `api.health` |
-| 0 | `api.knowledge` |
+| 0 | `api.pagination` |
 | 0 | `api.rate_limits` |
-| 0 | `api.report` |
-| 0 | `api.response` |
-| 0 | `api.rules` |
 | 0 | `api.schemas` |
-| 0 | `api.system` |
-| 0 | `api.v1.router` |
-| 0 | `core` |
-| 0 | `core.config` |
-| 0 | `core.container` |
+| 0 | `core.adaptive_limiter` |
+| 0 | `core.advanced_db` |
+| 0 | `core.anomaly_detector` |
+| 0 | `core.anti_scraping` |
+| 0 | `core.api_keys` |
+| 0 | `core.async_batcher` |
+| 0 | `core.backup_manager` |
+| 0 | `core.brute_force` |
+| 0 | `core.doc_classifier` |
 | 0 | `core.exceptions` |
-| 0 | `core.health` |
+| 0 | `core.fine_limiter` |
+| 0 | `core.gguf_exporter` |
+| 0 | `core.knowledge_graph` |
 | 0 | `core.limiter` |
-| 0 | `core.lock` |
 | 0 | `core.logging` |
 | 0 | `core.metrics` |
-| 0 | `core.middleware_setup` |
-| 0 | `core.recovery` |
+| 0 | `core.multi_level_cache` |
+| 0 | `core.notifications` |
+| 0 | `core.perf_bench` |
 | 0 | `core.security` |
-| 0 | `core.startup` |
+| 0 | `core.sft_builder` |
+| 0 | `core.slow_query` |
+| 0 | `core.smart_importer` |
+| 0 | `core.smart_recommender` |
+| 0 | `core.sse` |
+| 0 | `core.template_selector` |
+| 0 | `core.tenants` |
+| 0 | `core.token_blacklist` |
+| 0 | `core.user_profile` |
 | 0 | `core.utils` |
+| 0 | `core.webhooks` |
+| 0 | `core.websocket` |
 | 0 | `infrastructure` |
 | 0 | `infrastructure.cache` |
-| 0 | `infrastructure.database` |
-| 0 | `infrastructure.db_metrics` |
-| 0 | `infrastructure.devops` |
-| 0 | `infrastructure.llm` |
-| 0 | `infrastructure.llm.cache` |
-| 0 | `infrastructure.llm.circuit` |
-| 0 | `infrastructure.llm.manager` |
-| 0 | `infrastructure.llm.mock` |
 | 0 | `infrastructure.llm.prompts` |
-| 0 | `infrastructure.llm.provider` |
 | 0 | `infrastructure.llm.retry` |
-| 0 | `infrastructure.llm.router` |
 | 0 | `infrastructure.llm.types` |
 | 0 | `infrastructure.llm.usage` |
-| 0 | `infrastructure.models` |
 | 0 | `infrastructure.repositories` |
-| 0 | `infrastructure.repositories.base` |
-| 0 | `infrastructure.repositories.repository` |
 | 0 | `infrastructure.vector` |
-| 0 | `infrastructure.vector.store` |
-| 0 | `knowledge` |
 | 0 | `knowledge.chunker` |
 | 0 | `knowledge.embedder` |
-| 0 | `knowledge.loader` |
-| 0 | `knowledge.ranker` |
-| 0 | `knowledge.reranker` |
-| 0 | `knowledge.retriever` |
-| 0 | `knowledge.synthesizer` |
 | 0 | `knowledge.tokenizer` |
-| 0 | `main` |
-| 0 | `middleware` |
 | 0 | `middleware.request_id` |
-| 0 | `observability` |
 | 0 | `observability.alerting` |
 | 0 | `observability.alerting_rules` |
 | 0 | `observability.profiling` |
 | 0 | `observability.tracing` |
-| 0 | `performance` |
 | 0 | `performance.batch` |
 | 0 | `performance.benchmark` |
 | 0 | `performance.cache` |
@@ -88,137 +68,289 @@
 | 0 | `performance.pool` |
 | 0 | `performance.profiler` |
 | 0 | `performance.scheduler` |
-| 0 | `reports` |
-| 0 | `reports.builder` |
 | 0 | `reports.cache` |
-| 0 | `reports.exporter` |
-| 0 | `reports.findings` |
-| 0 | `reports.renderers` |
-| 0 | `reports.risk` |
 | 0 | `reports.templates` |
 | 0 | `reports.types` |
-| 0 | `routing` |
-| 0 | `routing.registry` |
 | 0 | `scripts` |
-| 0 | `scripts.bootstrap` |
-| 0 | `security` |
 | 0 | `security.audit` |
 | 0 | `security.headers` |
 | 0 | `security.masking` |
 | 0 | `security.pii` |
 | 0 | `security.sanitizer` |
 | 0 | `security.secrets` |
-| 0 | `services` |
-| 0 | `services.ai_service` |
-| 0 | `services.audit_service` |
-| 0 | `services.case_library` |
-| 0 | `services.document_service` |
+| 0 | `services.ai_enhance` |
+| 0 | `services.dedup` |
 | 0 | `services.domain_rules` |
-| 0 | `services.evidence_service` |
-| 0 | `services.knowledge_service` |
-| 0 | `services.ocr` |
-| 0 | `services.ocr.base` |
-| 0 | `services.ocr.easy_ocr` |
-| 0 | `services.ocr.paddle_ocr` |
-| 0 | `services.ocr.registry` |
-| 0 | `services.ocr.tesseract_ocr` |
-| 0 | `services.report_service` |
-| 0 | `tasks` |
-| 0 | `workflow` |
 | 0 | `workflow.approvals` |
 | 0 | `workflow.assignments` |
 | 0 | `workflow.audit_log` |
 | 0 | `workflow.checklist` |
-| 0 | `workflow.engine` |
 | 0 | `workflow.notifications` |
-| 0 | `workflow.states` |
 | 0 | `workflow.types` |
+| 1 | `api.v1.router` |
+| 1 | `core.ab_test` |
+| 1 | `core.audit_log` |
+| 1 | `core.canary` |
+| 1 | `core.config` |
+| 1 | `core.data_masking` |
+| 1 | `core.errors` |
+| 1 | `core.feature_flag` |
+| 1 | `core.frontend_sdk` |
+| 1 | `core.graph_builder` |
+| 1 | `core.graph_exporter` |
+| 1 | `core.graph_reasoner` |
+| 1 | `core.inference_engine` |
+| 1 | `core.input_validation` |
+| 1 | `core.lock` |
+| 1 | `core.lora_trainer` |
+| 1 | `core.profiling` |
+| 1 | `core.realtime_perf` |
+| 1 | `core.recovery` |
+| 1 | `core.resilience` |
+| 1 | `core.streaming` |
+| 1 | `core.task_progress` |
+| 1 | `infrastructure.db_metrics` |
+| 1 | `infrastructure.llm.cache` |
+| 1 | `infrastructure.llm.circuit` |
+| 1 | `infrastructure.llm.mock` |
+| 1 | `infrastructure.repositories.base` |
+| 1 | `knowledge` |
+| 1 | `knowledge.loader` |
+| 1 | `knowledge.ranker` |
+| 1 | `middleware` |
+| 1 | `middleware.compression` |
+| 1 | `middleware.error_boundary` |
+| 1 | `observability` |
+| 1 | `performance` |
+| 1 | `reports.findings` |
+| 1 | `reports.renderers` |
+| 1 | `security` |
+| 1 | `services.ai_service` |
+| 1 | `services.case_library` |
+| 1 | `services.ocr.base` |
+| 1 | `workflow.states` |
+| 2 | `api.error_handler` |
+| 2 | `api.graph` |
+| 2 | `api.realtime` |
+| 2 | `api.release` |
+| 2 | `api.response` |
+| 2 | `core` |
+| 2 | `core.chroma_health` |
+| 2 | `core.model_router` |
+| 2 | `core.runtime_config` |
+| 2 | `core.secrets` |
+| 2 | `infrastructure.database` |
+| 2 | `infrastructure.devops` |
+| 2 | `infrastructure.llm.provider` |
+| 2 | `infrastructure.llm.router` |
+| 2 | `infrastructure.models` |
+| 2 | `knowledge.retriever` |
+| 2 | `middleware.security` |
+| 2 | `reports.exporter` |
+| 2 | `reports.risk` |
+| 2 | `services.ocr.easy_ocr` |
+| 2 | `services.ocr.paddle_ocr` |
+| 2 | `services.ocr.tesseract_ocr` |
+| 2 | `tasks` |
+| 2 | `workflow.engine` |
+| 3 | `core.ai_inference_adapter` |
+| 3 | `core.middleware_setup` |
+| 3 | `infrastructure.llm.manager` |
+| 3 | `infrastructure.repositories.repository` |
+| 3 | `infrastructure.vector.store` |
+| 3 | `knowledge.reranker` |
+| 3 | `knowledge.synthesizer` |
+| 3 | `reports` |
+| 3 | `reports.builder` |
+| 3 | `scripts.bootstrap` |
+| 3 | `services.ocr.registry` |
+| 3 | `workflow` |
+| 4 | `infrastructure.llm` |
+| 4 | `services.audit_service` |
+| 4 | `services.evidence_service` |
+| 4 | `services.ocr` |
+| 4 | `services.report_generation_service` |
+| 4 | `services.workpaper_service` |
+| 5 | `services.document_service` |
+| 6 | `core.container` |
+| 6 | `services.knowledge_service` |
+| 7 | `api.deps` |
+| 7 | `core.health` |
+| 7 | `core.startup` |
+| 7 | `infrastructure.repositories.unit_of_work` |
+| 7 | `services` |
+| 8 | `api.admin` |
+| 8 | `api.analysis` |
+| 8 | `api.audit` |
+| 8 | `api.auth` |
+| 8 | `api.cases` |
+| 8 | `api.dashboard_v2` |
+| 8 | `api.document` |
+| 8 | `api.health` |
+| 8 | `api.knowledge` |
+| 8 | `api.knowledge_bulk` |
+| 8 | `api.report_v2` |
+| 8 | `api.rules` |
+| 8 | `api.system` |
+| 8 | `api.workpapers` |
+| 8 | `core.permissions` |
+| 8 | `main` |
+| 8 | `routing.registry` |
+| 9 | `api.aggregate` |
+| 9 | `api.dashboard` |
+| 9 | `routing` |
 
 ## 2. 循环依赖 (Cycles)
 
-✅ **无循环依赖** — 架构干净
+### Cycle 1
+`core.container` → `services.knowledge_service` → `core.container`
+
+### Cycle 2
+`core.logging` → `middleware.request_id` → `core.logging`
+
+### Cycle 3
+`infrastructure.database` → `infrastructure.models` → `infrastructure.database`
+
+### Cycle 4
+`infrastructure.models` → `infrastructure.database` → `infrastructure.models`
+
+### Cycle 5
+`middleware.request_id` → `core.logging` → `middleware.request_id`
+
+### Cycle 6
+`observability.alerting` → `observability.alerting_rules` → `observability.alerting`
+
+### Cycle 7
+`observability.alerting_rules` → `observability.alerting` → `observability.alerting_rules`
+
+### Cycle 8
+`services.knowledge_service` → `core.container` → `services.knowledge_service`
+
 
 ## 3. 各模块的依赖 (出度)
 
 | 模块 | 直接依赖数 | 依赖列表 |
 |------|----------|---------|
-| `api.analysis` | 6 | `app.api.deps`, `app.api.response`, `app.api.schemas`, `app.core.exceptions`, `app.core.logging`, `app.services.ai_service` |
-| `api.audit` | 6 | `app.api.deps`, `app.api.response`, `app.api.schemas`, `app.core.utils`, `app.services.audit_service`, `app.services.evidence_service` |
-| `api.auth` | 9 | `app.api.deps`, `app.api.rate_limits`, `app.api.response`, `app.core.config`, `app.core.limiter`, `app.core.logging`, `app.core.security`, `app.core.utils`, `app.infrastructure.models` |
-| `api.cases` | 7 | `app.api.deps`, `app.api.response`, `app.api.schemas`, `app.core.container`, `app.core.logging`, `app.services.case_library`, `app.services.domain_rules` |
-| `api.dashboard` | 11 | `app.api.cases`, `app.api.deps`, `app.api.response`, `app.api.rules`, `app.api.schemas`, `app.core.container`, `app.core.health`, `app.core.logging`, `app.infrastructure.models`, `app.services.audit_service`, `app.workflow.audit_log` |
-| `api.deps` | 5 | `app.core.config`, `app.core.container`, `app.core.security`, `app.core.utils`, `app.infrastructure.models` |
-| `api.document` | 7 | `app.api.deps`, `app.api.response`, `app.api.schemas`, `app.core.config`, `app.core.logging`, `app.services.document_service`, `app.services.ocr` |
-| `api.error_handler` | 3 | `app.core.exceptions`, `app.core.logging`, `app.middleware` |
-| `api.health` | 3 | `app.api.response`, `app.core.health`, `app.core.logging` |
-| `api.knowledge` | 7 | `app.api.deps`, `app.api.response`, `app.api.schemas`, `app.core.logging`, `app.infrastructure.models`, `app.infrastructure.repositories.repository`, `app.services.knowledge_service` |
-| `api.report` | 5 | `app.api.deps`, `app.api.response`, `app.api.schemas`, `app.core.logging`, `app.services.report_service` |
-| `api.rules` | 5 | `app.api.deps`, `app.api.response`, `app.api.schemas`, `app.core.logging`, `app.services.domain_rules` |
-| `api.system` | 6 | `app.api.deps`, `app.api.response`, `app.api.schemas`, `app.core.metrics`, `app.core.utils`, `app.infrastructure.models` |
-| `api.v1.router` | 11 | `app.api.analysis`, `app.api.audit`, `app.api.auth`, `app.api.cases`, `app.api.dashboard`, `app.api.document`, `app.api.health`, `app.api.knowledge`, `app.api.report`, `app.api.rules`, `app.api.system` |
-| `core` | 4 | `app.core.config`, `app.core.exceptions`, `app.core.logging`, `app.core.security` |
-| `core.container` | 12 | `app.core.config`, `app.infrastructure.cache`, `app.infrastructure.database`, `app.infrastructure.llm.manager`, `app.infrastructure.repositories.repository`, `app.infrastructure.vector.store`, `app.services.ai_service`, `app.services.audit_service`, `app.services.document_service`, `app.services.evidence_service`, `app.services.knowledge_service`, `app.services.report_service` |
-| `core.health` | 3 | `app.core.container`, `app.infrastructure.vector.store`, `app.services.document_service` |
-| `core.lock` | 1 | `app.core.logging` |
-| `core.logging` | 1 | `app.middleware.request_id` |
-| `core.middleware_setup` | 3 | `app.core.config`, `app.core.limiter`, `app.middleware` |
-| `core.recovery` | 1 | `app.core.logging` |
-| `core.startup` | 3 | `app.core.config`, `app.core.container`, `app.core.logging` |
-| `infrastructure.database` | 4 | `app.core.config`, `app.core.logging`, `app.infrastructure.db_metrics`, `app.infrastructure.models` |
-| `infrastructure.db_metrics` | 1 | `app.core.logging` |
-| `infrastructure.llm` | 10 | `app.infrastructure.llm.cache`, `app.infrastructure.llm.circuit`, `app.infrastructure.llm.manager`, `app.infrastructure.llm.mock`, `app.infrastructure.llm.prompts`, `app.infrastructure.llm.provider`, `app.infrastructure.llm.retry`, `app.infrastructure.llm.router`, `app.infrastructure.llm.types`, `app.infrastructure.llm.usage` |
-| `infrastructure.llm.cache` | 1 | `app.infrastructure.llm.types` |
-| `infrastructure.llm.circuit` | 1 | `app.core.exceptions` |
-| `infrastructure.llm.manager` | 4 | `app.core.config`, `app.core.logging`, `app.infrastructure.llm.mock`, `app.infrastructure.llm.provider` |
-| `infrastructure.llm.mock` | 2 | `app.core.exceptions`, `app.infrastructure.llm.types` |
-| `infrastructure.llm.provider` | 3 | `app.core.config`, `app.core.exceptions`, `app.core.logging` |
-| `infrastructure.llm.router` | 4 | `app.core.exceptions`, `app.core.logging`, `app.infrastructure.llm.circuit`, `app.infrastructure.llm.usage` |
-| `infrastructure.models` | 1 | `app.infrastructure.database` |
-| `infrastructure.repositories.base` | 1 | `app.core.logging` |
-| `infrastructure.repositories.repository` | 1 | `app.infrastructure.models` |
-| `infrastructure.vector.store` | 1 | `app.core.logging` |
-| `knowledge` | 1 | `app.knowledge.tokenizer` |
-| `knowledge.loader` | 1 | `app.knowledge.chunker` |
-| `knowledge.ranker` | 2 | `app.knowledge.embedder`, `app.knowledge.tokenizer` |
-| `knowledge.reranker` | 2 | `app.knowledge.retriever`, `app.knowledge.tokenizer` |
-| `knowledge.retriever` | 4 | `app.knowledge.chunker`, `app.knowledge.embedder`, `app.knowledge.ranker`, `app.knowledge.tokenizer` |
-| `knowledge.synthesizer` | 1 | `app.knowledge.retriever` |
-| `main` | 9 | `app.api.error_handler`, `app.api.v1.router`, `app.core.config`, `app.core.container`, `app.core.exceptions`, `app.core.logging`, `app.core.middleware_setup`, `app.core.startup`, `app.scripts.bootstrap` |
-| `middleware` | 3 | `app.core.logging`, `app.core.metrics`, `app.middleware.request_id` |
-| `middleware.request_id` | 1 | `app.core.logging` |
-| `observability` | 3 | `app.observability.alerting`, `app.observability.profiling`, `app.observability.tracing` |
-| `observability.alerting` | 1 | `app.observability.alerting_rules` |
-| `observability.alerting_rules` | 1 | `app.observability.alerting` |
-| `performance` | 7 | `app.performance.batch`, `app.performance.benchmark`, `app.performance.cache`, `app.performance.index`, `app.performance.pool`, `app.performance.profiler`, `app.performance.scheduler` |
-| `reports` | 6 | `app.reports.exporter`, `app.reports.findings`, `app.reports.renderers`, `app.reports.risk`, `app.reports.templates`, `app.reports.types` |
-| `reports.builder` | 4 | `app.reports.findings`, `app.reports.risk`, `app.reports.templates`, `app.reports.types` |
-| `reports.exporter` | 2 | `app.reports.renderers`, `app.reports.types` |
-| `reports.findings` | 1 | `app.reports.types` |
-| `reports.renderers` | 1 | `app.reports.types` |
-| `reports.risk` | 2 | `app.reports.findings`, `app.reports.types` |
-| `routing` | 1 | `app.routing.registry` |
-| `routing.registry` | 2 | `app.api.deps`, `app.core.logging` |
-| `scripts.bootstrap` | 5 | `app.core.config`, `app.core.logging`, `app.core.security`, `app.infrastructure.database`, `app.infrastructure.models` |
-| `security` | 6 | `app.security.audit`, `app.security.headers`, `app.security.masking`, `app.security.pii`, `app.security.sanitizer`, `app.security.secrets` |
-| `services` | 6 | `app.services.ai_service`, `app.services.audit_service`, `app.services.document_service`, `app.services.evidence_service`, `app.services.knowledge_service`, `app.services.report_service` |
-| `services.ai_service` | 2 | `app.core.container`, `app.core.logging` |
-| `services.audit_service` | 3 | `app.core.utils`, `app.infrastructure.models`, `app.infrastructure.repositories.repository` |
-| `services.case_library` | 1 | `app.services.domain_rules` |
-| `services.document_service` | 3 | `app.core.config`, `app.core.logging`, `app.services.ocr` |
-| `services.evidence_service` | 3 | `app.core.utils`, `app.infrastructure.models`, `app.infrastructure.repositories.repository` |
-| `services.knowledge_service` | 5 | `app.core.container`, `app.core.logging`, `app.infrastructure.cache`, `app.infrastructure.models`, `app.infrastructure.vector.store` |
-| `services.ocr` | 2 | `app.services.ocr.base`, `app.services.ocr.registry` |
-| `services.ocr.base` | 1 | `app.core.logging` |
-| `services.ocr.easy_ocr` | 2 | `app.core.logging`, `app.services.ocr.base` |
-| `services.ocr.paddle_ocr` | 2 | `app.core.logging`, `app.services.ocr.base` |
-| `services.ocr.registry` | 5 | `app.core.logging`, `app.services.ocr.base`, `app.services.ocr.easy_ocr`, `app.services.ocr.paddle_ocr`, `app.services.ocr.tesseract_ocr` |
-| `services.ocr.tesseract_ocr` | 2 | `app.core.logging`, `app.services.ocr.base` |
-| `services.report_service` | 4 | `app.core.logging`, `app.core.utils`, `app.infrastructure.repositories.repository`, `app.services.ai_service` |
-| `tasks` | 1 | `app.core.config` |
-| `workflow` | 8 | `app.workflow.approvals`, `app.workflow.assignments`, `app.workflow.audit_log`, `app.workflow.checklist`, `app.workflow.engine`, `app.workflow.notifications`, `app.workflow.states`, `app.workflow.types` |
-| `workflow.engine` | 6 | `app.workflow.approvals`, `app.workflow.assignments`, `app.workflow.audit_log`, `app.workflow.notifications`, `app.workflow.states`, `app.workflow.types` |
-| `workflow.states` | 1 | `app.workflow.types` |
+| `api.admin` | 8 | `api.deps`, `api.response`, `core.api_keys`, `core.audit_log`, `core.logging`, `core.notifications`, `core.tenants`, `core.webhooks` |
+| `api.aggregate` | 8 | `api.audit`, `api.deps`, `api.knowledge`, `core.container`, `core.health`, `core.logging`, `infrastructure.cache`, `infrastructure.models` |
+| `api.analysis` | 10 | `api.deps`, `api.response`, `api.schemas`, `core.container`, `core.exceptions`, `core.logging`, `core.utils`, `services.ai_service`, `services.evidence_service`, `services.knowledge_service` |
+| `api.audit` | 7 | `api.deps`, `api.response`, `api.schemas`, `core.errors`, `core.utils`, `services.audit_service`, `services.evidence_service` |
+| `api.auth` | 13 | `api.deps`, `api.rate_limits`, `api.response`, `core.audit_log`, `core.brute_force`, `core.config`, `core.errors`, `core.limiter`, `core.logging`, `core.security`, `core.token_blacklist`, `core.utils`, `infrastructure.models` |
+| `api.cases` | 7 | `api.deps`, `api.response`, `api.schemas`, `core.container`, `core.logging`, `services.case_library`, `services.domain_rules` |
+| `api.dashboard` | 11 | `api.cases`, `api.deps`, `api.response`, `api.rules`, `api.schemas`, `core.container`, `core.health`, `core.logging`, `infrastructure.models`, `services.audit_service`, `workflow.audit_log` |
+| `api.dashboard_v2` | 9 | `api.deps`, `api.response`, `core.audit_log`, `core.config`, `core.container`, `core.logging`, `core.profiling`, `infrastructure.cache`, `services.ai_enhance` |
+| `api.deps` | 6 | `core.config`, `core.container`, `core.security`, `core.token_blacklist`, `core.utils`, `infrastructure.models` |
+| `api.document` | 7 | `api.deps`, `api.response`, `api.schemas`, `core.config`, `core.logging`, `services.document_service`, `services.ocr` |
+| `api.error_handler` | 3 | `core.exceptions`, `core.logging`, `middleware` |
+| `api.graph` | 4 | `core.graph_builder`, `core.graph_exporter`, `core.graph_reasoner`, `core.knowledge_graph` |
+| `api.health` | 5 | `api.deps`, `api.response`, `core.health`, `core.logging`, `core.secrets` |
+| `api.knowledge` | 7 | `api.deps`, `api.response`, `api.schemas`, `core.errors`, `core.logging`, `infrastructure.models`, `services.knowledge_service` |
+| `api.knowledge_bulk` | 5 | `api.deps`, `api.response`, `core.audit_log`, `core.logging`, `infrastructure.repositories.repository` |
+| `api.realtime` | 4 | `core.realtime_perf`, `core.sse`, `core.task_progress`, `core.websocket` |
+| `api.release` | 3 | `core.ab_test`, `core.canary`, `core.feature_flag` |
+| `api.report_v2` | 9 | `api.deps`, `api.response`, `core.errors`, `core.logging`, `core.resilience`, `core.task_progress`, `core.utils`, `infrastructure.models`, `services.report_generation_service` |
+| `api.response` | 1 | `middleware` |
+| `api.rules` | 5 | `api.deps`, `api.response`, `api.schemas`, `core.logging`, `services.domain_rules` |
+| `api.system` | 6 | `api.deps`, `api.response`, `api.schemas`, `core.metrics`, `core.utils`, `infrastructure.models` |
+| `api.v1.router` | 1 | `core.logging` |
+| `api.workpapers` | 7 | `api.deps`, `api.response`, `core.errors`, `core.logging`, `core.utils`, `infrastructure.models`, `services.workpaper_service` |
+| `core` | 4 | `core.config`, `core.exceptions`, `core.logging`, `core.security` |
+| `core.ab_test` | 1 | `core.logging` |
+| `core.ai_inference_adapter` | 3 | `core.inference_engine`, `core.logging`, `core.model_router` |
+| `core.audit_log` | 1 | `core.logging` |
+| `core.canary` | 1 | `core.logging` |
+| `core.chroma_health` | 2 | `core.config`, `core.logging` |
+| `core.config` | 1 | `core.logging` |
+| `core.container` | 13 | `core.config`, `core.logging`, `infrastructure.cache`, `infrastructure.database`, `infrastructure.llm.manager`, `infrastructure.repositories.repository`, `infrastructure.vector.store`, `services.ai_service`, `services.audit_service`, `services.document_service`, `services.evidence_service`, `services.knowledge_service`, `services.report_generation_service` |
+| `core.data_masking` | 2 | `security.masking`, `security.pii` |
+| `core.errors` | 1 | `core.exceptions` |
+| `core.feature_flag` | 1 | `core.logging` |
+| `core.frontend_sdk` | 1 | `core.knowledge_graph` |
+| `core.graph_builder` | 1 | `core.knowledge_graph` |
+| `core.graph_exporter` | 1 | `core.knowledge_graph` |
+| `core.graph_reasoner` | 1 | `core.knowledge_graph` |
+| `core.health` | 3 | `core.container`, `infrastructure.vector.store`, `services.document_service` |
+| `core.inference_engine` | 1 | `core.sft_builder` |
+| `core.input_validation` | 1 | `core.exceptions` |
+| `core.lock` | 1 | `core.logging` |
+| `core.logging` | 1 | `middleware.request_id` |
+| `core.lora_trainer` | 1 | `core.sft_builder` |
+| `core.middleware_setup` | 6 | `core.config`, `core.limiter`, `middleware`, `middleware.compression`, `middleware.error_boundary`, `middleware.security` |
+| `core.model_router` | 1 | `core.inference_engine` |
+| `core.permissions` | 2 | `api.deps`, `core.errors` |
+| `core.profiling` | 1 | `core.logging` |
+| `core.realtime_perf` | 1 | `core.logging` |
+| `core.recovery` | 1 | `core.logging` |
+| `core.resilience` | 2 | `core.exceptions`, `core.logging` |
+| `core.runtime_config` | 1 | `core.config` |
+| `core.secrets` | 2 | `core.config`, `core.logging` |
+| `core.startup` | 3 | `core.config`, `core.container`, `core.logging` |
+| `core.streaming` | 2 | `core.logging`, `infrastructure.cache` |
+| `core.task_progress` | 2 | `core.sse`, `core.websocket` |
+| `infrastructure.database` | 4 | `core.config`, `core.logging`, `infrastructure.db_metrics`, `infrastructure.models` |
+| `infrastructure.db_metrics` | 1 | `core.logging` |
+| `infrastructure.devops` | 1 | `core.config` |
+| `infrastructure.llm` | 10 | `infrastructure.llm.cache`, `infrastructure.llm.circuit`, `infrastructure.llm.manager`, `infrastructure.llm.mock`, `infrastructure.llm.prompts`, `infrastructure.llm.provider`, `infrastructure.llm.retry`, `infrastructure.llm.router`, `infrastructure.llm.types`, `infrastructure.llm.usage` |
+| `infrastructure.llm.cache` | 1 | `infrastructure.llm.types` |
+| `infrastructure.llm.circuit` | 1 | `core.exceptions` |
+| `infrastructure.llm.manager` | 5 | `core.config`, `core.exceptions`, `core.logging`, `infrastructure.llm.mock`, `infrastructure.llm.provider` |
+| `infrastructure.llm.mock` | 2 | `core.exceptions`, `infrastructure.llm.types` |
+| `infrastructure.llm.provider` | 3 | `core.config`, `core.exceptions`, `core.logging` |
+| `infrastructure.llm.router` | 4 | `core.exceptions`, `core.logging`, `infrastructure.llm.circuit`, `infrastructure.llm.usage` |
+| `infrastructure.models` | 1 | `infrastructure.database` |
+| `infrastructure.repositories.base` | 1 | `core.logging` |
+| `infrastructure.repositories.repository` | 1 | `infrastructure.models` |
+| `infrastructure.repositories.unit_of_work` | 5 | `core.config`, `core.container`, `core.logging`, `infrastructure.database`, `infrastructure.repositories.repository` |
+| `infrastructure.vector.store` | 2 | `core.chroma_health`, `core.logging` |
+| `knowledge` | 1 | `knowledge.tokenizer` |
+| `knowledge.loader` | 1 | `knowledge.chunker` |
+| `knowledge.ranker` | 2 | `knowledge.embedder`, `knowledge.tokenizer` |
+| `knowledge.reranker` | 2 | `knowledge.retriever`, `knowledge.tokenizer` |
+| `knowledge.retriever` | 4 | `knowledge.chunker`, `knowledge.embedder`, `knowledge.ranker`, `knowledge.tokenizer` |
+| `knowledge.synthesizer` | 1 | `knowledge.retriever` |
+| `main` | 9 | `api.error_handler`, `api.v1.router`, `core.config`, `core.container`, `core.exceptions`, `core.logging`, `core.middleware_setup`, `core.startup`, `scripts.bootstrap` |
+| `middleware` | 3 | `core.logging`, `core.metrics`, `middleware.request_id` |
+| `middleware.compression` | 1 | `core.logging` |
+| `middleware.error_boundary` | 3 | `core.logging`, `core.metrics`, `middleware.request_id` |
+| `middleware.request_id` | 1 | `core.logging` |
+| `middleware.security` | 4 | `core.input_validation`, `core.logging`, `security.audit`, `security.headers` |
+| `observability` | 3 | `observability.alerting`, `observability.profiling`, `observability.tracing` |
+| `observability.alerting` | 1 | `observability.alerting_rules` |
+| `observability.alerting_rules` | 1 | `observability.alerting` |
+| `performance` | 7 | `performance.batch`, `performance.benchmark`, `performance.cache`, `performance.index`, `performance.pool`, `performance.profiler`, `performance.scheduler` |
+| `reports` | 6 | `reports.exporter`, `reports.findings`, `reports.renderers`, `reports.risk`, `reports.templates`, `reports.types` |
+| `reports.builder` | 4 | `reports.findings`, `reports.risk`, `reports.templates`, `reports.types` |
+| `reports.exporter` | 2 | `reports.renderers`, `reports.types` |
+| `reports.findings` | 1 | `reports.types` |
+| `reports.renderers` | 1 | `reports.types` |
+| `reports.risk` | 2 | `reports.findings`, `reports.types` |
+| `routing` | 1 | `routing.registry` |
+| `routing.registry` | 2 | `api.deps`, `core.logging` |
+| `scripts.bootstrap` | 5 | `core.config`, `core.logging`, `core.security`, `infrastructure.database`, `infrastructure.models` |
+| `security` | 6 | `security.audit`, `security.headers`, `security.masking`, `security.pii`, `security.sanitizer`, `security.secrets` |
+| `services` | 6 | `services.ai_service`, `services.audit_service`, `services.document_service`, `services.evidence_service`, `services.knowledge_service`, `services.report_generation_service` |
+| `services.ai_service` | 1 | `core.logging` |
+| `services.audit_service` | 3 | `core.utils`, `infrastructure.models`, `infrastructure.repositories.repository` |
+| `services.case_library` | 1 | `services.domain_rules` |
+| `services.document_service` | 3 | `core.config`, `core.logging`, `services.ocr` |
+| `services.evidence_service` | 3 | `core.utils`, `infrastructure.models`, `infrastructure.repositories.repository` |
+| `services.knowledge_service` | 5 | `core.container`, `core.logging`, `infrastructure.cache`, `infrastructure.repositories.repository`, `infrastructure.vector.store` |
+| `services.ocr` | 2 | `services.ocr.base`, `services.ocr.registry` |
+| `services.ocr.base` | 1 | `core.logging` |
+| `services.ocr.easy_ocr` | 2 | `core.logging`, `services.ocr.base` |
+| `services.ocr.paddle_ocr` | 2 | `core.logging`, `services.ocr.base` |
+| `services.ocr.registry` | 5 | `core.logging`, `services.ocr.base`, `services.ocr.easy_ocr`, `services.ocr.paddle_ocr`, `services.ocr.tesseract_ocr` |
+| `services.ocr.tesseract_ocr` | 2 | `core.logging`, `services.ocr.base` |
+| `services.report_generation_service` | 3 | `core.logging`, `infrastructure.models`, `infrastructure.repositories.repository` |
+| `services.workpaper_service` | 3 | `core.logging`, `infrastructure.models`, `infrastructure.repositories.repository` |
+| `tasks` | 1 | `core.config` |
+| `workflow` | 8 | `workflow.approvals`, `workflow.assignments`, `workflow.audit_log`, `workflow.checklist`, `workflow.engine`, `workflow.notifications`, `workflow.states`, `workflow.types` |
+| `workflow.engine` | 6 | `workflow.approvals`, `workflow.assignments`, `workflow.audit_log`, `workflow.notifications`, `workflow.states`, `workflow.types` |
+| `workflow.states` | 1 | `workflow.types` |
 
 ## 4. 优化建议
 
-✅ 当前无循环依赖,继续保持模块边界清晰
+⚠️ 存在循环依赖,建议:
+- 将被循环引用的类/函数移到独立的 `app.core.types` 或 `app.core.protocols`
+- 使用 Protocol / TypeAlias 后向兼容
+- 在函数体内 import (lazy import) 打破模块级循环

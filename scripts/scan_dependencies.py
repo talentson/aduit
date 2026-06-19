@@ -57,12 +57,19 @@ def extract_imports(path: Path) -> Set[str]:
 
 
 def build_graph(files: List[Path], root: Path) -> Tuple[Dict[str, Set[str]], Set[str]]:
-    """构建 import 图: {module: set(imported_modules)}"""
+    """构建 import 图: {module: set(imported_modules)}
+
+    所有节点和边都使用相对模块名(如 `api.audit`),
+    以保证 `topological_levels` 中的查找一致。
+    """
     graph: Dict[str, Set[str]] = defaultdict(set)
     for f in files:
         mod = module_name_from_path(f, root)
         graph[mod]  # ensure key exists
         for imp in extract_imports(f):
+            # 把绝对名 `app.api.audit` 归一化为相对名 `api.audit`
+            if imp.startswith("app."):
+                imp = imp[len("app."):]
             graph[mod].add(imp)
     nodes = set(graph.keys())
     return graph, nodes
@@ -91,19 +98,131 @@ def find_cycles(graph: Dict[str, Set[str]]) -> List[List[str]]:
     return cycles
 
 
+def tarjan_scc(graph: Dict[str, Set[str]]) -> List[Set[str]]:
+    """Tarjan 强连通分量算法。
+
+    返回按"完成发现"逆序排列的 SCC 列表,每个 SCC 是节点集合。
+    单节点且自环的也算独立 SCC。
+    """
+    index_counter = [0]
+    stack: List[str] = []
+    on_stack: Set[str] = set()
+    index: Dict[str, int] = {}
+    lowlink: Dict[str, int] = {}
+    sccs: List[Set[str]] = []
+
+    def strongconnect(v: str) -> None:
+        # iterative implementation to avoid recursion limit on large graphs
+        work: List[Tuple[str, Iterator[str]]] = [(v, iter(sorted(graph.get(v, ()))))]
+        index[v] = index_counter[0]
+        lowlink[v] = index_counter[0]
+        index_counter[0] += 1
+        stack.append(v)
+        on_stack.add(v)
+
+        while work:
+            node, it = work[-1]
+            try:
+                w = next(it)
+            except StopIteration:
+                if lowlink[node] == index[node]:
+                    component: Set[str] = set()
+                    while True:
+                        w2 = stack.pop()
+                        on_stack.discard(w2)
+                        component.add(w2)
+                        if w2 == node:
+                            break
+                    sccs.append(component)
+                work.pop()
+                if work:
+                    parent = work[-1][0]
+                    lowlink[parent] = min(lowlink[parent], lowlink[node])
+                continue
+            if w not in index:
+                index[w] = index_counter[0]
+                lowlink[w] = index_counter[0]
+                index_counter[0] += 1
+                stack.append(w)
+                on_stack.add(w)
+                work.append((w, iter(sorted(graph.get(w, ())))))
+            elif w in on_stack:
+                lowlink[node] = min(lowlink[node], index[w])
+
+    for node in sorted(graph):
+        if node not in index:
+            strongconnect(node)
+
+    return sccs
+
+
 def topological_levels(graph: Dict[str, Set[str]]) -> Dict[str, int]:
-    """计算每个模块的层级 (0=无依赖, 1=依赖 0, ...)。"""
-    levels: Dict[str, int] = {n: 0 for n in graph}
-    changed = True
-    iterations = 0
-    while changed and iterations < 100:
-        changed = False
-        iterations += 1
-        for n, deps in graph.items():
-            for d in deps:
-                if d in levels and levels[d] + 1 > levels[n]:
-                    levels[n] = levels[d] + 1
-                    changed = True
+    """计算每个模块的层级 (0=无依赖, 1=依赖 0, ...)。
+
+    算法:
+    1. Tarjan 求 SCC,把循环缩成单节点。
+    2. 构建 SCC DAG。
+    3. 在 DAG 上做 Kahn 拓扑排序,并按"最长前置链"赋层级。
+    4. SCC 内所有节点共享同一层级(代表一个不可拆的循环组)。
+    """
+    if not graph:
+        return {}
+
+    sccs = tarjan_scc(graph)
+    node_to_scc: Dict[str, int] = {}
+    for i, comp in enumerate(sccs):
+        for n in comp:
+            node_to_scc[n] = i
+
+    scc_count = len(sccs)
+    scc_deps: List[Set[int]] = [set() for _ in range(scc_count)]
+    for n, deps in graph.items():
+        s = node_to_scc[n]
+        for d in deps:
+            if d in node_to_scc:
+                t = node_to_scc[d]
+                if t != s:
+                    scc_deps[s].add(t)
+
+    scc_in_degree = [0] * scc_count
+    scc_adj: Dict[int, List[int]] = {i: [] for i in range(scc_count)}
+    for s, targets in enumerate(scc_deps):
+        for t in targets:
+            scc_adj[t].append(s)  # reverse edge: t -> s (s depends on t)
+            scc_in_degree[s] += 1
+
+    # Kahn BFS: level[s] = max(level[t] for t in scc_deps[s]) + 1
+    levels_scc = [0] * scc_count
+    queue: deque = deque()
+    for i in range(scc_count):
+        if scc_in_degree[i] == 0:
+            queue.append(i)
+    visited = 0
+    while queue:
+        s = queue.popleft()
+        visited += 1
+        for t in scc_deps[s]:  # s's deps are t; t's level feeds s
+            pass
+        # levels_scc[s] already set when its deps were processed
+        for predecessor in scc_adj[s]:
+            # scc_deps[predecessor] includes s -> predecessor depends on s
+            new_level = levels_scc[s] + 1
+            if new_level > levels_scc[predecessor]:
+                levels_scc[predecessor] = new_level
+            scc_in_degree[predecessor] -= 1
+            if scc_in_degree[predecessor] == 0:
+                queue.append(predecessor)
+
+    # Any remaining cycles (shouldn't happen after SCC collapse, but guard anyway)
+    if visited < scc_count:
+        for i in range(scc_count):
+            if scc_in_degree[i] > 0:
+                levels_scc[i] = max(levels_scc)
+
+    levels: Dict[str, int] = {}
+    for i, comp in enumerate(sccs):
+        for n in comp:
+            levels[n] = levels_scc[i]
     return levels
 
 
