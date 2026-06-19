@@ -41,6 +41,8 @@ class Database:
           - 统一使用 create_all(checkfirst=True)，SQLAlchemy 默认幂等，无需手动检查 sqlite_master
           - WAL PRAGMA 通过 event listener 在每次连接时执行，确保连接池模式下也生效
           - 移除连接池预热逻辑（SQLite 不需要，PostgreSQL 的 create_all 已经隐式预热）
+          - QW-3.3: 生产环境禁用 create_all,必须先执行 alembic upgrade head;
+            部署文档见 docs/REPO_HYGIENE.md。
         """
         if self._initialized:
             return
@@ -99,13 +101,27 @@ class Database:
             self._engine, class_=AsyncSession, expire_on_commit=False
         )
 
-        # 幂等建表: create_all(checkfirst=True) 是 SQLAlchemy 默认行为
-        # 已存在的表会被跳过，新表会被创建，完全幂等
-        from app.infrastructure.models import Base as ModelsBase
+        # QW-3.3: 按环境区分 DDL 行为
+        #   - dev/test: create_all(checkfirst=True) 幂等兜底,R0 风格
+        #   - production: 严禁 create_all,要求部署前 `alembic upgrade head`;
+        #     本方法只做 SELECT 1 校验连接可用,避免静默 schema 漂移
+        env = (self._settings.env or "").lower()
+        if env in ("dev", "test", "development", "testing"):
+            from app.infrastructure.models import Base as ModelsBase
 
-        async with self._engine.begin() as conn:
-            await conn.run_sync(ModelsBase.metadata.create_all)
-        logger.info("✅ 数据库表结构检查完成 (create_all checkfirst=True)")
+            async with self._engine.begin() as conn:
+                await conn.run_sync(ModelsBase.metadata.create_all)
+            logger.info("✅ 数据库表结构检查完成 (create_all checkfirst=True, env=%s)", env)
+        else:
+            logger.warning(
+                "production env detected (env=%s): ensure `alembic upgrade head` "
+                "has been run. create_all is disabled in production to prevent "
+                "schema drift.",
+                env,
+            )
+            async with self._engine.begin() as conn:
+                await conn.execute(text("SELECT 1"))
+            logger.info("✅ 数据库连通性验证通过 (env=%s)", env)
 
         self._initialized = True
         logger.info("Database initialized: %s", url)
