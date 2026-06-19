@@ -4,7 +4,8 @@ from contextlib import asynccontextmanager
 
 from app.infrastructure.dbconn.models import DBConnection, DBType
 from app.infrastructure.dbconn.drivers.base import DBDriver
-from app.core.logger import logger
+from app.core.logging import get_logger
+logger = get_logger(__name__)
 
 
 class DBConnectionManager:
