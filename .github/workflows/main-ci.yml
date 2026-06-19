@@ -457,3 +457,19 @@ jobs:
         with:
           name: changelog
           path: changelog.txt
+
+  # ==================== 仓库卫生检查 ====================
+  repo-hygiene:
+    name: Repository Hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Block runtime artifacts
+        run: |
+          STAGED=$(git diff --staged --name-only 2>/dev/null || true)
+          echo "$STAGED" | grep -E "^(data/uvicorn|data/r.*_output|test_out.*\.txt|data/\.secret_key|data/\.startup_report|test_api\.py|test_analyze\.py|tests_e2e_audit\.py|diagnose_login\.py)" && {
+            echo "::error::Repository hygiene violation: runtime/script files should not be committed";
+            exit 1;
+          } || echo "Hygiene OK"
