@@ -2,11 +2,11 @@
 
 > 本文档由 `scripts/gen_api_domains.py` 自动生成，请勿手动编辑。
 
-生成时间：2026-06-19 16:20:08
+生成时间：2026-06-19 16:44:53
 
 ---
 
-**统计**: 共 19 个 API 域，160 个端点
+**统计**: 共 20 个 API 域，164 个端点
 
 ## 健康检查 (/health)
 
@@ -338,3 +338,16 @@
 | `GET` | `/release/ab/{name}/stats` | - |
 | `GET` | `/release/ab/{name}/significance` | - |
 | `GET` | `/release/ab/all-stats` | - |
+
+## 数据库连接 (/dbconn)
+
+**模块**: `app.api.dbconn`
+
+**前缀**: `/dbconn`
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| `GET` | `/dbconn/` | - |
+| `POST` | `/dbconn/test` | - |
+| `POST` | `/dbconn/add` | - |
+| `DELETE` | `/dbconn/{name}` | - |
