@@ -45,6 +45,14 @@ _route_modules: list[tuple[str, str, str | None, str | None]] = [
     ("app.api.release", "router", "/release", "灰度发布"),
     # QW-5 多数据库连接管理
     ("app.api.dbconn", "router", "/dbconn", "数据库连接"),
+    # MT-3 备份管理
+    ("app.api.backup", "router", "/backup", "备份管理"),
+    # MT-1 交叉引用引擎
+    ("app.api.crossref", "router", "/crossref", "交叉引用"),
+    # MT-5 项目状态同步
+    ("app.api.state", "router", "/state", "项目状态"),
+    # MT-2 审计抽样
+    ("app.api.sampling", "router", "/sampling", "审计抽样"),
 ]
 
 for module_path, attr_name, prefix, tag in _route_modules:
