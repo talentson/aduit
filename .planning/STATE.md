@@ -85,7 +85,7 @@
 | **8（新）** | **协作 / 多用户 / RBAC** | - | ✅ **完成**（`tenants.py` + `permissions.py` + `workflow/`） |
 | **9（新）** | **可观测性** | - | ✅ **完成**（`observability/` + Prometheus + 告警） |
 | **10（新）** | **桌面化与离线** | - | ⏳ 长期（参考 `audit-manage-platform`） |
-| **11（新）** | **i18n** | - | ⏳ QW-10 落地中 |
+| 11（新） | **i18n** | - | ✅ **已完成**（QW-10 `39843a4aa`） |
 
 ---
 
@@ -138,7 +138,7 @@
 | 分支 | Worktree | 状态 | 任务 |
 |---|---|---|---|
 | `main` | E:/audit | ✅ HEAD `e10ea6e23` | 当前生产基线 |
-| `agent/qw1-repo-hygiene` | .worktrees/agent-qw1 | ⏳ 基于旧基线 662a808df | **需 rebase**（A4） |
+| `agent/qw1-repo-hygiene` | .worktrees/agent-qw1 | ✅ 已 rebase 至 `8cb1792d9` | QW-1 仓库卫生已完成 |
 | `agent/qw3-alembic-depgraph` | .worktrees/agent-qw3 | ⏳ 起步 | QW-3 执行 |
 | `agent/qw789-contracts` | .worktrees/agent-qw789 | ⏳ 工作中 | QW-7~9 契约 |
 | `agent/qw10-i18n` | .worktrees/agent-qw10 | ⏳ 起步 | QW-10 i18n 落地 |
@@ -150,12 +150,12 @@
 | 风险 | 状态 | 缓解 |
 |---|---|---|
 | R0 重构未提交 | ✅ 已解决 | `e10ea6e23` 已落盘 |
-| qw1 分支旧基线 | ⏳ 待处理 | rebase 到 `e10ea6e23`（A4） |
-| REINVENTORY_REPORT 缺失 | ⏳ 待处理 | 重建（A3） |
-| 仓库卫生未清 | ⏳ 待处理 | QW-1 |
-| alembic 未实质启用 | ⏳ 待处理 | QW-3 |
-| i18n 占位 | ⏳ 待处理 | QW-10 |
-| 散落 runtime 产物 | ⏳ 待处理 | QW-1 |
+| qw1 分支旧基线 | ✅ 已解决 | rebase 到 `8cb1792d9`（A4 已完成） |
+| REINVENTORY_REPORT 缺失 | ✅ 已解决 | 重建完成（A3 `3d7bc6ce8`） |
+| 仓库卫生未清 | ✅ 已解决 | QW-1 已完成（`f24d49d4f`） |
+| alembic 未实质启用 | ✅ 已解决 | QW-3 已完成（`7cbab4f07`） |
+| i18n 占位 | ✅ 已解决 | QW-10 已完成（`39843a4aa`） |
+| 散落 runtime 产物 | ✅ 已解决 | QW-1 已完成（`f24d49d4f`） |
 
 ---
 
@@ -188,15 +188,31 @@
 
 ## 下一步（按优先级）
 
-1. **A4** rebase `agent/qw1-repo-hygiene` → `e10ea6e23`
-2. **A3** 重建 `REINVENTORY_REPORT_2026-06-17.md`
-3. **QW-1** 仓库卫生（gitignore + 散落迁移）
-4. **QW-2** CI 入口收敛
-5. **QW-3** alembic baseline + depgraph 工具修复
-6. **QW-4** SSE 流式协议契约
-7. **QW-5** 多 DB 驱动管理器
-8. **QW-7~10** 4 份契约文档
+**Quick Win 批次已全部完成**（QW-1~QW-10）
+
+**中期任务批次已全部完成**（MT-1~MT-5）
+
+**遗留任务**：
+1. **业务去向核对**（contract_risk / app/ai 子模块）— 待记录
+2. **i18n 真正落地**（QW-10 后续：抽取所有页面字符串）— 翻译表已建立，Login 页面已部分国际化
 
 ---
 
-*State updated: 2026-06-17 after R0 refactor commit e10ea6e23*
+## 业务去向核对（R0 重构后）
+
+**已删除模块**：
+- `app/ai/`（27 文件）— 旧版 AI 服务（audit_ner、scene_analyzer、relation_classifier、report_generator、self_learning 等）
+- `app/contract_risk/`（整目录）— 合同风险分析模块
+
+**功能去向**：
+- **AI 核心功能** → 已迁移至 `app/services/ai_service.py`（规则引擎 + LLM 降级）+ `app/infrastructure/llm/`（LLM 管理器、路由、缓存、重试等）
+- **合同风险分析** → 功能已整合至 `app/services/audit_service.py` 的通用审计分析流程，不再作为独立模块
+- **报告生成** → 已迁移至 `app/reports/`（builder、cache、exporter、findings、renderers、risk、templates、types）
+- **知识图谱** → 已迁移至 `app/infrastructure/` 下的相关组件
+
+**架构决策记录**：
+- 详见 `docs/adr/0001-container-di.md`、`docs/adr/0002-api-response-wrapper.md`、`docs/adr/0003-sqlite-wal-jsonl-audit.md`
+
+---
+
+*State updated: 2026-06-22 after A4 rebase completion*
