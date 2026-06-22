@@ -2,11 +2,11 @@
 
 > 本文档由 `scripts/gen_api_domains.py` 自动生成，请勿手动编辑。
 
-生成时间：2026-06-19 16:44:53
+生成时间：2026-06-22 12:36:07
 
 ---
 
-**统计**: 共 20 个 API 域，164 个端点
+**统计**: 共 25 个 API 域，185 个端点
 
 ## 健康检查 (/health)
 
@@ -351,3 +351,69 @@
 | `POST` | `/dbconn/test` | - |
 | `POST` | `/dbconn/add` | - |
 | `DELETE` | `/dbconn/{name}` | - |
+
+## 备份管理 (/backup)
+
+**模块**: `app.api.backup`
+
+**前缀**: `/backup`
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| `GET` | `/backup/list` | MT-3 列出所有备份 |
+| `POST` | `/backup/create` | MT-3 创建备份 |
+| `POST` | `/backup/restore` | MT-3 恢复备份 |
+| `DELETE` | `/backup/{backup_id}` | MT-3 删除备份 |
+| `GET` | `/backup/status` | MT-3 备份系统状态 |
+
+## 交叉引用 (/crossref)
+
+**模块**: `app.api.crossref`
+
+**前缀**: `/crossref`
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| `GET` | `/crossref/{entity_type}/{entity_id}/related` | MT-1 查找相关实体 |
+| `GET` | `/crossref/graph` | MT-1 获取关系图谱 |
+| `POST` | `/crossref/index` | MT-1 索引实体或关系 |
+| `GET` | `/crossref/stats` | MT-1 交叉引用统计 |
+
+## 项目状态 (/state)
+
+**模块**: `app.api.state`
+
+**前缀**: `/state`
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| `GET` | `/state/current` | 获取当前项目状态 |
+| `GET` | `/state/metrics` | 获取关键指标 |
+| `POST` | `/state/sync` | 触发状态同步 |
+
+## 审计抽样 (/sampling)
+
+**模块**: `app.api.sampling`
+
+**前缀**: `/sampling`
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| `POST` | `/sampling/random` | MT-2 随机抽样 |
+| `POST` | `/sampling/stratified` | MT-2 分层抽样 |
+| `POST` | `/sampling/monetary` | MT-2 货币单元抽样 |
+| `POST` | `/sampling/systematic` | MT-2 系统抽样 |
+| `GET` | `/sampling/methods` | MT-2 可用抽样方法列表 |
+
+## 数据脱敏 (/masking)
+
+**模块**: `app.api.masking`
+
+**前缀**: `/masking`
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| `POST` | `/masking/mask` | MT-4 数据脱敏 |
+| `POST` | `/masking/detect` | MT-4 PII 检测 |
+| `GET` | `/masking/rules` | MT-4 脱敏规则列表 |
+| `POST` | `/masking/test` | MT-4 脱敏测试 |
