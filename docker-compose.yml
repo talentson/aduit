@@ -18,7 +18,9 @@ services:
       DEBUG: "false"
       HOST: 0.0.0.0
       PORT: "8000"
-      WORKERS: "2"
+      # 单 worker: DATABASE_URL 默认是 SQLite，而 SQLite 不支持多 worker
+      # 并发写(见 app/main.py:481 的说明)。若已切换到 PostgreSQL 才可调高。
+      WORKERS: "1"
       # 数据库(SQLite 默认,生产建议改 Postgres)
       DATABASE_URL: sqlite+aiosqlite:///./data/audit.db
       # LLM
@@ -30,7 +32,17 @@ services:
       # 密钥(必传)
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY 必须设置}
       # CORS
-      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+      # P1 修复: 原默认值为 `*`。配合 app/core/config.py 的
+      # cors_allow_credentials=True，Starlette CORSMiddleware 会回显任意 Origin
+      # 并带上 Allow-Credentials: true，等价于"任何网站都能发起带凭证的跨域
+      # 请求并读取响应"——对存放政府/财务审计数据的系统是不可接受的默认值。
+      # 现改为必须显式提供，不再提供通配回退。
+      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS 必须显式设置(逗号分隔的具体来源，不要用 *)}
+      # 可信反向代理(用于取真实客户端 IP)。
+      # ⚠️ 不要设为 `*`: 那等于信任任意客户端伪造的 X-Forwarded-For，
+      #    可直接绕过按 IP 计数的限流与暴力破解锁定(auth.py:116 _client_ip)。
+      #    留空表示不信任代理(此时 client IP 为直连方，即本容器网络里的 nginx)。
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-}
       # 限流
       RATE_LIMIT_REQUESTS: ${RATE_LIMIT_REQUESTS:-60}
       # 日志
@@ -46,7 +58,7 @@ services:
     #   redis:
     #     condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/_health_ping"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/v1/health/live"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -106,8 +118,7 @@ services:
       - "80:80"
       - "443:443"
     volumes:
-      - ./deploy/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./deploy/certs:/etc/nginx/certs:ro
+      - ./deploy/nginx/audit-system.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
       - api
     networks:

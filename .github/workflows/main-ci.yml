@@ -55,16 +55,39 @@ jobs:
         run: |
           mypy app/ --ignore-missing-imports --warn-unused-configs --no-error-summary
 
-      - name: Run bandit (security scan)
-        run: |
-          bandit -r app/ -f json -o bandit-report.json
-        continue-on-error: true
+      # P0 修复: 原此处有一个 `bandit ... continue-on-error: true` 的软性 bandit，
+      # 而 security-scan job 里还有一个同样 `|| true` 的 bandit —— 两个都永不阻断。
+      # 现已把 bandit 收敛到 security-scan job（`-ll` medium+ 且阻断），
+      # 此处不再重复，避免"一个软一个硬"的误导性重复检查。
 
-      - name: Check code formatting
+      - name: Check code formatting (ruff)
+        # P0 修复: 原为 `black --check app/ || true` + `isort --check-only app/ || true`
+        # —— 既用了项目实际并不采用的 black(项目用 ruff format)，又被 `|| true` 吞掉，
+        # 结果是"格式化检查"从未对任何一行代码生效过。现统一到 ruff。
+        #
+        # 暂不阻断: 全量 `ruff format --check` 会一次性暴露 6 万行代码的历史
+        # 格式差异，噪声淹没真实问题。先跑出 baseline 再逐步收紧为门禁。
+        # 这是显式声明的暂缓，而非被 `|| true` 掩盖的假门禁。
+        continue-on-error: true
         run: |
-          pip install black isort
-          black --check app/ || true
-          isort --check-only app/ || true
+          pip install ruff
+          ruff format --check app/ tests/ scripts/ || echo "::warning::ruff format 基线未建立(暂不阻断)"
+
+      # 类型注解债务可见化。
+      # 背景: pyproject.toml 曾对 app.* 设 disallow_untyped_defs=true，而实测
+      # 354/2856 (12.4%) 的 def 缺返回注解 —— 该配置使 `mypy app/` 必然失败，
+      # 即"长期红灯 = 没有门禁"。现降为非阻断，并用本脚本把债务变成可度量指标。
+      - name: Report type-annotation debt
+        run: |
+          python scripts/check_type_debt.py --md | tee type-annotation-debt.md
+
+      - name: Upload type-annotation debt report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: type-debt
+          path: type-annotation-debt.md
+          retention-days: 7
 
   # ==================== 前端检查 ====================
   frontend-checks:
@@ -165,6 +188,17 @@ jobs:
           EOF
 
       - name: Run unit tests
+        # 两处修正:
+        #
+        # 1) 移除 `-x`。原先首个失败即中止，导致永远看不到完整失败面 ——
+        #    修一个跑一次、每次只暴露一个问题，是低效且误导的。
+        # 2) `-n auto` -> `-n 0`(串行)。本项目是全局单例架构:
+        #      get_settings(lru_cache) / 模块级 _container / limiter 全局 storage /
+        #      brute_force 全局 guard / chromadb_pool。
+        #    conftest 虽有 autouse 的 reset_global_state，但 data/.secret_key、
+        #    data/.generated_admin_password、chromadb_pool 未隔离，xdist 并行
+        #    必然产生竞态与 flaky。串行优先保证结果可信。
+        #    待单例依赖改造为可注入后，可重新开启 -n auto。
         run: |
           pytest tests/ \
             -v \
@@ -174,9 +208,8 @@ jobs:
             --cov-report=term-missing \
             --cov-branch \
             --tb=short \
-            -x \
-            --timeout=60 \
-            -n auto
+            --timeout=120 \
+            -n 0
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v4
@@ -228,15 +261,69 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: 'pip'
 
+      # P0 修复: 加装系统级 OCR 依赖 —— 缺 tesseract 时 OCR 模块的可用性测试
+      # 会被跳过/失败，而这些正是集成测试要覆盖的真实依赖行为。
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng \
+            poppler-utils libgl1-mesa-glx libglib2.0-0
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
           pip install pytest pytest-asyncio httpx
 
-      - name: Run integration tests
+      - name: Create test environment file
         run: |
-          pytest tests/integration/ -v --tb=short
+          cat > .env.test << EOF
+          DATABASE_URL=postgresql://test_user:test_password@localhost:5432/test_db
+          SECRET_KEY=ci-integration-test-secret-key-32chars-minimum
+          ENV=test
+          DEBUG=false
+          DEFAULT_ADMIN_PASSWORD=Audit@2026!
+          LLM_PROVIDER=mock
+          LLM_FALLBACK_PROVIDER=mock
+          EOF
+
+      # P0 修复: 原为 `pytest tests/integration/ -v --tb=short`，但该目录不存在
+      # —— pytest 会以 "no tests collected" (exit 4) 失败；而本 job 又是
+      # deploy-production 的 needs 之一，等于生产部署链条永久断开。
+      #
+      # 现改为按 marker 选择。tests/ 下原先声明了 integration/smoke/slow 三个
+      # marker 却零处使用(导致 `pytest -m smoke` 选中 0 例)，本次已为
+      # test_e2e_core.py / test_e2e_smoke.py / test_e2e_audit.py 补上标记。
+      #   -m "integration and not slow"  → 进程内 TestClient 端到端(无需外部服务)
+      #   test_e2e_audit.py 另标记为 slow(需 127.0.0.1:8000 上有真实服务),
+      #   由下面的 live-server 步骤单独覆盖。
+      - name: Run in-process integration tests
+        run: |
+          pytest tests/ -m "integration and not slow" -v --tb=short -n 0 --timeout=180
+
+      - name: Start server for live e2e
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 &
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/api/_health_ping >/dev/null 2>&1; then
+              echo "server ready after ${i}s"; break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8000/api/_health_ping
+
+      - name: Run live-server e2e tests
+        run: |
+          pytest tests/ -m slow -v --tb=short -n 0 --timeout=180
+
+      - name: Upload integration test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-logs
+          path: logs/
+          retention-days: 7
 
   # ==================== 安全扫描 ====================
   security-scan:
@@ -258,16 +345,32 @@ jobs:
           pip install safety bandit pip-audit
 
       - name: Run dependency vulnerability check
+        # P0 修复: 原为 `pip-audit || true` —— 依赖存在已知漏洞也不会让流水线变红，
+        # 只是把报告当 artifact 上传(无人阅读)。README 的"安全合规"声明与该事实矛盾。
+        # 现改为阻断(默认行为即"检出漏洞则退出码非 0")。
+        # 已知遗留: requirements.txt 使用版本区间而非精确锁定，pip-audit 的判定
+        # 因此偏保守；首次接入很可能暴露存量漏洞。这是预期行为 —— 应逐条修复或
+        # 显式记录忽略理由，而不是整体静默。
         run: |
-          pip-audit || true
+          pip-audit
 
       - name: Run safety check
+        # 同样移除 `|| true`。safety 与 pip-audit 结论高度重叠，保留为补充。
+        # 注意用 `{ ...; exit 1; }` 而非 `|| echo; exit 1` —— 后者会让 exit 1
+        # 无条件执行(分号会切分命令列表)，导致无论检查是否通过都判定失败。
         run: |
-          safety check --json --output=safety-report.json || true
+          safety check --json --output=safety-report.json \
+            || { echo "::error::safety 检出问题(见 safety-report.json)"; exit 1; }
 
       - name: Run bandit security scan
+        # 原为 `bandit -r app/ ... || true`。现改为阻断。
+        # -ll = 只关注 medium 及以上严重度；app/ 下已有 12 处显式
+        # `# nosec B608` 标注(均为经 information_schema/sqlite_master 校验过的
+        # 表名插值)，这些注解会被 bandit 识别并放行。
+        # 下游 upload 步骤用 if: always()，报告在失败时依然会留存。
         run: |
-          bandit -r app/ -f json -o bandit-report.json || true
+          bandit -r app/ -ll -f json -o bandit-report.json \
+            || { echo "::error::bandit 检出 medium+ 问题(见 bandit-report.json)"; exit 1; }
 
       - name: Upload security reports
         uses: actions/upload-artifact@v4

@@ -1,0 +1,29 @@
+# =============================================================================
+# 可选依赖（懒加载 / 缺失可降级，不装也能跑核心功能）
+# -----------------------------------------------------------------------------
+# 本文件列出的包均由 app/ 在「函数内惰性导入」，仅在用到对应高级能力时才需要。
+# 主依赖仍是 requirements.txt（核心功能所需）。本文件用于：
+#   1. 文档化「哪些高级能力需要额外安装」，避免部署时漏装导致运行期 ImportError。
+#   2. 让 requirements.txt 不被几百 MB 的重依赖（torch/transformers）撑爆。
+#
+# 安装方式（按需选用）：
+#   pip install -r requirements.txt            # 核心
+#   pip install -r requirements.txt -r requirements-optional.txt   # 全功能（含本地 LLM/OCR）
+# =============================================================================
+
+# ── 本地大模型推理（替代 OpenAI/云端 API，离线可用）─────────────────────────
+# 用途: app/core/inference_engine.py, app/core/lora_trainer.py
+# 缺失时: 自动回退到云端 LLM（openai 等已在主依赖）。
+torch>=2.2.0,<3.0.0
+transformers>=4.40.0,<5.0.0
+accelerate>=0.30.0,<1.0.0
+
+# ── 本地向量嵌入（替代云端 embedding）──────────────────────────────────────
+# 用途: app/knowledge/embedder.py（sentence-transformers 本地嵌入）
+# 缺失时: 回退到云端 embedding 或 chromadb 自带。
+sentence-transformers>=2.6.0,<3.0.0
+
+# ── 备选 OCR 引擎（主 OCR 为 paddleocr，已在主依赖）────────────────────────
+# 用途: app/services/ocr/easy_ocr.py
+# 缺失时: 使用 paddleocr / tesseract（主依赖已含）。
+easyocr>=1.7.0,<2.0.0

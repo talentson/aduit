@@ -50,6 +50,10 @@ COPY --chown=appuser:appuser alembic/ ./alembic/
 COPY --chown=appuser:appuser alembic.ini .
 COPY --chown=appuser:appuser requirements.txt .
 COPY --chown=appuser:appuser docker-entrypoint.sh /app/
+# 知识库种子数据(4 个 JSON: regulations/cases/methods/issues)
+# 此前未 COPY，导致容器内知识库启动为空 —— P0 修复
+COPY --chown=appuser:appuser knowledge_base/ ./knowledge_base/
+COPY --chown=appuser:appuser assets/ ./assets/
 
 COPY --from=frontend-builder --chown=appuser:appuser /app/dist ./static/dist/
 

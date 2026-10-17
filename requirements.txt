@@ -1,7 +1,17 @@
 # =============================================================================
-# 本文件由 pyproject.toml 自动生成，请不要手动编辑
-# 唯一依赖声明来源：pyproject.toml
-# 重新生成: pip-compile pyproject.toml 或 pip freeze > requirements.txt
+# 项目依赖 — 供 Docker / CI 可复现安装使用
+# -----------------------------------------------------------------------------
+# 权威声明来源已迁移到 pyproject.toml 的 [project.dependencies]
+# (2026-10-16 修复: 此前 pyproject.toml 只有 [tool.*] 而无 [project]，
+#  导致 `pip install -e .` 直接失败)。
+#
+# 两种安装方式, 现在都可用:
+#   pip install -e .                # 开发/本地
+#   pip install -e ".[dev]"         # 开发 + 测试/检查工具
+#   pip install -r requirements.txt # Docker 镜像 / 只需运行时依赖
+#
+# 本文件与 pyproject.toml 同步维护。修改依赖时两处都要改;
+# 需要精确锁定时用 `pip freeze` 或 pip-compile 重新生成本文件。
 # =============================================================================
 
 # Core
@@ -11,10 +21,13 @@ python-multipart>=0.0.7,<0.1.0
 
 # Data Processing
 pandas>=2.2.3,<2.3.0
+numpy>=1.26.0,<3.0.0
 openpyxl>=3.1.5,<3.2.0
 python-docx>=1.1.2,<1.2.0
+python-pptx>=0.6.23,<1.0.0
 pypdf>=4.1.0,<5.0.0
 PyMuPDF>=1.23.0,<2.0.0
+pdfplumber>=0.11.0,<1.0.0
 
 # Validation
 pydantic>=2.8.2,<3.0.0
@@ -32,6 +45,7 @@ httpx>=0.27.0,<1.0.0
 # HTML Parsing
 beautifulsoup4>=4.12.3,<5.0.0
 lxml>=5.2.1,<6.0.0
+defusedxml>=0.7.1,<1.0.0
 
 # OCR
 pytesseract>=0.3.10,<0.4.0
@@ -49,12 +63,15 @@ aiosqlite>=0.19.0,<1.0.0
 # Authentication
 python-jose[cryptography]>=3.3.0,<4.0.0
 bcrypt>=4.1.0,<5.0.0
-cryptography>=41.0.0,<43.0.0
+cryptography>=41.0.0,<45.0.0
 slowapi>=0.1.9,<1.0.0  # R0: 限流中间件
 
 # Cache
 redis>=5.0.0,<6.0.0
 aiocache>=0.12.0,<1.0.0
+
+# Task Queue
+celery>=5.3.0,<6.0.0
 
 # LLM / Vector Store
 openai>=1.38.0,<2.0.0
@@ -70,8 +87,8 @@ loguru>=0.7.0,<1.0.0
 python-dotenv>=1.0.0,<2.0.0
 psutil>=5.9.0,<6.0.0
 
-# Rate Limiting
-slowapi>=0.1.9,<1.0.0
+# Observability
+prometheus-client>=0.20.0,<1.0.0
 
 # Dev Dependencies
 pytest>=8.0.0,<9.0.0

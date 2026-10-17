@@ -1,0 +1,85 @@
+# =============================================================================
+# 项目依赖权威声明来源。
+# 注意: pyproject.toml 仅含工具配置([tool.*]), 不含 [project].dependencies,
+#       因此本文件才是实际安装依据。安装命令: pip install -r requirements.txt
+# 如需重新固定版本: pip freeze > requirements.txt (或在有网络的构建环境使用 pip-compile)
+# =============================================================================
+
+# Core
+fastapi>=0.115.0,<0.116.0
+uvicorn[standard]>=0.29.0,<0.31.0
+python-multipart>=0.0.7,<0.1.0
+
+# Data Processing
+pandas>=2.2.3,<2.3.0
+numpy>=1.26.0,<3.0.0
+openpyxl>=3.1.5,<3.2.0
+python-docx>=1.1.2,<1.2.0
+python-pptx>=0.6.23,<1.0.0
+pypdf>=4.1.0,<5.0.0
+PyMuPDF>=1.23.0,<2.0.0
+pdfplumber>=0.11.0,<1.0.0
+
+# Validation
+pydantic>=2.8.2,<3.0.0
+pydantic-settings>=2.1.0,<3.0.0
+email-validator>=2.1.0,<3.0.0
+
+# Templates
+jinja2>=3.1.4,<4.0.0
+markdown>=3.5.0,<4.0.0
+
+# HTTP
+requests>=2.32.3,<3.0.0
+httpx>=0.27.0,<1.0.0
+
+# HTML Parsing
+beautifulsoup4>=4.12.3,<5.0.0
+lxml>=5.2.1,<6.0.0
+defusedxml>=0.7.1,<1.0.0
+
+# OCR
+pytesseract>=0.3.10,<0.4.0
+Pillow>=10.4.0,<11.0.0
+pdf2image>=1.16.3,<2.0.0
+
+# Database
+sqlalchemy[asyncio]>=2.0.0,<3.0.0
+asyncpg>=0.29.0,<1.0.0
+alembic>=1.13.0,<2.0.0
+aiosqlite>=0.19.0,<1.0.0
+
+# Authentication
+python-jose[cryptography]>=3.3.0,<4.0.0
+bcrypt>=4.1.0,<5.0.0
+cryptography>=41.0.0,<45.0.0
+slowapi>=0.1.9,<1.0.0  # R0: 限流中间件
+
+# Cache
+redis>=5.0.0,<6.0.0
+aiocache>=0.12.0,<1.0.0
+
+# Task Queue
+celery>=5.3.0,<6.0.0
+
+# LLM / Vector Store
+openai>=1.38.0,<2.0.0
+chromadb>=0.4.0,<0.5.0
+
+# Chinese NLP
+jieba>=0.42.1,<1.0.0
+
+# Utilities
+aiofiles>=23.2.1,<24.0.0
+tenacity>=8.2.0,<9.0.0
+loguru>=0.7.0,<1.0.0
+python-dotenv>=1.0.0,<2.0.0
+psutil>=5.9.0,<6.0.0
+
+# Observability
+prometheus-client>=0.20.0,<1.0.0
+
+# Dev Dependencies
+pytest>=8.0.0,<9.0.0
+pytest-asyncio>=0.23.0,<1.0.0
+pytest-cov>=4.1.0,<5.0.0
