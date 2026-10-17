@@ -122,10 +122,21 @@
 
 ```bash
 # 验证所有运行时产物未被 git 跟踪
-git ls-files | grep -E "(uvicorn|\.secret_key|test_out.*\.txt|test_api\.py|test_analyze\.py)" && echo "VIOLATION" || echo "CLEAN"
+# 模式必须与 main-ci.yml 的 repo-hygiene job 一致地"从路径开头锚定"：
+# 旧写法 `(uvicorn|\.secret_key|test_api\.py|...)` 未锚定，会把合法文件
+# （如 tests/test_api.py，10 条通过的真实用例）也判为 VIOLATION，
+# 使这条验收命令常年"红"，从而失去意义。
+git ls-files | grep -E "^(data/uvicorn|data/r.*_output|test_out.*\.txt|data/\.secret_key|data/\.startup_report|test_api\.py|test_analyze\.py|tests_e2e_audit\.py|diagnose_login\.py)" \
+  && echo "VIOLATION" || echo "Hygiene OK"
 
-# 验证三个目录已建立
-test -d tests/legacy && test -d scripts/verify && test -d scripts/diag && echo "DIRS OK"
+# 2026-10-17 复检：上面的命令输出 `Hygiene OK`。此前 data/.secret_key、
+# data/uvicorn*.out|err、data/frontend_sdk/、data/test_backups/ 都违反本表
+# 第 19/22/23/38/41 行的规定（原因是入库早于 .gitignore 规则，而规则对已跟踪
+# 文件无效），现已全部从索引移除（磁盘保留）。详见 docs/KNOWN_GAPS.md N24。
+
+# 验证保留的两个整理目录仍存在
+# （tests/legacy 已于 2026-10-17 随一次性脚本清理删除，故从验收项移除）
+test -d scripts/verify && test -d scripts/diag && echo "DIRS OK"
 
 # 验证本文档存在
 test -f docs/REPO_HYGIENE.md && echo "DOC OK"

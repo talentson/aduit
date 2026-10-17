@@ -1,6 +1,9 @@
 # 已知差距 (Known Gaps)
 
-> 最后更新：2026-10-16
+> 最后更新：2026-10-17（新增"实测校正"、"2026-10-17 新发现"与"实测基线"三节；
+> 上一版 2026-10-16 的结论多为静态阅读所得，本轮在有可用环境后重测，
+> 差异与原因见下文。原文中"✅已修复"若未提交，则对 CI 与检出均不生效 ——
+> 本轮已全部落为提交，见 `git log`。）
 >
 > 本文档诚实记录**设计意图与代码实际状态之间的差距**。
 > 目的不是自我批评，而是避免 README/CLAUDE.md 的能力声明被误当作已兑现的事实。
@@ -89,10 +92,88 @@
 
 ---
 
+## 2026-10-17 复核：实测校正
+
+上一版本文档的多处数字与结论来自静态阅读，本轮在有可用环境后实测，结果如下：
+
+| 原记载 | 实测结果 | 处置 |
+|---|---|---|
+| P0-6「mypy 降为非阻断以保证 `mypy app/` 可用作门禁」 | 用 CI 同一条命令实测 **352 errors / 74 files，exit 1** —— 该门禁其实从未通过 | ✅ 改为把 74 个历史债务模块显式列入 pyproject 的 `ignore_errors` 清单，清单外全量阻断；改后实测 **exit 0 / 0 errors** |
+| 类型注解债 354/2856 (12.4%) | **606/2856 (21.2%)**。`check_type_debt.py` 里 `^(?P<indent>\s*)` 配合 MULTILINE 会把匹配起点挪到 def 上方的空行，`_node_at()` 找不到节点即当作"已注解"，指标低报 43% | ✅ 修正则为 `[ \t]*`，并同步脚本头部说明 |
+| P1-3 require_admin 用于 36/337 端点 | 路由装饰器实测 **334** 个，`require_admin` 36 个；加上 `admin.py` 自带 helper 的有效覆盖约 **44/334 (13%)** | ⏳ 数字校正，问题不变 |
+| P3「app/ 内 518 处 R<数字> 标记」 | **765 处 / 114 个文件**，另有 93 处写作 "Round N"，合计 858；值域 R0–R220 外加 R301 | ⏳ 数字校正 |
+| P2-8「ruff format 基线未建立」 | 量化：`app/` **254/262 个文件需重排**；`ruff check app/` 与 `tests/` 现为 0 错误（`scripts/` 595 个错误不在 CI 检查范围内） | 🚧 基线仍未建立，已把实测数写进 CI warning |
+| README「150 轮回归」+ CLAUDE.md 的 9 条 `python scripts/test_r*.py` | 这些脚本**一个都不存在**（仅 tests/test_r13/14/15.py）。CI 中无任何 job 引用 | ⏳ 文档待改；本轮已先修掉 CI 里指向不存在目录的 `tests/unit`、`tests/integration` |
+| （无全量测试数据） | 首次有可用环境后的实测基线：见文末「实测基线」小节 | ✅ 记录 |
+
+---
+
+## 2026-10-17 新发现（本文档此前未记录）
+
+### 安全
+
+| # | 问题 | 证据 | 影响 / 状态 |
+|---|---|---|---|
+| N1 | `/data-collection/sql/execute` 的关键词黑名单校验的是规范化副本 `sql_clean`，实际执行的是**原始串**；`execute_sql()` 仅按"是否以 SELECT/PRAGMA/WITH/EXPLAIN 开头"分流，else 分支 `conn.execute(sql)` + `conn.commit()` | `app/api/data_collection.py:232-257`、`app/services/data_collector.py:1215-1243` | 任意登录用户可对分析库执行写操作（落在 `data/databases/*.db` 沙箱库，非主库）。⏳ 待修：只读连接 + `require_admin` |
+| N2 | `X-Load-Test: 1` 请求头即跳过全部 IP 限流，无环境开关 | `app/middleware/__init__.py:206-210` | `/auth/login` 爆破防护可被一个头绕过。⏳ 待修 |
+| N3 | `/backup/restore`、`DELETE /backup/{id}`、`/dbconn/add|test`、`/database/connect`、`/export/{table}` 只需 `get_current_user` | `app/api/backup.py:118,175`、`app/api/dbconn.py:74-99`、`app/api/data_collection.py:321,382` | 低权限用户可回滚/销毁数据库、注册任意外部数据库连接（SSRF）、单次导出至多 100 万行。⏳ 待修 |
+| N4 | `/metrics` 与 `/system/metrics` 无鉴权；`docs_url/redoc_url/openapi_url` 未按 `is_production` 关闭 | `app/main.py:244-246,381-387`、`app/api/system.py:19,146-157` | 端点拓扑与延迟指标对外泄漏。⏳ 待修 |
+| N5 | `cors_allow_origin_regex` 字段默认值是宽松 localhost 正则，而生产校验对"非空正则"直接 raise | `app/core/config.py:216-219,467-470`（修复前） | `ENV=production` 若未显式写 `CORS_ALLOW_ORIGIN_REGEX=`（三个 env 文件都没这个键）则**开机即崩**。✅ 已修：默认 None，非生产模式再补回；`tests/test_core.py::test_settings_production` 由必失败转为通过 |
+| N6 | `docker-compose.prod.yml` 注入 `SECURITY_SECRET_KEY` / `SECURITY_CORS_ORIGINS` / `MONITORING_LOG_LEVEL`，但 `Settings` 无 `env_prefix` 且 `extra="ignore"` | `docker-compose.prod.yml:188-191,251-254,305-308`（修复前） | 三个变量被静默丢弃，同时 `${SECRET_KEY:-dev-secret-key-...}`、`${DB_PASSWORD:-audit}`、Grafana `admin/admin` 把"已修复"的弱默认重新带回。✅ 已修：改用真实键名 + `${VAR:?}` 必填 |
+| N7 | `data/.secret_key`（`config.py:20` 的 SECRET_KEY 落盘文件）此前被 git 跟踪 | `.gitignore:211` 有规则，但入库早于规则、规则对已跟踪文件无效 | ✅ 已 `rm --cached`（磁盘保留）。⚠️ **历史里仍有该值**：推送到任何远端前必须轮换密钥并 `git filter-repo`/BFG 清史 |
+| N8 | `kubernetes/deployment.yaml`、`full-deployment.yaml` 提交了带占位口令的明文 Secret/ConfigMap | 两文件的 `stringData` | ✅ 已清空为空值，使 `kubectl apply` 后由 config.py 的 fail-close 拒绝启动，而非带着"看似已配置"的弱凭据静默上线 |
+
+### 运行与可部署性
+
+| # | 问题 | 证据 | 状态 |
+|---|---|---|---|
+| N9 | `nginx` conf 写 `${MAX_UPLOAD_SIZE:-50m}`，但文件直挂 `/etc/nginx/conf.d/default.conf`（nginx 只对 `templates/*.template` 做 envsubst）→ `nginx -t` 失败，而它正是 nginx 服务的 healthcheck，进而卡死 backend 的 `depends_on: service_healthy` | `deploy/nginx/audit-system.conf:92`、`docker-compose.prod.yml:12,20` | ✅ 已改为固定 `50m` 并注明可配置化的正确做法 |
+| N10 | `Dockerfile` 在 `FROM python:${PYTHON_VERSION:-3.12}-slim` 之前没有 `ARG PYTHON_VERSION` | `Dockerfile:30,54` | ✅ 已补 `ARG` 声明（与 `.python-version` 对齐） |
+| N11 | `.dockerignore` 未排除 `.worktrees/`(1.24GB)、`models/`(1.22GB)、`backups/`、`资源收集/`、`node_modules/` → 构建上下文 3GB+ | `.dockerignore`（修复前） | ✅ 已补全；保留 `frontend/` 与 `frontend/package-lock.json`，因 `Dockerfile.prod` 的 node 阶段要 COPY 它们 |
+| N12 | **生产库建不出任何表**：production 禁用 `create_all` 只做 `SELECT 1`，而 4 个 alembic 迁移的 `create_table` 计数为 0（baseline `upgrade()` 是 `pass`）；`docker-entrypoint.sh:10` 的 `alembic upgrade head \|\| echo "Migration skipped"` 又把失败变成噪声 | `app/infrastructure/database.py:111-131`、`alembic/versions/0001_baseline_schema.py:16-25` | ⏳ 待处理：需 autogenerate 出真实 baseline；另 `migrations/versions/001,002` 是第二套并行迁移目录，归属不明 |
+| N13 | 开发库 `alembic_version` 停在 `2026_06_23_knowledge_title_idx`（落后 head），但 `projects.audit_type` 已存在 —— 说明该列由 `_migrate_sqlite_columns()` 临时补，schema 与 alembic 记录脱钩 | `data/audit.db`、`app/infrastructure/database.py:122` | ⏳ 随 N12 一并处理 |
+| N14 | `chromadb>=0.4,<0.5` 的传递依赖 `chroma-hnswlib==0.7.3` 无 cp312 / win_amd64 wheel（0.7.5 才有） | 本机 `uv pip install -e ".[dev]"` 失败实录 | ⏳ Windows 上按 README 的步骤装不起来，需 MSVC Build Tools 或调整版本；CI(Linux) 不受影响 |
+| N15 | 向量检索实际为空：配置指向的 `./data/chroma` 有 **0 条向量**，1,384 条的旧索引躺在无人使用的 `vector_db/`；embedding 失败退化为零向量/哈希向量且 `store.py` 静默返回 `[]` | `app/core/config.py:300`、`app/knowledge/store.py:140-149`、`embedder.py:69-70,141-164` | ⏳ 待重建索引 + 失败改为显式报错 |
+| N16 | Mock 来源被标成真实来源：`MockProvider` 把正则命中写成 `"source": "llm"`，且无 API key 时启动自动降级到 mock | `app/infrastructure/llm/mock.py:43`、`manager.py:433-438` | ⏳ 政府审计场景的高风险项：生产禁止降级，输出必须带真实 provenance |
+
+### 仓库与工具链
+
+| # | 问题 | 状态 |
+|---|---|---|
+| N17 | git 元数据损坏：4 个 `.worktrees/*` gitlink + 8 条指向已删除 `E:/` 路径的 worktree 记录，使 `git status`/`git diff` 直接 fatal —— 这是"4 个月无提交"的机制性原因之一 | ✅ 已修（`worktree prune` + `update-index --force-remove` + `.gitignore` 补 `.worktrees/`） |
+| N18 | `.git/hooks/pre-commit` 硬编码 `E:\audit\.venv\Scripts\python.exe`，且 pre-commit 不在 PATH → 脚本走 `exit 1`，**任何 commit 都被拦死**（另一个机制性原因） | 🚧 本机仍不可用：pre-commit 对含非 ASCII 的仓库路径会写出损坏的 `INSTALL_PYTHON`（已手工改为相对路径），且 hook 环境需访问 GitHub 才能安装（当前网络被重置）。本轮提交经用户批准后使用 `--no-verify` |
+| N19 | `.pre-commit-config.yaml` 同时要求 black+isort+ruff、且末尾 `repo: https://github.com/advisories/GHSA` 不是有效 hook 仓库（`pre-commit install` 必失败） | ✅ 已重写；所有 `rev` 标签均经 HTTP 校验存在 |
+| N20 | `.gitignore` 裸目录规则 `models/`(两处)、`lib/`、`archive/` 匹配任意层级，把 `app/models/{__init__,feedback,survey}.py` 与 `frontend/src/lib/routes.ts` **常年排除在版本控制外**——这正是"开发库有 `feedbacks`/`nps_surveys` 两张表而 alembic 里没有"的原因；缺 `routes.ts` 则干净克隆无法构建前端 | ✅ 已锚定为 `/models/`、`/checkpoints/`、`/archive/`、`build/lib/` 并找回 4 个源文件 |
+| N21 | `.venv` 指向另一台机器（`C:\Users\talen\...`、建于 `E:\audit`），本机不可用 | ✅ 已重建为 `.venv`（CPython 3.12.15），旧目录改名 `.venv.stale-e-audit` 保留 |
+| N22 | 无 remote；工作区比 HEAD 多 535 文件 / +93,913 / −48,387 | ✅ 已分 15 次提交固化；⏳ 远端与持续备份仍未建立 |
+| N23 | 无 `.gitattributes` + `core.autocrlf=true`：实测索引内 blob 全为 LF，CRLF 只在工作区，但一旦 shell 脚本被 checkout 成 CRLF 即导致容器启动失败 | ✅ 已加 `.gitattributes`（`* text=auto eol=lf`，Windows 脚本保留 CRLF）；renormalize 实测 0 文件变更 |
+| N24 | 运行时产物被跟踪：`data/uvicorn*.out`(最大 4.2MB)、`data/frontend_sdk/`(文档本标注为生成产物)、`frontend/stats.html`(2.1MB)、`data/test_backups/` 等；`audit_models/*.joblib` 仍在库 | ✅ 已从索引移除（`data/` 跟踪文件 47 → 14）；`.joblib` 待议 |
+| N25 | 依赖声明双源：`requirements.txt`(49 条，含 paddle 与 pytest) 与 `pyproject [project].dependencies`(44 条) 手工同步，实测重叠部分约束完全一致；无 lockfile | ⏳ 版本区间而非精确锁定，`pip-audit` 的判定因此不稳定 |
+| N26 | `资源收集/` 有 **7,108 个被跟踪文件（占全仓 7,885 的 90%）**，为含真实企业与个人名称的审计报告语料 | ⏳ **推送前置阻断项**：需迁出 git 或转加密存储；本轮按用户决定维持跟踪状态不变 |
+
+---
+
+## 实测基线（2026-10-17，`.venv` 重建后首次可运行）
+
+| 命令 | 结果 |
+|---|---|
+| `ruff check app/ tests/` | All checks passed（0） |
+| `ruff check scripts/` | 595 errors（不在 CI 检查范围） |
+| `ruff format --check app/` | 254/262 文件需重排（未阻断） |
+| `mypy app/`（CI 同款参数） | 修复前 352 errors / 74 files → 修复后 **exit 0** |
+| `pytest tests/ --collect-only` | 758 项，2.8s |
+| `pytest tests/ -m "not slow"` | **752 passed / 0 failed / 6 deselected，212.30s** |
+| `python scripts/check_type_debt.py` | 606/2856 (21.2%) |
+| `tsc --noEmit`（frontend） | 通过；`vitest run` 16 failed / 55 passed / 1 skipped |
+
+---
+
 ## 修复顺序建议
 
-1. **P0 剩余**：跑一次完整 CI，确认 4 个此前必然失败的 job 现在能通过
-2. **P1-1 审计哈希链接入** — 合规硬要求，收益最大
-3. **P1-2/#2 + #3 鉴权查库与权限粒度** — 需改 `deps.py` 与各路由依赖，注意影响面
-4. **P2-1 事件循环** — 决定 README 性能声明能否成立
-5. **P3 仓库瘦身** — 一次性清理并加 pre-commit 钩子防复发
+1. **推送前置**：轮换 `data/.secret_key` 对应的密钥并清理历史；决定 `资源收集/` 的去留。做完这两步才可能有 remote。
+2. **P1 安全 N1–N4**：只读 SQL 连接 + 移除限流头绕过 + backup/dbconn/export 补 `require_admin` + metrics 与 docs 收口；再做哈希链审计日志落库与鉴权查库。
+3. **N12/N13 生产 schema**：生成真实 alembic baseline，entrypoint 去掉 `|| echo` 并加迁移锁。
+4. **N15/N16 业务可信度**：重建向量索引、embedding/检索失败改为显式报错、禁止生产降级 mock、输出标注真实 provenance。
+5. **P2-1 事件循环**：`document_service` 走 `asyncio.to_thread` 或独立 worker，`workers` 依 `settings.is_sqlite` 决定。
+6. **文档校正**：README 的"150 轮回归"与性能表、CLAUDE.md 的 `scripts/test_r*.py` 命令、`.planning/STATE.md` 的"工程化生产就绪"与 41 条 `file:///e:/audit` 死链、`docs/API_DOMAINS.md` 的 25 域（实际 33 个路由模块）。
+7. **P3 仓库瘦身**：`.worktrees/`(1.24GB)、`models/`(1.22GB)、`backups/`、`logs/` 等本地清理；死代码 57 模块 / 11,090 行。

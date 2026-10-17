@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
@@ -143,6 +144,12 @@ def generate_markdown(modules: list[RouteModule], project_root: Path) -> str:
 
 def main():
     """主函数"""
+    # Windows 控制台默认 cp936(gbk)，本脚本要打印 CJK 路径与 ✓ 等字符，
+    # 直接 print 会抛 UnicodeEncodeError —— 文件其实已经写好了，却因为最后一行
+    # 日志失败而返回非零，看起来像"生成失败"。
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
     project_root = Path(__file__).parent.parent
     router_file = project_root / "app" / "api" / "v1" / "router.py"
     output_file = project_root / "docs" / "API_DOMAINS.md"

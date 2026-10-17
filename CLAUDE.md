@@ -27,11 +27,13 @@ pytest tests/ -v -m "not slow"            # 跳过慢速测试
 pytest tests/ -v -m "smoke"               # 仅冒烟测试
 pytest tests/ --cov=app --cov-report=html # 含覆盖率
 
-# 各轮次 E2E 测试 (scripts/)
-python scripts/test_r26_35_e2e.py         # 业务 E2E
-python scripts/test_r91_100_security_hardening.py  # 安全
-python scripts/test_r121_130_perf_bottleneck.py    # 性能
+# 注意: tests/ 是扁平目录，没有 tests/unit/ 与 tests/integration/ 子目录，
+# 只能按 marker 选择（tests/e2e_*.py 已打 pytestmark）。
 ```
+
+> ⚠️ 本文档此前给出的 `python scripts/test_r26_35_e2e.py` 等 9 条"各轮次 E2E 测试"
+> 命令，对应的脚本**一个都不存在**（README 的"150 轮回归"同样没有产物支撑）。
+> 已删除该清单；如历史里见过这些名字，它们只存在于 2026-06 之前的提交中。
 
 ### 代码质量
 ```bash
@@ -140,12 +142,23 @@ OpenAI (DeepSeek API) → Ollama (本地) → Mock
 - 新函数必须有完整类型注解
 - 使用 `X | None` 而非 `Optional[X]`
 
-> ⚠️ **门禁现状**：本仓库存在约 354/2856 (12.4%) 未加返回注解的历史函数，
-> 因此 `pyproject.toml` 中 `app.*` 的 `disallow_untyped_defs` 现为 `false`，
-> 以保证 `mypy app/` 能作为**可用**的门禁（此前设为 `true` 会导致 CI 长期红灯，
-> 等于没有门禁）。新增/修改的函数仍应补齐注解。
-> 用 `python scripts/check_type_debt.py` 查看债务分布并逐步偿还；
-> 债务清零后重新开启该选项。详见 `docs/KNOWN_GAPS.md`。
+> ⚠️ **门禁现状（2026-10-17 实测更新）**：`app/` 实测 **606/2856 (21.2%)** 个 def
+> 缺返回注解。本文档旧稿写的 354/2856 (12.4%) 是 `scripts/check_type_debt.py` 的
+> 正则 bug 造成的低报（`\s*` 吞掉 def 上方空行），已修。
+>
+> `pyproject.toml` 里 `app.*` 的 `disallow_untyped_defs` 仍为 `false`；但
+> "mypy 可用作阻断"这句话此前并不成立 —— 实测 `mypy app/` 有 352 errors / 74 files。
+> 现在的做法是把这 74 个模块显式列进 `[[tool.mypy.overrides]] ignore_errors` 清单，
+> **清单外模块全量受门禁约束**，`mypy app/` 实测 exit 0，可以真阻断；修完一个模块
+> 就从清单里删掉一个，清单清空即恢复全量。
+>
+> 工具版本已固定（`ruff==0.17.1` / `mypy==2.4.0` / `bandit==1.9.4` /
+> `pip-audit==2.10.1`，见 pyproject `[dev]`），本地 / CI / pre-commit 同源；
+> 此前 CI 用 `pip install ruff mypy` 取当日最新版，同一份代码在三处得到不同结论。
+>
+> 本机环境另需注意：`.venv` 必须是用 `uv venv --python 3.12` 重建的那份；
+> 仓库路径含非 ASCII 字符会让 pre-commit 生成的 hook 失效，详见
+> `docs/KNOWN_GAPS.md` N18。
 
 ### 日志
 ```python

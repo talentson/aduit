@@ -40,7 +40,8 @@ curl http://localhost:8000/api/_health_ping
 
 # 5. 登录
 # 用户名: admin
-# 密码: Audit@2026! (启动日志会显示;首次登录后请立即修改)
+# 密码: 见下方"默认凭据"一节 —— 未配置 DEFAULT_ADMIN_PASSWORD 时是随机生成并
+#       写入 data/.generated_admin_password 的值，不是某个固定口令。
 ```
 
 ### 方式二:本地 Python
@@ -51,7 +52,7 @@ curl http://localhost:8000/api/_health_ping
 pip install -e .
 
 # 3. 启动
-python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 # 或使用脚本
 python scripts/quick_start.py
@@ -80,19 +81,20 @@ audit-system/
 └── docker-compose.yml    # 容器编排
 ```
 
-## 🧪 测试 (150 轮回归)
+## 🧪 测试
 
 ```bash
-python scripts/test_r26_35_e2e.py                   # 业务 E2E
-python scripts/test_r36_45_e2e.py                   # 工作底稿
-python scripts/test_r57_perf_baseline.py            # 性能基线
-python scripts/test_r71_90_monitoring_capacity.py   # 监控容量
-python scripts/test_r91_100_security_hardening.py   # 安全加固
-python scripts/test_r101_110_resilience.py          # 弹性
-python scripts/test_r111_120_anti_scraping_masking.py
-python scripts/test_r121_130_perf_bottleneck.py     # 性能压测
-python scripts/test_r131_140_deployment.py          # 部署
+pytest tests/ -v                    # 全部（实测 758 项，collection 约 3s）
+pytest tests/ -m "not slow"         # 跳过慢速
+pytest tests/ -m smoke              # 冒烟
+pytest tests/ -m integration        # 集成
+pytest tests/ --cov=app             # 覆盖率（pyproject 设 fail_under=80）
 ```
+
+> ⚠️ 本节原标题为"测试 (150 轮回归)"，并列出了 `scripts/test_r26_35_e2e.py` 等
+> 9 个脚本。**这些脚本在仓库里不存在**，也没有任何 CI job 引用它们；
+> 同理，CLAUDE.md 旧稿的同类命令也无效。真实可运行的是上面这套 marker 选择，
+> 详见 [KNOWN_GAPS.md](docs/KNOWN_GAPS.md) 的"实测校正"小节。
 
 ## 📖 关键文档
 

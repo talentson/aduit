@@ -2,10 +2,11 @@
 """类型注解债务统计 —— 用于偿还 pyproject.toml 中被放宽的 mypy 门禁。
 
 背景:
-  app/ 实测 2851 个 def 中 670 个(23.5%)缺少返回类型注解。此前
+  app/ 实测 2856 个 def 中 606 个(21.2%)缺少返回类型注解。此前
   pyproject.toml 对 app.* 设 `disallow_untyped_defs = true`，使 CI 的
-  `mypy app/` 必然失败 → 门禁长期红灯即等于没有门禁。现降为非阻断，
-  并用本脚本把债务变成可度量、可下降的指标。
+  `mypy app/` 必然失败 → 门禁长期红灯即等于没有门禁。
+  2026-10-17 起改为：74 个历史债务模块列在 pyproject 的 ignore_errors 清单里，
+  清单外模块全量受门禁约束（`mypy app/` 实测 exit 0，可阻断）。
 
 用法:
     python scripts/check_type_debt.py            # 打印统计
@@ -30,7 +31,12 @@ APP_DIR = Path(__file__).resolve().parent.parent / "app"
 
 # 统计口径：与 mypy 的 disallow_untyped_defs 保持一致
 #  — 顶层函数与 async def，且参数列表末尾没有 "->" 返回注解
-_DEF_RE = re.compile(r"^(?P<indent>\s*)(?P<async>async\s+)?def\s+(?P<name>\w+)\s*\(", re.MULTILINE)
+#
+# 注意缩进组必须是 [ \t]* 而不是 \s*：\s 会匹配换行，配合 MULTILINE 的 ^ 会让
+# 匹配起点落在 def 上方的空行上，于是 _node_at() 按行号找不到对应 FunctionDef、
+# 返回 None，被 _sig_has_return_annotation() 当作"已注解"跳过 —— 实测这会把债务
+# 从 619/2854 (21.7%) 低报成 354/2856 (12.4%)，即指标本身少报了 43%。
+_DEF_RE = re.compile(r"^(?P<indent>[ \t]*)(?P<async>async\s+)?def\s+(?P<name>\w+)\s*\(", re.MULTILINE)
 _SKIP_DIRS = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 
 
