@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>审计工作平台 v7.0.0 - 代码质量评估报告</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+            color: #333;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+        .header {
+            text-align: center;
+            color: white;
+            padding: 40px 20px;
+        }
+        .header h1 { font-size: 2.5em; margin-bottom: 10px; text-shadow: 2px 2px 4px rgba(0,0,0,0.2); }
+        .header .subtitle { font-size: 1.2em; opacity: 0.9; }
+        .score-card {
+            background: white;
+            border-radius: 20px;
+            padding: 40px;
+            margin-bottom: 30px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            display: flex;
+            align-items: center;
+            justify-content: space-around;
+            flex-wrap: wrap;
+            gap: 30px;
+        }
+        .total-score {
+            text-align: center;
+        }
+        .score-circle {
+            width: 200px;
+            height: 200px;
+            border-radius: 50%;
+            background: conic-gradient(#4CAF50 0deg 272deg, #e0e0e0 272deg 360deg);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin: 0 auto 20px;
+            position: relative;
+        }
+        .score-circle::before {
+            content: '';
+            width: 160px;
+            height: 160px;
+            background: white;
+            border-radius: 50%;
+            position: absolute;
+        }
+        .score-value {
+            font-size: 4em;
+            font-weight: bold;
+            color: #4CAF50;
+            position: relative;
+            z-index: 1;
+        }
+        .grade {
+            font-size: 2em;
+            color: #FF9800;
+            font-weight: bold;
+        }
+        .grade-desc {
+            color: #666;
+            margin-top: 10px;
+        }
+        .chart-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+            gap: 30px;
+            margin-bottom: 30px;
+        }
+        .chart-card {
+            background: white;
+            border-radius: 15px;
+            padding: 25px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.15);
+        }
+        .chart-card h3 {
+            margin-bottom: 20px;
+            color: #333;
+            font-size: 1.2em;
+            border-bottom: 2px solid #f0f0f0;
+            padding-bottom: 10px;
+        }
+        .chart-container {
+            position: relative;
+            height: 300px;
+        }
+        .metrics-table {
+            background: white;
+            border-radius: 15px;
+            padding: 30px;
+            margin-bottom: 30px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.15);
+        }
+        .metrics-table h3 {
+            margin-bottom: 20px;
+            color: #333;
+            font-size: 1.2em;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        th, td {
+            padding: 12px 15px;
+            text-align: left;
+            border-bottom: 1px solid #f0f0f0;
+        }
+        th {
+            background: #f8f9fa;
+            font-weight: 600;
+            color: #555;
+        }
+        tr:hover { background: #f8f9fa; }
+        .score-bar {
+            height: 8px;
+            border-radius: 4px;
+            background: #e0e0e0;
+            overflow: hidden;
+        }
+        .score-bar-fill {
+            height: 100%;
+            border-radius: 4px;
+            transition: width 1s ease-out;
+        }
+        .badge {
+            display: inline-block;
+            padding: 3px 10px;
+            border-radius: 12px;
+            font-size: 0.85em;
+            font-weight: 600;
+        }
+        .badge-a { background: #E8F5E9; color: #2E7D32; }
+        .badge-b { background: #FFF3E0; color: #E65100; }
+        .badge-c { background: #FFF8E1; color: #F57F17; }
+        .badge-high { background: #FFEBEE; color: #C62828; }
+        .badge-medium { background: #FFF3E0; color: #E65100; }
+        .badge-low { background: #E8F5E9; color: #2E7D32; }
+        .issues-section {
+            background: white;
+            border-radius: 15px;
+            padding: 30px;
+            margin-bottom: 30px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.15);
+        }
+        .issue-group {
+            margin-bottom: 25px;
+        }
+        .issue-group h4 {
+            margin-bottom: 15px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .issue-list {
+            list-style: none;
+        }
+        .issue-list li {
+            padding: 10px 15px;
+            border-left: 3px solid #ddd;
+            margin-bottom: 8px;
+            background: #fafafa;
+            border-radius: 0 8px 8px 0;
+        }
+        .issue-list li.critical { border-color: #f44336; background: #FFEBEE; }
+        .issue-list li.high { border-color: #FF9800; background: #FFF3E0; }
+        .issue-list li.medium { border-color: #FFC107; background: #FFF8E1; }
+        .summary-section {
+            background: white;
+            border-radius: 15px;
+            padding: 30px;
+            margin-bottom: 30px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.15);
+        }
+        .summary-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 30px;
+        }
+        .summary-column h4 {
+            margin-bottom: 15px;
+            font-size: 1.1em;
+        }
+        .summary-column ul {
+            list-style: none;
+        }
+        .summary-column li {
+            padding: 8px 0;
+            padding-left: 25px;
+            position: relative;
+        }
+        .summary-column li::before {
+            content: '✓';
+            position: absolute;
+            left: 0;
+            color: #4CAF50;
+            font-weight: bold;
+        }
+        .summary-column.weaknesses li::before {
+            content: '!';
+            color: #FF9800;
+        }
+        .footer {
+            text-align: center;
+            color: white;
+            padding: 20px;
+            opacity: 0.8;
+        }
+        .stat-box {
+            text-align: center;
+            padding: 15px;
+        }
+        .stat-value {
+            font-size: 2em;
+            font-weight: bold;
+            color: #667eea;
+        }
+        .stat-label {
+            color: #666;
+            font-size: 0.9em;
+        }
+        @media (max-width: 768px) {
+            .chart-grid { grid-template-columns: 1fr; }
+            .summary-grid { grid-template-columns: 1fr; }
+            .header h1 { font-size: 1.8em; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🏗️ 审计工作平台 v7.0.0</h1>
+            <div class="subtitle">代码质量全面评估报告 | 2026-07-05</div>
+        </div>
+
+        <div class="score-card">
+            <div class="total-score">
+                <div class="score-circle">
+                    <span class="score-value">76</span>
+                </div>
+                <div class="grade">B 级</div>
+                <div class="grade-desc">中等偏上，具备生产就绪基础</div>
+            </div>
+            <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px;">
+                <div class="stat-box">
+                    <div class="stat-value">238</div>
+                    <div class="stat-label">后端 Python 文件</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-value">101</div>
+                    <div class="stat-label">前端 TS/TSX 文件</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-value">37</div>
+                    <div class="stat-label">测试文件</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-value">51k+</div>
+                    <div class="stat-label">Python 代码行数</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="chart-grid">
+            <div class="chart-card">
+                <h3>📊 六维质量雷达图</h3>
+                <div class="chart-container">
+                    <canvas id="radarChart"></canvas>
+                </div>
+            </div>
+            <div class="chart-card">
+                <h3>📈 各维度得分对比</h3>
+                <div class="chart-container">
+                    <canvas id="barChart"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <div class="chart-grid">
+            <div class="chart-card">
+                <h3>🔒 安全问题分布</h3>
+                <div class="chart-container">
+                    <canvas id="securityChart"></canvas>
+                </div>
+            </div>
+            <div class="chart-card">
+                <h3>⚠️ 代码规范问题类型</h3>
+                <div class="chart-container">
+                    <canvas id="lintChart"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <div class="metrics-table">
+            <h3>📋 详细评分表</h3>
+            <table>
+                <thead>
+                    <tr>
+                        <th>评估维度</th>
+                        <th>权重</th>
+                        <th>得分</th>
+                        <th>等级</th>
+                        <th>进度条</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td>代码规范与风格</td>
+                        <td>15%</td>
+                        <td>75</td>
+                        <td><span class="badge badge-b">B+</span></td>
+                        <td><div class="score-bar"><div class="score-bar-fill" style="width:75%; background: #FF9800;"></div></div></td>
+                    </tr>
+                    <tr>
+                        <td>架构与设计质量</td>
+                        <td>20%</td>
+                        <td>72</td>
+                        <td><span class="badge badge-b">B</span></td>
+                        <td><div class="score-bar"><div class="score-bar-fill" style="width:72%; background: #FF9800;"></div></div></td>
+                    </tr>
+                    <tr>
+                        <td>安全性</td>
+                        <td>25%</td>
+                        <td>80</td>
+                        <td><span class="badge badge-a">A-</span></td>
+                        <td><div class="score-bar"><div class="score-bar-fill" style="width:80%; background: #4CAF50;"></div></div></td>
+                    </tr>
+                    <tr>
+                        <td>性能与可靠性</td>
+                        <td>20%</td>
+                        <td>78</td>
+                        <td><span class="badge badge-b">B+</span></td>
+                        <td><div class="score-bar"><div class="score-bar-fill" style="width:78%; background: #FF9800;"></div></div></td>
+                    </tr>
+                    <tr>
+                        <td>测试覆盖率与质量</td>
+                        <td>10%</td>
+                        <td>70</td>
+                        <td><span class="badge badge-b">B</span></td>
+                        <td><div class="score-bar"><div class="score-bar-fill" style="width:70%; background: #FFC107;"></div></div></td>
+                    </tr>
+                    <tr>
+                        <td>可维护性与技术债务</td>
+                        <td>10%</td>
+                        <td>73</td>
+                        <td><span class="badge badge-b">B</span></td>
+                        <td><div class="score-bar"><div class="score-bar-fill" style="width:73%; background: #FF9800;"></div></div></td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="issues-section">
+            <h3>🔍 关键问题清单 (按优先级)</h3>
+            
+            <div class="issue-group">
+                <h4><span class="badge badge-high">Critical</span> 立即修复</h4>
+                <ul class="issue-list">
+                    <li class="critical">审查9处MD5/SHA1弱哈希使用 - 确认是否用于安全目的，非安全场景添加usedforsecurity=False</li>
+                </ul>
+            </div>
+
+            <div class="issue-group">
+                <h4><span class="badge badge-medium">High</span> 近期修复</h4>
+                <ul class="issue-list">
+                    <li class="high">15+个高复杂度函数(CC>30) - 最高nl_to_sql达到CC=71，需拆分重构</li>
+                    <li class="high">UniversalDataCollector类过大(1800+行) - 按职责拆分</li>
+                    <li class="high">300+处TypeScript any类型 - 削弱类型安全，需逐步替换</li>
+                </ul>
+            </div>
+
+            <div class="issue-group">
+                <h4><span class="badge badge-low">Medium</span> 计划修复</h4>
+                <ul class="issue-list">
+                    <li class="medium">ruff 81个可自动修复问题 - 运行ruff check --fix</li>
+                    <li class="medium">约50个未使用变量/导入 - 清理死代码</li>
+                    <li class="medium">12处prefer-const - 运行eslint --fix</li>
+                    <li class="medium">3处console语句残留 - 移除或替换为logger</li>
+                </ul>
+            </div>
+        </div>
+
+        <div class="chart-grid">
+            <div class="chart-card">
+                <h3>🔥 高复杂度函数 Top 10</h3>
+                <div class="chart-container">
+                    <canvas id="complexityChart"></canvas>
+                </div>
+            </div>
+            <div class="chart-card">
+                <h3>📁 文件维护性指数分布</h3>
+                <div class="chart-container">
+                    <canvas id="maintainChart"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <div class="summary-section">
+            <h3>📝 综合评价</h3>
+            <div class="summary-grid">
+                <div class="summary-column strengths">
+                    <h4>✅ 项目优势</h4>
+                    <ul>
+                        <li>安全基础扎实 - bcrypt/JWT/限流/审计日志/脱敏措施完善</li>
+                        <li>架构分层清晰 - API/Services/Core分层合理，DI容器管理依赖</li>
+                        <li>弹性设计完善 - 缓存/熔断/降级/限流/重试机制完备</li>
+                        <li>可观测性好 - Prometheus/日志/健康检查/慢查询检测</li>
+                        <li>工程化程度高 - Docker/K8s部署，CI配置完善</li>
+                        <li>TypeScript基础好 - tsc 0错误，类型系统基本健全</li>
+                    </ul>
+                </div>
+                <div class="summary-column weaknesses">
+                    <h4>⚠️ 改进空间</h4>
+                    <ul>
+                        <li>部分函数复杂度过高 - 15+个CC>30的函数是最大技术债务</li>
+                        <li>前端类型安全不足 - 300+处any类型削弱TS优势</li>
+                        <li>大型服务类职责过多 - 几个千行类违反单一职责</li>
+                        <li>测试覆盖率需量化 - 建立覆盖率门禁</li>
+                        <li>mypy配置需调整 - 模块路径问题导致类型检查不完整</li>
+                    </ul>
+                </div>
+            </div>
+            <div style="margin-top: 30px; padding: 20px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); border-radius: 10px; color: white;">
+                <strong>总体结论：</strong>该项目是一个架构完整、安全措施到位、工程化程度较高的审计专业系统。
+                代码质量整体处于中等偏上水平(<strong>B级, 75.6分</strong>)，具备生产就绪的基础。
+                主要技术债务集中在少数高复杂度函数和前端类型安全上，通过1-2个月的针对性改进可以达到A级水平。
+            </div>
+        </div>
+
+        <div class="issues-section">
+            <h3>🗺️ 改进路线图</h3>
+            <table>
+                <thead>
+                    <tr>
+                        <th>阶段</th>
+                        <th>时间</th>
+                        <th>目标</th>
+                        <th>关键任务</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><span class="badge badge-high">第一阶段</span></td>
+                        <td>1-2周</td>
+                        <td>安全与规范</td>
+                        <td>处理Bandit HIGH告警，运行自动修复，清理死代码</td>
+                    </tr>
+                    <tr>
+                        <td><span class="badge badge-medium">第二阶段</span></td>
+                        <td>2-4周</td>
+                        <td>复杂度治理</td>
+                        <td>拆分Top 5高复杂度函数，重构大服务类，补充测试覆盖率到60%+</td>
+                    </tr>
+                    <tr>
+                        <td><span class="badge badge-a">第三阶段</span></td>
+                        <td>1-2月</td>
+                        <td>架构优化与类型安全</td>
+                        <td>继续拆分到CC<20，替换any类型，建立CI质量门禁</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="footer">
+            <p>报告生成时间: 2026-07-05 | 评估方法: 自动化静态分析(ruff/mypy/bandit/radon/eslint/tsc) + 人工深度审查</p>
+        </div>
+    </div>
+
+    <script>
+        const radarCtx = document.getElementById('radarChart').getContext('2d');
+        new Chart(radarCtx, {
+            type: 'radar',
+            data: {
+                labels: ['代码规范', '架构设计', '安全性', '性能可靠性', '测试质量', '可维护性'],
+                datasets: [{
+                    label: '得分',
+                    data: [75, 72, 80, 78, 70, 73],
+                    backgroundColor: 'rgba(102, 126, 234, 0.2)',
+                    borderColor: 'rgba(102, 126, 234, 1)',
+                    borderWidth: 2,
+                    pointBackgroundColor: 'rgba(102, 126, 234, 1)',
+                    pointBorderColor: '#fff',
+                    pointHoverBackgroundColor: '#fff',
+                    pointHoverBorderColor: 'rgba(102, 126, 234, 1)'
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    r: {
+                        beginAtZero: true,
+                        max: 100,
+                        ticks: { stepSize: 20 }
+                    }
+                }
+            }
+        });
+
+        const barCtx = document.getElementById('barChart').getContext('2d');
+        new Chart(barCtx, {
+            type: 'bar',
+            data: {
+                labels: ['代码规范', '架构设计', '安全性', '性能可靠性', '测试质量', '可维护性'],
+                datasets: [{
+                    label: '得分',
+                    data: [75, 72, 80, 78, 70, 73],
+                    backgroundColor: [
+                        'rgba(255, 152, 0, 0.7)',
+                        'rgba(255, 152, 0, 0.7)',
+                        'rgba(76, 175, 80, 0.7)',
+                        'rgba(255, 152, 0, 0.7)',
+                        'rgba(255, 193, 7, 0.7)',
+                        'rgba(255, 152, 0, 0.7)'
+                    ],
+                    borderColor: [
+                        'rgb(255, 152, 0)',
+                        'rgb(255, 152, 0)',
+                        'rgb(76, 175, 80)',
+                        'rgb(255, 152, 0)',
+                        'rgb(255, 193, 7)',
+                        'rgb(255, 152, 0)'
+                    ],
+                    borderWidth: 1
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: { y: { beginAtZero: true, max: 100 } }
+            }
+        });
+
+        const securityCtx = document.getElementById('securityChart').getContext('2d');
+        new Chart(securityCtx, {
+            type: 'doughnut',
+            data: {
+                labels: ['HIGH (9)', 'MEDIUM (48)', 'LOW (190)'],
+                datasets: [{
+                    data: [9, 48, 190],
+                    backgroundColor: [
+                        'rgba(244, 67, 54, 0.8)',
+                        'rgba(255, 152, 0, 0.8)',
+                        'rgba(76, 175, 80, 0.8)'
+                    ]
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false
+            }
+        });
+
+        const lintCtx = document.getElementById('lintChart').getContext('2d');
+        new Chart(lintCtx, {
+            type: 'pie',
+            data: {
+                labels: ['no-explicit-any (~300)', 'unused-vars (~40)', 'unsorted-imports (31)', 'prefer-const (12)', 'str-enum (43)', '其他 (36)'],
+                datasets: [{
+                    data: [300, 40, 31, 12, 43, 36],
+                    backgroundColor: [
+                        'rgba(244, 67, 54, 0.7)',
+                        'rgba(255, 152, 0, 0.7)',
+                        'rgba(255, 193, 7, 0.7)',
+                        'rgba(102, 126, 234, 0.7)',
+                        'rgba(118, 75, 162, 0.7)',
+                        'rgba(158, 158, 158, 0.7)'
+                    ]
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false
+            }
+        });
+
+        const complexityCtx = document.getElementById('complexityChart').getContext('2d');
+        new Chart(complexityCtx, {
+            type: 'bar',
+            data: {
+                labels: ['nl_to_sql', '_parse_excel', 'parse_docx', '_extract_key_facts', 'chunk_semantic', 'link_entity', 'import_excel', '_parse_json', 'validate_graph_quality', '_parse_text_line'],
+                datasets: [{
+                    label: '圈复杂度 (CC)',
+                    data: [71, 52, 49, 49, 47, 46, 40, 39, 37, 34],
+                    backgroundColor: [
+                        'rgba(244, 67, 54, 0.8)',
+                        'rgba(244, 67, 54, 0.8)',
+                        'rgba(244, 67, 54, 0.8)',
+                        'rgba(244, 67, 54, 0.8)',
+                        'rgba(244, 67, 54, 0.8)',
+                        'rgba(244, 67, 54, 0.8)',
+                        'rgba(244, 67, 54, 0.8)',
+                        'rgba(255, 152, 0, 0.8)',
+                        'rgba(255, 152, 0, 8)',
+                        'rgba(255, 152, 0, 0.8)'
+                    ]
+                }]
+            },
+            options: {
+                indexAxis: 'y',
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: { x: { beginAtZero: true } }
+            }
+        });
+
+        const maintainCtx = document.getElementById('maintainChart').getContext('2d');
+        new Chart(maintainCtx, {
+            type: 'doughnut',
+            data: {
+                labels: ['A级 (高维护性, 92%)', 'B级 (中等, 5%)', 'C级 (低维护性, 3%)'],
+                datasets: [{
+                    data: [92, 5, 3],
+                    backgroundColor: [
+                        'rgba(76, 175, 80, 0.8)',
+                        'rgba(255, 193, 7, 0.8)',
+                        'rgba(244, 67, 54, 0.8)'
+                    ]
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false
+            }
+        });
+    </script>
+</body>
+</html>

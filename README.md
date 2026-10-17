@@ -1,4 +1,4 @@
-# 审计工作平台 (Audit System v7.0.0)
+# 审计工作平台 (Audit System v7.1.0)
 
 专业审计文档分析、问题识别、知识库管理与报告生成系统。基于 FastAPI + SQLAlchemy + Chroma 构建,支持本地大模型与云端 LLM 协同。
 
@@ -10,10 +10,13 @@
 | 🔍 知识库 | 法规/案例/方法/问题四类,关键词+向量混合检索 |
 | 🤖 AI 对话 | LLM 集成(OpenAI/Ollama),含 fallback 与降级 |
 | 📊 报告生成 | 模板化报告(工作底稿/正式报告),多格式导出 |
-| 🔐 安全合规 | JWT + bcrypt + 审计日志 + 哈希链 + PII 脱敏 |
+| 🔐 安全合规 | JWT + bcrypt + MFA(TOTP) + 审计日志 + PII 脱敏 |
 | 📈 可观测性 | Prometheus 指标 + 结构化日志 + 健康检查 |
 | 🛡️ 高可用 | 限流/熔断/重试/幂等/防爬/数据脱敏 |
-| 🚀 性能 | QPS 200+,P99 < 200ms,内存稳定 |
+| 🚀 性能 | 见下方「性能基准」实测说明 |
+
+> ⚠️ **能力现状说明（诚实披露）**：上表描述的是设计意图，其中几项与当前代码存在
+> 已知差距，正在修复中，详见 [KNOWN_GAPS.md](docs/KNOWN_GAPS.md)。
 
 ## 🚀 快速开始 (Quick Start)
 
@@ -108,15 +111,33 @@ python scripts/test_r131_140_deployment.py          # 部署
 
 ## 🔑 默认凭据
 
-| 角色 | 用户名 | 密码 |
-| --- | --- | --- |
-| 管理员 | `admin` | `Audit@2026!` |
+管理员账号由 `app/scripts/bootstrap.py` 在启动时自动创建。密码来源取决于配置：
 
-⚠️ **生产环境务必在首次登录后修改默认密码。**
+| 场景 | 密码 |
+| --- | --- |
+| 已设置 `DEFAULT_ADMIN_PASSWORD` | 使用该值 |
+| 未设置（开发/测试环境） | **随机生成**，写入 `data/.generated_admin_password`，同时打印警告日志 |
+| 未设置（`ENV=production`） | **拒绝启动**，必须显式设置 |
+
+⚠️ 因此不存在"默认密码 `Audit@2026!`"这种全局固定凭据。若你的 `.env` 里
+`DEFAULT_ADMIN_PASSWORD=Audit@2026!`，那是你自己配置的值；项目本身不再内置它。
+
+本地开发获取密码：
+
+```bash
+# 首次启动后读取自动生成的密码
+cat data/.generated_admin_password
+```
+
+生产环境必须显式配置强密码（`app/core/config.py` 在 `is_production` 时强制校验）：
+
+```bash
+DEFAULT_ADMIN_PASSWORD=<强密码>   # 满足大小写+数字+特殊字符，>=8 位
+```
 
 ## 📊 性能基准
 
-实测(本地 Windows + SQLite):
+下表是历史实测数据（本地 Windows + SQLite），**采集于架构调整之前**。
 
 | 端点 | QPS | P50 | P99 |
 | --- | --- | --- | --- |
@@ -124,7 +145,15 @@ python scripts/test_r131_140_deployment.py          # 部署
 | `/api/v1/knowledge/regulations` | 280+ | 70ms | 100ms |
 | `/api/v1/knowledge/list-cursor` | 200+ | 80ms | 180ms |
 
-并发 200 / 持续负载 / 错误率 < 0.1%。
+> ⚠️ **这些数字不能代表文档处理路径的当前表现。**
+> `app/services/document_service.py` 的 `extract_text()` / `analyze_document()`
+> 虽声明为 `async`，内部全部同步执行（pdfplumber / PyMuPDF / python-docx /
+> openpyxl 解析，含 OCR 降级），未走 `asyncio.to_thread`。由于
+> `app/main.py` 为兼容 SQLite 强制单 worker（`workers=1`），一次大文档解析会
+> 阻塞整个事件循环，连带 `/api/_health_ping`、`/readyz` 一起超时。
+>
+> 上述端点均为纯读接口，不经过该路径，因此不受影响；但**不要据此推断文档分析
+> 接口的延迟**。修复计划见 `docs/KNOWN_GAPS.md`。
 
 ## 🛠️ 技术栈
 
