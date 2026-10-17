@@ -183,11 +183,11 @@ class UniversalDataCollector:
         self.work_dir = base_dir / "data_collection"
         self.work_dir.mkdir(parents=True, exist_ok=True)
         self.db_dir = self.work_dir / "databases"
-        self.db_dir.mkdir(exist_ok=True)
+        self.db_dir.mkdir(parents=True, exist_ok=True)
         self.file_dir = self.work_dir / "files"
-        self.file_dir.mkdir(exist_ok=True)
+        self.file_dir.mkdir(parents=True, exist_ok=True)
         self.unstructured_dir = self.work_dir / "unstructured"
-        self.unstructured_dir.mkdir(exist_ok=True)
+        self.unstructured_dir.mkdir(parents=True, exist_ok=True)
         self._datasets: dict[str, DataSet] = {}
         self._connections: dict[str, sqlite3.Connection] = {}
         self._closed = False
@@ -221,6 +221,10 @@ class UniversalDataCollector:
             raise RuntimeError("UniversalDataCollector 已关闭，请重新创建实例")
         if ds_id not in self._connections:
             db_path = self.db_dir / f"{ds_id}.db"
+            # 本类是模块级单例，目录只在 __init__ 建过一次；运行期间目录被清理
+            # （测试的 tmp upload_dir、或运维删了 output/）就会让 connect() 抛
+            # OperationalError: unable to open database file，且直到重启才恢复。
+            self.db_dir.mkdir(parents=True, exist_ok=True)
             conn = sqlite3.connect(str(db_path), check_same_thread=False)
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA journal_mode=WAL")

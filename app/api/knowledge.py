@@ -663,8 +663,12 @@ async def bulk_delete_items(
     body: KnowledgeBulkDeleteRequest,
     session: AsyncSession = Depends(get_db_transaction),
     svc: KnowledgeService = Depends(get_knowledge_service),
+    user: dict = Depends(require_admin),
 ):
-    """批量删除知识库条目,返回每条结果。"""
+    """批量删除知识库条目,返回每条结果。
+
+    需要 admin：全局知识库是所有审计项目的共用底料，此前任意登录用户可清空。
+    """
     failed_ids: list[str] = []
     deleted = 0
     for item_id in body.ids:

@@ -6,6 +6,7 @@ Round 3 增强:
 """
 from __future__ import annotations
 
+import secrets
 from collections.abc import AsyncGenerator
 
 from fastapi import Depends, HTTPException
@@ -156,6 +157,38 @@ async def require_admin(user: dict = Depends(get_current_user)) -> dict:
     return user
 
 
+def _is_loopback(host: str | None) -> bool:
+    if not host:
+        return False
+    return host in {"::1", "localhost"} or host.startswith("127.")
+
+
+async def require_metrics_access(request: Request) -> None:
+    """指标端点访问控制。
+
+    /metrics 会输出全部路由名、请求量与延迟分布，等同于把内部拓扑对外公开。
+    策略：
+      1. 设置 METRICS_TOKEN 时，必须携带匹配的 `Authorization: Bearer <token>`；
+      2. 未设置时只允许 loopback 来源（本机抓取与开发调试）；
+      3. 生产环境未设置 METRICS_TOKEN 一律拒绝，而不是默默对外敞开。
+    """
+    settings = get_settings()
+    token = (settings.metrics_token or "").strip()
+    client_host = request.client.host if request.client else None
+
+    if token:
+        supplied = request.headers.get("Authorization", "")
+        if supplied.startswith("Bearer ") and secrets.compare_digest(
+            supplied[len("Bearer ") :].strip(), token
+        ):
+            return
+        raise HTTPException(403, "指标端点需要有效的 Bearer 令牌")
+
+    if _is_loopback(client_host):
+        return
+    raise HTTPException(403, "指标端点仅允许本机访问；远程抓取请设置 METRICS_TOKEN")
+
+
 async def get_current_user_optional(request: Request) -> dict | None:
     """获取当前用户(可选,无 token 时返回 None,用于聚合 API 等允许匿名的端点)。"""
     try:
@@ -255,6 +288,7 @@ __all__ = [
     "get_current_user_optional",
     "get_active_user",
     "require_admin",
+    "require_metrics_access",
     "get_ai_service",
     "get_knowledge_service",
     "get_audit_service",

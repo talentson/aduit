@@ -332,6 +332,11 @@ class Settings(BaseSettings):
 
     # ─── 日志 ───
     log_level: str = "INFO"
+    metrics_token: str = Field(
+        default="",
+        description="指标端点(/metrics、/api/v1/system/metrics)的 Bearer 令牌。"
+        "留空时仅允许 loopback 客户端抓取；生产环境留空且来源非本机将被拒绝。",
+    )
     # R14: 日志配置中心化
     log_json: bool = Field(default=False, description="R14: 启用 JSON 结构化日志")
     log_disable_emoji: bool = Field(default=False, description="R14: 禁用 emoji 字符(Windows GBK 控制台兼容)")

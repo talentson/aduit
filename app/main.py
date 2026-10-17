@@ -27,7 +27,7 @@ import socket
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.exceptions import HTTPException as FastAPIHTTPException
 from fastapi.responses import JSONResponse, PlainTextResponse
 from slowapi.errors import RateLimitExceeded
@@ -238,12 +238,16 @@ def create_app() -> FastAPI:
         settings.env, "sqlite" if settings.is_sqlite else "postgresql",
     )
 
+    # Swagger/ReDoc/OpenAPI 会结构化地暴露全部端点、参数模型与校验规则，
+    # 相当于给攻击者一张地图；生产环境关闭，开发/测试保留。
+    expose_api_docs = not settings.is_production
+
     app = FastAPI(
         title="审计系统",
         version=settings.version,
-        docs_url="/api/docs",
-        redoc_url="/api/redoc",
-        openapi_url="/api/openapi.json",
+        docs_url="/api/docs" if expose_api_docs else None,
+        redoc_url="/api/redoc" if expose_api_docs else None,
+        openapi_url="/api/openapi.json" if expose_api_docs else None,
         lifespan=lifespan,
     )
     app.state.settings = settings
@@ -378,9 +382,18 @@ def create_app() -> FastAPI:
 
 
     # 9. Prometheus /metrics 端点
-    @app.get("/metrics", include_in_schema=False)
+    from app.api.deps import require_metrics_access
+
+    @app.get(
+        "/metrics",
+        include_in_schema=False,
+        dependencies=[Depends(require_metrics_access)],
+    )
     async def _prometheus_metrics():
-        """Prometheus 指标端点 - 暴露所有收集的指标。"""
+        """Prometheus 指标端点 - 暴露所有收集的指标。
+
+        受 require_metrics_access 保护：这里输出的路由名与延迟分布等同于内部拓扑。
+        """
         from app.observability.prometheus_metrics import generate_metrics, get_content_type
         return PlainTextResponse(
             content=generate_metrics(),

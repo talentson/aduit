@@ -114,10 +114,16 @@
 
 | # | 问题 | 证据 | 影响 / 状态 |
 |---|---|---|---|
-| N1 | `/data-collection/sql/execute` 的关键词黑名单校验的是规范化副本 `sql_clean`，实际执行的是**原始串**；`execute_sql()` 仅按"是否以 SELECT/PRAGMA/WITH/EXPLAIN 开头"分流，else 分支 `conn.execute(sql)` + `conn.commit()` | `app/api/data_collection.py:232-257`、`app/services/data_collector.py:1215-1243` | 任意登录用户可对分析库执行写操作（落在 `data/databases/*.db` 沙箱库，非主库）。⏳ 待修：只读连接 + `require_admin` |
-| N2 | `X-Load-Test: 1` 请求头即跳过全部 IP 限流，无环境开关 | `app/middleware/__init__.py:206-210` | `/auth/login` 爆破防护可被一个头绕过。⏳ 待修 |
-| N3 | `/backup/restore`、`DELETE /backup/{id}`、`/dbconn/add|test`、`/database/connect`、`/export/{table}` 只需 `get_current_user` | `app/api/backup.py:118,175`、`app/api/dbconn.py:74-99`、`app/api/data_collection.py:321,382` | 低权限用户可回滚/销毁数据库、注册任意外部数据库连接（SSRF）、单次导出至多 100 万行。⏳ 待修 |
-| N4 | `/metrics` 与 `/system/metrics` 无鉴权；`docs_url/redoc_url/openapi_url` 未按 `is_production` 关闭 | `app/main.py:244-246,381-387`、`app/api/system.py:19,146-157` | 端点拓扑与延迟指标对外泄漏。⏳ 待修 |
+| N1 | `/data-collection/sql/execute` 的关键词黑名单校验的是规范化副本 `sql_clean`，实际执行的是**原始串**；`execute_sql()` 仅按"是否以 SELECT/PRAGMA/WITH/EXPLAIN 开头"分流，else 分支 `conn.execute(sql)` + `conn.commit()` | `app/api/data_collection.py:232-257`、`app/services/data_collector.py:1215-1243` | ✅ 已修：四重收口（首关键词白名单 + 去注释串危险词 + 拒绝赋值型 PRAGMA + 拒绝多语句），端点升为 `require_admin`。影响面比原记载小：目标是 `output/data_collection/databases/*.db` 沙箱库而非主库 |
+| N2 | `X-Load-Test: 1` 请求头即跳过全部 IP 限流，无环境开关 | `app/middleware/__init__.py:206-210`（修复前） | ✅ 已修：抽出 `load_test_bypass_enabled()`，只认 `LOAD_TEST_BYPASS=1` 且生产环境恒为 False；该请求头不再被读取（全仓含 performance-benchmark.yml 均无其他引用） |
+| N3 | `/backup/restore`、`DELETE /backup/{id}`、`/dbconn/*`、`/database/connect`、`/export/{table}`、`/knowledge/items/bulk-delete` 只需 `get_current_user` | `app/api/backup.py:118,175`、`app/api/dbconn.py:39-93`、`app/api/data_collection.py:321,382`、`app/api/knowledge.py:660` | ✅ 已修：上述全部升为 `require_admin`；`/backup/create|list|status` 仍对已认证用户开放（运维可见性需要） |
+| N4 | `/metrics` 与 `/system/metrics` 无鉴权；`docs_url/redoc_url/openapi_url` 未按 `is_production` 关闭 | `app/main.py:244-246,381-387`、`app/api/system.py:19,146-157` | ✅ 已修：新增 `require_metrics_access`（设了 `METRICS_TOKEN` 就必须带 Bearer；未设则只允许 loopback；生产未设直接拒）；文档三件套在生产置 `None`。⚠️ 跨机 Prometheus 需同步设置 `METRICS_TOKEN` 与 scrape 侧 `bearer_secret` |
+| N27 | **`.env.example` 带着真实样式的 SECRET_KEY 与 REDIS_PASSWORD**（43 位 urlsafe 串，不是占位符）。旧 HEAD 里该行是空的，值来自另一台机器上未提交的工作区编辑，由本次恢复性提交 `c2da1ae0a` **首次带入版本库** | `.env.example:20,29`（修复前） | ✅ 已改为 `CHANGE_ME` 占位并注明生成方式；⚠️ 值已在历史 `c2da1ae0a..HEAD` 中，须与 N7 同批在推送前清史；若那台机器用它跑过服务，应按已泄漏处理并轮换 |
+| N28 | `UniversalDataCollector` 是模块级单例，`db_dir` 只在 `__init__` 建过一次且 `mkdir` 未加 `parents=True`；运行期目录被清理后 `sqlite3.connect()` 抛 `OperationalError: unable to open database file` 并持续到重启 | `app/services/data_collector.py:184-190,219-231` | ✅ 已修：connect 前确保目录存在、init 三处改 `parents=True`。这条是被本轮新增的授权测试在**套件内**暴露的（单独跑不复现），再次说明"单例 + 全局状态"让测试结果依赖执行顺序 |
+
+### 本轮新增的回归测试
+
+`tests/test_security_authorization.py`（18 条）：非 admin 对 N3 端点必须 403，并反向确认 admin 未被误伤（不存在的备份返回 404）；6 种写入型 SQL 即使 admin 也被拒而 `SELECT 1` 仍可执行；限流逃生口三态（未设 / 仅 env / 生产）；metrics 的 loopback 与 Bearer 两条路径；非生产环境文档保持可用。
 | N5 | `cors_allow_origin_regex` 字段默认值是宽松 localhost 正则，而生产校验对"非空正则"直接 raise | `app/core/config.py:216-219,467-470`（修复前） | `ENV=production` 若未显式写 `CORS_ALLOW_ORIGIN_REGEX=`（三个 env 文件都没这个键）则**开机即崩**。✅ 已修：默认 None，非生产模式再补回；`tests/test_core.py::test_settings_production` 由必失败转为通过 |
 | N6 | `docker-compose.prod.yml` 注入 `SECURITY_SECRET_KEY` / `SECURITY_CORS_ORIGINS` / `MONITORING_LOG_LEVEL`，但 `Settings` 无 `env_prefix` 且 `extra="ignore"` | `docker-compose.prod.yml:188-191,251-254,305-308`（修复前） | 三个变量被静默丢弃，同时 `${SECRET_KEY:-dev-secret-key-...}`、`${DB_PASSWORD:-audit}`、Grafana `admin/admin` 把"已修复"的弱默认重新带回。✅ 已修：改用真实键名 + `${VAR:?}` 必填 |
 | N7 | `data/.secret_key`（`config.py:20` 的 SECRET_KEY 落盘文件）此前被 git 跟踪 | `.gitignore:211` 有规则，但入库早于规则、规则对已跟踪文件无效 | ✅ 已 `rm --cached`（磁盘保留）。⚠️ **历史里仍有该值**：推送到任何远端前必须轮换密钥并 `git filter-repo`/BFG 清史 |
@@ -162,7 +168,7 @@
 | `ruff format --check app/` | 254/262 文件需重排（未阻断） |
 | `mypy app/`（CI 同款参数） | 修复前 352 errors / 74 files → 修复后 **exit 0** |
 | `pytest tests/ --collect-only` | 758 项，2.8s |
-| `pytest tests/ -m "not slow"` | **752 passed / 0 failed / 6 deselected，212.30s** |
+| `pytest tests/ -m "not slow"` | **770 passed / 0 failed / 6 deselected，244.79s**（含本轮新增的 18 条授权回归） |
 | `python scripts/check_type_debt.py` | 606/2856 (21.2%) |
 | `tsc --noEmit`（frontend） | 通过；`vitest run` 16 failed / 55 passed / 1 skipped |
 
@@ -170,10 +176,10 @@
 
 ## 修复顺序建议
 
-1. **推送前置**：轮换 `data/.secret_key` 对应的密钥并清理历史；决定 `资源收集/` 的去留。做完这两步才可能有 remote。
-2. **P1 安全 N1–N4**：只读 SQL 连接 + 移除限流头绕过 + backup/dbconn/export 补 `require_admin` + metrics 与 docs 收口；再做哈希链审计日志落库与鉴权查库。
-3. **N12/N13 生产 schema**：生成真实 alembic baseline，entrypoint 去掉 `|| echo` 并加迁移锁。
+1. **推送前置**：轮换 `data/.secret_key` 与 `.env.example` 泄漏的密钥并清理历史（N7/N27）；决定 `资源收集/` 7,108 份真实审计报告的去留（N26）。做完这些才可能有 remote。
+2. ~~安全 N1–N4~~ ✅ 2026-10-17 已完成（含 18 条回归测试）。下一步做 **P1 剩余**：审计哈希链真正接入写入路径并落库、`get_current_user` 改查库校验 `is_active`/role（否则降权后 token 在窗口内仍保权）、把 `require_admin` 覆盖率从约 13% 按风险分级提升。
+3. **N12/N13 生产 schema**：生成真实 alembic baseline（现 4 个迁移 `create_table` 数为 0，而 production 禁 `create_all` → 新库无表），entrypoint 去掉 `|| echo` 并加迁移锁。
 4. **N15/N16 业务可信度**：重建向量索引、embedding/检索失败改为显式报错、禁止生产降级 mock、输出标注真实 provenance。
 5. **P2-1 事件循环**：`document_service` 走 `asyncio.to_thread` 或独立 worker，`workers` 依 `settings.is_sqlite` 决定。
-6. **文档校正**：README 的"150 轮回归"与性能表、CLAUDE.md 的 `scripts/test_r*.py` 命令、`.planning/STATE.md` 的"工程化生产就绪"与 41 条 `file:///e:/audit` 死链、`docs/API_DOMAINS.md` 的 25 域（实际 33 个路由模块）。
-7. **P3 仓库瘦身**：`.worktrees/`(1.24GB)、`models/`(1.22GB)、`backups/`、`logs/` 等本地清理；死代码 57 模块 / 11,090 行。
+6. **文档校正**：`.planning/STATE.md` 的"工程化生产就绪"与 41 条 `file:///e:/audit` 死链、README 性能表旧数据、版本号三处漂移。
+7. **P3 仓库瘦身**：`.worktrees/`(1.24GB)、`models/`(1.22GB)、`backups/`、`logs/` 等本地清理；死代码 57 模块 / 11,090 行；`audit_models/*.joblib` 是否留库待议。

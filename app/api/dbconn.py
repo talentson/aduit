@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from app.api.deps import get_current_user
+from app.api.deps import require_admin
 from app.infrastructure.dbconn.manager import get_db_manager
 from app.infrastructure.dbconn.models import DBConnection, DBType
 
@@ -37,7 +37,7 @@ class TestConnectionRequest(BaseModel):
 
 
 @router.get("/", response_model=list[DBConnectionResponse])
-async def list_connections(user: dict = Depends(get_current_user)):
+async def list_connections(user: dict = Depends(require_admin)):
     """列出所有数据库连接"""
     manager = get_db_manager()
     connections = manager.list_connections()
@@ -54,7 +54,7 @@ async def list_connections(user: dict = Depends(get_current_user)):
 
 
 @router.post("/test")
-async def test_connection(user: dict = Depends(get_current_user), req: TestConnectionRequest = ...):
+async def test_connection(user: dict = Depends(require_admin), req: TestConnectionRequest = ...):
     """测试数据库连接"""
     conn = DBConnection(
         name=req.connection.name,
@@ -72,7 +72,7 @@ async def test_connection(user: dict = Depends(get_current_user), req: TestConne
 
 
 @router.post("/add")
-async def add_connection(user: dict = Depends(get_current_user), req: DBConnectionRequest = ...):
+async def add_connection(user: dict = Depends(require_admin), req: DBConnectionRequest = ...):
     """添加数据库连接"""
     conn = DBConnection(
         name=req.name,
@@ -90,7 +90,7 @@ async def add_connection(user: dict = Depends(get_current_user), req: DBConnecti
 
 
 @router.delete("/{name}")
-async def remove_connection(user: dict = Depends(get_current_user), name: str = ...):
+async def remove_connection(user: dict = Depends(require_admin), name: str = ...):
     """移除数据库连接"""
     manager = get_db_manager()
     if manager.get_connection(name) is None:

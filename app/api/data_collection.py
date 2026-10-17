@@ -36,7 +36,7 @@ from pathlib import Path
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_admin
 from app.api.response import api_success
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
@@ -222,7 +222,7 @@ async def global_profile(user: dict = Depends(get_current_user)):
 @router.post("/sql/execute", summary="执行SQL查询")
 async def execute_sql(
     body: dict = Body(default_factory=dict),
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_admin),
 ):
     dc = get_data_collector()
     sql = body.get("sql", "").strip()
@@ -231,9 +231,10 @@ async def execute_sql(
 
     sql_clean = re.sub(r'/\*.*?\*/', '', sql, flags=re.DOTALL)
     sql_clean = re.sub(r'--.*$', '', sql_clean, flags=re.MULTILINE)
-    sql_clean = re.sub(r'\s+', ' ', sql_clean).strip().upper()
+    sql_clean = re.sub(r'\s+', ' ', sql_clean).strip()
+    sql_upper = sql_clean.upper()
 
-    if ';' in sql_clean and not sql_clean.rstrip().endswith(';'):
+    if ';' in sql_upper and not sql_upper.rstrip().endswith(';'):
         return api_success(
             message="安全限制：不支持多语句执行",
             data={"success": False, "error": "不支持多语句执行"},
@@ -246,12 +247,28 @@ async def execute_sql(
         r'\bVACUUM\b',
     ]
     for pattern in dangerous_patterns:
-        if re.search(pattern, sql_clean):
+        if re.search(pattern, sql_upper):
             kw = pattern.replace(r'\b', '').replace('\\', '')
             return api_success(
-                message=f"安全限制：不允许执行{kw}操作，仅支持SELECT/PRAGMA/WITH/EXPLAIN查询",
+                message=f"安全限制：不允许执行{kw}操作，仅支持只读查询",
                 data={"success": False, "error": f"不允许执行{kw}操作"},
             )
+
+    # 白名单收口：此前只靠关键词黑名单，而真正交给 sqlite3 执行的是原始串，
+    # 且 data_collector.execute_sql() 对"不以 SELECT/PRAGMA/WITH/EXPLAIN 开头"的
+    # 语句走 conn.execute() + conn.commit() 写入分支（docs/KNOWN_GAPS.md N1）。
+    first_kw = sql_upper.split(' ', 1)[0].rstrip('(')
+    if first_kw not in ("SELECT", "WITH", "EXPLAIN", "PRAGMA"):
+        return api_success(
+            message="安全限制：仅支持 SELECT / WITH / EXPLAIN / 只读 PRAGMA 查询",
+            data={"success": False, "error": f"不允许执行 {first_kw or '空'} 语句"},
+        )
+    # PRAGMA 的赋值形式可改库状态（writable_schema、user_version 等）
+    if first_kw == "PRAGMA" and '=' in sql_upper:
+        return api_success(
+            message="安全限制：PRAGMA 仅允许只读形式（如 PRAGMA table_info(t)）",
+            data={"success": False, "error": "不允许写入型 PRAGMA"},
+        )
 
     limit = min(int(body.get("limit", 500)), 1000)
     result = dc.execute_sql(sql, limit=limit)
@@ -323,7 +340,7 @@ async def export_table(
     table_name: str,
     format: str = Query(default="csv", pattern="^(csv|json|sql|xlsx)$"),
     limit: int = Query(default=100000, ge=1, le=1000000),
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_admin),
 ):
     dc = get_data_collector()
     try:
@@ -382,9 +399,12 @@ async def get_statistics(user: dict = Depends(get_current_user)):
 @router.post("/database/connect", summary="连接到外部数据库")
 async def connect_database(
     body: dict = Body(default_factory=dict),
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_admin),
 ):
-    """连接到外部数据库并导入表结构。"""
+    """连接到外部数据库并导入表结构。
+
+    需要 admin：参数是任意外部 host/port/凭据，由服务端发起出站连接（SSRF 面）。
+    """
     db_type = body.get("db_type", "sqlite")
     dc = get_data_collector()
     if db_type not in dc.DB_TYPE_MAP:

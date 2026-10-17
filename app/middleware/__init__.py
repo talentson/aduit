@@ -109,6 +109,18 @@ class PerformanceMiddleware(BaseHTTPMiddleware):
         return response
 
 
+def load_test_bypass_enabled() -> bool:
+    """压测逃生口是否生效 —— 只认显式环境变量，生产环境一律无效。
+
+    独立成函数是为了可被单测覆盖。此前 `X-Load-Test: 1` 这个纯客户端可控的
+    请求头也能跳过全部 IP 限流，等价于 /auth/login 的暴力破解防护对外形同
+    虚设（docs/KNOWN_GAPS.md N2），因此该请求头不再被读取。
+    """
+    if (os.environ.get("ENV") or "").lower() in ("production", "prod"):
+        return False
+    return os.environ.get("LOAD_TEST_BYPASS") == "1"
+
+
 class RateLimiterMiddleware(BaseHTTPMiddleware):
     """R6 + R9: 限流中间件 — 配置化 + LRU 化。
 
@@ -202,11 +214,7 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
         if self._is_preflight(request):
             return await call_next(request)
 
-        # R121+: 压测白名单 — 通过 X-Load-Test 头或 LOAD_TEST_BYPASS=1 跳过限流
-        if (
-            request.headers.get("X-Load-Test") == "1"
-            or os.environ.get("LOAD_TEST_BYPASS") == "1"
-        ):
+        if load_test_bypass_enabled():
             return await call_next(request)
 
         client_ip = request.client.host if request.client else "unknown"

@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, get_db, get_db_transaction, require_admin
+from app.api.deps import get_current_user, get_db, get_db_transaction, require_admin, require_metrics_access
 from app.api.response import api_success
 from app.api.schemas import PaginatedResponse
 from app.core.config import get_settings
@@ -143,7 +143,12 @@ async def delete_setting(
     return api_success(data={"deleted": True, "key": key})
 
 
-@router.get("/metrics", summary="Prometheus metrics", description="Prometheus 文本格式指标端点")
+@router.get(
+    "/metrics",
+    summary="Prometheus metrics",
+    description="Prometheus 文本格式指标端点（受 require_metrics_access 保护）",
+    dependencies=[Depends(require_metrics_access)],
+)
 async def prometheus_metrics(request: Request):
     """Prometheus 指标端点 - 暴露 HTTP 请求计数、延迟、错误、慢请求。
 

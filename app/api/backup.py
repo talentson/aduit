@@ -19,7 +19,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_admin
 from app.api.response import api_success
 from app.core.backup_manager import BackupManager
 from app.core.config import get_settings
@@ -116,8 +116,11 @@ def create_backup(request: Request, body: BackupCreateRequest):
 
 
 @router.post("/restore", summary="MT-3 恢复备份")
-def restore_backup(request: Request, body: BackupRestoreRequest):
-    """从备份文件恢复数据库。使用普通 def 让 FastAPI 在线程池中执行同步 I/O。"""
+def restore_backup(request: Request, body: BackupRestoreRequest, user: dict = Depends(require_admin)):
+    """从备份文件恢复数据库。使用普通 def 让 FastAPI 在线程池中执行同步 I/O。
+
+    需要 admin：恢复会整体覆盖业务库，任何登录用户可执行等于拥有销毁权限。
+    """
     mgr = _get_backup_manager()
     backup_path = str(mgr.backup_dir / body.backup_id)
     if not Path(backup_path).exists():
@@ -173,7 +176,7 @@ def backup_status(request: Request):
 
 
 @router.delete("/{backup_id}", summary="MT-3 删除备份")
-def delete_backup(request: Request, backup_id: str):
+def delete_backup(request: Request, backup_id: str, user: dict = Depends(require_admin)):
     mgr = _get_backup_manager()
     backup_path = mgr.backup_dir / backup_id
     if not backup_path.exists():
