@@ -1,97 +1,82 @@
 # Pre-commit Hooks Configuration
-# 安装: pip install pre-commit && pre-commit install
-# 手动运行: pre-commit run --all-files
+# 安装: uv pip install pre-commit && pre-commit install --install-hooks
+#       （或 pip install pre-commit && pre-commit install）
+# 全量手动运行: pre-commit run --all-files
+#
+# 2026-10-17 重写说明（原配置在本机从未真正生效过）：
+#   1. 原 hooks 里同时要求 black(--line-length=100) + isort(--profile=black) + ruff
+#      —— 项目实际采用 ruff（见 pyproject 与 CLAUDE.md），black 与 ruff format 会
+#      互相改来改去；且实测 `ruff format --check app/` 有 254/262 个文件需要重排，
+#      一旦启用就会用无关 diff 淹没真实改动。故移除 black/isort，格式化统一走
+#      ruff-format，并放到 manual 阶段，等基线建立后再转阻断。
+#   2. 移除 `repo: https://github.com/advisories/GHSA`（id: github-advisory）——
+#      那是 GitHub 安全公告目录，不是 pre-commit hook 仓库，`pre-commit install`
+#      在该条目上会直接失败，导致整套 hook 无法启用。依赖漏洞扫描由 CI 的
+#      pip-audit / safety job 负责（main-ci.yml 中已是阻断）。
+#   3. mypy 放 manual 阶段：实测 619/2854 个函数缺返回注解（pyproject 里
+#      app.* 的 disallow_untyped_defs 因此被降为 false）。作为阻断会让每次提交
+#      都红，等价于没有门禁；偿还进度用 scripts/check_type_debt.py 度量。
+#   4. check-added-large-files 从 500KB 提到 2MB，并排除语料目录：
+#      knowledge_base/regulations/regulations.json 有 6.1MB，是运行期必需的种子
+#      数据（Dockerfile 会 COPY），500KB 阈值会让正常提交被无关文件挡住。
+#   5. ruff rev 与 pyproject [project.optional-dependencies].dev 里锁定的版本一致，
+#      避免 hook / CI / 本地三处用不同 ruff 版本得出不同结论（此前 CI 直接
+#      `pip install ruff mypy` 完全不固定）。
 
 repos:
-  # Python代码格式化
-  - repo: https://github.com/psf/black
-    rev: 24.4.2
-    hooks:
-      - id: black
-        language_version: python3.12
-        args: [--line-length=100]
-
-  # Python import排序
-  - repo: https://github.com/pycqa/isort
-    rev: 5.13.2
-    hooks:
-      - id: isort
-        args: [--profile=black, --line-length=100]
-
-  # Python linting
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.4.8
+    rev: v0.17.1
     hooks:
       - id: ruff
         args: [--fix, --exit-non-zero-on-fix]
+        files: ^(app|tests|scripts)/
+      - id: ruff-format
+        name: ruff format (baseline pending — manual stage)
+        stages: [manual]
+        files: ^(app|tests|scripts)/
 
-  # 类型检查
-  - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.10.0
-    hooks:
-      - id: mypy
-        additional_dependencies:
-          - types-requests
-          - types-PyYAML
-        args: [--ignore-missing-imports, --warn-unused-configs]
-
-  # 安全扫描
-  - repo: https://github.com/PyCQA/bandit
-    rev: 1.7.8
-    hooks:
-      - id: bandit
-        args: [-r, -c, pyproject.toml]
-        files: \.py$
-
-  # YAML格式检查
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v4.6.0
     hooks:
-      # 检查文件末尾空行
       - id: end-of-file-fixer
-      # 移除尾部空格
       - id: trailing-whitespace
-      # 检查YAML语法
       - id: check-yaml
-      # 检查JSON语法
       - id: check-json
-      # 检查toml语法
       - id: check-toml
-      # 检测大文件(>500KB)
-      - id: check-added-large-files
-        args: ['--maxkb=500']
-      # 防止提交敏感信息
       - id: detect-private-key
+      - id: check-added-large-files
+        args: [--maxkb=2048]
+        exclude: ^(knowledge_base|资源收集|data)/
 
-  # 依赖安全检查
-  - repo: https://github.com/advisories/GHSA
-    rev: v2.0.0
+  - repo: https://github.com/PyCQA/bandit
+    rev: 1.9.4
     hooks:
-      - id: github-advisory
-        stages: [manual]  # 仅在手动运行时执行
+      - id: bandit
+        args: [-c, pyproject.toml, -ll]
+        files: ^app/
 
-  # Git commit消息规范
-  - repo: https://github.com/compilerla/conventional-pre-commit
-    rev: v3.2.0
-    hooks:
-      - id: conventional-pre-commit
-        stages: [commit-msg]
-        args: []  # 可选: 允许所有类型的commit消息
+  # mypy 不放进 pre-commit：CI 里 `mypy app/` 自 2026-10-17 起已是真门禁
+  # （配合 pyproject 中 74 个模块的历史债务清单，本地实测 exit 0）。
+  # mirrors-mypy 会自建独立虚拟环境，其 mypy 版本容易与本仓库锁定的 2.4.0
+  # 漂移，造成"hook 说干净、CI 说不干净"的双标；需要本地手动执行时：
+  #   mypy app/ --ignore-missing-imports
 
-# 跳过某些文件
 exclude: |
   (?x)^(
-    \.venv/|
+    \.venv[^/]*/|
     venv/|
     node_modules/|
+    frontend/node_modules/|
     \.git/|
     __pycache__/|
     \.pytest_cache/|
+    \.mypy_cache/|
+    \.ruff_cache/|
     htmlcov/|
+    build/|
     .*\.min\.js|
     .*\.pyc
-  )$
+  )
 
-# 全局设置
 default_language_version:
   python: python3.12

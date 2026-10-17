@@ -45,7 +45,11 @@ jobs:
       - name: Install linting tools
         run: |
           python -m pip install --upgrade pip
-          pip install ruff mypy bandit safety python-dotenv
+          # 工具版本由 pyproject 的 [dev] extra 固定，本地 / CI / pre-commit 同源。
+          # 此前这里是 `pip install ruff mypy bandit safety python-dotenv`（全部取
+          # 当日最新版），与 hook 里锁定的 v0.6.9/v1.10.0 互相矛盾。
+          pip install -e ".[dev]"
+          pip install safety python-dotenv
 
       - name: Run ruff (linting)
         run: |
@@ -70,8 +74,7 @@ jobs:
         # 这是显式声明的暂缓，而非被 `|| true` 掩盖的假门禁。
         continue-on-error: true
         run: |
-          pip install ruff
-          ruff format --check app/ tests/ scripts/ || echo "::warning::ruff format 基线未建立(暂不阻断)"
+          ruff format --check app/ tests/ scripts/ || echo "::warning::ruff format 基线未建立(暂不阻断;实测 app/ 有 254/262 个文件需重排)"
 
       # 类型注解债务可见化。
       # 背景: pyproject.toml 曾对 app.* 设 disallow_untyped_defs=true，而实测
@@ -164,14 +167,14 @@ jobs:
             tesseract-ocr-chi-sim \
             tesseract-ocr-eng \
             poppler-utils \
-            libgl1-mesa-glx \
+            libgl1 \
             libglib2.0-0
 
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
-          pip install pytest pytest-asyncio pytest-cov pytest-xdist pytest-json-report pytest-timeout httpx
+          pip install pytest-json-report
 
       - name: Create test environment file
         run: |
@@ -268,13 +271,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng \
-            poppler-utils libgl1-mesa-glx libglib2.0-0
+            poppler-utils libgl1 libglib2.0-0
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
-          pip install pytest pytest-asyncio httpx
 
       - name: Create test environment file
         run: |
@@ -342,7 +344,7 @@ jobs:
       - name: Install security tools
         run: |
           python -m pip install --upgrade pip
-          pip install safety bandit pip-audit
+          pip install "bandit==1.9.4" "pip-audit==2.10.1" safety
 
       - name: Run dependency vulnerability check
         # P0 修复: 原为 `pip-audit || true` —— 依赖存在已知漏洞也不会让流水线变红，
