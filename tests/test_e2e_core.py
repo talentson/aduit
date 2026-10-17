@@ -15,6 +15,11 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
+# 进程内 TestClient 端到端测试 —— 归入 integration 组
+# (此前 pyproject.toml 声明了 integration/smoke/slow 三个 marker 却零使用，
+#  导致 `pytest -m integration` / `-m smoke` 选中 0 个用例)
+pytestmark = pytest.mark.integration
+
 
 def _build_client(isolated_settings) -> TestClient:
     from app.main import create_app

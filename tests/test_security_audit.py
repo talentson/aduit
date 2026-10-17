@@ -1,11 +1,8 @@
 """Tests for Security Audit - Batch 9 (Round 89)."""
 from __future__ import annotations
 
-import os
 import tempfile
 from pathlib import Path
-
-import pytest
 
 from app.security import (
     AuditEvent,
@@ -62,7 +59,7 @@ class TestInMemorySink:
 
     def test_max_size(self):
         sink = InMemorySink(max_size=3)
-        for i in range(10):
+        for _i in range(10):
             sink.write(AuditEvent(event_type=AuditEventType.SYSTEM_EVENT))
         assert len(sink) == 3
 
@@ -223,9 +220,16 @@ class TestFilter:
 class TestImports:
     def test_all(self):
         from app.security import (
-            AuditEvent, AuditEventType, AuditLogger, AuditSeverity,
-            AuditSink, CallbackSink, InMemorySink, JsonFileSink,
-            filter_events, verify_hash_chain,
+            AuditEvent,
+            AuditEventType,
+            AuditLogger,
+            AuditSeverity,
+            AuditSink,
+            CallbackSink,
+            InMemorySink,
+            JsonFileSink,
+            filter_events,
+            verify_hash_chain,
         )
         assert all([
             AuditEvent, AuditEventType, AuditLogger, AuditSeverity,

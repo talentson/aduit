@@ -1,7 +1,7 @@
 """测试 DB 驱动复用 Database settings"""
+from app.core.config import get_settings
 from app.infrastructure.dbconn.drivers.base import DBDriver
 from app.infrastructure.dbconn.models import DBConnection, DBType
-from app.core.config import get_settings
 
 
 def test_driver_reads_settings():

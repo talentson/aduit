@@ -6,11 +6,10 @@ import re
 import pytest
 
 from app.services.domain_rules import (
+    RULES,
     AuditRule,
     Domain,
     RuleEngine,
-    RuleMatch,
-    RULES,
     Severity,
     make_rule_from_dict,
 )

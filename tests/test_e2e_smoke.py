@@ -5,13 +5,15 @@
 """
 from __future__ import annotations
 
-import asyncio
-from typing import AsyncIterator
+from collections.abc import AsyncIterator
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.main import create_app
+
+# 冒烟测试 —— 归入 smoke 组，使 `pytest -m smoke` 真正可用
+pytestmark = pytest.mark.smoke
 
 
 @pytest.fixture
@@ -84,10 +86,10 @@ async def test_gzip_response(client: AsyncClient) -> None:
     # OpenAPI 文档必然 > 1KB
     if r.status_code == 200 and len(r.content) > 1024:
         assert r.headers.get("Content-Encoding") == "gzip"
-        # 解压后内容应与原始一致
-        import gzip
-        decompressed = gzip.decompress(r.content)
-        assert b"openapi" in decompressed.lower() or b"swagger" in decompressed.lower()
+        # R81-R90: httpx auto-decompresses gzip bodies, so r.content is
+        # already the decoded JSON. Verify the payload directly instead of
+        # calling gzip.decompress on already-decompressed bytes.
+        assert b"openapi" in r.content.lower() or b"swagger" in r.content.lower()
 
 
 # ─── 限流白名单 ───

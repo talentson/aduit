@@ -6,14 +6,10 @@ production 模式必须禁用 create_all,只做 SELECT 1 校验。
 from __future__ import annotations
 
 import pytest
-import pytest_asyncio
 from sqlalchemy import text
-from unittest.mock import patch, MagicMock
 
 from app.core.config import Settings
 from app.infrastructure.database import Database
-from app.infrastructure.models import Base
-
 
 pytestmark = pytest.mark.asyncio
 
@@ -24,6 +20,7 @@ def _make_settings(env: str, database_url: str) -> Settings:
         env=env,
         database_url=database_url,
         secret_key="x" * 64,  # 显式强密钥,跳过 model_post_init 重新生成
+        default_admin_password="Test@2026!",  # production 模式校验必需
         debug=False,
     )
 

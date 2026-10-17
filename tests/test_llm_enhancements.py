@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+
 import pytest
 
 from app.core.exceptions import LLMConnectionError
@@ -23,15 +24,12 @@ from app.infrastructure.llm.prompts import (
 from app.infrastructure.llm.retry import RetryConfig, compute_delay, retry_async
 from app.infrastructure.llm.router import LLMRouter
 from app.infrastructure.llm.types import (
-    ChatRequest,
     EmbeddingResponse,
     LLMResponse,
     Message,
     Usage,
 )
 from app.infrastructure.llm.usage import (
-    PRICING_USD_PER_1K,
-    UsageTracker,
     get_usage_tracker,
     reset_usage_tracker,
 )
@@ -369,23 +367,23 @@ class TestUsageTracker:
 class TestImports:
     def test_all_imports(self):
         from app.infrastructure.llm import (
-            Message,
-            LLMResponse,
-            Usage,
+            AUDIT_DOCUMENT_ANALYZER,
+            REGULATION_MATCHER,
             ChatRequest,
             CircuitBreaker,
             CircuitConfig,
             CircuitState,
-            RetryConfig,
-            retry_async,
             LLMCache,
-            UsageTracker,
-            get_usage_tracker,
-            MockProvider,
+            LLMResponse,
             LLMRouter,
-            AUDIT_DOCUMENT_ANALYZER,
-            REGULATION_MATCHER,
+            Message,
+            MockProvider,
+            RetryConfig,
+            Usage,
+            UsageTracker,
             get_template,
+            get_usage_tracker,
+            retry_async,
         )
         assert all([
             Message, LLMResponse, Usage, ChatRequest,

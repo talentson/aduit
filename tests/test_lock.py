@@ -111,8 +111,13 @@ lock.release()
         env=env,
         cwd=str(Path.cwd()),
     )
-    # 等子进程拿到锁
-    time.sleep(0.5)
+    # 等子进程拿到锁(轮询锁文件,最多 15 秒,避免进程启动竞态)
+    deadline = time.time() + 15.0
+    while time.time() < deadline:
+        if is_lock_held(lock_path):
+            break
+        time.sleep(0.2)
+    assert is_lock_held(lock_path), "子进程 15s 内未取得锁(启动过慢)"
 
     # 父进程尝试,应当失败(timeout=0.3)
     parent_lock = FileLock(lock_path, heartbeat=False)

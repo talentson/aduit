@@ -17,16 +17,18 @@ class TestCreateApp:
 
     def test_app_has_routes(self):
         app = create_app()
-        routes = [r.path for r in app.routes if hasattr(r, "path")]
-        assert "/api/v1/health/live" in routes
-        assert "/api/v1/health/ready" in routes
-        assert "/api/v1/health/ping" in routes
-        assert "/api/v1/health/detailed" in routes
-        assert "/api/v1/auth/login" in routes
-        assert "/api/v1/auth/register" in routes
-        assert "/api/v1/auth/refresh" in routes
-        assert "/api/v1/projects/" in routes
-        assert "/api/v1/knowledge/regulations" in routes
+        # FastAPI 0.138+ 以惰性 _IncludedRouter 聚合子路由,顶层 app.routes
+        # 不再展开嵌套路由;以 OpenAPI schema 为权威来源枚举全部已注册路径。
+        paths = set(app.openapi()["paths"].keys())
+        assert "/api/v1/health/live" in paths
+        assert "/api/v1/health/ready" in paths
+        assert "/api/v1/health/ping" in paths
+        assert "/api/v1/health/detailed" in paths
+        assert "/api/v1/auth/login" in paths
+        assert "/api/v1/auth/register" in paths
+        assert "/api/v1/auth/refresh" in paths
+        assert "/api/v1/projects/" in paths
+        assert "/api/v1/knowledge/regulations" in paths
 
     def test_app_has_middleware(self):
         app = create_app()
@@ -41,7 +43,10 @@ class TestCreateApp:
 class TestSettings:
     def test_settings_defaults(self):
         from app.core.config import Settings
-        settings = Settings()
+        # R81-R90: pass _env_file=None so the test checks true class defaults
+        # instead of values loaded from the project .env file (which sets
+        # HOST=127.0.0.1 and would mask the real default "0.0.0.0").
+        settings = Settings(_env_file=None)
         assert settings.env == "development"
         assert settings.host == "0.0.0.0"
         assert settings.port == 8000
@@ -50,10 +55,12 @@ class TestSettings:
     def test_settings_production(self):
         from app.core.config import Settings
         # R2: 必须使用非弱模式(不包含 change/dev/please/secret-key)
+        # 生产环境强制要求显式设置 DEFAULT_ADMIN_PASSWORD(安全护栏,见 config.py)
         settings = Settings(
             env="production",
             debug=False,
             secret_key="xK7v9Q3mP2nL8sR4tY6wZ1aB5cD0eF2gH4iJ6kM8nP0qS",  # 44 字符随机
+            default_admin_password="ChangeMe!ProdPassw0rd123",  # 生产必须显式设置
         )
         assert settings.is_production is True
 
@@ -92,8 +99,9 @@ class TestSecurity:
         assert payload["sub"] == "user-123"
 
     def test_jwt_wrong_type_fails(self):
-        from app.core.security import create_access_token, decode_token
         from jose import JWTError
+
+        from app.core.security import create_access_token, decode_token
         secret = "test-secret-key-32-chars-long-for-testing!"
         token = create_access_token({"sub": "user"}, secret)
         import pytest
@@ -101,9 +109,10 @@ class TestSecurity:
             decode_token(token, secret, expected_type="refresh")
 
     def test_jwt_expired_token(self):
-        from app.core.security import create_access_token, decode_token
+
         from jose import JWTError
-        import time
+
+        from app.core.security import decode_token
         secret = "test-secret-key-32-chars-long-for-testing!"
         # Create a token that expires immediately
         import pytest
@@ -141,7 +150,10 @@ class TestExceptions:
 class TestDatabase:
     @pytest.mark.asyncio
     async def test_database_init(self):
-        import tempfile, os, shutil
+        import os
+        import shutil
+        import tempfile
+
         from app.core.config import Settings
         from app.infrastructure.database import Database
         tmpdir = tempfile.mkdtemp()
@@ -157,7 +169,10 @@ class TestDatabase:
 
     @pytest.mark.asyncio
     async def test_database_health(self):
-        import tempfile, os, shutil
+        import os
+        import shutil
+        import tempfile
+
         from app.core.config import Settings
         from app.infrastructure.database import Database
         tmpdir = tempfile.mkdtemp()
@@ -201,8 +216,9 @@ class TestCache:
 
     @pytest.mark.asyncio
     async def test_cache_expiry(self):
-        from app.infrastructure.cache import Cache
         import time
+
+        from app.infrastructure.cache import Cache
         cache = Cache()
         await cache.set("key2", "value2", ttl=-1)
         time.sleep(0.1)

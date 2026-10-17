@@ -13,7 +13,7 @@ from io import StringIO
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.core.logging import JsonFormatter, get_logger, log_event, setup_logging
+from app.core.logging import JsonFormatter, log_event
 from app.middleware.request_id import (
     RequestIDFilter,
     RequestIDMiddleware,

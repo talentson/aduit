@@ -12,13 +12,11 @@ from app.workflow.approvals import (
 from app.workflow.assignments import AssignmentStatus, AssignmentTracker
 from app.workflow.audit_log import WorkflowAuditLog
 from app.workflow.checklist import (
-    STANDARD_CHECKLIST,
     get_standard_checklist,
     list_checklists,
 )
 from app.workflow.engine import DEFAULT_DEFINITION, WorkflowEngine
 from app.workflow.notifications import (
-    NotificationLevel,
     get_notification_center,
 )
 from app.workflow.states import InvalidTransitionError, StateMachine
@@ -300,7 +298,7 @@ class TestNotifications:
 
     def test_send_and_fetch(self):
         c = get_notification_center()
-        n = c.send("T", "B", target_user="u1", event="e1")
+        c.send("T", "B", target_user="u1", event="e1")
         items = c.for_user("u1")
         assert len(items) == 1
         assert items[0].title == "T"
@@ -330,7 +328,7 @@ class TestAuditLog:
     def test_record_and_query(self):
         log = WorkflowAuditLog()
         e1 = log.record("u1", "login", target="t1")
-        e2 = log.record("u2", "login", target="t2")
+        log.record("u2", "login", target="t2")
         items = log.query(actor="u1")
         assert len(items) == 1
         assert items[0].entry_id == e1.entry_id
@@ -440,13 +438,23 @@ class TestEngine:
 class TestImports:
     def test_all_imports(self):
         from app.workflow import (
-            AuditStage, AuditState, ApprovalChain, AssignmentTracker,
-            Notification, NotificationCenter, NotificationLevel,
-            AuditLogEntry, WorkflowAuditLog,
-            ChecklistItem, ChecklistTemplate,
-            STANDARD_CHECKLIST, get_standard_checklist,
-            StateMachine, InvalidTransitionError,
-            WorkflowEngine, get_workflow_engine,
+            STANDARD_CHECKLIST,
+            ApprovalChain,
+            AssignmentTracker,
+            AuditLogEntry,
+            AuditStage,
+            AuditState,
+            ChecklistItem,
+            ChecklistTemplate,
+            InvalidTransitionError,
+            Notification,
+            NotificationCenter,
+            NotificationLevel,
+            StateMachine,
+            WorkflowAuditLog,
+            WorkflowEngine,
+            get_standard_checklist,
+            get_workflow_engine,
         )
         assert all([
             AuditStage, AuditState, ApprovalChain, AssignmentTracker,

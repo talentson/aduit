@@ -16,8 +16,6 @@ R4 修复 (2026-06-06):
 import os
 import sys
 import tempfile
-from pathlib import Path
-from unittest.mock import patch
 
 # 必须在 import config 之前设置临时目录
 tmpdir = tempfile.mkdtemp()
@@ -25,7 +23,7 @@ os.environ["SECRET_KEY_TEST_DIR"] = tmpdir
 
 sys.path.insert(0, "e:/audit")
 
-from app.core.config import _is_weak_secret, _ensure_secret_key
+from app.core.config import _ensure_secret_key, _is_weak_secret
 
 
 def test_is_weak_secret():
@@ -76,7 +74,7 @@ def test_ensure_secret_key_weak_env_uses_file(monkeypatch, tmp_path):
 def test_ensure_secret_key_production_no_secret_raises(monkeypatch, tmp_path):
     """生产环境无强 secret → 抛 ValueError。"""
     from app.core import config
-    file_path = tmp_path / ".secret_key"
+    tmp_path / ".secret_key"
     # 文件不存在场景:用不存在的临时路径
     nonexistent = tmp_path / "nonexistent_secret_key"
     monkeypatch.setattr(config, "_SECRET_KEY_FILE", nonexistent)

@@ -4,8 +4,6 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-import pytest
-
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 
@@ -190,7 +188,7 @@ def test_detect_multiple_pii(client, auth_headers):
     data = body["data"]
     # 应该检测到多种 PII
     assert data["total_matches"] >= 2
-    categories = set(m["category"] for m in data["matches"])
+    categories = {m["category"] for m in data["matches"]}
     assert "phone" in categories or "id_card" in categories or "email" in categories
 
 

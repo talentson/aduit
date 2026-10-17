@@ -8,11 +8,11 @@ import pytest
 
 from app.observability import (
     Alert,
+    AlertingEngine,
     AlertLevel,
     AlertRule,
-    AlertingEngine,
-    ProfileStats,
     Profiler,
+    ProfileStats,
     Span,
     SpanKind,
     SpanStatus,
@@ -40,14 +40,14 @@ class TestTracing:
         assert span.status == SpanStatus.OK
 
     def test_parent_child(self):
-        tracer = Tracer()
+        Tracer()
         with start_span("parent") as p:
             with start_span("child") as c:
                 assert c.parent_span_id == p.span_id
                 assert c.trace_id == p.trace_id
 
     def test_set_attribute(self):
-        tracer = Tracer()
+        Tracer()
         with start_span("test") as span:
             span.set_attribute("user", "alice")
             span.add_event("checkpoint", score=0.95)
@@ -55,7 +55,7 @@ class TestTracing:
         assert any(e.name == "checkpoint" for e in span.events)
 
     def test_exception_recording(self):
-        tracer = Tracer()
+        Tracer()
         with pytest.raises(ValueError):
             with start_span("failing") as span:
                 raise ValueError("boom")
@@ -82,7 +82,7 @@ class TestTracing:
 
     def test_async_span(self):
         async def work():
-            with start_span("async") as span:
+            with start_span("async"):
                 await asyncio.sleep(0.001)
                 return 42
         result = asyncio.run(work())
@@ -217,9 +217,9 @@ class TestProfiling:
 
     def test_top_by_count(self):
         p = Profiler()
-        for i in range(5):
+        for _i in range(5):
             p.record("a", 1)
-        for i in range(3):
+        for _i in range(3):
             p.record("b", 2)
         top = p.top_by_count()
         assert top[0].name == "a"
@@ -283,11 +283,18 @@ class TestProfiling:
 class TestImports:
     def test_all(self):
         from app.observability import (
-            Alert, AlertLevel, AlertRule, AlertingEngine,
-            Span, SpanKind, SpanStatus, Tracer,
-            ProfileStats, Profiler,
-            get_tracer, get_alerting_engine, get_profiler,
-            start_span, profile,
+            Alert,
+            AlertingEngine,
+            AlertLevel,
+            AlertRule,
+            Profiler,
+            SpanStatus,
+            Tracer,
+            get_alerting_engine,
+            get_profiler,
+            get_tracer,
+            profile,
+            start_span,
         )
         assert all([
             Alert, AlertLevel, AlertRule, AlertingEngine,

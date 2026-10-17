@@ -8,10 +8,8 @@
 """
 from __future__ import annotations
 
-import asyncio
 import sys
 import types
-from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -250,7 +248,7 @@ class TestOcrRegistry:
 
     @pytest.mark.asyncio
     async def test_no_backend_when_none_available(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from app.services.ocr import paddle_ocr, easy_ocr, tesseract_ocr
+        from app.services.ocr import easy_ocr, paddle_ocr, tesseract_ocr
         from app.services.ocr.registry import OcrRegistry
 
         with patch.object(paddle_ocr.PaddleOcrBackend, "is_available", return_value=False), \
@@ -266,7 +264,7 @@ class TestOcrRegistry:
     @pytest.mark.asyncio
     async def test_paddle_preferred_over_easy(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """PaddleOCR 存在时应优先于 EasyOCR。"""
-        from app.services.ocr import paddle_ocr, easy_ocr
+        from app.services.ocr import easy_ocr, paddle_ocr
         from app.services.ocr.registry import OcrRegistry
 
         with patch.object(paddle_ocr.PaddleOcrBackend, "is_available", return_value=True), \
@@ -280,7 +278,7 @@ class TestOcrRegistry:
     @pytest.mark.asyncio
     async def test_fallback_when_paddle_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """PaddleOCR 初始化失败时应降级到 EasyOCR。"""
-        from app.services.ocr import paddle_ocr, easy_ocr
+        from app.services.ocr import easy_ocr, paddle_ocr
         from app.services.ocr.registry import OcrRegistry
 
         with patch.object(paddle_ocr.PaddleOcrBackend, "is_available", return_value=True), \
@@ -296,7 +294,7 @@ class TestOcrRegistry:
     @pytest.mark.asyncio
     async def test_fallback_to_tesseract(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Paddle 和 Easy 都失败时降级到 Tesseract。"""
-        from app.services.ocr import paddle_ocr, easy_ocr, tesseract_ocr
+        from app.services.ocr import easy_ocr, paddle_ocr, tesseract_ocr
         from app.services.ocr.registry import OcrRegistry
 
         with patch.object(paddle_ocr.PaddleOcrBackend, "is_available", return_value=False), \
@@ -338,9 +336,9 @@ class TestOcrRegistry:
     @pytest.mark.asyncio
     async def test_recognize_records_fallback(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """主后端失败后应记录降级。"""
-        from app.services.ocr import paddle_ocr, easy_ocr
-        from app.services.ocr.registry import OcrRegistry
+        from app.services.ocr import easy_ocr, paddle_ocr
         from app.services.ocr.base import OcrResult
+        from app.services.ocr.registry import OcrRegistry
 
         # mock 后端创建,使 fallback 路径直接返回已就绪的 fake easy
         fake_easy_instance = easy_ocr.EasyOcrBackend.__new__(easy_ocr.EasyOcrBackend)
@@ -382,8 +380,8 @@ class TestOcrSingleton:
 
     @pytest.mark.asyncio
     async def test_singleton_returns_same_instance(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from app.services.ocr.registry import get_ocr_registry
         from app.services.ocr import paddle_ocr
+        from app.services.ocr.registry import get_ocr_registry
 
         with patch.object(paddle_ocr.PaddleOcrBackend, "is_available", return_value=False):
             r1 = await get_ocr_registry()

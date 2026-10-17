@@ -1,0 +1,95 @@
+"""同步任务 API 真实逻辑验证 — 消除"假成功/空转"回归测试。
+
+验证点:
+  1. stats 初始为空(total=0)而非谎报。
+  2. create_sync_task 真实扫描源目录并导入, record_count/imported_tables 为真实非零值。
+  3. 导入后 stats 真实聚合(total/completed 递增)。
+  4. list/template 端点真实可用。
+"""
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.api.deps import get_current_user
+from app.main import app
+
+
+@pytest.fixture
+def client():
+    app.dependency_overrides[get_current_user] = lambda: {"id": "test-user", "username": "tester"}
+    with TestClient(app) as c:
+        yield c
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture(autouse=True)
+def clean_sync_tasks(client):
+    """每个测试前清空同步任务,避免跨测试/真实 store 状态污染。"""
+    r = client.get("/api/v1/sync/tasks", params={"page_size": 100})
+    if r.status_code == 200:
+        for item in r.json()["data"].get("items", []):
+            client.delete(f"/api/v1/sync/tasks/{item['id']}")
+    yield
+
+
+def test_stats_initial_empty(client):
+    r = client.get("/api/v1/sync/stats")
+    assert r.status_code == 200, r.text
+    d = r.json()["data"]
+    assert d["total"] == 0
+    assert d["completed"] == 0
+
+
+def test_create_sync_task_real_import(client, tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "a.json").write_text(json.dumps([{"x": 1}, {"x": 2}]))
+    (src / "b.json").write_text(json.dumps([{"y": "a"}, {"y": "b"}, {"y": "c"}]))
+    (src / "ignore.md").write_text("# not structured, skipped by default")
+
+    r = client.post(
+        "/api/v1/sync/tasks",
+        json={"name": "验证同步", "source_dir": str(src), "data_type": "structured"},
+    )
+    assert r.status_code == 200, r.text
+    d = r.json()["data"]
+    # 真实导入: 2 个 json -> 5 行; .md 被 structured 过滤跳过
+    assert d["status"] == "completed", d
+    assert d["record_count"] == 5, d
+    assert d["imported_tables"] == 2, d
+    assert d["file_count"] == 2, d
+    assert d["source_dir"] == str(src)
+
+    # 任务持久化后可查
+    gid = client.get(f"/api/v1/sync/tasks/{d['id']}")
+    assert gid.status_code == 200
+    assert gid.json()["data"]["record_count"] == 5
+
+
+def test_stats_after_import(client, tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "a.json").write_text(json.dumps([{"k": 1}, {"k": 2}, {"k": 3}]))
+
+    client.post("/api/v1/sync/tasks", json={"source_dir": str(src), "data_type": "structured"})
+    s = client.get("/api/v1/sync/stats").json()["data"]
+    assert s["total"] >= 1
+    assert s["completed"] >= 1
+    assert s["success_rate"] > 0
+    assert s["today_imports"] >= 3
+
+
+def test_template_download_real(client):
+    r = client.get("/api/v1/sync/template")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/csv")
+    body = r.text
+    assert "source_dir" in body
+    assert "stub" not in body  # 不再是假模板
+
+
+def test_export_tasks_real(client):
+    r = client.get("/api/v1/sync/export-tasks")
+    assert r.status_code == 200
+    assert "items" in r.json()["data"]

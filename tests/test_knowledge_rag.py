@@ -1,10 +1,7 @@
 """Tests for Knowledge RAG modules - Batch 4 (Round 40)."""
 from __future__ import annotations
 
-import asyncio
 import json
-import tempfile
-from pathlib import Path
 
 import pytest
 
@@ -431,16 +428,20 @@ class TestSynthesizer:
 class TestImports:
     def test_all_imports(self):
         from app.knowledge import (
-            Tokenizer, chinese_tokenize, default_tokenizer,
-            get_stopwords, is_chinese_char, remove_stopwords,
+            Tokenizer,
+            chinese_tokenize,
+            default_tokenizer,
+            get_stopwords,
+            is_chinese_char,
+            remove_stopwords,
         )
         from app.knowledge.chunker import fixed_size_chunks
         from app.knowledge.embedder import CachedEmbedder, cosine_similarity
         from app.knowledge.loader import load_kb
         from app.knowledge.ranker import BM25, HybridRanker
         from app.knowledge.reranker import CrossEncoderReranker
-        from app.knowledge.retriever import HybridRetriever, Corpus
-        from app.knowledge.synthesizer import synthesize, build_prompt
+        from app.knowledge.retriever import Corpus, HybridRetriever
+        from app.knowledge.synthesizer import build_prompt, synthesize
         assert all([
             Tokenizer, chinese_tokenize, default_tokenizer, get_stopwords,
             is_chinese_char, remove_stopwords, fixed_size_chunks,

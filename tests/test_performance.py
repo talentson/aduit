@@ -11,15 +11,18 @@ from app.performance import (
     AsyncScheduler,
     Benchmark,
     BenchmarkResult,
+    IndexAdvice,
     LRUCache,
     PerformanceMonitor,
+    QueryTimer,
     SemaphorePool,
+    SlowQueryLog,
     TTLCache,
     async_cached,
-    benchmark,
     cached,
     chunked,
     compare_runs,
+    default_monitor,
     gather_with_limit,
     get_scheduler,
     make_key,
@@ -29,10 +32,6 @@ from app.performance import (
     run_in_batches,
     schedule_delayed,
     schedule_periodic,
-    default_monitor,
-    IndexAdvice,
-    QueryTimer,
-    SlowQueryLog,
     suggest_indexes,
 )
 
@@ -213,8 +212,8 @@ class TestAsyncPool:
 
         pool = AsyncPool(factory, max_size=2)
         try:
-            a = await pool.acquire()
-            b = await pool.acquire()
+            await pool.acquire()
+            await pool.acquire()
             assert pool.size == 2
             assert pool.in_use == 2
         finally:
@@ -390,13 +389,36 @@ class TestScheduler:
 class TestImports:
     def test_all(self):
         from app.performance import (
-            LRUCache, TTLCache, cached, async_cached, make_key, memoize,
-            BatchExecutor, chunked, gather_with_limit, run_in_batches,
-            AsyncPool, PooledResource, SemaphorePool,
-            PerformanceMonitor, TimingContext, measure_time, default_monitor,
-            Benchmark, BenchmarkResult, compare_runs, run_benchmark, run_async_benchmark,
-            IndexAdvice, QueryTimer, SlowQuery, SlowQueryLog, suggest_indexes,
-            AsyncScheduler, ScheduledTask, get_scheduler, schedule_delayed, schedule_periodic, background,
+            AsyncPool,
+            AsyncScheduler,
+            BatchExecutor,
+            Benchmark,
+            BenchmarkResult,
+            IndexAdvice,
+            LRUCache,
+            PerformanceMonitor,
+            PooledResource,
+            QueryTimer,
+            ScheduledTask,
+            SemaphorePool,
+            SlowQuery,
+            SlowQueryLog,
+            TimingContext,
+            TTLCache,
+            async_cached,
+            background,
+            cached,
+            chunked,
+            compare_runs,
+            gather_with_limit,
+            get_scheduler,
+            make_key,
+            measure_time,
+            memoize,
+            run_async_benchmark,
+            run_benchmark,
+            run_in_batches,
+            suggest_indexes,
         )
         assert all([
             LRUCache, TTLCache, cached, async_cached, make_key, memoize,

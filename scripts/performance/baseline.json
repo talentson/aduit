@@ -1,0 +1,42 @@
+{
+  "login": {
+    "endpoint": "login",
+    "p50_ms": 100,
+    "p90_ms": 300,
+    "p99_ms": 500,
+    "qps": 100,
+    "error_rate": 1.0
+  },
+  "list_projects": {
+    "endpoint": "list_projects",
+    "p50_ms": 80,
+    "p90_ms": 200,
+    "p99_ms": 300,
+    "qps": 200,
+    "error_rate": 1.0
+  },
+  "search_knowledge": {
+    "endpoint": "search_knowledge",
+    "p50_ms": 120,
+    "p90_ms": 300,
+    "p99_ms": 400,
+    "qps": 150,
+    "error_rate": 1.0
+  },
+  "generate_report": {
+    "endpoint": "generate_report",
+    "p50_ms": 200,
+    "p90_ms": 500,
+    "p99_ms": 800,
+    "qps": 50,
+    "error_rate": 2.0
+  },
+  "health_check": {
+    "endpoint": "health_check",
+    "p50_ms": 20,
+    "p90_ms": 50,
+    "p99_ms": 100,
+    "qps": 500,
+    "error_rate": 0.5
+  }
+}

@@ -4,12 +4,10 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-import pytest
-
 from app.services.case_library import (
+    SAMPLE_CASES,
     AuditCase,
     CaseLibrary,
-    SAMPLE_CASES,
     build_sample_library,
 )
 from app.services.domain_rules import Domain, Severity

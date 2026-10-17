@@ -1,10 +1,6 @@
 """UnitOfWork + Secrets 单元测试 (R26)。"""
 from __future__ import annotations
 
-import asyncio
-import tempfile
-from pathlib import Path
-
 import pytest
 
 from app.core.secrets import (
@@ -13,7 +9,7 @@ from app.core.secrets import (
     masked_settings_dict,
     validate_secrets,
 )
-from app.infrastructure.repositories.unit_of_work import UnitOfWork, get_uow, uow_scope
+from app.infrastructure.repositories.unit_of_work import UnitOfWork, uow_scope
 
 
 # ─── UoW Tests ───

@@ -37,11 +37,11 @@ def test_check_chroma_integrity_missing_dir(temp_chroma_dir: Path):
 
 def test_check_chroma_integrity_intact(temp_chroma_dir: Path):
     """完整 schema → 通过。"""
-    # 模拟 chroma 完整数据库
+    # 模拟 chroma 完整数据库(与当前安装的 chromadb 0.4.x 期望一致: 需要 topic 列)
     db_path = temp_chroma_dir / "chroma.sqlite3"
     conn = sqlite3.connect(str(db_path))
     conn.execute(
-        "CREATE TABLE collections (id TEXT PRIMARY KEY, name TEXT, dimension INTEGER, metadata TEXT)"
+        "CREATE TABLE collections (id TEXT PRIMARY KEY, name TEXT, topic TEXT, dimension INTEGER, metadata TEXT)"
     )
     conn.execute(
         "CREATE TABLE embeddings (id TEXT PRIMARY KEY, embedding BLOB)"
@@ -64,6 +64,26 @@ def test_check_chroma_integrity_corrupted(temp_chroma_dir: Path):
     ok, msg = check_chroma_integrity(temp_chroma_dir)
     assert ok is False
     assert "缺少列" in msg
+
+
+def test_check_chroma_integrity_version_mismatch(temp_chroma_dir: Path):
+    """chromadb 0.4.x 环境下库无 topic 列(0.5+ 创建) → 版本错配检测。"""
+    from app.core.chroma_health import _chromadb_needs_topic
+
+    db_path = temp_chroma_dir / "chroma.sqlite3"
+    conn = sqlite3.connect(str(db_path))
+    # 0.5+ 风格 schema: 无 topic 列,但必需列齐全
+    conn.execute(
+        "CREATE TABLE collections (id TEXT PRIMARY KEY, name TEXT, dimension INTEGER)"
+    )
+    conn.commit()
+    conn.close()
+    ok, msg = check_chroma_integrity(temp_chroma_dir)
+    if _chromadb_needs_topic():  # 当前安装 0.4.x → 必须报错配
+        assert ok is False
+        assert "版本错配" in msg
+    else:  # 未来升级到 0.5+ → 此 schema 合法
+        assert ok is True
 
 
 def test_reset_chroma_backup(temp_chroma_dir: Path):

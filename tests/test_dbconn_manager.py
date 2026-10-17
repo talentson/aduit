@@ -1,10 +1,11 @@
 """DB 连接管理器测试"""
-import pytest
 from unittest.mock import AsyncMock, patch
 
-from app.infrastructure.dbconn.models import DBConnection, DBType
-from app.infrastructure.dbconn.manager import DBConnectionManager
+import pytest
+
 from app.infrastructure.dbconn.drivers.base import DBDriver
+from app.infrastructure.dbconn.manager import DBConnectionManager
+from app.infrastructure.dbconn.models import DBConnection, DBType
 
 
 @pytest.fixture
@@ -78,7 +79,7 @@ def test_manager_add_connection(manager, sample_conn):
             driver = await manager.add_connection(sample_conn)
             assert driver is not None
             assert manager.get_connection("test_mysql") is not None
-    
+
     import asyncio
     asyncio.run(_test())
 
@@ -91,7 +92,7 @@ def test_manager_list_connections(manager, sample_conn):
             connections = manager.list_connections()
             assert len(connections) == 1
             assert connections[0]["name"] == "test_mysql"
-    
+
     import asyncio
     asyncio.run(_test())
 
@@ -104,6 +105,6 @@ def test_manager_remove_connection(manager, sample_conn):
             await manager.add_connection(sample_conn)
             await manager.remove_connection("test_mysql")
             assert manager.get_connection("test_mysql") is None
-    
+
     import asyncio
     asyncio.run(_test())

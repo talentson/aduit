@@ -23,6 +23,11 @@ import pytest
 
 BASE = "http://127.0.0.1:8000/api/v1"
 
+# 依赖真实运行中的服务(127.0.0.1:8000) —— 同时归入 integration 与 slow 组。
+# 文件内已有 _require_service autouse fixture 在服务未启动时 skip，
+# 因此 `pytest -m "not slow"` 可安全排除本文件。
+pytestmark = [pytest.mark.integration, pytest.mark.slow]
+
 
 def _request(
     method: str,

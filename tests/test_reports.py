@@ -2,21 +2,16 @@
 from __future__ import annotations
 
 import json
-import tempfile
-from pathlib import Path
 
 import pytest
 
 from app.reports.builder import build_report
 from app.reports.cache import (
-    CacheStats,
     ReportLRUCache,
     get_report_cache,
     reset_report_cache,
 )
 from app.reports.exporter import (
-    SUPPORTED_FORMATS,
-    ExportResult,
     export_multi_format,
     export_report,
 )
@@ -33,14 +28,10 @@ from app.reports.renderers import (
     render_markdown,
     render_text,
 )
-from app.reports.risk import RiskScore, assess
+from app.reports.risk import assess
 from app.reports.templates import (
-    FOLLOW_UP_TEMPLATE,
-    INTERNAL_TEMPLATE,
-    SPECIAL_TEMPLATE,
     STANDARD_TEMPLATE,
     TEMPLATES,
-    TemplateSection,
     get_template,
     list_templates,
     register_template,
@@ -413,16 +404,21 @@ class TestExporter:
 class TestImports:
     def test_all_imports(self):
         from app.reports import (
-            Finding, ReportSection, RiskLevel, Severity,
+            Finding,
+            ReportSection,
+            RiskLevel,
+            Severity,
         )
         from app.reports.builder import build_report
         from app.reports.cache import ReportLRUCache, get_report_cache
-        from app.reports.exporter import export_report, export_multi_format
-        from app.reports.findings import summarize, group_by_severity
+        from app.reports.exporter import export_multi_format, export_report
+        from app.reports.findings import group_by_severity, summarize
         from app.reports.renderers import render, render_markdown
         from app.reports.risk import assess
         from app.reports.templates import (
-            get_template, list_templates, STANDARD_TEMPLATE,
+            STANDARD_TEMPLATE,
+            get_template,
+            list_templates,
         )
         from app.reports.types import Report, finding_from_evidence
         assert all([

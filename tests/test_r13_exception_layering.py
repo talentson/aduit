@@ -5,7 +5,6 @@
   - AppError 序列化字段 (to_dict) 正确
   - error_handler 接管后能产生统一响应
 """
-import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 

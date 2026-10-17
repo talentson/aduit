@@ -1,8 +1,6 @@
 """Tests for app.core.health - HealthChecker logic."""
 from __future__ import annotations
 
-import pytest
-
 from app.core.health import (
     HealthChecker,
     HealthReport,

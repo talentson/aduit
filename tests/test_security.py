@@ -270,11 +270,22 @@ class TestSanitizer:
 class TestImports:
     def test_all(self):
         from app.security import (
-            MaskingEngine, mask_string, mask_dict, mask_pii,
-            PIIDetector, PIICategory, PIIMatch,
-            SecurityHeaders, DEFAULT_HEADERS,
-            SecretScanner, SecretType, SecretMatch, scan_text,
-            sanitize_html, sanitize_sql_identifier, sanitize_path, sanitize_filename,
+            DEFAULT_HEADERS,
+            MaskingEngine,
+            PIICategory,
+            PIIDetector,
+            SecretMatch,
+            SecretScanner,
+            SecretType,
+            SecurityHeaders,
+            mask_dict,
+            mask_pii,
+            mask_string,
+            sanitize_filename,
+            sanitize_html,
+            sanitize_path,
+            sanitize_sql_identifier,
+            scan_text,
         )
         assert all([
             MaskingEngine, mask_string, mask_dict, mask_pii,

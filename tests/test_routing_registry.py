@@ -4,13 +4,12 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.routing import Role, RouteRegistry, RouteSpec, get_registry, require_role, rate_limit
+from app.routing import Role, RouteRegistry, RouteSpec, get_registry, rate_limit, require_role
 
 
 def test_registry_basic():
@@ -85,8 +84,8 @@ def test_global_registry_singleton():
 
 def test_route_with_admin_guard():
     """集成测试:admin 守卫。"""
+
     from app.api.deps import get_current_user
-    from fastapi import Depends
 
     reg = RouteRegistry()
 
