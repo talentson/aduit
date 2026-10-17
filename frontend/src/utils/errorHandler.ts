@@ -79,7 +79,7 @@ export function parseError(error: unknown): AuditError {
           status,
           data
         )
-      case 422:
+      case 422: {
         const validationErrors = data?.detail
         let msg = '输入数据有误，请检查后重试'
         if (Array.isArray(validationErrors) && validationErrors[0]?.msg) {
@@ -91,6 +91,7 @@ export function parseError(error: unknown): AuditError {
           status,
           validationErrors
         )
+      }
       case 500:
         return new AuditError(
           AuditErrorCode.SERVER_ERROR,

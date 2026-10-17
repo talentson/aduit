@@ -3,7 +3,7 @@
  *
  * 提供数字滚动、迷你折线、迷你柱状等可视化元素
  */
-import React, { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 export function AnimatedNumber({
   value,

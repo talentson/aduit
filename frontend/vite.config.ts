@@ -44,6 +44,22 @@ export default defineConfig({
             purpose: 'maskable',
           },
         ],
+        shortcuts: [
+          {
+            name: '新建审计项目',
+            short_name: '新建项目',
+            description: '快速创建新的审计项目',
+            url: '/projects/new',
+            icons: [{ src: '/icons/icon-192x192.png', sizes: '192x192' }],
+          },
+          {
+            name: '知识库搜索',
+            short_name: '知识库',
+            description: '搜索审计知识库',
+            url: '/knowledge',
+            icons: [{ src: '/icons/icon-192x192.png', sizes: '192x192' }],
+          },
+        ],
       },
       workbox: {
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
@@ -59,6 +75,15 @@ export default defineConfig({
               expiration: { maxEntries: 100, maxAgeSeconds: 60 * 5 },
               cacheableResponse: { statuses: [0, 200] },
               networkTimeoutSeconds: 10,
+            },
+          },
+          {
+            urlPattern: /^https?:\/\/.*\/api\/v1\/knowledge\/.*/i,
+            handler: 'StaleWhileRevalidate',
+            options: {
+              cacheName: 'knowledge-cache',
+              expiration: { maxEntries: 50, maxAgeSeconds: 60 * 60 * 24 },
+              cacheableResponse: { statuses: [0, 200] },
             },
           },
           {
@@ -84,7 +109,8 @@ export default defineConfig({
     },
   },
   server: {
-    port: 8080,
+    port: 5173,
+    host: '127.0.0.1',
     proxy: {
       '/api': {
         target: 'http://localhost:8000',
@@ -95,7 +121,7 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     target: 'es2020',
-    chunkSizeWarningLimit: 600,
+    chunkSizeWarningLimit: 1200,
     sourcemap: false,
     minify: 'esbuild',
     cssCodeSplit: true,
@@ -108,7 +134,7 @@ export default defineConfig({
         return deps.filter(
           (dep) =>
             dep.includes('vendor-react') ||
-            dep.includes('vendor-antd-core') ||
+            dep.includes('vendor-antd') ||
             dep.includes('index-')
         )
       },
@@ -116,17 +142,37 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          // 业务模块分割 - 按功能模块独立打包（路由级 lazy import 已自动分割）
+          if (id.includes('/src/modules/')) {
+            const moduleMatch = id.match(/\/src\/modules\/([^/]+)\//)
+            if (moduleMatch) {
+              return `module-${moduleMatch[1]}`
+            }
+          }
+
+          // 公共组件分割
+          if (id.includes('/src/components/common/')) {
+            return 'common-components'
+          }
+
+          // 工具函数分割
+          if (id.includes('/src/utils/') || id.includes('/src/hooks/')) {
+            return 'common-utils'
+          }
+
+          // node_modules 依赖分割
           if (!id.includes('node_modules')) return
 
-          if (id.includes('@ant-design/icons')) {
-            return 'vendor-antd-icons'
+          // Ant Design 全家桶合并为一个 chunk，避免循环依赖
+          if (
+            id.includes('antd') ||
+            id.includes('@ant-design') ||
+            id.includes('@rc-component') ||
+            id.includes('rc-')
+          ) {
+            return 'vendor-antd'
           }
-          if (id.includes('antd') || id.includes('@ant-design')) {
-            return 'vendor-antd-core'
-          }
-          if (id.includes('@rc-component') || id.includes('rc-')) {
-            return 'vendor-antd-rc'
-          }
+
           if (id.includes('react-markdown') || id.includes('remark-') || id.includes('mdast') || id.includes('unist') || id.includes('micromark') || id.includes('decode-named') || id.includes('hast-') || id.includes('property-information') || id.includes('space-separated-tokens') || id.includes('comma-separated-tokens') || id.includes('vfile')) {
             return 'vendor-markdown'
           }

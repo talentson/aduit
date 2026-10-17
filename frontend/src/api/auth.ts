@@ -1,5 +1,5 @@
 import api from './client'
-import type { LoginRequest, LoginResponse, RegisterRequest, User } from '../types'
+import type { LoginRequest, LoginResponse, LoginSuccessResponse, RegisterRequest, User } from '../types'
 
 export const authAPI = {
   login: (data: LoginRequest) =>
@@ -11,18 +11,30 @@ export const authAPI = {
   refresh: (refreshToken: string) =>
     api.post<{ access_token: string }>('/auth/refresh', { refresh_token: refreshToken }),
 
+  logout: () =>
+    api.post<{ message: string }>('/auth/logout'),
+
   getCurrentUser: () =>
     api.get<User>('/auth/me'),
 
-  /** 设置双因素认证 — 对应 POST /auth/mfa/setup */
+  changePassword: (data: { current_password: string; new_password: string }) =>
+    api.post<{ message: string }>('/auth/change-password', data),
+
+  updateProfile: (data: { email?: string; username?: string }) =>
+    api.put<{ message: string; user: User }>('/auth/profile', data),
+
   setupMFA: () =>
-    api.post<{ secret: string; qr_code_url: string }>('/auth/mfa/setup'),
+    // provisioning_uri 为 otpauth://totp/... 原文，应直接用于本地渲染二维码。
+    // qr_code_url 已废弃：后端曾把它指向第三方二维码服务 URL，
+    // 其内容会被编码进二维码，导致验证器无法绑定且有密钥外泄风险。
+    api.post<{ secret: string; provisioning_uri: string; qr_code_url?: string }>('/auth/mfa/setup'),
 
-  /** 启用双因素认证 — 对应 POST /auth/mfa/enable */
-  enableMFA: (token: string) =>
-    api.post<{ message: string }>('/auth/mfa/enable', { token }),
+  enableMFA: (code: string) =>
+    api.post<{ message: string; mfa_enabled: boolean }>('/auth/mfa/enable', { code }),
 
-  /** 禁用双因素认证 — 对应 POST /auth/mfa/disable */
-  disableMFA: (password: string) =>
-    api.post<{ message: string }>('/auth/mfa/disable', { password }),
+  disableMFA: (current_password: string) =>
+    api.post<{ message: string; mfa_enabled: boolean }>('/auth/mfa/disable', { current_password }),
+
+  verifyMFA: (data: { mfa_token: string; code: string }) =>
+    api.post<LoginSuccessResponse>('/auth/mfa/verify', data),
 }

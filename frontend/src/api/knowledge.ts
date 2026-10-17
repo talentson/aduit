@@ -1,11 +1,15 @@
 import api from './client'
+import type { AxiosProgressEvent } from 'axios'
 import type { KnowledgeSearchResult, KnowledgeItem } from '../types'
+import type { PaginatedResponse } from '../types/api'
 
 /** 知识库 API — 对应后端 /knowledge 路由 */
 export const knowledgeAPI = {
   /**
-   * 搜索知识库 — 对应 GET /knowledge/regulations|issues|cases?keyword=&top_k=
-   * 后端搜索端点为 GET 请求（regulations/issues/cases），前端统一封装为 search
+   * 搜索知识库 — 对应后端 GET /knowledge/search?query=&category=&top_k=
+   * R151: 修复路径和参数名不匹配问题。
+   *   - 后端: GET /knowledge/search?query={keyword}&category={category}&top_k={limit}
+   *   - 前端原错误: GET /knowledge/issues?keyword=... (端点不存在,参数名错误)
    * 支持 fallback: 向量搜索失败时自动回退到关键词搜索
    */
   search: (data: { keyword: string; limit?: number; category?: string | null } | string, opts?: { signal?: AbortSignal } | number) => {
@@ -17,40 +21,17 @@ export const knowledgeAPI = {
     const category = typeof data === 'string' ? null : data.category
     const signalOpts = typeof opts === 'object' ? opts : undefined
 
-    // 根据分类选择对应的后端搜索端点，默认用 /knowledge/issues
-    const endpoint = category === '法规' || category === '法律法规'
-      ? '/knowledge/regulations'
-      : category === '审计案例' || category === '典型案例'
-        ? '/knowledge/cases'
-        : '/knowledge/issues'
-
-    // 主搜索: 向量+关键词混合搜索
-    const searchPromise = api.get<{ total: number; results: KnowledgeSearchResult[] }>(endpoint, {
-      params: { keyword, top_k: limit, category: category || undefined },
+    // 统一使用后端实际的搜索端点 GET /knowledge/search
+    // 参数名使用后端期望的: query (keyword), category, top_k
+    return api.get<{ total: number; results: KnowledgeSearchResult[] }>('/knowledge/search', {
+      params: { query: keyword, category: category || undefined, top_k: limit },
       ...(signalOpts?.signal ? { signal: signalOpts.signal } : {}),
-    })
-
-    // fallback: 如果主搜索失败，回退到 /knowledge/issues 关键词搜索
-    return searchPromise.catch(async (primaryError) => {
-      console.warn('[知识库] 向量搜索失败，回退到关键词搜索:', primaryError)
-      // 如果主端点就是 issues，则不再重试
-      if (endpoint === '/knowledge/issues') {
-        throw primaryError
-      }
-      try {
-        return await api.get<{ total: number; results: KnowledgeSearchResult[] }>('/knowledge/issues', {
-          params: { keyword, top_k: limit },
-          ...(signalOpts?.signal ? { signal: signalOpts.signal } : {}),
-        })
-      } catch {
-        throw primaryError
-      }
     })
   },
 
   /** 获取知识库条目列表（分页）— 对应 GET /knowledge/items?page=&page_size=&category= */
   listItems: (params?: { page?: number; page_size?: number; category?: string; signal?: AbortSignal }) =>
-    api.get<KnowledgeItem[]>('/knowledge/items', {
+    api.get<PaginatedResponse<KnowledgeItem>>('/knowledge/items', {
       params: { page: params?.page ?? 1, page_size: params?.page_size ?? 20, category: params?.category || undefined },
       ...(params?.signal ? { signal: params.signal } : {}),
     }),
@@ -93,19 +74,213 @@ export const knowledgeAPI = {
   /** 导入（兼容旧调用）— 内部调用 create */
   import: (data: { title: string; content: string; category: string }, opts?: { signal?: AbortSignal }) =>
     api.post<KnowledgeItem>('/knowledge/items', data, opts?.signal ? { signal: opts.signal } : {}),
+
+  /** 智能问答 — POST /knowledge/qa */
+  ask: (data: {
+    question: string
+    category?: string | null
+    top_k?: number
+    use_web?: boolean
+    auto_web?: boolean
+  }, opts?: { signal?: AbortSignal }) =>
+    api.post<{
+      answer: string
+      sources: Array<{ id: string; title: string; snippet: string; score: number; category: string; url?: string; source_type?: string }>
+      web_sources?: Array<{ id: string; title: string; snippet: string; score: number; category?: string; url: string; source_type: string }>
+      intent?: string
+      entity?: string
+      confidence?: number
+      graph_answer?: string
+      took_ms?: number
+      used_llm?: boolean
+      web_used?: boolean
+    }>('/knowledge/qa', data, opts?.signal ? { signal: opts.signal } : {}),
+
+  /** 独立网络搜索 — POST /knowledge/web-search */
+  webSearch: (data: { query: string; top_k?: number }, opts?: { signal?: AbortSignal }) =>
+    api.post<{
+      query: string
+      results: Array<{ title: string; url: string; snippet: string }>
+      took_ms?: number
+      from_cache?: boolean
+      error?: string
+    }>('/knowledge/web-search', data, opts?.signal ? { signal: opts.signal } : {}),
+
+  /** 批量上传文件 — POST /knowledge/upload (multipart/form-data)
+   *  支持文件夹上传：传入 folderPath 参数，或文件名中包含 webkitRelativePath 路径
+   */
+  uploadFiles: (files: File[], category?: string, opts?: { signal?: AbortSignal; onProgress?: (pct: number) => void; folderPath?: string }) => {
+    const fd = new FormData()
+    files.forEach(f => fd.append('files', f))
+    if (category) fd.append('category', category)
+    if (opts?.folderPath) fd.append('folder_path', opts.folderPath)
+    return api.post<{ created: number; skipped: number; errors: string[]; total: number; items: Array<{ filename: string; status: string; category: string; reason?: string }> }>(
+      '/knowledge/upload', fd,
+      {
+        ...(opts?.signal ? { signal: opts.signal } : {}),
+        headers: { 'Content-Type': 'multipart/form-data' },
+        ...(opts?.onProgress ? { onUploadProgress: (e: AxiosProgressEvent) => {
+          if (e.total) opts.onProgress!(Math.round((e.loaded * 100) / e.total))
+        } } : {}),
+      },
+    )
+  },
+
+  /** 重建向量索引 — POST /knowledge/reindex */
+  reindex: (opts?: { signal?: AbortSignal }) =>
+    api.post<{ indexed: number; status: string }>('/knowledge/reindex', {}, opts?.signal ? { signal: opts.signal } : {}),
+
+  /** 初始化状态 — GET /knowledge/init-status */
+  initStatus: (opts?: { signal?: AbortSignal }) =>
+    api.get<{
+      initialized: boolean
+      total_items: number
+      categories: Record<string, number>
+      vector_status: string
+      semantic_embedding: boolean
+      bm25_ready: boolean
+      graph_stats: { entities: number; relations: number }
+      errors: string[]
+    }>('/knowledge/init-status', opts?.signal ? { signal: opts.signal } : {}),
 }
 
-/** 知识图谱 API — 对应后端 /graph 路由（预留） */
+/** 知识图谱 API — 对应后端 /graph 路由
+ *
+ * 后端端点:
+ *   GET  /graph/graph-data         获取完整图谱(nodes+edges)用于可视化
+ *   GET  /graph/entities           列出实体(支持 type 过滤)
+ *   GET  /graph/entities/{id}      获取实体详情
+ *   POST /graph/entities           添加实体
+ *   POST /graph/relations          添加关系
+ *   GET  /graph/relations          列出全部关系
+ *   GET  /graph/entities/{id}/relations  列出实体关系
+ *   GET  /graph/entities/{id}/related     列出关联实体
+ *   GET  /graph/path               最短路径
+ *   POST /graph/qa                 图谱问答
+ *   POST /graph/build/from-knowledge-base  从知识库构建图谱
+ *   GET  /graph/stats              统计
+ */
+export interface GraphNode {
+  id: string
+  name: string
+  type: string
+  description?: string
+  aliases?: string[]
+  attributes?: Record<string, string>
+  source?: string
+}
+
+export interface GraphEdge {
+  src: string
+  dst: string
+  type: string
+  weight?: number
+}
+
+export interface GraphData {
+  nodes: GraphNode[]
+  edges: GraphEdge[]
+  stats: { entities: number; relations: number; types: number; orphan_entities: number }
+}
+
 export const knowledgeGraphAPI = {
-  getNodes: (opts?: { signal?: AbortSignal }) =>
-    api.get('/graph/nodes', opts),
+  /** 获取完整图谱数据(对应 GET /graph/graph-data) */
+  getGraph: (opts?: { signal?: AbortSignal; type?: string; relation_type?: string }): Promise<GraphData> =>
+    api.get('/graph/graph-data', {
+      params: {
+        ...(opts?.type ? { type: opts.type } : {}),
+        ...(opts?.relation_type ? { relation_type: opts.relation_type } : {}),
+      },
+      ...(opts?.signal ? { signal: opts.signal } : {}),
+    }),
 
-  getEdges: (opts?: { signal?: AbortSignal }) =>
-    api.get('/graph/edges', opts),
+  /** 列出实体(对应 GET /graph/entities) */
+  getNodes: (params?: { type?: string; limit?: number }, opts?: { signal?: AbortSignal }) =>
+    api.get<{ items: GraphNode[]; total: number }>('/graph/entities', {
+      params: { type: params?.type, limit: params?.limit ?? 100 },
+      ...(opts?.signal ? { signal: opts.signal } : {}),
+    }),
 
-  search: (query: string, opts?: { signal?: AbortSignal }) =>
-    api.get('/graph/search', { params: { query }, ...(opts?.signal ? { signal: opts.signal } : {}) }),
+  /** 列出关系(对应 GET /graph/relations) */
+  getEdges: (params?: { limit?: number }, opts?: { signal?: AbortSignal }) =>
+    api.get<{ items: GraphEdge[]; total: number }>('/graph/relations', {
+      params: { limit: params?.limit ?? 500 },
+      ...(opts?.signal ? { signal: opts.signal } : {}),
+    }),
 
+  /** 图谱搜索/问答 — POST /graph/qa */
+  search: async (query: string, opts?: { signal?: AbortSignal }): Promise<{ nodes: GraphNode[]; edges: GraphEdge[]; answer?: string }> => {
+    const resp = await api.post<{ entities?: GraphNode[]; answer?: string }>('/graph/qa', { question: query }, opts?.signal ? { signal: opts.signal } : {})
+    return {
+      nodes: resp?.entities || [],
+      edges: [],
+      answer: resp?.answer,
+    }
+  },
+
+  /** 获取实体详情(对应 GET /graph/entities/{id}) */
   getNodeDetail: (id: string, opts?: { signal?: AbortSignal }) =>
-    api.get(`/graph/nodes/${id}`, opts?.signal ? { signal: opts.signal } : {}),
+    api.get<GraphNode>(`/graph/entities/${id}`, opts?.signal ? { signal: opts.signal } : {}),
+
+  /** 获取实体关系列表(对应 GET /graph/entities/{id}/relations) */
+  getNodeRelations: (id: string, opts?: { signal?: AbortSignal; direction?: string }) =>
+    api.get(`/graph/entities/${id}/relations`, {
+      params: opts?.direction ? { direction: opts.direction } : {},
+      ...(opts?.signal ? { signal: opts.signal } : {}),
+    }),
+
+  /** 获取关联实体(对应 GET /graph/entities/{id}/related) */
+  getRelatedEntities: (id: string, opts?: { signal?: AbortSignal; top_k?: number }) =>
+    api.get(`/graph/entities/${id}/related`, {
+      params: { top_k: opts?.top_k ?? 10 },
+      ...(opts?.signal ? { signal: opts.signal } : {}),
+    }),
+
+  /** 从知识库构建图谱(POST /graph/build/from-knowledge-base) */
+  buildFromKB: (items: KnowledgeItem[], opts?: { signal?: AbortSignal }) =>
+    api.post('/graph/build/from-knowledge-base', { items }, opts?.signal ? { signal: opts.signal } : {}),
+
+  /** 增量构建图谱(POST /graph/incremental-build) */
+  incrementalBuild: (opts?: { signal?: AbortSignal; category?: string }) =>
+    api.post<{
+      processed: number
+      total_documents: number
+      entities_added: number
+      relations_added: number
+      errors: string[]
+      stats: { entities: number; relations: number; types: number; orphan_entities: number }
+    }>('/graph/incremental-build', {}, {
+      params: opts?.category ? { category: opts.category } : {},
+      ...(opts?.signal ? { signal: opts.signal } : {}),
+    }),
+
+  /** 获取图谱统计(对应 GET /graph/stats) */
+  getStats: (opts?: { signal?: AbortSignal }) =>
+    api.get('/graph/stats', opts),
+
+  /** 添加实体(POST /graph/entities) */
+  addNode: (data: Partial<GraphNode> & { id: string; name: string; type: string }, opts?: { signal?: AbortSignal }) =>
+    api.post('/graph/entities', data, opts?.signal ? { signal: opts.signal } : {}),
+
+  /** 添加关系(POST /graph/relations) */
+  addEdge: (data: { src: string; dst: string; type: string; weight?: number }, opts?: { signal?: AbortSignal }) =>
+    api.post('/graph/relations', data, opts?.signal ? { signal: opts.signal } : {}),
+
+  /** 获取关系类型列表(GET /graph/relation-types) */
+  getRelationTypes: (opts?: { signal?: AbortSignal }) =>
+    api.get<{ items: Array<{ type: string; label: string; count: number; exists: boolean }>; active_count: number; total_defined: number }>('/graph/relation-types', opts),
+
+  /** 搜索实体(GET /graph/search-entities) */
+  searchEntities: (q: string, opts?: { signal?: AbortSignal; limit?: number }) =>
+    api.get<{ items: GraphNode[]; total: number; query: string }>('/graph/search-entities', {
+      params: { q, limit: opts?.limit ?? 20 },
+      ...(opts?.signal ? { signal: opts.signal } : {}),
+    }),
+
+  /** 查询最短路径(GET /graph/path) */
+  getPath: (src: string, dst: string, opts?: { signal?: AbortSignal; max_depth?: number }) =>
+    api.get<{ src: string; dst: string; path: string[]; found: boolean; length: number }>('/graph/path', {
+      params: { src, dst, max_depth: opts?.max_depth ?? 4 },
+      ...(opts?.signal ? { signal: opts.signal } : {}),
+    }),
 }

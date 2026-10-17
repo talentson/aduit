@@ -1,14 +1,24 @@
 /**
  * 设备检测与响应式辅助 - Round 67
- *
- * 涵盖:
- *  - 设备类型(手机/平板/桌面)
- *  - 触摸设备检测
- *  - 网络信息
- *  - 性能提示
  */
 
 export type DeviceType = 'mobile' | 'tablet' | 'desktop'
+
+interface NetworkInformation {
+  effectiveType?: EffectiveConnectionType
+  downlink?: number
+  rtt?: number
+  saveData?: boolean
+  addEventListener?: (type: string, listener: EventListener) => void
+  removeEventListener?: (type: string, listener: EventListener) => void
+}
+
+interface NavigatorWithConnection extends Navigator {
+  connection?: NetworkInformation
+  mozConnection?: NetworkInformation
+  webkitConnection?: NetworkInformation
+  msMaxTouchPoints?: number
+}
 
 export function detectDevice(): DeviceType {
   if (typeof window === 'undefined') return 'desktop'
@@ -20,10 +30,11 @@ export function detectDevice(): DeviceType {
 
 export function isTouchDevice(): boolean {
   if (typeof window === 'undefined') return false
+  const nav = navigator as NavigatorWithConnection
   return (
     'ontouchstart' in window ||
-    (navigator as any).maxTouchPoints > 0 ||
-    (navigator as any).msMaxTouchPoints > 0
+    nav.maxTouchPoints > 0 ||
+    (nav.msMaxTouchPoints ?? 0) > 0
   )
 }
 
@@ -48,7 +59,8 @@ interface NetworkInformation {
 
 export function getNetworkInfo(): NetworkInformation {
   if (typeof navigator === 'undefined') return {}
-  const conn = (navigator as any).connection || (navigator as any).mozConnection || (navigator as any).webkitConnection
+  const nav = navigator as NavigatorWithConnection
+  const conn = nav.connection || nav.mozConnection || nav.webkitConnection
   if (!conn) return {}
   return {
     effectiveType: conn.effectiveType,

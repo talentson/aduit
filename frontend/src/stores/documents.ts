@@ -49,9 +49,10 @@ export const useDocumentStore = create<DocumentState>((set, get) => ({
   fetchProjects: async () => {
     const scope = _scopeFactory.create()
     try {
-      const data = await auditAPI.list({ signal: scope.controller.signal })
+      const resp = await auditAPI.list({ signal: scope.controller.signal }) as any
       if (scope.id !== _scopeFactory.nextId()) return
-      set({ projects: data || [] })
+      const projects = Array.isArray(resp) ? resp : (resp?.items || resp?.data?.items || [])
+      set({ projects: projects || [] })
     } catch (error: unknown) {
       if (isAbortError(error)) return
       if (scope.id !== _scopeFactory.nextId()) return
@@ -66,15 +67,14 @@ export const useDocumentStore = create<DocumentState>((set, get) => ({
 
     set({ loading: true, error: null })
     try {
-      // 后端无 /documents/project/{id} 端点，使用通用列表接口
       const response = await documentAPI.list({ signal: scope.controller.signal })
       if (scope.id !== _scopeFactory.nextId()) return
-      const allDocs = (response as any)?.items || (Array.isArray(response) ? response : [])
-      // 如果指定了项目 ID，在前端过滤
+      const responseWithItems = response as { items?: Document[] } | Document[]
+      const allDocs = (Array.isArray(responseWithItems) ? responseWithItems : responseWithItems.items) || []
       const docs = pid
-        ? allDocs.filter((d: Document) => d.project_id === pid)
+        ? allDocs.filter((d) => d.project_id === pid)
         : allDocs
-      set({ documents: docs as Document[], loading: false })
+      set({ documents: docs, loading: false })
     } catch (error: unknown) {
       if (isAbortError(error)) return
       if (scope.id !== _scopeFactory.nextId()) return

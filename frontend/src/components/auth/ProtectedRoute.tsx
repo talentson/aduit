@@ -1,6 +1,25 @@
-import { type ReactNode } from 'react'
+import { type ReactNode, useState, useEffect } from 'react'
 import { Navigate } from 'react-router-dom'
+import { Spin } from 'antd'
 import { useAuthStore, isTokenExpired } from '../../stores/auth'
+import { ROUTES } from '../../lib/routes'
+
+function useHydrated() {
+  const [hydrated, setHydrated] = useState(() => useAuthStore.persist.hasHydrated())
+
+  useEffect(() => {
+    if (hydrated) return
+    const unsub = useAuthStore.persist.onFinishHydration(() => {
+      setHydrated(true)
+    })
+    if (useAuthStore.persist.hasHydrated()) {
+      setHydrated(true)
+    }
+    return unsub
+  }, [])
+
+  return hydrated
+}
 
 /**
  * 受保护路由守卫：仅允许已登录且 token 未过期的用户访问
@@ -9,10 +28,18 @@ import { useAuthStore, isTokenExpired } from '../../stores/auth'
 export function ProtectedRoute({ children }: { children: ReactNode }) {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
   const tokenExpiresAt = useAuthStore((s) => s.tokenExpiresAt)
+  const hydrated = useHydrated()
 
-  // 必须同时满足：标记已登录 + token 未过期
+  if (!hydrated) {
+    return (
+      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh' }}>
+        <Spin size="large" tip="加载中..." />
+      </div>
+    )
+  }
+
   if (!isAuthenticated || isTokenExpired(tokenExpiresAt)) {
-    return <Navigate to="/login" replace />
+    return <Navigate to={ROUTES.LOGIN} replace />
   }
   return <>{children}</>
 }
@@ -24,10 +51,18 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
 export function GuestRoute({ children }: { children: ReactNode }) {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
   const tokenExpiresAt = useAuthStore((s) => s.tokenExpiresAt)
+  const hydrated = useHydrated()
 
-  // 已登录且 token 未过期 → 不允许访问登录页，重定向到仪表盘
+  if (!hydrated) {
+    return (
+      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh' }}>
+        <Spin size="large" tip="加载中..." />
+      </div>
+    )
+  }
+
   if (isAuthenticated && !isTokenExpired(tokenExpiresAt)) {
-    return <Navigate to="/dashboard" replace />
+    return <Navigate to={ROUTES.DASHBOARD} replace />
   }
   return <>{children}</>
 }

@@ -6,7 +6,7 @@ interface PageSkeletonProps {
   headerTitle?: string
 }
 
-export default function PageSkeleton({ rows = 3, layout, headerTitle }: PageSkeletonProps) {
+export default function PageSkeleton({ rows = 3 }: PageSkeletonProps) {
   return (
     <div style={{ padding: 24 }}>
       <Skeleton active paragraph={{ rows: 1 }} title={{ width: 200 }} />

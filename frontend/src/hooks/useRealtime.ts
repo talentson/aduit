@@ -2,6 +2,7 @@
 // 与后端 SSE/WebSocket 端点集成
 
 import { useEffect, useRef, useState, useCallback } from 'react'
+import { useAuthStore } from '../stores/auth'
 import {
   subscribeSSE,
   subscribeTaskProgress,
@@ -24,8 +25,13 @@ export function useSSE<T = unknown>(
   )
   const [error, setError] = useState<Event | null>(null)
   const subRef = useRef<{ close: () => void } | null>(null)
+  const token = useAuthStore((s) => s.token)
 
   useEffect(() => {
+    if (!token) {
+      setStatus('closed')
+      return
+    }
     const sub = subscribeSSE<T>(
       channel,
       (msg) => {
@@ -34,6 +40,7 @@ export function useSSE<T = unknown>(
       },
       {
         ...options,
+        token,
         onStatusChange: (s) => {
           setStatus(s)
           options.onStatusChange?.(s)
@@ -49,7 +56,7 @@ export function useSSE<T = unknown>(
       sub.close()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [channel])
+  }, [channel, token])
 
   return { data, status, error }
 }
@@ -64,9 +71,10 @@ export function useTaskProgress(
   const [status, setStatus] = useState<'connecting' | 'open' | 'closed'>(
     'connecting',
   )
+  const token = useAuthStore((s) => s.token)
 
   useEffect(() => {
-    if (!taskId) {
+    if (!taskId || !token) {
       setProgress(null)
       setCompletion(null)
       setStatus('closed')
@@ -84,6 +92,7 @@ export function useTaskProgress(
       },
       {
         ...options,
+        token,
         onStatusChange: (s) => {
           setStatus(s)
           options.onStatusChange?.(s)
@@ -92,7 +101,7 @@ export function useTaskProgress(
     )
     return () => sub.close()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [taskId])
+  }, [taskId, token])
 
   return { progress, completion, status, isComplete: completion !== null }
 }
@@ -108,9 +117,14 @@ export function useWebSocket(
   )
   const onMessageRef = useRef(onMessage)
   onMessageRef.current = onMessage
+  const token = useAuthStore((s) => s.token)
 
   useEffect(() => {
-    const c = connectWS(path)
+    if (!token) {
+      setStatus('closed')
+      return
+    }
+    const c = connectWS(path, { token })
     setConn(c)
     const unsubMsg = c.onMessage((msg) => {
       onMessageRef.current?.(msg)
@@ -121,7 +135,7 @@ export function useWebSocket(
       unsubStatus()
       c.close()
     }
-  }, [path])
+  }, [path, token])
 
   const send = useCallback(
     (msg: RealtimeMessage) => {
@@ -148,8 +162,10 @@ export function useGlobalTaskProgress() {
       { progress: number; message: string; status: 'running' | 'completed' | 'failed' }
     >
   >({})
+  const token = useAuthStore((s) => s.token)
 
   useEffect(() => {
+    if (!token) return
     const sub = subscribeSSE<{
       task_id: string
       progress?: number
@@ -175,9 +191,9 @@ export function useGlobalTaskProgress() {
           },
         }))
       }
-    })
+    }, { token })
     return () => sub.close()
-  }, [])
+  }, [token])
 
   return tasks
 }

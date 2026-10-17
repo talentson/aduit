@@ -9,7 +9,6 @@ export const isDevelopment = import.meta.env.DEV
 export const logMiddleware = <T>(f: StateCreator<T>): StateCreator<T> => (set, get, api) =>
   f(
     (args) => {
-      if (import.meta.env.DEV) console.log('zustand:', args)
       set(args)
     },
     get,

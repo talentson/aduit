@@ -1,4 +1,4 @@
-export interface ApiResponse<T = any> {
+export interface ApiResponse<T = unknown> {
   code?: number
   message?: string
   success?: boolean
@@ -9,11 +9,11 @@ export interface PaginatedResponse<T> {
   items: T[]
   total: number
   page: number
-  pageSize: number
-  totalPages: number
+  page_size: number
+  total_pages: number
 }
 
-export type APIResponse<T = any> = ApiResponse<T>
+export type APIResponse<T = unknown> = ApiResponse<T>
 export type APIError = {
   code: string
   message: string
@@ -25,13 +25,14 @@ export interface KnowledgeSearchResult {
   content: string
   score: number
   category?: string
+  snippet?: string
+  source?: string
 }
 export interface AIChatRequest {
   message: string
   context?: string[]
 }
 export interface AIChatResponse {
-  reply: string
-  answer?: string
-  sources?: string[]
+  role: string
+  content: string
 }

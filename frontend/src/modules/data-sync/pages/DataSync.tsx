@@ -57,18 +57,35 @@ function DataSync() {
   const fetchData = async () => {
     setLoading(true)
     try {
-      const [importRes, exportRes, statsRes] = await Promise.all([
+      const [importRes, exportRes, statsRes] = await Promise.allSettled([
         syncAPI.getImportTasks(),
         syncAPI.getExportTasks(),
         syncAPI.getStats(),
       ])
-      const imports = (importRes as any)?.data || []
-      const exports = (exportRes as any)?.data || []
+
+      const extractItems = (res: any) => {
+        const data = res?.value || res
+        return data?.items || data?.data?.items || data?.data || (Array.isArray(data) ? data : [])
+      }
+
+      const imports = extractItems(importRes).map((item: any) => ({ ...item, type: item.type || 'import' }))
+      const exports = extractItems(exportRes).map((item: any) => ({ ...item, type: item.type || 'export' }))
       const allTasks = [...imports, ...exports].sort(
-        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+        (a: any, b: any) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
       )
       setTasks(allTasks)
-      setStats((statsRes as any)?.data || statsRes || {})
+
+      const statsData = (statsRes.status === 'fulfilled' ? statsRes.value : null) as any
+      setStats(statsData?.data || statsData || {
+        total: allTasks.length,
+        completed: allTasks.filter((t: any) => t.status === 'completed').length,
+        failed: allTasks.filter((t: any) => t.status === 'failed').length,
+        pending: allTasks.filter((t: any) => t.status === 'pending' || t.status === 'processing').length,
+        today_imports: imports.length,
+        today_exports: exports.length,
+        success_rate: 0,
+        total_size: 0,
+      })
     } catch {
       message.error('加载同步数据失败')
     } finally {

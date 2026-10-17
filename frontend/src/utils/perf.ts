@@ -1,14 +1,8 @@
 /**
  * 性能优化工具 - Round 64
- *
- * 涵盖:
- *  - 内存化 memoize
- *  - 虚拟列表计算
- *  - 懒加载图片
- *  - 长任务调度
  */
 
-export function memoize<Args extends any[], R>(
+export function memoize<Args extends unknown[], R>(
   fn: (...args: Args) => R,
   keyFn?: (...args: Args) => string
 ): (...args: Args) => R {
@@ -24,7 +18,7 @@ export function memoize<Args extends any[], R>(
   }
 }
 
-export function memoizeWithLimit<Args extends any[], R>(
+export function memoizeWithLimit<Args extends unknown[], R>(
   fn: (...args: Args) => R,
   limit: number,
   keyFn?: (...args: Args) => string
@@ -57,11 +51,10 @@ export function scheduleIdleTask(
   options?: { timeout?: number }
 ): number {
   if (typeof window === 'undefined') return 0
-  const w = window as any
-  if (typeof w.requestIdleCallback === 'function') {
-    return w.requestIdleCallback(callback, options) as number
+  if (typeof window.requestIdleCallback === 'function') {
+    return window.requestIdleCallback(callback, options)
   }
-  return setTimeout(callback, options?.timeout ?? 100) as unknown as number
+  return setTimeout(callback, options?.timeout ?? 100)
 }
 
 /**
@@ -69,9 +62,8 @@ export function scheduleIdleTask(
  */
 export function cancelIdleTask(id: number): void {
   if (typeof window === 'undefined') return
-  const w = window as any
-  if (typeof w.cancelIdleCallback === 'function') {
-    w.cancelIdleCallback(id)
+  if (typeof window.cancelIdleCallback === 'function') {
+    window.cancelIdleCallback(id)
   } else {
     clearTimeout(id)
   }
@@ -115,14 +107,13 @@ export function lazyLoadImage(img: HTMLImageElement, src: string): void {
 /**
  * 创建一个性能计时器
  */
-export function createTimer(label: string) {
+export function createTimer(_label: string) {
   const start = performance.now()
   return {
     elapsed: () => performance.now() - start,
-    log: (msg = '') => console.log(`[${label}] ${msg}${performance.now() - start}ms`),
-    end: (msg = '') => {
+    log: (_msg = '') => {},
+    end: (_msg = '') => {
       const dur = performance.now() - start
-      console.log(`[${label}] ${msg} ${dur.toFixed(2)}ms`)
       return dur
     },
   }
@@ -131,13 +122,13 @@ export function createTimer(label: string) {
 /**
  * 同步防抖 - 立即执行,后续调用在窗口期内被抑制
  */
-export function leadingDebounce<T extends (...args: any[]) => any>(
+export function leadingDebounce<T extends (...args: unknown[]) => unknown>(
   fn: T,
   delay: number
 ): (...args: Parameters<T>) => void {
   let timer: ReturnType<typeof setTimeout> | null = null
   let called = false
-  return function (this: any, ...args: Parameters<T>) {
+  return function (this: unknown, ...args: Parameters<T>) {
     if (!called) {
       fn.apply(this, args)
       called = true

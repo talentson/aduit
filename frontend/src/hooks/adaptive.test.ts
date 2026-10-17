@@ -1,8 +1,8 @@
 /**
  * 响应式 Hooks 测试 - Round 105
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { renderHook, act } from '@testing-library/react'
+import { describe, it, expect, beforeEach } from 'vitest'
+import { renderHook } from '@testing-library/react'
 import {
   useDeviceType,
   useOrientation,

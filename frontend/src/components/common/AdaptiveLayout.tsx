@@ -9,7 +9,7 @@
  *  - AdaptiveGrid 自适应网格
  */
 
-import React, { useEffect, useState, useCallback } from 'react'
+import React, { useEffect, useCallback } from 'react'
 import { useDeviceType, useOrientation, useIsTouchDevice, useSafeAreaInsets } from '../../hooks/adaptive'
 
 // ─── 自适应布局 ───

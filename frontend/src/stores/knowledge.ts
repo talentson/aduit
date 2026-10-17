@@ -1,7 +1,6 @@
 import { create } from 'zustand'
 import type { KnowledgeItem, KnowledgeSearchResult, ImportRequest } from '../types'
 import { knowledgeAPI } from '../api/knowledge'
-import { analysisAPI } from '../api/ai'
 import { parseError } from '../utils/errorHandler'
 import { createAbortScopeFactory, isAbortError } from '../utils/storeHelpers'
 
@@ -59,9 +58,9 @@ export const useKnowledgeStore = create<KnowledgeState>((set) => ({
     try {
       const result = await knowledgeAPI.search({ keyword, limit, category }, { signal: scope.controller.signal })
       if (scope.id !== _scopeFactory.nextId()) return
-      // 搜索返回 { total, results: [...] }，兼容处理
-      const results = (result as any)?.results || (result as any)?.items || []
-      set({ searchResults: results as KnowledgeSearchResult[], loading: false })
+      const resultWithItems = result as { results?: KnowledgeSearchResult[]; items?: KnowledgeSearchResult[]; total?: number }
+      const results = resultWithItems.results || resultWithItems.items || []
+      set({ searchResults: results, loading: false })
     } catch (error: unknown) {
       if (isAbortError(error)) return
       if (scope.id !== _scopeFactory.nextId()) return
@@ -83,18 +82,17 @@ export const useKnowledgeStore = create<KnowledgeState>((set) => ({
     }
   },
 
-  /** RAG 问答 — 使用 /analysis/chat 端点替代原 /knowledge/rag/ask */
-  ragQuery: async (question: string, _contextLimit = 5) => {
+  /** RAG 问答 — 使用 /knowledge/qa 端点进行知识库问答 */
+  ragQuery: async (question: string, contextLimit = 5) => {
     const scope = _scopeFactory.create()
     set({ loading: true, error: null })
     try {
-      // 后端无独立 RAG 端点，使用 AI 对话实现
-      const result = await analysisAPI.chat(
-        { message: question, system_prompt: '你是一个审计知识库助手，请根据审计专业知识回答问题。' },
+      const result = await knowledgeAPI.ask(
+        { question, top_k: contextLimit },
         { signal: scope.controller.signal },
       )
       if (scope.id !== _scopeFactory.nextId()) return
-      const answer = (result as any)?.content || ''
+      const answer = result.answer || ''
       set({ ragAnswer: answer, loading: false })
     } catch (error: unknown) {
       if (isAbortError(error)) return
@@ -109,9 +107,9 @@ export const useKnowledgeStore = create<KnowledgeState>((set) => ({
     try {
       const data = await knowledgeAPI.listItems({ signal: scope.controller.signal })
       if (scope.id !== _scopeFactory.nextId()) return
-      // 兼容分页结构 { items: [...] }
-      const items = (data as any)?.items || (Array.isArray(data) ? data : [])
-      set({ items: items as KnowledgeItem[], itemsLoading: false })
+      const dataWithItems = data as { items?: KnowledgeItem[] } | KnowledgeItem[]
+      const items = (Array.isArray(dataWithItems) ? dataWithItems : dataWithItems.items) || []
+      set({ items, itemsLoading: false })
     } catch (error: unknown) {
       if (isAbortError(error)) return
       if (scope.id !== _scopeFactory.nextId()) return

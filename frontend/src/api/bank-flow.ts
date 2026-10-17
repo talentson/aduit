@@ -8,16 +8,14 @@ export const bankFlowAPI = {
       headers: { 'Content-Type': 'multipart/form-data' },
     })
   },
-  analyze: (file: File) => {
-    const formData = new FormData()
-    formData.append('file', file)
-    return api.post('/bank-flow/analyze', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    })
+  analyze: (data?: Record<string, any>) => {
+    return api.post('/bank-flow/analyze', data || {})
   },
-  getSuspicious: () => api.get('/bank-flow/analyze/suspicious'),
+  getSuspicious: (analysisId?: string, params?: Record<string, any>) => api.get('/bank-flow/analyze/suspicious', {
+    params: { analysis_id: analysisId, ...(params || {}) },
+  }),
   getPatterns: () => api.get('/bank-flow/analyze/patterns'),
-  getAnomalies: (method?: string) => api.get<{ data?: any[] }>('/bank-flow/analyze/anomalies', { params: { method } }),
+  getAnomalies: (method?: string) => api.get('/bank-flow/analyze/anomalies', { params: { method } }),
   getVisualization: () => api.get('/bank-flow/visualization'),
-  getStats: () => api.get<{ data?: Record<string, unknown> }>('/bank-flow/stats'),
+  getStats: () => api.get('/bank-flow/stats'),
 }

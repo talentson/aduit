@@ -1,27 +1,37 @@
-import axios, { type AxiosInstance } from 'axios'
+import axios, { type AxiosInstance, type AxiosRequestConfig } from 'axios'
 import { useAuthStore, isAboutToExpire } from '../stores/auth'
 
-// R71: 重试配置 — 5xx/网络错误自动重试(GET/HEAD/OPTIONS,最多 2 次,指数退避)
+declare module 'axios' {
+  interface InternalAxiosRequestConfig {
+    _rawResponse?: boolean
+    _retryCount?: number
+    _retry?: boolean
+  }
+}
+
 const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504])
 const RETRYABLE_METHODS = new Set(['get', 'head', 'options'])
 const MAX_RETRIES = 2
 const BASE_BACKOFF_MS = 300
 
-// 后端 access_token 有效期（秒），与后端 access_token_expire_minutes=30 保持一致
 const ACCESS_TOKEN_EXPIRES_IN = 1800
+
+export const AUTH_REQUIRED_EVENT = 'auth:required'
+
+function redirectToLogin() {
+  window.dispatchEvent(new CustomEvent(AUTH_REQUIRED_EVENT))
+}
 
 async function sleep(ms: number) {
   return new Promise((r) => setTimeout(r, ms))
 }
 
-// Override HTTP method return types so api.get<T>() returns Promise<T>
-// (axios normally returns AxiosResponse<T>, but our response interceptor unwraps it)
 interface ApiClient extends AxiosInstance {
-  get<T = any, R = T>(url: string, config?: any): Promise<R>
-  post<T = any, R = T>(url: string, data?: any, config?: any): Promise<R>
-  put<T = any, R = T>(url: string, data?: any, config?: any): Promise<R>
-  delete<T = any, R = T>(url: string, config?: any): Promise<R>
-  patch<T = any, R = T>(url: string, data?: any, config?: any): Promise<R>
+  get<T = unknown, R = T>(url: string, config?: AxiosRequestConfig): Promise<R>
+  post<T = unknown, R = T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<R>
+  put<T = unknown, R = T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<R>
+  delete<T = unknown, R = T>(url: string, config?: AxiosRequestConfig): Promise<R>
+  patch<T = unknown, R = T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<R>
 }
 
 const instance = axios.create({
@@ -32,11 +42,10 @@ const instance = axios.create({
   },
 })
 
-// Token refresh lock mechanism - prevents concurrent refresh requests
 let isRefreshing = false
-let failedQueue: Array<{ resolve: (value?: any) => void; reject: (error: any) => void }> = []
+let failedQueue: Array<{ resolve: (value?: unknown) => void; reject: (error: unknown) => void }> = []
 
-const processQueue = (error: any, token: string | null = null) => {
+const processQueue = (error: unknown, token: string | null = null) => {
   failedQueue.forEach(prom => {
     if (error) prom.reject(error)
     else prom.resolve(token)
@@ -80,7 +89,7 @@ instance.interceptors.request.use(
         } catch (err) {
           processQueue(err, null)
           useAuthStore.getState().logout()
-          window.location.href = '/login'
+          redirectToLogin()
           return Promise.reject(err)
         } finally {
           isRefreshing = false
@@ -116,6 +125,9 @@ instance.interceptors.request.use(
 // R72: 标记 _retried 防止循环重试
 instance.interceptors.response.use(
   (response) => {
+    if (response.config?._rawResponse) {
+      return response
+    }
     const body = response.data
     if (body && typeof body === 'object' && 'code' in body) {
       // Round 16: 业务错误(code != 0)必须 reject,而不是静默返回
@@ -190,11 +202,10 @@ instance.interceptors.response.use(
         }
       }
       useAuthStore.getState().logout()
-      window.location.href = '/login'
+      redirectToLogin()
     }
-    // Round 16: 错误消息优先级:FastAPI detail > body.message > body.data.message > 默认
     const detail = error.response?.data?.detail
-    const detailMsg = Array.isArray(detail) ? detail.map((d: any) => d?.msg).filter(Boolean).join('; ') : detail
+    const detailMsg = Array.isArray(detail) ? detail.map((d: { msg?: string }) => d?.msg).filter(Boolean).join('; ') : detail
     // 增强网络错误判断：无响应、超时、连接拒绝、网络中断等
     const isNetworkErr = !error.response
       || error.code === 'ECONNABORTED'

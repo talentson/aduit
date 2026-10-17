@@ -1,10 +1,12 @@
 import { useState, useCallback, useEffect } from 'react'
-import { Form, Input, Button, Card, message, Progress, Checkbox } from 'antd'
-import { UserOutlined, LockOutlined, SafetyCertificateOutlined } from '@ant-design/icons'
+import { Form, Input, Button, Card, message, Progress, Checkbox, Modal } from 'antd'
+import { UserOutlined, LockOutlined, SafetyCertificateOutlined, SafetyOutlined } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useAuthStore } from '../../../stores/auth'
 import { authAPI } from '../../../api'
+import { ROUTES } from '../../../lib/routes'
+import type { MFARequiredResponse } from '../../../types'
 import styles from './Login.module.css'
 
 interface LoginForm {
@@ -48,6 +50,12 @@ function getLockoutInfo(): { locked: boolean; remainingMs: number } {
 
 export default function Login() {
   const [loading, setLoading] = useState(false)
+  const [mfaLoading, setMfaLoading] = useState(false)
+  const [mfaModalVisible, setMfaModalVisible] = useState(false)
+  const [mfaToken, setMfaToken] = useState('')
+  const [mfaCode, setMfaCode] = useState('')
+  const [rememberMe, setRememberMe] = useState(false)
+  const [pendingUsername, setPendingUsername] = useState('')
   const [loginAttempts, setLoginAttempts] = useState(() =>
     parseInt(localStorage.getItem('audit-login-attempts') || '0', 10)
   )
@@ -108,6 +116,45 @@ export default function Login() {
     }
   }, [loginAttempts, t])
 
+  const handleMfaVerify = async () => {
+    if (!mfaCode || mfaCode.length !== 6 || !/^\d{6}$/.test(mfaCode)) {
+      message.error('请输入6位数字验证码')
+      return
+    }
+    setMfaLoading(true)
+    try {
+      const response = await authAPI.verifyMFA({ mfa_token: mfaToken, code: mfaCode })
+      login(response.access_token, response.refresh_token, response.user)
+
+      if (rememberMe && pendingUsername) {
+        localStorage.setItem('audit-remembered-username', pendingUsername)
+      } else {
+        localStorage.removeItem('audit-remembered-username')
+      }
+
+      localStorage.removeItem('audit-login-attempts')
+      localStorage.removeItem('audit-login-locked-until')
+      setLoginAttempts(0)
+      setMfaModalVisible(false)
+      setMfaCode('')
+      message.success(t('auth.loginSuccess'))
+      navigate(ROUTES.DASHBOARD, { replace: true })
+    } catch (err: any) {
+      const errMsg = err?.message || '验证码错误'
+      if (errMsg.includes('验证码') || errMsg.includes('400')) {
+        message.error('验证码错误，请重新输入')
+      } else if (errMsg.includes('过期') || errMsg.includes('401')) {
+        message.error('验证会话已过期，请重新登录')
+        setMfaModalVisible(false)
+        setMfaCode('')
+      } else {
+        message.error(`验证失败：${errMsg}`)
+      }
+    } finally {
+      setMfaLoading(false)
+    }
+  }
+
   const handleSubmit = async (values: LoginForm) => {
     if (locked) {
       message.warning(`${t('auth.accountLockedPrefix')}${lockCountdown}${t('auth.secondsLaterRetry')}`)
@@ -117,9 +164,18 @@ export default function Login() {
     setLoading(true)
     try {
       const response = await authAPI.login({ username: values.username, password: values.password })
-      const user = response.user
-      const token = response.access_token
-      login(token, response.refresh_token, user)
+
+      if ('mfa_required' in response && response.mfa_required) {
+        const mfaResp = response as MFARequiredResponse
+        setMfaToken(mfaResp.mfa_token)
+        setPendingUsername(values.username)
+        setRememberMe(!!values.remember)
+        setMfaModalVisible(true)
+        return
+      }
+
+      const successResp = response as { access_token: string; refresh_token: string; user: import('../../../types').User }
+      login(successResp.access_token, successResp.refresh_token, successResp.user)
 
       if (values.remember) {
         localStorage.setItem('audit-remembered-username', values.username)
@@ -132,8 +188,7 @@ export default function Login() {
       setLoginAttempts(0)
 
       message.success(t('auth.loginSuccess'))
-      // 使用 replace 防止回退到登录页，确保跳转到仪表盘
-      navigate('/dashboard', { replace: true })
+      navigate(ROUTES.DASHBOARD, { replace: true })
     } catch (err: any) {
       // 增强错误处理：区分网络错误/认证错误/锁定/服务端错误
       const errMsg = err?.message || t('auth.unknownError')
@@ -234,6 +289,33 @@ export default function Login() {
           )}
         </Form>
       </Card>
+
+      <Modal
+        title={<span><SafetyOutlined style={{ marginRight: 8, color: '#1890ff' }} />双因素认证</span>}
+        open={mfaModalVisible}
+        onOk={handleMfaVerify}
+        onCancel={() => { setMfaModalVisible(false); setMfaCode('') }}
+        confirmLoading={mfaLoading}
+        okText="验证"
+        cancelText="取消"
+        maskClosable={false}
+        closable={!mfaLoading}
+      >
+        <p style={{ marginBottom: 16, color: '#666' }}>
+          请输入您身份验证器应用中显示的6位验证码
+        </p>
+        <Input
+          prefix={<SafetyOutlined />}
+          placeholder="请输入6位验证码"
+          value={mfaCode}
+          onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+          maxLength={6}
+          size="large"
+          style={{ fontSize: 18, letterSpacing: 4, textAlign: 'center' }}
+          autoFocus
+          onPressEnter={handleMfaVerify}
+        />
+      </Modal>
     </div>
   )
 }

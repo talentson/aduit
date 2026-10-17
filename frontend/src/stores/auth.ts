@@ -1,8 +1,8 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { User } from '../types'
+import { authAPI } from '../api/auth'
 
-// 缓存版本号：修改后旧格式缓存将被自动清除
 const AUTH_STORAGE_VERSION = 2
 
 interface AuthState {
@@ -13,8 +13,13 @@ interface AuthState {
   isAuthenticated: boolean
   login: (token: string, refreshToken: string, user: User, expiresIn?: number) => void
   refreshTokenSuccess: (token: string, expiresIn?: number) => void
-  logout: () => void
+  logout: () => Promise<void>
   setUser: (user: User) => void
+}
+
+interface PersistedAuthState {
+  state?: Partial<AuthState>
+  version?: number
 }
 
 function isTokenExpired(expiresAt: number | null): boolean {
@@ -55,7 +60,14 @@ export const useAuthStore = create<AuthState>()(
           isAuthenticated: true,
         })),
 
-      logout: () => {
+      logout: async () => {
+        try {
+          await authAPI.logout()
+        } catch {
+          // 有意吞掉: 服务端吊销 token 失败(如已过期/网络中断)时，
+          // 本地凭据仍必须清除 —— 否则用户会停留在一个无法通过服务端校验的
+          // "已登录" 状态。这不是遗漏，而是登出流程的必要分支。
+        }
         useAuthStore.persist.clearStorage()
         set({
           user: null,
@@ -71,13 +83,11 @@ export const useAuthStore = create<AuthState>()(
     {
       name: 'audit-v6-auth',
       version: AUTH_STORAGE_VERSION,
-      // 版本升级时自动清除旧格式缓存
-      migrate: (persistedState: any, version: number) => {
+      migrate: (persistedState: unknown, version: number) => {
         if (version < AUTH_STORAGE_VERSION) {
-          // 旧版本缓存格式不兼容，返回初始空状态
           return null
         }
-        return persistedState
+        return persistedState as PersistedAuthState
       },
       onRehydrateStorage: () => (state) => {
         if (state && isTokenExpired(state.tokenExpiresAt)) {

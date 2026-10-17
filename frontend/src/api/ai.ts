@@ -18,7 +18,11 @@ export const analysisAPI = {
     try {
       await sseClient.stream<AnalysisResponse>(
         { url: '/analysis/stream', body: data },
-        { onChunk, onResult: onDone },
+        {
+          onChunk,
+          onResult: onDone,
+          onError: (msg) => onError(new Error(msg)),
+        },
       )
     } catch (err) {
       onError(err as Error)
@@ -26,12 +30,16 @@ export const analysisAPI = {
   },
 
   /** AI 对话 — 对应 POST /analysis/chat */
-  chat: (data: { message: string; system_prompt?: string; temperature?: number }, opts?: { signal?: AbortSignal }) =>
-    api.post<{ role: string; content: string }>('/analysis/chat', data, opts),
+  chat: (data: { message: string; system_prompt?: string; temperature?: number; context?: string[] }, opts?: { signal?: AbortSignal }) =>
+    api.post<{ role: string; content: string }>('/analysis/chat', {
+      message: data.message,
+      context: data.context,
+      temperature: data.temperature ?? 0.1,
+    }, opts),
 
   /** AI 流式对话 — 对应 POST /analysis/chat/stream (SSE) */
   chatStream: async (
-    data: { message: string; system_prompt?: string; temperature?: number },
+    data: { message: string; system_prompt?: string; temperature?: number; context?: string[] },
     onChunk: (text: string) => void,
     onDone: () => void,
     onError: (err: Error) => void,
@@ -39,7 +47,11 @@ export const analysisAPI = {
     try {
       await sseClient.stream<void>(
         { url: '/analysis/chat/stream', body: data },
-        { onChunk, onResult: onDone },
+        {
+          onChunk,
+          onDone,
+          onError: (msg) => onError(new Error(msg)),
+        },
       )
     } catch (err) {
       onError(err as Error)
@@ -55,16 +67,15 @@ export const analysisAPI = {
     api.post('/analysis/workbench', data, opts),
 }
 
-/** AI API（兼容旧调用）— 内部转发到 /analysis 路由 */
+/** AI API（兼容旧调用）— 内部转发到 /analysis 路由。
+ *  注：AI 对话历史目前后端未提供查询端点（仅 POST /analysis/chat/messages 多轮对话，无 GET 历史检索），
+ *  故不再保留恒返回空数组的 getHistory 死桩；如需历史能力，请在后端新增 GET /analysis/chat/history 后在此接入。 */
 export const aiAPI = {
   /** 对话 — 对应 POST /analysis/chat */
   chat: (data: AIChatRequest, opts?: { signal?: AbortSignal }) =>
     api.post<AIChatResponse>('/analysis/chat', {
       message: data.message,
+      context: data.context,
       temperature: 0.1,
     }, opts),
-
-  /** 历史记录（后端无对应端点，返回空数组） */
-  getHistory: (_opts?: { signal?: AbortSignal }) =>
-    Promise.resolve([]),
 }

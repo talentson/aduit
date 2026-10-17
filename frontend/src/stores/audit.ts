@@ -50,8 +50,9 @@ export const useAuditStore = create<AuditState>((set, get) => ({
     const newController = new AbortController()
     set({ fetchProjectsAbortController: newController, loading: true, error: null })
     try {
-      const projects = await auditAPI.list({ signal: newController.signal })
+      const resp = await auditAPI.list({ signal: newController.signal }) as any
       if (newController.signal.aborted) return
+      const projects = Array.isArray(resp) ? resp : (resp?.items || resp?.data?.items || [])
       set({ projects: projects as AuditProject[], loading: false })
     } catch (error: unknown) {
       if (isAbortError(error)) return

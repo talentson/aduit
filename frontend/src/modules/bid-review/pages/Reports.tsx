@@ -20,24 +20,26 @@ import {
   DownloadOutlined,
   ReloadOutlined,
 } from '@ant-design/icons'
+import { useTranslation } from 'react-i18next'
 import { bidReviewAPI } from '../../../api'
 import { PageHeader, StatusTag } from '../../../components/common'
 import styles from './Reports.module.css'
 
-const REPORT_TYPES = [
-  { label: '符合性审查报告', value: 'compliance' },
-  { label: '串标检测报告', value: 'collusion' },
-  { label: '完整审查报告', value: 'full_review' },
-  { label: '汇总报告', value: 'summary' },
-]
-
 function Reports() {
+  const { t } = useTranslation()
   const [reports, setReports] = useState<any[]>([])
   const [loading, setLoading] = useState(false)
   const [modalOpen, setModalOpen] = useState(false)
   const [detailOpen, setDetailOpen] = useState(false)
   const [detailData, setDetailData] = useState<any>(null)
   const [form] = Form.useForm()
+
+  const REPORT_TYPES = [
+    { label: t('reports.typeCompliance'), value: 'compliance' },
+    { label: t('reports.typeCollusion'), value: 'collusion' },
+    { label: t('reports.typeFullReview'), value: 'full_review' },
+    { label: t('reports.typeSummary'), value: 'summary' },
+  ]
 
   useEffect(() => {
     fetchList()
@@ -47,9 +49,9 @@ function Reports() {
     setLoading(true)
     try {
       const response = await bidReviewAPI.reports.list() as any
-      setReports(response.data?.data || response.data || [])
+      setReports(response.items || response.data?.items || response.data || response || [])
     } catch {
-      message.error('加载报告列表失败')
+      message.error(t('reports.loadFailed'))
     } finally {
       setLoading(false)
     }
@@ -58,22 +60,22 @@ function Reports() {
   const handleCreate = async (values: any) => {
     try {
       await bidReviewAPI.reports.create(values)
-      message.success('创建成功')
+      message.success(t('reports.createSuccess'))
       setModalOpen(false)
       form.resetFields()
       fetchList()
     } catch {
-      message.error('创建失败')
+      message.error(t('reports.createFailed'))
     }
   }
 
   const handleDelete = async (id: string) => {
     try {
       await bidReviewAPI.reports.delete(id)
-      message.success('删除成功')
+      message.success(t('reports.deleteSuccess'))
       fetchList()
     } catch {
-      message.error('删除失败')
+      message.error(t('reports.deleteFailed'))
     }
   }
 
@@ -89,7 +91,7 @@ function Reports() {
       link.remove()
       window.URL.revokeObjectURL(url)
     } catch {
-      message.error('下载失败')
+      message.error(t('reports.downloadFailed'))
     }
   }
 
@@ -99,68 +101,68 @@ function Reports() {
       setDetailData(response.data?.data || response.data)
       setDetailOpen(true)
     } catch {
-      message.error('加载报告详情失败')
+      message.error(t('reports.detailLoadFailed'))
     }
   }
 
   const columns = [
     {
-      title: '报告名称',
+      title: t('reports.reportName'),
       dataIndex: 'title',
       key: 'title',
       ellipsis: true,
     },
     {
-      title: '项目',
+      title: t('reports.projectName'),
       dataIndex: 'project_name',
       key: 'project_name',
       ellipsis: true,
     },
     {
-      title: '类型',
+      title: t('reports.reportType'),
       dataIndex: 'type',
       key: 'type',
       width: 120,
       render: (type: string) => {
         const typeMap: Record<string, string> = {
-          compliance: '符合性',
-          collusion: '串标检测',
-          full_review: '完整审查',
-          summary: '汇总',
+          compliance: t('reports.typeComplianceShort'),
+          collusion: t('reports.typeCollusionShort'),
+          full_review: t('reports.typeFullReviewShort'),
+          summary: t('reports.typeSummaryShort'),
         }
         return <Tag>{typeMap[type] || type}</Tag>
       },
     },
     {
-      title: '状态',
+      title: t('reports.status'),
       dataIndex: 'status',
       key: 'status',
       width: 100,
       render: (status: string) => <StatusTag status={status} />,
     },
     {
-      title: '生成时间',
+      title: t('reports.createdAt'),
       dataIndex: 'created_at',
       key: 'created_at',
       width: 160,
     },
     {
-      title: '操作',
+      title: t('reports.action'),
       key: 'action',
       width: 200,
       render: (_: unknown, record: any) => (
         <Space>
           <Button size="small" icon={<EyeOutlined />} onClick={() => handleView(record.id)}>
-            查看
+            {t('reports.view')}
           </Button>
           {record.status === 'completed' && (
             <Button size="small" icon={<DownloadOutlined />} onClick={() => handleDownload(record.id)}>
-              下载
+              {t('reports.download')}
             </Button>
           )}
-          <Popconfirm title="确认删除？" onConfirm={() => handleDelete(record.id)}>
+          <Popconfirm title={t('reports.confirmDelete')} onConfirm={() => handleDelete(record.id)}>
             <Button size="small" danger icon={<DeleteOutlined />}>
-              删除
+              {t('reports.delete')}
             </Button>
           </Popconfirm>
         </Space>
@@ -171,15 +173,15 @@ function Reports() {
   return (
     <div className={styles.container}>
       <PageHeader
-        title="报告管理"
-        subtitle="管理和下载投标围标审查报告"
+        title={t('reports.title')}
+        subtitle={t('reports.subtitle')}
         extra={
           <Space>
             <Button icon={<ReloadOutlined />} onClick={fetchList} loading={loading}>
-              刷新
+              {t('common.refresh')}
             </Button>
             <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>
-              新建报告
+              {t('reports.createReport')}
             </Button>
           </Space>
         }
@@ -191,36 +193,36 @@ function Reports() {
           dataSource={reports}
           rowKey="id"
           loading={loading}
-          pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (total: number) => `共 ${total} 条` }}
+          pagination={{ pageSize: 10, showSizeChanger: true, showTotal: (total: number) => t('reports.totalItems', { total }) }}
           scroll={{ x: 1000, y: 'calc(100vh - 380px)' }}
         />
       </Card>
 
       <Modal
-        title="新建报告"
+        title={t('reports.createReport')}
         open={modalOpen}
         onCancel={() => setModalOpen(false)}
         onOk={() => form.submit()}
         width={600}
       >
         <Form form={form} layout="vertical" onFinish={handleCreate}>
-          <Form.Item name="title" label="报告名称" rules={[{ required: true, message: '请输入报告名称' }]}>
-            <Input placeholder="请输入报告名称" />
+          <Form.Item name="title" label={t('reports.reportName')} rules={[{ required: true, message: t('reports.reportNameRequired') }]}>
+            <Input placeholder={t('reports.reportNamePlaceholder')} />
           </Form.Item>
-          <Form.Item name="project_name" label="项目名称" rules={[{ required: true, message: '请输入项目名称' }]}>
-            <Input placeholder="请输入项目名称" />
+          <Form.Item name="project_name" label={t('reports.projectName')} rules={[{ required: true, message: t('reports.projectNameRequired') }]}>
+            <Input placeholder={t('reports.projectNamePlaceholder')} />
           </Form.Item>
-          <Form.Item name="project_id" label="项目编号" rules={[{ required: true, message: '请输入项目编号' }]}>
-            <Input placeholder="请输入项目编号" />
+          <Form.Item name="project_id" label={t('reports.projectId')} rules={[{ required: true, message: t('reports.projectIdRequired') }]}>
+            <Input placeholder={t('reports.projectIdPlaceholder')} />
           </Form.Item>
-          <Form.Item name="type" label="报告类型" rules={[{ required: true, message: '请选择报告类型' }]}>
-            <Select options={REPORT_TYPES} placeholder="请选择报告类型" />
+          <Form.Item name="type" label={t('reports.reportType')} rules={[{ required: true, message: t('reports.reportTypeRequired') }]}>
+            <Select options={REPORT_TYPES} placeholder={t('reports.reportTypePlaceholder')} />
           </Form.Item>
         </Form>
       </Modal>
 
       <Modal
-        title="报告详情"
+        title={t('reports.reportDetail')}
         open={detailOpen}
         onCancel={() => setDetailOpen(false)}
         footer={null}
@@ -228,14 +230,14 @@ function Reports() {
       >
         {detailData && (
           <Descriptions bordered column={1}>
-            <Descriptions.Item label="报告名称">{detailData.title}</Descriptions.Item>
-            <Descriptions.Item label="项目名称">{detailData.project_name}</Descriptions.Item>
-            <Descriptions.Item label="报告类型">{detailData.type}</Descriptions.Item>
-            <Descriptions.Item label="状态">
+            <Descriptions.Item label={t('reports.reportName')}>{detailData.title}</Descriptions.Item>
+            <Descriptions.Item label={t('reports.projectName')}>{detailData.project_name}</Descriptions.Item>
+            <Descriptions.Item label={t('reports.reportType')}>{detailData.type}</Descriptions.Item>
+            <Descriptions.Item label={t('reports.status')}>
               <StatusTag status={detailData.status} />
             </Descriptions.Item>
-            <Descriptions.Item label="生成时间">{detailData.created_at}</Descriptions.Item>
-            <Descriptions.Item label="备注">{detailData.remarks || '-'}</Descriptions.Item>
+            <Descriptions.Item label={t('reports.createdAt')}>{detailData.created_at}</Descriptions.Item>
+            <Descriptions.Item label={t('reports.remarks')}>{detailData.remarks || '-'}</Descriptions.Item>
           </Descriptions>
         )}
       </Modal>

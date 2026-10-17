@@ -3,7 +3,9 @@ import { Form, Input, Button, Card, message } from 'antd'
 import { UserOutlined, LockOutlined, MailOutlined, SafetyCertificateOutlined } from '@ant-design/icons'
 import { useNavigate, Link } from 'react-router-dom'
 import { useAuthStore } from '../../../stores/auth'
-import api from '../../../api/client'
+import { authAPI } from '../../../api'
+import { useTranslation } from 'react-i18next'
+import { PasswordStrength } from '../../../components/common'
 import styles from './Login.module.css'
 
 interface RegisterForm {
@@ -14,34 +16,31 @@ interface RegisterForm {
 }
 
 export default function Register() {
+  const { t } = useTranslation()
   const [loading, setLoading] = useState(false)
+  const [password, setPassword] = useState('')
   const navigate = useNavigate()
   const { login } = useAuthStore()
   const [form] = Form.useForm<RegisterForm>()
 
   const handleSubmit = async (values: RegisterForm) => {
     if (values.password !== values.confirmPassword) {
-      message.error('两次输入的密码不一致')
+      message.error(t('auth.passwordMismatch'))
       return
     }
 
     setLoading(true)
     try {
-      const response = await api.post('/auth/register', {
+      const data = await authAPI.register({
         username: values.username,
         email: values.email,
         password: values.password,
-      })
-
-      const data = response.data || response
-      const user = data.user
-      const token = data.access_token
-
-      login(token, data.refresh_token, user)
-      message.success('注册成功')
-      navigate('/dashboard')
-    } catch (err: any) {
-      const msg = err.message || '注册失败'
+      }) as any
+      login(data.access_token, data.refresh_token, data.user)
+      message.success(t('auth.registerSuccess'))
+      navigate('/dashboard', { replace: true })
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : t('auth.registerFailed')
       message.error(msg)
     } finally {
       setLoading(false)
@@ -53,7 +52,7 @@ export default function Register() {
       <Card className={styles.card} variant="borderless">
         <div className={styles.title}>
           <SafetyCertificateOutlined className={styles.titleIcon} />
-          <span>审计系统 - 注册</span>
+          <span>{t('auth.registerTitle')}</span>
         </div>
         <Form
           form={form}
@@ -63,55 +62,64 @@ export default function Register() {
           <Form.Item
             name="username"
             rules={[
-              { required: true, message: '请输入用户名' },
-              { pattern: /^[a-zA-Z0-9_]+$/, message: '用户名只能包含字母、数字和下划线' },
-              { min: 3, max: 50, message: '用户名长度为3-50个字符' },
+              { required: true, message: t('auth.usernameRequired') },
+              { pattern: /^[a-zA-Z0-9_]+$/, message: t('auth.usernameFormat') },
+              { min: 3, max: 50, message: t('auth.usernameLength') },
             ]}
           >
-            <Input prefix={<UserOutlined />} placeholder="用户名" />
+            <Input prefix={<UserOutlined />} placeholder={t('auth.username')} />
           </Form.Item>
           <Form.Item
             name="email"
             rules={[
-              { required: true, message: '请输入邮箱' },
-              { type: 'email', message: '请输入有效的邮箱地址' },
+              { required: true, message: t('auth.emailRequired') },
+              { type: 'email', message: t('auth.emailInvalid') },
             ]}
           >
-            <Input prefix={<MailOutlined />} placeholder="邮箱" />
+            <Input prefix={<MailOutlined />} placeholder={t('auth.emailPlaceholder')} />
           </Form.Item>
           <Form.Item
             name="password"
             rules={[
-              { required: true, message: '请输入密码' },
-              { min: 6, max: 128, message: '密码长度为6-128个字符' },
+              { required: true, message: t('auth.passwordRequired') },
+              // R63: Match backend minimum (8 chars) noted in Login; was 6.
+              { min: 8, message: t('auth.passwordLength') },
             ]}
           >
-            <Input.Password prefix={<LockOutlined />} placeholder="密码" />
+            <Input.Password
+              prefix={<LockOutlined />}
+              placeholder={t('auth.passwordPlaceholder')}
+              onChange={(e) => setPassword(e.target.value)}
+            />
           </Form.Item>
+          {/* R63: Show password strength inline as the user types (not only on submit) */}
+          <div className={styles.strengthBar}>
+            <PasswordStrength password={password} />
+          </div>
           <Form.Item
             name="confirmPassword"
             rules={[
-              { required: true, message: '请再次输入密码' },
+              { required: true, message: t('auth.passwordConfirmRequired') },
               ({ getFieldValue }) => ({
                 validator(_, value) {
                   if (!value || getFieldValue('password') === value) {
                     return Promise.resolve()
                   }
-                  return Promise.reject(new Error('两次输入的密码不一致'))
+                  return Promise.reject(new Error(t('auth.passwordMismatch')))
                 },
               }),
             ]}
           >
-            <Input.Password prefix={<LockOutlined />} placeholder="确认密码" />
+            <Input.Password prefix={<LockOutlined />} placeholder={t('auth.passwordConfirmPlaceholder')} />
           </Form.Item>
           <Form.Item>
             <Button type="primary" htmlType="submit" loading={loading} block>
-              注册
+              {t('auth.registerButton')}
             </Button>
           </Form.Item>
           <Form.Item>
             <div style={{ textAlign: 'center' }}>
-              已有账号？<Link to="/login">立即登录</Link>
+              {t('auth.alreadyHaveAccount')}<Link to="/login">{t('auth.loginNow')}</Link>
             </div>
           </Form.Item>
         </Form>

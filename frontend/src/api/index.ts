@@ -1,16 +1,11 @@
 // API 模块 - 仅导出对应真实后端路由的模块
 import api from './client'
-import { auditAPI } from './audit'
-import { bidReviewAPI } from './bid-review'
-import { bankFlowAPI } from './bank-flow'
-import { syncAPI, projectSyncAPI } from './sync'
-import { knowledgeAPI } from './knowledge'
-import { dataCollectionAPI } from './data-collection'
 
 export { auditAPI } from './audit'
 export { authAPI } from './auth'
 export { settingsAPI } from './settings'
 export { knowledgeAPI, knowledgeGraphAPI } from './knowledge'
+export type { GraphNode, GraphEdge, GraphData } from './knowledge'
 export { analysisAPI, aiAPI } from './ai'
 export { documentAPI } from './document'
 export { bidReviewAPI } from './bid-review'
@@ -43,27 +38,61 @@ export type {
 } from './realtime'
 export { default as api } from './client'
 export { dashboardAPI } from './dashboard'
+export { casesAPI, rulesAPI } from './cases'
+export type { CaseItem, DomainRule } from './cases'
+export { releaseAPI } from './release'
+export type { CheckUpdateResponse } from './release'
+export { aggregateAPI } from './aggregate'
+export { knowledgeBulkAPI } from './knowledge-bulk'
+export { workpapersAPI } from './workpapers'
+export { dashboardV2API } from './dashboard-v2'
+export { healthAPI } from './health'
+export { systemAPI } from './system'
+export { adminAPI } from './admin'
+export { backupAPI } from './backup'
+export { dbconnAPI } from './dbconn'
+export { crossrefAPI } from './crossref'
+export { stateAPI } from './state'
+export { samplingAPI } from './sampling'
+export { maskingAPI } from './masking'
+export { surveyAPI } from './survey'
 
-// 取证单 API — 对应后端 /evidences 路由（复用 auditAPI 的证据端点）
+// 取证单 API — 对应后端 /projects/{project_id}/evidences 和 /projects/evidences/{id} 路由
+// 后端证据端点嵌套在项目下,前端需传入 projectId
 export const forensicsAPI = {
-  list: (opts?: { signal?: AbortSignal }) =>
-    api.get('/evidences/', opts?.signal ? { signal: opts.signal } : {}),
-  create: (data: Record<string, unknown>, opts?: { signal?: AbortSignal }) =>
-    api.post('/evidences/', data, opts?.signal ? { signal: opts.signal } : {}),
+  list: (projectId: string, opts?: { signal?: AbortSignal }) =>
+    api.get(`/projects/${projectId}/evidences`, opts?.signal ? { signal: opts.signal } : {}),
+  create: (projectId: string, data: Record<string, unknown>, opts?: { signal?: AbortSignal }) =>
+    api.post(`/projects/${projectId}/evidences`, data, opts?.signal ? { signal: opts.signal } : {}),
   update: (id: string, data: Record<string, unknown>, opts?: { signal?: AbortSignal }) =>
-    api.put(`/evidences/${id}`, data, opts?.signal ? { signal: opts.signal } : {}),
+    api.put(`/projects/evidences/${id}`, data, opts?.signal ? { signal: opts.signal } : {}),
   delete: (id: string, opts?: { signal?: AbortSignal }) =>
-    api.delete(`/evidences/${id}`, opts?.signal ? { signal: opts.signal } : {}),
+    api.delete(`/projects/evidences/${id}`, opts?.signal ? { signal: opts.signal } : {}),
   generateLegalProvisions: (id: string, opts?: { signal?: AbortSignal }) =>
-    api.post(`/evidences/${id}/legal-provisions`, {}, opts?.signal ? { signal: opts.signal } : {}),
+    api.post(`/projects/evidences/${id}/legal-provisions`, {}, opts?.signal ? { signal: opts.signal } : {}),
   getAIAssistance: (id: string, prompt: string, opts?: { signal?: AbortSignal }) =>
-    api.post(`/evidences/${id}/ai-assist`, { prompt }, opts?.signal ? { signal: opts.signal } : {}),
+    api.post(`/projects/evidences/${id}/ai-assist`, { prompt }, opts?.signal ? { signal: opts.signal } : {}),
+  /** AI自动生成取证单 — POST /projects/evidence/ai-generate */
+  aiGenerate: (projectId: string, opts?: { signal?: AbortSignal }) =>
+    api.post('/projects/evidence/ai-generate', { project_id: projectId }, opts?.signal ? { signal: opts.signal } : {}),
+  /** 提交复核 (draft→pending) — POST /projects/evidence/{id}/review */
+  review: (evidenceId: string, opts?: { signal?: AbortSignal }) =>
+    api.post(`/projects/evidence/${evidenceId}/review`, {}, opts?.signal ? { signal: opts.signal } : {}),
+  /** 复核通过 (pending→confirmed) — POST /projects/evidence/{id}/confirm */
+  confirm: (evidenceId: string, opts?: { signal?: AbortSignal }) =>
+    api.post(`/projects/evidence/${evidenceId}/confirm`, {}, opts?.signal ? { signal: opts.signal } : {}),
+  /** 驳回 (pending→draft) — POST /projects/evidence/{id}/reject */
+  reject: (evidenceId: string, reason?: string, opts?: { signal?: AbortSignal }) =>
+    api.post(`/projects/evidence/${evidenceId}/reject`, reason ? { reason } : {}, opts?.signal ? { signal: opts.signal } : {}),
 }
 
 // 工作底稿 API — 对应后端 /workpapers 路由
+// 注意:后端 list 端点要求 project_id 必填参数
 export const workingPaperAPI = {
-  list: (opts?: { signal?: AbortSignal }) =>
-    api.get('/workpapers/', opts?.signal ? { signal: opts.signal } : {}),
+  list: (projectId: string, opts?: { signal?: AbortSignal }) =>
+    api.get('/workpapers/', { params: { project_id: projectId }, ...(opts?.signal ? { signal: opts.signal } : {}) }),
+  get: (id: string, opts?: { signal?: AbortSignal }) =>
+    api.get(`/workpapers/${id}`, opts?.signal ? { signal: opts.signal } : {}),
   create: (data: Record<string, unknown>, opts?: { signal?: AbortSignal }) =>
     api.post('/workpapers/', data, opts?.signal ? { signal: opts.signal } : {}),
   update: (id: string, data: Record<string, unknown>, opts?: { signal?: AbortSignal }) =>
@@ -72,4 +101,7 @@ export const workingPaperAPI = {
     api.delete(`/workpapers/${id}`, opts?.signal ? { signal: opts.signal } : {}),
   generateFromForensics: (forensicsId: string, template: string, opts?: { signal?: AbortSignal }) =>
     api.post('/workpapers/generate-from-forensics', { forensics_id: forensicsId, template }, opts?.signal ? { signal: opts.signal } : {}),
+  /** 获取工作底稿关联的取证单列表 */
+  listEvidences: (id: string, opts?: { signal?: AbortSignal }) =>
+    api.get(`/workpapers/${id}/evidences`, opts?.signal ? { signal: opts.signal } : {}),
 }

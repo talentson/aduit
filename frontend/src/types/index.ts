@@ -2,11 +2,13 @@ export interface User {
   id: string
   username: string
   role: string
-  email?: string
+  email?: string | null
+  is_active?: boolean
+  created_at?: string | null
   full_name?: string
   phone?: string
   mfa_enabled?: boolean
-  last_login?: string
+  last_login?: string | null
 }
 
 export interface AuthState {
@@ -22,12 +24,21 @@ export interface LoginRequest {
   password: string
 }
 
-export interface LoginResponse {
+export interface LoginSuccessResponse {
   access_token: string
   refresh_token: string
-  token_type: string
+  token_type?: string
+  mfa_required: false
   user: User
 }
+
+export interface MFARequiredResponse {
+  mfa_required: true
+  mfa_token: string
+  user: User
+}
+
+export type LoginResponse = LoginSuccessResponse | MFARequiredResponse
 
 export interface RegisterRequest {
   username: string
@@ -39,18 +50,79 @@ export interface AuditProject {
   id: string
   name: string
   description: string
-  status: ProjectStatus
-  workflow_stage: string | null
+  status: string
+  workflow_stage?: string | null
   document_count: number
   evidence_count: number
+  issue_count?: number
+  created_by?: string | null
   created_at: string | null
+  updated_at?: string | null
+  // 审计类型与规划元数据（新建项目-类型自动识别 + 标准资料/成果目录规划）
+  audit_type?: string | null
+  audit_object?: string | null
+  audit_period?: string | null
+  audit_scope?: string | null
+  folder_plan?: AuditFolderPlan | null
+  setup?: {
+    classification?: AuditTypeClassification
+    scaffold_dirs?: number
+    readme?: string
+  } | null
 }
 
 export type ProjectStatus = 'draft' | 'in_progress' | 'completed' | 'archived'
 
+/** 审计类型识别结果 */
+export interface AuditTypeClassification {
+  type_key: string
+  type_name: string
+  confidence: number
+  reasons: string[]
+  candidates: { type_key: string; type_name: string; score: number }[]
+  method: string
+}
+
+/** 标准资料/成果目录规划 */
+export interface AuditFolderSpec {
+  code: string
+  name: string
+  group: string
+  purpose: string
+  doc_categories: string[]
+  dir: string
+}
+
+export interface AuditFolderPlan {
+  type_key: string
+  type_name: string
+  description: string
+  plan_template_key: string
+  material_folders: AuditFolderSpec[]
+  result_folders: AuditFolderSpec[]
+  checklist: { folder: string; category: string }[]
+  naming_rules: string[]
+}
+
+/** 审计类型可选项（与后端 AUDIT_TYPE_REGISTRY 对齐） */
+export const AUDIT_TYPE_OPTIONS: { key: string; name: string }[] = [
+  { key: 'budget', name: '预算执行及决算草案审计' },
+  { key: 'construction', name: '建设项目审计' },
+  { key: 'special_fund', name: '专项资金审计' },
+  { key: 'economic_responsibility', name: '经济责任审计' },
+  { key: 'fiscal', name: '财政审计（综合）' },
+  { key: 'enterprise', name: '企业审计' },
+  { key: 'general', name: '通用审计' },
+]
+
 export interface CreateProjectRequest {
   name: string
   description: string
+  audit_type?: string | null
+  audit_object?: string | null
+  audit_period?: string | null
+  audit_scope?: string | null
+  auto_scaffold?: boolean
 }
 
 export interface Document {
@@ -68,22 +140,26 @@ export interface Document {
 
 export interface Evidence {
   id: string
-  issue_title: string
-  issue_description?: string
-  issue?: string
+  project_id: string
+  issue: string
+  basic_situation?: string | null
   regulation_basis?: string | null
   amount?: number | null
-  status: EvidenceStatus
+  severity?: string | null
+  source_doc?: string | null
+  status: string
+  rejection_reason?: string | null
   created_at: string
+  issue_title?: string
+  issue_description?: string
   updated_at?: string
-  project_id: string
   document_id?: string
   evidence_content?: string
   source_file?: string
   file_path?: string
 }
 
-export type EvidenceStatus = 'draft' | 'confirmed' | 'rejected'
+export type EvidenceStatus = 'draft' | 'pending' | 'confirmed' | 'rejected' | 'high_priority'
 
 export interface KnowledgeItem {
   id: string
@@ -91,10 +167,11 @@ export interface KnowledgeItem {
   content: string
   category: string
   tags?: string[]
-  vector_id: string | null
-  version: number
-  created_at: string
-  updated_at: string
+  source?: string
+  vector_id?: string | null
+  version?: number
+  created_at?: string | null
+  updated_at?: string | null
 }
 
 export interface SearchRequest {
@@ -305,30 +382,44 @@ export interface UpdateSyncTaskRequest {
 
 export interface NotificationSettings {
   email_notifications: boolean
-  push_notifications: boolean
-  task_reminders: boolean
-  report_notifications: boolean
+  in_app_notifications: boolean
+  audit_task_assigned: boolean
+  audit_task_completed: boolean
+  evidence_created: boolean
+  report_generated: boolean
+  workpaper_reviewed: boolean
+  system_maintenance: boolean
 }
 
 export interface UpdateNotificationSettingsRequest {
   email_notifications?: boolean
-  push_notifications?: boolean
-  task_reminders?: boolean
-  report_notifications?: boolean
+  in_app_notifications?: boolean
+  audit_task_assigned?: boolean
+  audit_task_completed?: boolean
+  evidence_created?: boolean
+  report_generated?: boolean
+  workpaper_reviewed?: boolean
+  system_maintenance?: boolean
 }
 
 export interface SystemSettings {
-  default_audit_type: string
-  max_upload_size: number
-  session_timeout: number
-  llm_provider: string
+  theme: string
+  language: string
+  timezone: string
+  date_format: string
+  page_size: number
+  auto_save_draft: boolean
+  show_tutorial: boolean
 }
 
 export interface UpdateSystemSettingsRequest {
-  default_audit_type?: string
-  max_upload_size?: number
-  session_timeout?: number
-  llm_provider?: string
+  theme?: string
+  language?: string
+  timezone?: string
+  date_format?: string
+  page_size?: number
+  auto_save_draft?: boolean
+  show_tutorial?: boolean
 }
 
 export interface RuleEvaluationResult {
@@ -378,9 +469,18 @@ export interface BankFlowTransaction {
   id: string
   date: string
   description: string
+  counterparty?: string
+  counterparty_account?: string
   amount: number
-  category: string
+  debit?: number
+  credit?: number
+  balance?: number
+  direction?: string
+  category?: string
   is_anomaly: boolean
+  anomaly_type?: string
+  anomaly_severity?: string
+  anomaly_title?: string
 }
 
 export type Knowledge = KnowledgeItem

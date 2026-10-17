@@ -4,7 +4,6 @@
  * 全局可用的 ⌘K 搜索/命令入口
  */
 import React, { useEffect, useState, useRef, useMemo } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { useHotkey } from '../../hooks'
 import { useOnClickOutside } from '../../hooks'
 
@@ -34,7 +33,6 @@ export function CommandPalette({
   const [selected, setSelected] = useState(0)
   const containerRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
-  const navigate = useNavigate()
 
   useHotkey(hotkey, () => setOpen(o => !o), { ctrl: true })
   useOnClickOutside(containerRef, () => setOpen(false), open)

@@ -145,6 +145,8 @@ export default function AppSidebar({ collapsed }: { collapsed: boolean }) {
       onOpenChange={setOpenKeys}
       onClick={handleMenuClick}
       items={mapMenuItems(SIDEBAR_MENU)}
+      // R67: Provide an accessible name for the navigation menu (WCAG 1.3.1)
+      aria-label="主导航菜单"
       style={{ borderRight: 0, height: '100%', overflow: 'auto' }}
     />
   )

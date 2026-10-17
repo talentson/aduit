@@ -1,4 +1,4 @@
-import { Upload, Button, message } from 'antd'
+import { Upload, message } from 'antd'
 import { UploadOutlined } from '@ant-design/icons'
 import type { UploadFile } from 'antd'
 import { useState } from 'react'

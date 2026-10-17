@@ -12,23 +12,23 @@
  *  - 数组分组/去重
  */
 
-export function debounce<T extends (...args: any[]) => any>(
+export function debounce<T extends (...args: unknown[]) => unknown>(
   fn: T,
   delay: number
 ): (...args: Parameters<T>) => void {
   let timer: ReturnType<typeof setTimeout> | null = null
-  return function (this: any, ...args: Parameters<T>) {
+  return function (this: unknown, ...args: Parameters<T>) {
     if (timer) clearTimeout(timer)
     timer = setTimeout(() => fn.apply(this, args), delay)
   }
 }
 
-export function throttle<T extends (...args: any[]) => any>(
+export function throttle<T extends (...args: unknown[]) => unknown>(
   fn: T,
   interval: number
 ): (...args: Parameters<T>) => void {
   let last = 0
-  return function (this: any, ...args: Parameters<T>) {
+  return function (this: unknown, ...args: Parameters<T>) {
     const now = Date.now()
     if (now - last >= interval) {
       last = now
@@ -38,8 +38,8 @@ export function throttle<T extends (...args: any[]) => any>(
 }
 
 export function uuid(): string {
-  if (typeof crypto !== 'undefined' && (crypto as any).randomUUID) {
-    return (crypto as any).randomUUID()
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return crypto.randomUUID()
   }
   // Fallback
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
@@ -51,17 +51,17 @@ export function uuid(): string {
 
 export function deepClone<T>(obj: T): T {
   if (obj === null || typeof obj !== 'object') return obj
-  if (obj instanceof Date) return new Date(obj.getTime()) as any
-  if (Array.isArray(obj)) return obj.map(deepClone) as any
-  if (obj instanceof Map) return new Map(Array.from(obj.entries()).map(([k, v]) => [k, deepClone(v)])) as any
-  if (obj instanceof Set) return new Set(Array.from(obj).map(deepClone)) as any
-  const result: any = {}
+  if (obj instanceof Date) return new Date(obj.getTime()) as unknown as T
+  if (Array.isArray(obj)) return obj.map(deepClone) as unknown as T
+  if (obj instanceof Map) return new Map(Array.from(obj.entries()).map(([k, v]) => [k, deepClone(v)])) as unknown as T
+  if (obj instanceof Set) return new Set(Array.from(obj).map(deepClone)) as unknown as T
+  const result: Record<string, unknown> = {}
   for (const key in obj) {
     if (Object.prototype.hasOwnProperty.call(obj, key)) {
-      result[key] = deepClone((obj as any)[key])
+      result[key] = deepClone((obj as Record<string, unknown>)[key])
     }
   }
-  return result
+  return result as unknown as T
 }
 
 export function safeJsonParse<T = unknown>(text: string, fallback: T | null = null): T | null {
@@ -107,9 +107,10 @@ export function formatPercent(value: number, decimals = 1, locale = 'zh-CN'): st
   }).format(value)
 }
 
-export function formatDate(input: Date | string | number, locale = 'zh-CN'): string {
+export function formatDate(input: Date | string | number | null | undefined, locale = 'zh-CN', fallback = '-'): string {
+  if (input === null || input === undefined || input === '') return fallback
   const d = new Date(input)
-  if (isNaN(d.getTime())) return ''
+  if (isNaN(d.getTime())) return fallback
   return d.toLocaleString(locale, {
     year: 'numeric',
     month: '2-digit',
@@ -164,7 +165,7 @@ export function uniqueBy<T, K>(arr: T[], keyFn: (item: T) => K): T[] {
 }
 
 export function pick<T extends object, K extends keyof T>(obj: T, keys: K[]): Pick<T, K> {
-  const result: any = {}
+  const result = {} as Pick<T, K>
   for (const k of keys) {
     if (k in obj) result[k] = obj[k]
   }
@@ -172,9 +173,9 @@ export function pick<T extends object, K extends keyof T>(obj: T, keys: K[]): Pi
 }
 
 export function omit<T extends object, K extends keyof T>(obj: T, keys: K[]): Omit<T, K> {
-  const result: any = { ...obj }
+  const result = { ...obj } as Omit<T, K>
   for (const k of keys) {
-    delete result[k]
+    delete (result as Record<string, unknown>)[k as string]
   }
   return result
 }

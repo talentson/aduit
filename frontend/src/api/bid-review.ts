@@ -63,7 +63,7 @@ export const bidReviewAPI = {
 
   analyzeComplianceStream: (documentText: string, title?: string, opts?: { signal?: AbortSignal }) => {
     const token = useAuthStore.getState().token
-    const baseUrl = import.meta.env.VITE_API_BASE_URL || ''
+    const baseUrl = import.meta.env.VITE_API_BASE_URL || '/api/v1'
     const fetchOpts: RequestInit = {
       method: 'POST',
       headers: {
@@ -73,7 +73,7 @@ export const bidReviewAPI = {
       body: JSON.stringify({ document_text: documentText, title }),
     }
     if (opts?.signal) fetchOpts.signal = opts.signal
-    return fetch(`${baseUrl}/api/v1/bid-review/compliance/analyze-stream`, fetchOpts)
+    return fetch(`${baseUrl}/bid-review/compliance/analyze-stream`, fetchOpts)
   },
 
   analyzeCollusion: (documentText: string, title?: string, opts?: { signal?: AbortSignal }) =>
@@ -81,7 +81,7 @@ export const bidReviewAPI = {
 
   analyzeCollusionStream: (documentText: string, title?: string, opts?: { signal?: AbortSignal }) => {
     const token = useAuthStore.getState().token
-    const baseUrl = import.meta.env.VITE_API_BASE_URL || ''
+    const baseUrl = import.meta.env.VITE_API_BASE_URL || '/api/v1'
     const fetchOpts: RequestInit = {
       method: 'POST',
       headers: {
@@ -91,7 +91,7 @@ export const bidReviewAPI = {
       body: JSON.stringify({ document_text: documentText, title }),
     }
     if (opts?.signal) fetchOpts.signal = opts.signal
-    return fetch(`${baseUrl}/api/v1/bid-review/collusion/analyze-stream`, fetchOpts)
+    return fetch(`${baseUrl}/bid-review/collusion/analyze-stream`, fetchOpts)
   },
 
   analyzeFullReview: (documentText: string, title?: string, opts?: { signal?: AbortSignal }) =>
@@ -108,6 +108,58 @@ export const bidReviewAPI = {
 
   deleteRecord: (id: string, opts?: { signal?: AbortSignal }) =>
     api.delete(`/bid-review/records/${id}`, opts?.signal ? { signal: opts.signal } : {}),
+
+  uploadDocuments: (
+    files: File[],
+    projectName: string,
+    opts?: { signal?: AbortSignal }
+  ) => {
+    const formData = new FormData()
+    formData.append('project_name', projectName)
+    files.forEach(f => formData.append('files', f))
+    const token = useAuthStore.getState().token
+    const baseUrl = import.meta.env.VITE_API_BASE_URL || '/api/v1'
+    const fetchOpts: RequestInit = {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    }
+    if (opts?.signal) fetchOpts.signal = opts.signal
+    return fetch(`${baseUrl}/bid-review/documents/upload`, fetchOpts).then(r => {
+      if (!r.ok) throw new Error(`上传失败: ${r.status} ${r.statusText}`)
+      return r.json()
+    })
+  },
+
+  getBatchResult: (batchId: string, opts?: { signal?: AbortSignal }) =>
+    api.get(`/bid-review/documents/batch/${batchId}`, opts?.signal ? { signal: opts.signal } : {}),
+
+  getImageMatches: (batchId: string, severity?: string, opts?: { signal?: AbortSignal }) =>
+    api.get(`/bid-review/documents/batch/${batchId}/image-matches`, {
+      params: severity ? { severity } : {},
+      ...(opts?.signal ? { signal: opts.signal } : {}),
+    }),
+
+  getImageUrl: (imageId: string) =>
+    `${import.meta.env.VITE_API_BASE_URL || '/api/v1'}/bid-review/documents/image/${imageId}`,
+
+  getSupportedFormats: (opts?: { signal?: AbortSignal }) =>
+    api.get('/bid-review/collusion/supported-formats', opts?.signal ? { signal: opts.signal } : {}),
+
+  detectCollusion: (data: { project_name: string; control_price?: number; bidders?: unknown[] }, opts?: { signal?: AbortSignal }) =>
+    api.post('/bid-review/collusion/detect', data, opts?.signal ? { signal: opts.signal } : {}),
+
+  screenCrossProject: (projects: unknown[], opts?: { signal?: AbortSignal }) =>
+    api.post('/bid-review/collusion/screen-cross-project', { projects }, opts?.signal ? { signal: opts.signal } : {}),
+
+  assessEvidenceChain: (detectionId: string, opts?: { signal?: AbortSignal }) =>
+    api.get('/bid-review/collusion/evidence-chain', { params: { detection_id: detectionId }, ...(opts?.signal ? { signal: opts.signal } : {}) }),
+
+  runComplianceCheck: (data: Record<string, unknown>, opts?: { signal?: AbortSignal }) =>
+    api.post('/bid-review/compliance/check', data, opts?.signal ? { signal: opts.signal } : {}),
+
+  runFullReview: (data: Record<string, unknown>, opts?: { signal?: AbortSignal }) =>
+    api.post('/bid-review/full-review/run', data, opts?.signal ? { signal: opts.signal } : {}),
 
   collusion: collusionAPI,
   compliance: complianceAPI,

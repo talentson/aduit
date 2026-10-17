@@ -40,7 +40,7 @@ function FullReview() {
     setLoading(true)
     try {
       const response = await bidReviewAPI.fullReview.list() as any
-      setItems(response.data?.data || response.data || [])
+      setItems(response.items || response.data?.items || response.data || response || [])
     } catch {
       message.error('加载完整审查列表失败')
     } finally {
@@ -82,7 +82,7 @@ function FullReview() {
 
   const handleRunReview = async (projectId: string) => {
     try {
-      await bidReviewAPI.fullReview.runFullReview(projectId)
+      await bidReviewAPI.runFullReview({ project_id: projectId })
       message.success('完整审查已启动，请等待完成')
       fetchList()
     } catch {

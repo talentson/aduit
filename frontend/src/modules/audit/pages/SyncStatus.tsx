@@ -19,6 +19,7 @@ import {
 import { auditAPI, projectSyncAPI } from '../../../api'
 import { PageHeader } from '../../../components/common'
 import type { ProjectSyncStatus, DataSourceStatus } from '../../../types'
+import { formatDate } from '../../../utils/helpers'
 import styles from './SyncStatus.module.css'
 
 const SOURCE_STATUS_MAP: Record<string, { color: string; icon: React.ReactNode }> = {
@@ -41,7 +42,10 @@ function SyncStatus() {
     setLoading(true)
     try {
       const response = await auditAPI.getProjects()
-      const projectList = (response as any)?.data || response || []
+      const result = response as any
+      const projectList = Array.isArray(result?.items) ? result.items
+        : Array.isArray(result?.data) ? result.data
+        : Array.isArray(result) ? result : []
       const syncStatuses: ProjectSyncStatus[] = await Promise.all(
         projectList.map(async (p: { id: string; name: string }) => {
           try {
@@ -51,8 +55,8 @@ function SyncStatus() {
               project_id: p.id,
               project_name: p.name,
               data_sources: data.data_sources || [],
-              overall_progress: data.overall_progress || 0,
-              last_sync_at: data.last_sync_at,
+              overall_progress: data.overall_progress ?? data.sync_status === 'completed' ? 100 : 0,
+              last_sync_at: data.last_sync_at || data.last_synced_at || data.synced_at,
             }
           } catch {
             return {
@@ -126,7 +130,7 @@ function SyncStatus() {
       dataIndex: 'last_sync_at',
       key: 'last_sync_at',
       width: 160,
-      render: (time: string) => (time ? new Date(time).toLocaleString() : '从未同步'),
+      render: (time: string) => formatDate(time, 'zh-CN', '从未同步'),
     },
     {
       title: '操作',
@@ -187,9 +191,7 @@ function SyncStatus() {
                             {source.status}
                           </Tag>
                           <Space split={<span style={{ color: '#d9d9d9' }}>|</span>}>
-                            {source.last_sync_at && (
-                              <span>最后同步: {new Date(source.last_sync_at).toLocaleString()}</span>
-                            )}
+                            <span>最后同步: {formatDate(source.last_sync_at, 'zh-CN', '从未同步')}</span>
                             {source.record_count != null && (
                               <span>
                                 记录: {source.record_count}/{source.total_records}

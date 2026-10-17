@@ -4,119 +4,203 @@ import {
   Button,
   Space,
   Modal,
-  Form,
   Input,
   Select,
   message,
   Popconfirm,
-  Steps,
   Descriptions,
   Divider,
   Tag,
+  Tabs,
 } from 'antd'
 import {
-  PlusOutlined,
   FileTextOutlined,
   EditOutlined,
   DeleteOutlined,
-  DownloadOutlined,
+  EyeOutlined,
   SyncOutlined,
-  RocketOutlined,
+  LinkOutlined,
 } from '@ant-design/icons'
-import { workingPaperAPI } from '../../../api'
-import type { ColumnsType } from 'antd/es/table'
+import { useNavigate } from 'react-router-dom'
+import { workingPaperAPI, auditAPI } from '../../../api'
 import { PageHeader, DataTable, PageSkeleton } from '../../../components/common'
 import type { DataTableColumn } from '../../../components/common/DataTable'
 import styles from './WorkingPaper.module.css'
 
-interface WorkingPaper {
+const { TextArea } = Input
+
+/** 工作底稿数据 — 匹配后端 WorkPaperResponse */
+interface WorkPaperItem {
   id: string
-  forensics_id?: string
-  project_name: string
-  template: string
-  status: 'draft' | 'generating' | 'completed'
-  created_at: string
-  updated_at: string
+  project_id: string
+  title: string
+  objective: string
+  procedures: string[]
+  findings: Record<string, unknown>[]
+  conclusion: string
+  status: string
+  prepared_by: string | null
+  reviewed_by: string | null
+  review_note: string
+  format: string
+  content: string
+  byte_size: number
+  version: number
+  created_at: string | null
+  updated_at: string | null
 }
 
-const templateOptions = [
-  { value: 'standard', label: '标准模板' },
-  { value: 'detailed', label: '详细模板' },
-  { value: 'simple', label: '简化模板' },
-]
-
-const templatePreview: Record<string, string[]> = {
-  standard: ['基本信息', '审计目标', '审计范围', '审计程序', '审计证据', '审计发现', '审计结论', '附件'],
-  detailed: ['项目概况', '审计依据', '审计方法', '审计内容', '问题清单', '法规引用', '整改建议', '底稿附件'],
-  simple: ['事实描述', '证据清单', '初步结论'],
+/** 关联取证单数据 */
+interface LinkedEvidence {
+  id: string
+  issue: string
+  amount: number | null
+  status: string
+  created_at: string | null
+  regulation_basis?: string | null
 }
 
 const statusMap: Record<string, { color: string; text: string }> = {
   draft: { color: 'default', text: '草稿' },
-  generating: { color: 'processing', text: '生成中' },
-  completed: { color: 'success', text: '已完成' },
+  in_review: { color: 'processing', text: '审核中' },
+  approved: { color: 'success', text: '已通过' },
+  rejected: { color: 'error', text: '已驳回' },
+  archived: { color: 'default', text: '已归档' },
+}
+
+/** 简易 Markdown → HTML 转换（不引入额外依赖） */
+function simpleMarkdownToHtml(md: string): string {
+  if (!md) return ''
+  let html = md
+    // 转义 HTML 特殊字符
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+  // 标题
+  html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>')
+  html = html.replace(/^## (.+)$/gm, '<h2>$1</h2>')
+  html = html.replace(/^# (.+)$/gm, '<h1>$1</h1>')
+  // 粗体
+  html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+  // 行内代码
+  html = html.replace(/`([^`]+)`/g, '<code>$1</code>')
+  // 引用
+  html = html.replace(/^&gt; (.+)$/gm, '<blockquote>$1</blockquote>')
+  // 无序列表
+  html = html.replace(/^- (.+)$/gm, '<li>$1</li>')
+  // 有序列表
+  html = html.replace(/^(\d+)\. (.+)$/gm, '<li>$2</li>')
+  // 段落（连续空行分段）
+  html = html.replace(/\n{2,}/g, '</p><p>')
+  // 换行
+  html = html.replace(/\n/g, '<br/>')
+  // 包裹在段落中
+  html = `<p>${html}</p>`
+  // 清理空段落
+  html = html.replace(/<p>\s*<\/p>/g, '')
+  return html
 }
 
 export default function WorkingPaper() {
+  const navigate = useNavigate()
   const [loading, setLoading] = useState(false)
-  const [data, setData] = useState<WorkingPaper[]>([])
-  const [modalVisible, setModalVisible] = useState(false)
-  const [previewVisible, setPreviewVisible] = useState(false)
-  const [selectedItem, setSelectedItem] = useState<WorkingPaper | null>(null)
-  const [form] = Form.useForm()
-  const [generating, setGenerating] = useState(false)
-  const [currentStep, setCurrentStep] = useState(0)
+  const [data, setData] = useState<WorkPaperItem[]>([])
+  const [detailVisible, setDetailVisible] = useState(false)
+  const [editVisible, setEditVisible] = useState(false)
+  const [selectedItem, setSelectedItem] = useState<WorkPaperItem | null>(null)
+  const [linkedEvidences, setLinkedEvidences] = useState<LinkedEvidence[]>([])
+  const [evidencesLoading, setEvidencesLoading] = useState(false)
+  const [editContent, setEditContent] = useState('')
+  const [editMode, setEditMode] = useState<'edit' | 'preview'>('edit')
+  const [editTitle, setEditTitle] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [projects, setProjects] = useState<{ id: string; name: string }[]>([])
+  const [selectedProjectId, setSelectedProjectId] = useState<string | undefined>()
 
   useEffect(() => {
-    fetchData()
+    fetchProjects()
   }, [])
 
-  const fetchData = async () => {
+  const fetchProjects = async () => {
+    try {
+      const response = await auditAPI.list({ page: 1, page_size: 100 })
+      const items = ((response as any)?.data?.items || (response as any)?.items || []) as any[]
+      const projectList = items.map((p: any) => ({ id: p.id, name: p.name }))
+      setProjects(projectList)
+      if (projectList.length > 0 && !selectedProjectId) {
+        setSelectedProjectId(projectList[0]!.id)
+      }
+    } catch {
+      setProjects([])
+    }
+  }
+
+  useEffect(() => {
+    if (selectedProjectId) {
+      fetchData(selectedProjectId)
+    } else {
+      setData([])
+    }
+  }, [selectedProjectId])
+
+  const fetchData = async (projectId: string) => {
     setLoading(true)
     try {
-      const response = await workingPaperAPI.list()
-      const papers = (response as any)?.papers || (response as any)?.data || response || []
+      const response = await workingPaperAPI.list(projectId)
+      const papers = (response as any)?.data?.items || (response as any)?.data || response || []
       setData(Array.isArray(papers) ? papers : [])
     } catch {
-      message.error('获取数据失败')
+      message.error('获取工作底稿列表失败')
       setData([])
     } finally {
       setLoading(false)
     }
   }
 
-  const handleCreate = () => {
-    setSelectedItem(null)
-    form.resetFields()
-    setModalVisible(true)
-    setCurrentStep(0)
-  }
-
-  const handleEdit = (record: WorkingPaper) => {
+  /** 查看详情 — 同时加载关联取证单 */
+  const handleView = async (record: WorkPaperItem) => {
     setSelectedItem(record)
-    form.setFieldsValue(record)
-    setModalVisible(true)
-  }
-
-  const handlePreview = (record: WorkingPaper) => {
-    setSelectedItem(record)
-    setPreviewVisible(true)
-  }
-
-  const handleSubmit = async () => {
+    setDetailVisible(true)
+    // 加载关联取证单
+    setEvidencesLoading(true)
+    setLinkedEvidences([])
     try {
-      const values = await form.validateFields()
-      if (selectedItem) {
-        await workingPaperAPI.update(selectedItem.id, values)
-        message.success('更新成功')
-      } else {
-        await workingPaperAPI.generateFromForensics(values.forensics_id, values.template)
-        message.success('工作底稿生成成功')
-      }
-      setModalVisible(false)
-      fetchData()
+      const resp = await workingPaperAPI.listEvidences(record.id) as any
+      const items = resp?.data?.items || resp?.items || resp?.data || []
+      setLinkedEvidences(Array.isArray(items) ? items : [])
     } catch {
-      message.error('操作失败')
+      setLinkedEvidences([])
+    } finally {
+      setEvidencesLoading(false)
+    }
+  }
+
+  /** 编辑工作底稿 */
+  const handleEdit = (record: WorkPaperItem) => {
+    setSelectedItem(record)
+    setEditTitle(record.title)
+    setEditContent(record.content || '')
+    setEditMode('edit')
+    setEditVisible(true)
+  }
+
+  /** 保存编辑 */
+  const handleSave = async () => {
+    if (!selectedItem) return
+    setSaving(true)
+    try {
+      await workingPaperAPI.update(selectedItem.id, {
+        title: editTitle,
+        content: editContent,
+        conclusion: selectedItem.conclusion,
+      })
+      message.success('保存成功')
+      setEditVisible(false)
+      if (selectedProjectId) fetchData(selectedProjectId)
+    } catch {
+      message.error('保存失败')
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -124,63 +208,23 @@ export default function WorkingPaper() {
     try {
       await workingPaperAPI.delete(id)
       message.success('删除成功')
-      fetchData()
+      if (selectedProjectId) fetchData(selectedProjectId)
     } catch {
       message.error('删除失败')
     }
   }
 
-  const handleGenerateFromForensics = async () => {
-    try {
-      const values = await form.validateFields()
-      if (!values.forensics_id) {
-        message.error('请选择取证单')
-        return
-      }
-      setGenerating(true)
-      setCurrentStep(1)
-      await workingPaperAPI.generateFromForensics(values.forensics_id, values.template)
-      setCurrentStep(2)
-      message.success('工作底稿生成完成')
-      setGenerating(false)
-      setModalVisible(false)
-      fetchData()
-    } catch {
-      message.error('生成失败')
-      setGenerating(false)
-    }
+  /** 跳转到取证单页面 */
+  const goToForensics = () => {
+    navigate('/forensics')
   }
 
-  const columns: DataTableColumn<WorkingPaper>[] = [
+  const columns: DataTableColumn<WorkPaperItem>[] = [
     {
-      title: 'ID',
-      dataIndex: 'id',
-      key: 'id',
-      width: 100,
-      render: (id: string) => <Tag>{id}</Tag>,
-    },
-    {
-      title: '关联取证单',
-      dataIndex: 'forensics_id',
-      key: 'forensics_id',
-      width: 120,
-      render: (id: string) => id ? <Tag color="blue">{id}</Tag> : <span style={{ color: '#8c8c8c' }}>无</span>,
-    },
-    {
-      title: '项目名称',
-      dataIndex: 'project_name',
-      key: 'project_name',
+      title: '标题',
+      dataIndex: 'title',
+      key: 'title',
       ellipsis: true,
-    },
-    {
-      title: '模板',
-      dataIndex: 'template',
-      key: 'template',
-      width: 100,
-      render: (template: string) => {
-        const t = templateOptions.find(opt => opt.value === template)
-        return <Tag>{t?.label || template}</Tag>
-      },
     },
     {
       title: '状态',
@@ -193,25 +237,39 @@ export default function WorkingPaper() {
       },
     },
     {
+      title: '版本',
+      dataIndex: 'version',
+      key: 'version',
+      width: 70,
+      render: (v: number) => `v${v || 1}`,
+    },
+    {
+      title: '格式',
+      dataIndex: 'format',
+      key: 'format',
+      width: 80,
+      render: (format: string) => <Tag>{format || 'markdown'}</Tag>,
+    },
+    {
       title: '创建时间',
       dataIndex: 'created_at',
       key: 'created_at',
       width: 160,
-      render: (text: string) => new Date(text).toLocaleString(),
+      render: (text: string) => text ? new Date(text).toLocaleString() : '-',
     },
     {
       title: '操作',
       key: 'action',
       width: 200,
-      render: (_: unknown, record: WorkingPaper) => (
+      render: (_: unknown, record: WorkPaperItem) => (
         <Space size="small">
-          <Button type="link" size="small" icon={<FileTextOutlined />} onClick={() => handlePreview(record)}>
-            预览
+          <Button type="link" size="small" icon={<EyeOutlined />} onClick={() => handleView(record)}>
+            查看
           </Button>
           <Button type="link" size="small" icon={<EditOutlined />} onClick={() => handleEdit(record)}>
             编辑
           </Button>
-          <Popconfirm title="确认删除?" onConfirm={() => handleDelete(record.id)}>
+          <Popconfirm title="确认删除此工作底稿?" onConfirm={() => handleDelete(record.id)}>
             <Button type="link" size="small" danger icon={<DeleteOutlined />}>
               删除
             </Button>
@@ -231,11 +289,17 @@ export default function WorkingPaper() {
         title="审计工作底稿"
         extra={
           <Space>
-            <Button icon={<SyncOutlined />} onClick={fetchData}>
+            <Select
+              placeholder="选择审计项目"
+              style={{ width: 240 }}
+              value={selectedProjectId}
+              onChange={(v) => setSelectedProjectId(v)}
+              options={projects.map(p => ({ value: p.id, label: p.name }))}
+              showSearch
+              optionFilterProp="label"
+            />
+            <Button icon={<SyncOutlined />} onClick={() => selectedProjectId && fetchData(selectedProjectId)} disabled={!selectedProjectId}>
               刷新
-            </Button>
-            <Button type="primary" icon={<PlusOutlined />} onClick={handleCreate}>
-              生成工作底稿
             </Button>
           </Space>
         }
@@ -243,7 +307,7 @@ export default function WorkingPaper() {
 
       <div className={styles.section}>
         <Card>
-          <DataTable<WorkingPaper>
+          <DataTable<WorkPaperItem>
             columns={columns}
             data={data}
             loading={loading}
@@ -257,129 +321,136 @@ export default function WorkingPaper() {
         </Card>
       </div>
 
+      {/* ─── 详情弹窗 ─── */}
       <Modal
-        title="生成工作底稿"
-        open={modalVisible}
-        onOk={handleSubmit}
-        onCancel={() => setModalVisible(false)}
-        width={700}
-        footer={
-          selectedItem
-            ? [
-                <Button key="cancel" onClick={() => setModalVisible(false)}>取消</Button>,
-                <Button key="submit" type="primary" onClick={handleSubmit}>保存</Button>,
-              ]
-            : [
-                <Button key="cancel" onClick={() => setModalVisible(false)}>取消</Button>,
-                <Button
-                  key="generate"
-                  type="primary"
-                  icon={<RocketOutlined />}
-                  loading={generating}
-                  onClick={handleGenerateFromForensics}
-                >
-                  从取证单生成
-                </Button>,
-              ]
-        }
-      >
-        <Steps current={currentStep} style={{ marginBottom: 24 }}>
-          <Steps.Step title="选择来源" />
-          <Steps.Step title="生成中" />
-          <Steps.Step title="完成" />
-        </Steps>
-
-        <Form form={form} layout="vertical">
-          <Form.Item label="来源类型" name="source_type" rules={[{ required: true }]}>
-            <Select
-              placeholder="选择底稿来源"
-              options={[
-                { value: 'forensics', label: '从取证单生成' },
-                { value: 'custom', label: '自定义创建' },
-              ]}
-            />
-          </Form.Item>
-
-          <Form.Item label="关联取证单" name="forensics_id">
-            <Select
-              placeholder="请选择取证单"
-              options={[
-                { value: 'FR-001', label: 'FR-001 - 2024年度财务审计' },
-                { value: 'FR-002', label: 'FR-002 - 内部控制审计' },
-                { value: 'FR-003', label: 'FR-003 - 专项审计调查' },
-              ]}
-            />
-          </Form.Item>
-
-          <Form.Item label="项目名称" name="project_name" rules={[{ required: true, message: '请输入项目名称' }]}>
-            <Input placeholder="请输入项目名称" />
-          </Form.Item>
-
-          <Form.Item label="模板选择" name="template" rules={[{ required: true, message: '请选择模板' }]}>
-            <Select placeholder="选择底稿模板" options={templateOptions} />
-          </Form.Item>
-
-          <Divider />
-
-          <h5>模板预览</h5>
-          <Card size="small" style={{ background: '#fafafa' }}>
-            <Space direction="vertical" wrap>
-              {(form.getFieldValue('template')
-                ? templatePreview[form.getFieldValue('template') as string] ?? templatePreview.standard
-                : templatePreview.standard
-              )?.map((item, index) => (
-                <Tag key={index} style={{ marginBottom: 4 }}>{item}</Tag>
-              ))}
-            </Space>
-          </Card>
-        </Form>
-      </Modal>
-
-      <Modal
-        title="工作底稿预览"
-        open={previewVisible}
-        onCancel={() => setPreviewVisible(false)}
+        title="工作底稿详情"
+        open={detailVisible}
+        onCancel={() => setDetailVisible(false)}
         footer={[
-          <Button key="close" onClick={() => setPreviewVisible(false)}>关闭</Button>,
-          <Button key="export" type="primary" icon={<DownloadOutlined />}>导出</Button>,
+          <Button key="close" onClick={() => setDetailVisible(false)}>关闭</Button>,
         ]}
-        width={800}
+        width={900}
       >
         {selectedItem && (
           <div>
             <Descriptions bordered column={2} style={{ marginBottom: 16 }}>
-              <Descriptions.Item label="底稿编号">{selectedItem.id}</Descriptions.Item>
-              <Descriptions.Item label="关联取证单">{selectedItem.forensics_id || '无'}</Descriptions.Item>
-              <Descriptions.Item label="项目名称">{selectedItem.project_name}</Descriptions.Item>
-              <Descriptions.Item label="模板">
-                {templateOptions.find(t => t.value === selectedItem.template)?.label}
-              </Descriptions.Item>
+              <Descriptions.Item label="底稿ID">{selectedItem.id?.slice(0, 8)}</Descriptions.Item>
+              <Descriptions.Item label="标题" span={3}>{selectedItem.title}</Descriptions.Item>
               <Descriptions.Item label="状态">
-                <Tag color={statusMap[selectedItem.status]?.color ?? 'default'}>{statusMap[selectedItem.status]?.text ?? selectedItem.status}</Tag>
+                <Tag color={statusMap[selectedItem.status]?.color ?? 'default'}>
+                  {statusMap[selectedItem.status]?.text ?? selectedItem.status}
+                </Tag>
               </Descriptions.Item>
-              <Descriptions.Item label="创建时间">{selectedItem.created_at}</Descriptions.Item>
+              <Descriptions.Item label="版本">v{selectedItem.version}</Descriptions.Item>
+              <Descriptions.Item label="创建时间">{selectedItem.created_at ? new Date(selectedItem.created_at).toLocaleString() : '-'}</Descriptions.Item>
+              <Descriptions.Item label="更新时间">{selectedItem.updated_at ? new Date(selectedItem.updated_at).toLocaleString() : '-'}</Descriptions.Item>
             </Descriptions>
 
-            <Divider>模板内容</Divider>
+            {/* 关联取证单区域 */}
+            <Divider orientation="left">
+              <LinkOutlined /> 关联取证单
+            </Divider>
+            {evidencesLoading ? (
+              <p>加载中...</p>
+            ) : linkedEvidences.length > 0 ? (
+              <div>
+                {linkedEvidences.map((ev, _idx) => (
+                  <Card key={ev.id} size="small" style={{ marginBottom: 8, background: '#fafafa' }}>
+                    <Descriptions column={2} size="small">
+                      <Descriptions.Item label="取证单ID">
+                        <Button type="link" size="small" onClick={goToForensics}>
+                          {ev.id?.slice(0, 8)}
+                        </Button>
+                      </Descriptions.Item>
+                      <Descriptions.Item label="状态">
+                        <Tag>{ev.status}</Tag>
+                      </Descriptions.Item>
+                      <Descriptions.Item label="问题描述" span={2}>
+                        {ev.issue || '-'}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="法规依据">
+                        {(ev as any).regulation_basis || '-'}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="涉及金额">
+                        {ev.amount != null ? `¥ ${ev.amount.toLocaleString()}` : '-'}
+                      </Descriptions.Item>
+                    </Descriptions>
+                  </Card>
+                ))}
+              </div>
+            ) : (
+              <p style={{ color: '#999' }}>暂无关联取证单</p>
+            )}
 
-            <Card size="small">
-              <h5>一、基本信息</h5>
-              <p>审计项目：{selectedItem.project_name}</p>
-              <p>审计期间：2023年度</p>
-              <p>被审计单位：某财政局</p>
+            {/* 工作底稿内容预览 */}
+            <Divider orientation="left">
+              <FileTextOutlined /> 底稿内容
+            </Divider>
+            <Card size="small" style={{ background: '#fafafa', maxHeight: 400, overflow: 'auto' }}>
+              <div
+                dangerouslySetInnerHTML={{ __html: simpleMarkdownToHtml(selectedItem.content || '') }}
+              />
             </Card>
+          </div>
+        )}
+      </Modal>
 
-            <Card size="small" style={{ marginTop: 16 }}>
-              <h5>二、审计目标</h5>
-              <p>验证财务报表的真实性、合法性和效益性</p>
-            </Card>
+      {/* ─── 编辑弹窗 ─── */}
+      <Modal
+        title="编辑工作底稿"
+        open={editVisible}
+        onCancel={() => setEditVisible(false)}
+        width={900}
+        footer={[
+          <Button key="cancel" onClick={() => setEditVisible(false)}>取消</Button>,
+          <Button key="save" type="primary" loading={saving} onClick={handleSave}>保存</Button>,
+        ]}
+      >
+        {selectedItem && (
+          <div>
+            <div style={{ marginBottom: 12 }}>
+              <span style={{ marginRight: 8, fontWeight: 500 }}>标题：</span>
+              <Input
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                style={{ width: 'calc(100% - 60px)' }}
+                placeholder="工作底稿标题"
+              />
+            </div>
 
-            <Card size="small" style={{ marginTop: 16 }}>
-              <h5>三、审计程序</h5>
-              <p>1. 内部控制测试</p>
-              <p>2. 实质性程序</p>
-              <p>3. 数据分析</p>
-            </Card>
+            <Tabs
+              activeKey={editMode}
+              onChange={(key) => setEditMode(key as 'edit' | 'preview')}
+              items={[
+                {
+                  key: 'edit',
+                  label: '编辑',
+                  children: (
+                    <TextArea
+                      value={editContent}
+                      onChange={(e) => setEditContent(e.target.value)}
+                      rows={20}
+                      style={{ fontFamily: 'monospace', fontSize: 13 }}
+                      placeholder="请编辑 Markdown 内容..."
+                    />
+                  ),
+                },
+                {
+                  key: 'preview',
+                  label: '预览',
+                  children: (
+                    <Card
+                      size="small"
+                      style={{ background: '#fafafa', minHeight: 400, maxHeight: 500, overflow: 'auto' }}
+                    >
+                      <div
+                        dangerouslySetInnerHTML={{ __html: simpleMarkdownToHtml(editContent) }}
+                      />
+                    </Card>
+                  ),
+                },
+              ]}
+            />
           </div>
         )}
       </Modal>

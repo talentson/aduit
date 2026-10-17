@@ -23,6 +23,7 @@ import {
   BookOutlined,
   ClearOutlined,
 } from '@ant-design/icons'
+import { useTranslation } from 'react-i18next'
 import { aiAPI } from '../../../api'
 import { PageHeader } from '../../../components/common'
 import styles from './AIAssistant.module.css'
@@ -37,27 +38,13 @@ interface ChatMessage {
   timestamp: Date
 }
 
-const QUICK_QUESTIONS = [
-  { icon: <AuditOutlined />, text: '如何发现资金挪用问题？', tag: '审计技巧' },
-  { icon: <FileTextOutlined />, text: '审计报告的标准格式是什么？', tag: '文书规范' },
-  { icon: <BankOutlined />, text: '银行流水异常有哪些特征？', tag: '银行分析' },
-  { icon: <BookOutlined />, text: '哪些法规针对专项资金的？', tag: '法规查询' },
-]
-
-const CONTEXT_PRESETS = [
-  { value: 'none', label: '无特定上下文' },
-  { value: 'audit', label: '审计分析' },
-  { value: 'knowledge', label: '知识库' },
-  { value: 'document', label: '文档处理' },
-  { value: 'bank_flow', label: '银行流水' },
-]
-
 function AIAssistant() {
+  const { t } = useTranslation()
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome',
       role: 'assistant',
-      content: '您好！我是审计AI助手，可以帮助您：\n\n• 解答审计相关问题\n• 提供审计技巧和建议\n• 辅助审计分析和决策\n• 解释审计法规政策\n\n请随时向我提问！',
+      content: t('aiAssistant.welcomeMessage'),
       timestamp: new Date(),
     },
   ])
@@ -65,6 +52,21 @@ function AIAssistant() {
   const [loading, setLoading] = useState(false)
   const [selectedContext, setSelectedContext] = useState('none')
   const messagesEndRef = useRef<HTMLDivElement>(null)
+
+  const QUICK_QUESTIONS = [
+    { icon: <AuditOutlined />, text: t('aiAssistant.qq1'), tag: t('aiAssistant.qq1Tag') },
+    { icon: <FileTextOutlined />, text: t('aiAssistant.qq2'), tag: t('aiAssistant.qq2Tag') },
+    { icon: <BankOutlined />, text: t('aiAssistant.qq3'), tag: t('aiAssistant.qq3Tag') },
+    { icon: <BookOutlined />, text: t('aiAssistant.qq4'), tag: t('aiAssistant.qq4Tag') },
+  ]
+
+  const CONTEXT_PRESETS = [
+    { value: 'none', label: t('aiAssistant.contextNone') },
+    { value: 'audit', label: t('aiAssistant.contextAudit') },
+    { value: 'knowledge', label: t('aiAssistant.contextKnowledge') },
+    { value: 'document', label: t('aiAssistant.contextDocument') },
+    { value: 'bank_flow', label: t('aiAssistant.contextBankFlow') },
+  ]
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -93,18 +95,18 @@ function AIAssistant() {
       const assistantMessage: ChatMessage = {
         id: (Date.now() + 1).toString(),
         role: 'assistant',
-        content: (response as any)?.response || (response as any)?.data || response?.answer || '抱歉，我无法处理这个请求。',
+        content: response?.content || t('aiAssistant.serviceUnavailable'),
         timestamp: new Date(),
       }
       setMessages((prev) => [...prev, assistantMessage])
     } catch {
-      message.error('AI助手响应失败，请稍后重试')
+      message.error(t('aiAssistant.responseFailed'))
       setMessages((prev) => [
         ...prev,
         {
           id: (Date.now() + 1).toString(),
           role: 'assistant',
-          content: '抱歉，服务暂时不可用。请检查网络连接或稍后重试。',
+          content: t('aiAssistant.serviceUnavailable'),
           timestamp: new Date(),
         },
       ])
@@ -118,7 +120,7 @@ function AIAssistant() {
       {
         id: 'welcome',
         role: 'assistant',
-        content: '对话已清空。请开始新的对话！',
+        content: t('aiAssistant.chatCleared'),
         timestamp: new Date(),
       },
     ])
@@ -134,18 +136,18 @@ function AIAssistant() {
   return (
     <div className={styles.container}>
       <PageHeader
-        title="AI审计助手"
-        subtitle="智能问答，辅助审计分析和决策"
+        title={t('aiAssistant.title')}
+        subtitle={t('aiAssistant.subtitle')}
         extra={
           <Button type="text" icon={<ClearOutlined />} onClick={handleClear}>
-            清空对话
+            {t('aiAssistant.clearChat')}
           </Button>
         }
       />
 
       <div className={styles.chatLayout}>
         <div className={styles.chatMain}>
-          <Card className={styles.chatCard} bodyStyle={{ height: '100%', overflow: 'auto', padding: '16px' }}>
+          <Card className={styles.chatCard} styles={{ body: { height: '100%', overflow: 'auto', padding: '16px' } }}>
             <List
               dataSource={messages}
               renderItem={(item) => (
@@ -189,7 +191,7 @@ function AIAssistant() {
           <Card className={styles.inputCard}>
             <Space direction="vertical" style={{ width: '100%' }} size="middle">
               <Space>
-                <Text strong>上下文：</Text>
+                <Text strong>{t('aiAssistant.contextLabel')}</Text>
                 <Select
                   value={selectedContext}
                   onChange={setSelectedContext}
@@ -202,7 +204,7 @@ function AIAssistant() {
                   value={inputValue}
                   onChange={(e) => setInputValue(e.target.value)}
                   onKeyDown={handleKeyPress}
-                  placeholder="输入您的问题，按Enter发送..."
+                  placeholder={t('aiAssistant.inputPlaceholder')}
                   autoSize={{ minRows: 1, maxRows: 4 }}
                   style={{ flex: 1 }}
                 />
@@ -213,7 +215,7 @@ function AIAssistant() {
                   loading={loading}
                   disabled={!inputValue.trim()}
                 >
-                  发送
+                  {t('aiAssistant.sendButton')}
                 </Button>
               </Space.Compact>
             </Space>
@@ -221,7 +223,7 @@ function AIAssistant() {
         </div>
 
         <div className={styles.chatSidebar}>
-          <Card title={<Space><BulbOutlined />快捷问题</Space>} size="small">
+          <Card title={<Space><BulbOutlined />{t('aiAssistant.quickQuestions')}</Space>} size="small">
             <List
               dataSource={QUICK_QUESTIONS}
               renderItem={(item) => (
@@ -243,21 +245,21 @@ function AIAssistant() {
             />
           </Card>
 
-          <Card title="使用提示" size="small" className={styles.tipsCard}>
+          <Card title={t('aiAssistant.tips')} size="small" className={styles.tipsCard}>
             <Space direction="vertical" size="small">
-              <Tag color="blue">支持上下文</Tag>
+              <Tag color="blue">{t('aiAssistant.tipContext')}</Tag>
               <Text type="secondary" style={{ fontSize: 12 }}>
-                选择不同的上下文可以获得更精准的回答
+                {t('aiAssistant.tipContextDesc')}
               </Text>
               <Divider style={{ margin: '8px 0' }} />
-              <Tag color="green">审计技巧</Tag>
+              <Tag color="green">{t('aiAssistant.tipSkills')}</Tag>
               <Text type="secondary" style={{ fontSize: 12 }}>
-                可以询问审计方法和发现问题的技巧
+                {t('aiAssistant.tipSkillsDesc')}
               </Text>
               <Divider style={{ margin: '8px 0' }} />
-              <Tag color="orange">法规查询</Tag>
+              <Tag color="orange">{t('aiAssistant.tipRegulation')}</Tag>
               <Text type="secondary" style={{ fontSize: 12 }}>
-                可以询问相关法规的具体条款
+                {t('aiAssistant.tipRegulationDesc')}
               </Text>
             </Space>
           </Card>

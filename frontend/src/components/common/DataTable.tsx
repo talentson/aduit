@@ -1,5 +1,5 @@
 import { useState, useMemo, useCallback } from 'react'
-import { Table, Input, Select, DatePicker, Space, Button } from 'antd'
+import { Table, Input, DatePicker, Space, Button, Empty } from 'antd'
 import type { ColumnsType, TableProps } from 'antd/es/table'
 import type { FilterValue, SorterResult } from 'antd/es/table/interface'
 import { SearchOutlined, ReloadOutlined, FilterOutlined } from '@ant-design/icons'
@@ -13,6 +13,7 @@ export interface DataTableColumn<T> {
   title: string
   dataIndex?: keyof T | string
   width?: number
+  align?: 'left' | 'center' | 'right'
   fixed?: 'left' | 'right' | boolean
   sorter?: boolean | ((a: T, b: T) => number)
   filterType?: ColumnFilterType
@@ -37,6 +38,8 @@ export interface DataTableProps<T extends object> extends Omit<TableProps<T>, 'c
   pageSizeOptions?: number[]
   onRowClick?: (record: T) => void
   error?: string
+  // R68: Optional retry callback shown in the error state for network failures
+  onRetry?: () => void
 }
 
 function buildAntColumns<T extends object>(
@@ -53,6 +56,8 @@ function buildAntColumns<T extends object>(
       title: col.title,
       dataIndex: col.dataIndex,
       width: col.width,
+      align: col.align,
+      fixed: col.fixed,
       render: col.render,
       ellipsis: col.ellipsis,
     }
@@ -172,6 +177,7 @@ export default function DataTable<T extends object>({
   pageSizeOptions = [10, 20, 50, 100],
   onRowClick,
   error,
+  onRetry,
   ...restProps
 }: DataTableProps<T>) {
   const [filters, setFilters] = useState<Record<string, FilterValue | null>>({})
@@ -261,37 +267,28 @@ export default function DataTable<T extends object>({
   if (error) {
     return (
       <div style={{ padding: 40, textAlign: 'center' }}>
-        <p>{error}</p>
+        <Empty
+          description={error}
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+        />
+        {/* R68: Offer a retry action for network/transient errors */}
+        {onRetry && (
+          <Button
+            type="primary"
+            icon={<ReloadOutlined />}
+            onClick={onRetry}
+            style={{ marginTop: 16 }}
+            aria-label="重试加载"
+          >
+            重试
+          </Button>
+        )}
       </div>
     )
   }
 
   return (
-    <Table<T>
-      columns={antColumns}
-      dataSource={paginatedData}
-      loading={loading}
-      rowKey={rowKey as string}
-      pagination={
-        enablePagination
-          ? {
-              current: pagination.current,
-              pageSize: pagination.pageSize,
-              total: filteredData.length,
-              pageSizeOptions,
-              showSizeChanger: true,
-              showQuickJumper: true,
-              showTotal: (total) => `共 ${total} 条`,
-            }
-          : false
-      }
-      onChange={handleTableChange}
-      onRow={(record) => ({
-        onClick: () => onRowClick?.(record),
-        style: onRowClick ? { cursor: 'pointer' } : undefined,
-      })}
-      {...restProps}
-    >
+    <div>
       {enableFiltering && (
         <div style={{ marginBottom: 16 }}>
           <Button icon={<ReloadOutlined />} onClick={handleResetFilters}>
@@ -299,6 +296,31 @@ export default function DataTable<T extends object>({
           </Button>
         </div>
       )}
-    </Table>
+      <Table<T>
+        columns={antColumns}
+        dataSource={paginatedData}
+        loading={loading}
+        rowKey={rowKey as string}
+        pagination={
+          enablePagination
+            ? {
+                current: pagination.current,
+                pageSize: pagination.pageSize,
+                total: filteredData.length,
+                pageSizeOptions,
+                showSizeChanger: true,
+                showQuickJumper: true,
+                showTotal: (total) => `共 ${total} 条`,
+              }
+            : false
+        }
+        onChange={handleTableChange}
+        onRow={(record) => ({
+          onClick: () => onRowClick?.(record),
+          style: onRowClick ? { cursor: 'pointer' } : undefined,
+        })}
+        {...restProps}
+      />
+    </div>
   )
 }

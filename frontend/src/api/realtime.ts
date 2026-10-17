@@ -31,8 +31,8 @@ export interface SSEOptions {
   reconnectMs?: number
   /** 最大重试次数,0 表示无限,默认 10 */
   maxRetries?: number
-  /** 用户 ID,用于定向消息 */
-  userId?: string
+  /** 认证token(必填) */
+  token?: string
   /** 错误回调 */
   onError?: (err: Event) => void
   /** 连接状态变化 */
@@ -50,7 +50,7 @@ export interface SSESubscription {
 function resolveBaseURL(baseUrl?: string): string {
   if (baseUrl) return baseUrl.replace(/\/$/, '')
   return (
-    (import.meta as any).env?.VITE_API_BASE_URL || '/api/v1'
+    import.meta.env?.VITE_API_BASE_URL || '/api/v1'
   ).replace(/\/$/, '')
 }
 
@@ -70,9 +70,9 @@ export function subscribeSSE<T = unknown>(
   options: SSEOptions = {},
 ): SSESubscription {
   const base = resolveBaseURL(options.baseUrl)
-  const url = `${base}/realtime/sse/${encodeURIComponent(channel)}${
-    options.userId ? `?user_id=${encodeURIComponent(options.userId)}` : ''
-  }`
+  const token = options.token || ''
+  const sep = channel.includes('?') ? '&' : '?'
+  const url = `${base}/realtime/sse/${encodeURIComponent(channel)}${sep}token=${encodeURIComponent(token)}`
 
   let es: EventSource | null = null
   let retryCount = 0
@@ -180,14 +180,13 @@ export interface WSConnection {
  */
 export function connectWS(
   path: string = '/realtime/ws',
-  options: { baseUrl?: string } = {},
+  options: { baseUrl?: string; token?: string } = {},
 ): WSConnection {
   const base = resolveBaseURL(options.baseUrl)
-  // base 可能是 /api/v1 这样的相对路径,转 ws URL
+  const token = options.token || ''
   let wsBase: string
   if (typeof window !== 'undefined') {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    // 若是绝对 URL(http://...),替换协议
     if (base.startsWith('http')) {
       wsBase = base.replace(/^https?:/, protocol === 'wss:' ? 'wss:' : 'ws:')
     } else {
@@ -197,7 +196,8 @@ export function connectWS(
     wsBase = `ws://localhost${base}`
   }
 
-  const ws = new WebSocket(`${wsBase}${path}`)
+  const separator = path.includes('?') ? '&' : '?'
+  const ws = new WebSocket(`${wsBase}${path}${separator}token=${encodeURIComponent(token)}`)
   const messageHandlers = new Set<(msg: RealtimeMessage) => void>()
   const statusHandlers = new Set<(s: WSConnection['readyState']) => void>()
 

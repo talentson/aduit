@@ -25,27 +25,144 @@ import {
   SaveOutlined,
   SafetyOutlined,
 } from '@ant-design/icons'
+import { useTranslation } from 'react-i18next'
 import { authAPI, settingsAPI } from '../../../api'
 import { useAuthStore } from '../../../stores/auth'
 import { PageHeader } from '../../../components/common'
+// R64: Reuse shared accessible password-strength indicator
+import { PasswordStrength } from '../../../components/common'
 import styles from './Settings.module.css'
 
 const { Text } = Typography
 
 function Settings() {
+  const { t } = useTranslation()
   const [loading, setLoading] = useState(false)
   const [profileLoading, setProfileLoading] = useState(false)
   const [passwordLoading, setPasswordLoading] = useState(false)
   const [mfaModalVisible, setMfaModalVisible] = useState(false)
-  const [mfaSetupData, setMfaSetupData] = useState<{ secret: string; qr_code_url: string } | null>(null)
+  const [mfaSetupData, setMfaSetupData] = useState<{ secret: string; provisioning_uri: string } | null>(null)
+  // R64: Track new-password value to drive the inline strength indicator
+  const [newPassword, setNewPassword] = useState('')
   const [form] = Form.useForm()
   const [passwordForm] = Form.useForm()
   const [mfaForm] = Form.useForm()
+  const [notifForm] = Form.useForm()
+  const [systemForm] = Form.useForm()
   const { user, setUser } = useAuthStore()
+  const [_notifSettings, setNotifSettings] = useState({
+    email_notifications: true,
+    in_app_notifications: true,
+    audit_task_assigned: true,
+    audit_task_completed: true,
+    evidence_created: true,
+    report_generated: true,
+    workpaper_reviewed: true,
+    system_maintenance: false,
+  })
+  const [_systemSettings, setSystemSettings] = useState({
+    theme: 'light',
+    language: 'zh-CN',
+    timezone: 'Asia/Shanghai',
+    date_format: 'YYYY-MM-DD',
+    page_size: 20,
+    auto_save_draft: true,
+    show_tutorial: true,
+  })
+  const [notifLoading, setNotifLoading] = useState(false)
+  const [systemLoading, setSystemLoading] = useState(false)
 
   useEffect(() => {
     fetchCurrentUser()
+    fetchNotificationSettings()
+    fetchSystemSettings()
   }, [])
+
+  const fetchNotificationSettings = async () => {
+    try {
+      const data = await settingsAPI.getNotificationSettings() as any
+      const settings = {
+        email_notifications: data?.email_notifications ?? true,
+        in_app_notifications: data?.in_app_notifications ?? true,
+        audit_task_assigned: data?.audit_task_assigned ?? true,
+        audit_task_completed: data?.audit_task_completed ?? true,
+        evidence_created: data?.evidence_created ?? true,
+        report_generated: data?.report_generated ?? true,
+        workpaper_reviewed: data?.workpaper_reviewed ?? true,
+        system_maintenance: data?.system_maintenance ?? false,
+      }
+      setNotifSettings(settings)
+      notifForm.setFieldsValue(settings)
+    } catch {
+      // silent - use defaults
+    }
+  }
+
+  const fetchSystemSettings = async () => {
+    try {
+      const data = await settingsAPI.getSystemSettings() as any
+      const settings = {
+        theme: data?.theme || 'light',
+        language: data?.language || 'zh-CN',
+        timezone: data?.timezone || 'Asia/Shanghai',
+        date_format: data?.date_format || 'YYYY-MM-DD',
+        page_size: data?.page_size || 20,
+        auto_save_draft: data?.auto_save_draft ?? true,
+        show_tutorial: data?.show_tutorial ?? true,
+      }
+      setSystemSettings(settings)
+      systemForm.setFieldsValue(settings)
+    } catch {
+      // silent - use defaults
+    }
+  }
+
+  const handleSaveNotifications = async () => {
+    setNotifLoading(true)
+    try {
+      const values = await notifForm.validateFields()
+      await settingsAPI.updateNotificationSettings({
+        email_notifications: values.email_notifications,
+        in_app_notifications: values.in_app_notifications,
+        audit_task_assigned: values.audit_task_assigned,
+        audit_task_completed: values.audit_task_completed,
+        evidence_created: values.evidence_created,
+        report_generated: values.report_generated,
+        workpaper_reviewed: values.workpaper_reviewed,
+        system_maintenance: values.system_maintenance,
+      })
+      setNotifSettings(values)
+      message.success('通知设置已保存')
+    } catch (err: any) {
+      if (err?.errorFields) return
+      message.error(err?.message || '保存通知设置失败')
+    } finally {
+      setNotifLoading(false)
+    }
+  }
+
+  const handleSaveSystemSettings = async () => {
+    setSystemLoading(true)
+    try {
+      const values = await systemForm.validateFields()
+      await settingsAPI.updateSystemSettings({
+        theme: values.theme,
+        language: values.language,
+        timezone: values.timezone,
+        date_format: values.date_format,
+        page_size: Number(values.page_size),
+        auto_save_draft: values.auto_save_draft,
+        show_tutorial: values.show_tutorial,
+      })
+      setSystemSettings(values)
+      message.success('系统设置已保存')
+    } catch (err: any) {
+      if (err?.errorFields) return
+      message.error(err?.message || '保存系统设置失败')
+    } finally {
+      setSystemLoading(false)
+    }
+  }
 
   const fetchCurrentUser = async () => {
     setProfileLoading(true)
@@ -72,10 +189,14 @@ function Settings() {
         full_name: values.display_name,
         phone: values.phone,
       })
-      message.success('个人资料更新成功')
+      message.success(t('settings.profileUpdateSuccess'))
       await fetchCurrentUser()
-    } catch {
-      message.error('保存失败，请检查输入内容')
+    } catch (err: any) {
+      // R65: Surface the actual backend message (already user-friendly via the
+      // client interceptor) instead of a generic string. Form-validation
+      // rejections (errorFields) are shown inline by antd and need no toast.
+      if (err?.errorFields) return
+      message.error(err?.message || t('settings.profileUpdateFailed'))
     } finally {
       setLoading(false)
     }
@@ -84,16 +205,16 @@ function Settings() {
   const handleChangePassword = async () => {
     try {
       const values = await passwordForm.validateFields()
-      if (values.newPassword !== values.confirmPassword) {
-        message.error('两次输入的密码不一致')
-        return
-      }
       setPasswordLoading(true)
       await settingsAPI.changePassword(values.currentPassword, values.newPassword)
-      message.success('密码修改成功')
+      message.success(t('settings.passwordChangeSuccess'))
       passwordForm.resetFields()
-    } catch {
-      message.error('密码修改失败，请检查当前密码是否正确')
+      setNewPassword('')
+    } catch (err: any) {
+      // R65: Show the real reason (e.g. "current password incorrect") rather
+      // than a generic failure string. Form-validation rejections are inline.
+      if (err?.errorFields) return
+      message.error(err?.message || t('settings.passwordChangeFailed'))
     } finally {
       setPasswordLoading(false)
     }
@@ -105,24 +226,32 @@ function Settings() {
       if (response) {
         setMfaSetupData({
           secret: response.secret,
-          qr_code_url: response.qr_code_url,
+          // P1 修复: 原用 response.qr_code_url，而后端曾把 otpauth URI 拼进
+          // 第三方二维码服务 URL 返回，导致二维码内容是一个 https 链接而非
+          // otpauth://totp/... —— 标准验证器无法完成绑定(功能失效)，
+          // 且该链接一旦被访问即等于把 2FA 共享密钥交给境外第三方。
+          // 现直接使用 otpauth provisioning URI，由 antd QRCode 本地渲染。
+          provisioning_uri: response.provisioning_uri ?? response.qr_code_url,
         })
         setMfaModalVisible(true)
       }
-    } catch {
-      message.error('MFA设置失败')
+    } catch (err: any) {
+      // R65: Surface backend message
+      message.error(err?.message || t('settings.mfaSetupFailed'))
     }
   }
 
   const handleMFAVerify = async () => {
     try {
       const values = await mfaForm.validateFields()
-      await authAPI.enableMFA(values.token)
-      message.success('双因素认证已启用')
+      await authAPI.enableMFA(values.code)
+      if (user) setUser({ ...user, mfa_enabled: true })
+      message.success(t('settings.mfaEnabled'))
       setMfaModalVisible(false)
       mfaForm.resetFields()
-    } catch {
-      message.error('验证失败，请检查验证码是否正确')
+    } catch (err: any) {
+      if (err?.errorFields) return
+      message.error(err?.message || t('settings.mfaVerifyFailed'))
     }
   }
 
@@ -130,9 +259,11 @@ function Settings() {
     try {
       const values = await passwordForm.validateFields(['currentPassword'])
       await authAPI.disableMFA(values.currentPassword)
-      message.success('双因素认证已禁用')
-    } catch {
-      message.error('禁用失败')
+      if (user) setUser({ ...user, mfa_enabled: false })
+      message.success(t('settings.mfaDisabled'))
+    } catch (err: any) {
+      if (err?.errorFields) return
+      message.error(err?.message || t('settings.mfaDisableFailed'))
     }
   }
 
@@ -142,7 +273,7 @@ function Settings() {
       label: (
         <span>
           <UserOutlined />
-          个人资料
+          {t('settings.profile')}
         </span>
       ),
       children: (
@@ -151,7 +282,7 @@ function Settings() {
             <Col span={8}>
               <div className={styles.avatarSection}>
                 <Avatar size={120} icon={<UserOutlined />} />
-                <Button>更换头像</Button>
+                <Button>{t('settings.changeAvatar')}</Button>
               </div>
             </Col>
             <Col span={16}>
@@ -169,17 +300,17 @@ function Settings() {
                     : {}
                 }
               >
-                <Form.Item label="用户名" name="username">
+                <Form.Item label={t('auth.username')} name="username">
                   <Input disabled />
                 </Form.Item>
-                <Form.Item label="姓名" name="display_name">
-                  <Input placeholder="请输入姓名" />
+                <Form.Item label={t('settings.displayName')} name="display_name">
+                  <Input placeholder={t('settings.displayNamePlaceholder')} />
                 </Form.Item>
-                <Form.Item label="邮箱" name="email">
-                  <Input placeholder="请输入邮箱" />
+                <Form.Item label={t('settings.email')} name="email">
+                  <Input placeholder={t('settings.emailPlaceholder')} />
                 </Form.Item>
-                <Form.Item label="手机" name="phone">
-                  <Input placeholder="请输入手机号" />
+                <Form.Item label={t('settings.phone')} name="phone">
+                  <Input placeholder={t('settings.phonePlaceholder')} />
                 </Form.Item>
               </Form>
             </Col>
@@ -192,61 +323,81 @@ function Settings() {
       label: (
         <span>
           <LockOutlined />
-          安全设置
+          {t('settings.security')}
         </span>
       ),
       children: (
         <Card>
-          <Typography.Title level={5}>修改密码</Typography.Title>
+          <Typography.Title level={5}>{t('settings.changePassword')}</Typography.Title>
           <Form form={passwordForm} layout="vertical" className={styles.narrowForm}>
             <Form.Item
-              label="当前密码"
+              label={t('settings.currentPassword')}
               name="currentPassword"
-              rules={[{ required: true, message: '请输入当前密码' }]}
+              rules={[{ required: true, message: t('settings.currentPasswordRequired') }]}
             >
-              <Input.Password placeholder="请输入当前密码" />
+              <Input.Password placeholder={t('settings.currentPasswordPlaceholder')} />
             </Form.Item>
             <Form.Item
-              label="新密码"
+              label={t('settings.newPassword')}
               name="newPassword"
               rules={[
-                { required: true, message: '请输入新密码' },
-                { min: 6, message: '密码至少6位' },
+                { required: true, message: t('settings.newPasswordRequired') },
+                // R66: Match backend minimum (8 chars); was 6.
+                { min: 8, message: t('settings.newPasswordMin') },
               ]}
             >
-              <Input.Password placeholder="请输入新密码" />
+              <Input.Password
+                placeholder={t('settings.newPasswordPlaceholder')}
+                onChange={(e) => setNewPassword(e.target.value)}
+              />
             </Form.Item>
+            {/* R66: Inline password-strength indicator (aria-live) as the user types */}
+            <div style={{ marginTop: -8, marginBottom: 16 }}>
+              <PasswordStrength password={newPassword} />
+            </div>
             <Form.Item
-              label="确认新密码"
+              label={t('settings.confirmPassword')}
               name="confirmPassword"
-              rules={[{ required: true, message: '请再次输入新密码' }]}
+              rules={[
+                { required: true, message: t('settings.confirmPasswordRequired') },
+                // R66: Inline cross-field validation so mismatch shows on the
+                // field itself, not only as a toast after submit.
+                ({ getFieldValue }) => ({
+                  validator(_, value) {
+                    if (!value || getFieldValue('newPassword') === value) {
+                      return Promise.resolve()
+                    }
+                    return Promise.reject(new Error(t('settings.passwordMismatch')))
+                  },
+                }),
+              ]}
             >
-              <Input.Password placeholder="请再次输入新密码" />
+              <Input.Password placeholder={t('settings.confirmPasswordPlaceholder')} />
             </Form.Item>
             <Button type="primary" onClick={handleChangePassword} loading={passwordLoading}>
-              修改密码
+              {t('settings.changePassword')}
             </Button>
           </Form>
 
           <Divider />
 
-          <Typography.Title level={5}>双因素认证</Typography.Title>
+          <Typography.Title level={5}>{t('settings.mfa')}</Typography.Title>
           <Space direction="vertical" size="middle">
             {user?.mfa_enabled ? (
               <>
                 <Space>
                   <SafetyOutlined style={{ color: '#52c41a', fontSize: 20 }} />
-                  <Text strong>双因素认证已启用</Text>
+                  <Text strong>{t('settings.mfaEnabled')}</Text>
                 </Space>
                 <Button danger onClick={handleMFADisable}>
-                  禁用双因素认证
+                  {t('settings.mfaDisable')}
                 </Button>
               </>
             ) : (
               <>
-                <Text type="secondary">启用双因素认证增强账户安全</Text>
+                <Text type="secondary">{t('settings.mfaEnable')}</Text>
                 <Button type="primary" icon={<SafetyOutlined />} onClick={handleMFASetup}>
-                  设置双因素认证
+                  {t('settings.mfaSetup')}
                 </Button>
               </>
             )}
@@ -254,10 +405,10 @@ function Settings() {
 
           <Divider />
 
-          <Typography.Title level={5}>登录日志</Typography.Title>
+          <Typography.Title level={5}>{t('settings.loginLog')}</Typography.Title>
           <Text type="secondary">
-            最近登录:{' '}
-            {user?.last_login ? new Date(user.last_login).toLocaleString() : '暂无记录'}
+            {t('settings.lastLogin')}:{' '}
+            {user?.last_login ? new Date(user.last_login).toLocaleString() : t('settings.noLoginRecord')}
           </Text>
         </Card>
       ),
@@ -267,38 +418,102 @@ function Settings() {
       label: (
         <span>
           <BellOutlined />
-          通知设置
+          {t('settings.notification')}
         </span>
       ),
       children: (
-        <Card>
-          <Typography.Title level={5}>消息通知</Typography.Title>
-          <Space direction="vertical" style={{ width: '100%' }} size="middle">
+        <Card
+          extra={
+            <Button type="primary" icon={<SaveOutlined />} loading={notifLoading} onClick={handleSaveNotifications}>
+              {t('settings.saveSettings')}
+            </Button>
+          }
+        >
+          <Typography.Title level={5}>{t('settings.messageNotification')}</Typography.Title>
+          <Form form={notifForm} layout="vertical" className={styles.narrowForm}>
             <div className={styles.settingRow}>
               <div>
-                <Text strong>审计问题提醒</Text>
+                <Text strong>站内通知</Text>
                 <br />
-                <Text type="secondary">当发现新的审计问题时发送通知</Text>
+                <Text type="secondary">浏览器/应用内消息通知</Text>
               </div>
-              <Switch defaultChecked />
+              <Form.Item name="in_app_notifications" valuePropName="checked" noStyle>
+                <Switch />
+              </Form.Item>
             </div>
             <div className={styles.settingRow}>
               <div>
-                <Text strong>系统更新</Text>
+                <Text strong>{t('settings.emailNotification')}</Text>
                 <br />
-                <Text type="secondary">系统有新版本时发送通知</Text>
+                <Text type="secondary">{t('settings.emailNotificationDesc')}</Text>
               </div>
-              <Switch defaultChecked />
+              <Form.Item name="email_notifications" valuePropName="checked" noStyle>
+                <Switch />
+              </Form.Item>
+            </div>
+            <Divider />
+            <Typography.Title level={5}>审计事件通知</Typography.Title>
+            <div className={styles.settingRow}>
+              <div>
+                <Text strong>审计任务分配</Text>
+                <br />
+                <Text type="secondary">收到新审计任务分配时通知</Text>
+              </div>
+              <Form.Item name="audit_task_assigned" valuePropName="checked" noStyle>
+                <Switch />
+              </Form.Item>
             </div>
             <div className={styles.settingRow}>
               <div>
-                <Text strong>邮件通知</Text>
+                <Text strong>审计任务完成</Text>
                 <br />
-                <Text type="secondary">通过邮件接收重要通知</Text>
+                <Text type="secondary">审计任务完成时通知</Text>
               </div>
-              <Switch />
+              <Form.Item name="audit_task_completed" valuePropName="checked" noStyle>
+                <Switch />
+              </Form.Item>
             </div>
-          </Space>
+            <div className={styles.settingRow}>
+              <div>
+                <Text strong>证据创建</Text>
+                <br />
+                <Text type="secondary">新审计证据创建时通知</Text>
+              </div>
+              <Form.Item name="evidence_created" valuePropName="checked" noStyle>
+                <Switch />
+              </Form.Item>
+            </div>
+            <div className={styles.settingRow}>
+              <div>
+                <Text strong>报告生成</Text>
+                <br />
+                <Text type="secondary">审计报告生成完成时通知</Text>
+              </div>
+              <Form.Item name="report_generated" valuePropName="checked" noStyle>
+                <Switch />
+              </Form.Item>
+            </div>
+            <div className={styles.settingRow}>
+              <div>
+                <Text strong>工作底稿审核</Text>
+                <br />
+                <Text type="secondary">工作底稿审核状态变更时通知</Text>
+              </div>
+              <Form.Item name="workpaper_reviewed" valuePropName="checked" noStyle>
+                <Switch />
+              </Form.Item>
+            </div>
+            <div className={styles.settingRow}>
+              <div>
+                <Text strong>系统维护</Text>
+                <br />
+                <Text type="secondary">系统维护和升级公告通知</Text>
+              </div>
+              <Form.Item name="system_maintenance" valuePropName="checked" noStyle>
+                <Switch />
+              </Form.Item>
+            </div>
+          </Form>
         </Card>
       ),
     },
@@ -307,47 +522,68 @@ function Settings() {
       label: (
         <span>
           <SettingOutlined />
-          系统设置
+          {t('settings.system')}
         </span>
       ),
       children: (
-        <Card>
-          <Typography.Title level={5}>常规设置</Typography.Title>
-          <Form layout="vertical" className={styles.narrowForm}>
-            <Form.Item label="语言">
-              <Select defaultValue="zh-CN">
+        <Card
+          extra={
+            <Button type="primary" icon={<SaveOutlined />} loading={systemLoading} onClick={handleSaveSystemSettings}>
+              {t('settings.saveSettings')}
+            </Button>
+          }
+        >
+          <Typography.Title level={5}>{t('settings.generalSettings')}</Typography.Title>
+          <Form form={systemForm} layout="vertical" className={styles.narrowForm}>
+            <Form.Item label="主题" name="theme">
+              <Select>
+                <Select.Option value="light">浅色模式</Select.Option>
+                <Select.Option value="dark">深色模式</Select.Option>
+                <Select.Option value="auto">跟随系统</Select.Option>
+              </Select>
+            </Form.Item>
+            <Form.Item label="语言" name="language">
+              <Select>
                 <Select.Option value="zh-CN">简体中文</Select.Option>
                 <Select.Option value="en-US">English</Select.Option>
               </Select>
             </Form.Item>
-            <Form.Item label="时区">
-              <Select defaultValue="Asia/Shanghai">
-                <Select.Option value="Asia/Shanghai">中国标准时间 (UTC+8)</Select.Option>
+            <Form.Item label="时区" name="timezone">
+              <Select>
+                <Select.Option value="Asia/Shanghai">Asia/Shanghai (UTC+8)</Select.Option>
+                <Select.Option value="UTC">UTC</Select.Option>
               </Select>
             </Form.Item>
-            <Form.Item label="每页显示条数">
-              <Select defaultValue="10">
-                <Select.Option value="10">10条</Select.Option>
-                <Select.Option value="20">20条</Select.Option>
-                <Select.Option value="50">50条</Select.Option>
+            <Form.Item label="日期格式" name="date_format">
+              <Select>
+                <Select.Option value="YYYY-MM-DD">YYYY-MM-DD</Select.Option>
+                <Select.Option value="YYYY/MM/DD">YYYY/MM/DD</Select.Option>
+                <Select.Option value="DD/MM/YYYY">DD/MM/YYYY</Select.Option>
               </Select>
             </Form.Item>
-          </Form>
-
-          <Divider />
-
-          <Typography.Title level={5}>AI设置</Typography.Title>
-          <Form layout="vertical" className={styles.narrowForm}>
-            <Form.Item label="默认AI模型">
-              <Select defaultValue="qwen">
-                <Select.Option value="qwen">Qwen3 8B (本地)</Select.Option>
-                <Select.Option value="gpt4">GPT-4</Select.Option>
-                <Select.Option value="deepseek">DeepSeek</Select.Option>
-              </Select>
+            <Form.Item label="默认分页大小" name="page_size">
+              <Input type="number" min={5} max={100} />
             </Form.Item>
-            <Form.Item label="检索相似度阈值">
-              <Input type="number" defaultValue={0.7} min={0} max={1} step={0.1} />
-            </Form.Item>
+            <div className={styles.settingRow}>
+              <div>
+                <Text strong>自动保存草稿</Text>
+                <br />
+                <Text type="secondary">编辑时自动保存工作底稿草稿</Text>
+              </div>
+              <Form.Item name="auto_save_draft" valuePropName="checked" noStyle>
+                <Switch />
+              </Form.Item>
+            </div>
+            <div className={styles.settingRow}>
+              <div>
+                <Text strong>显示教程提示</Text>
+                <br />
+                <Text type="secondary">在界面上显示新手指引和操作提示</Text>
+              </div>
+              <Form.Item name="show_tutorial" valuePropName="checked" noStyle>
+                <Switch />
+              </Form.Item>
+            </div>
           </Form>
         </Card>
       ),
@@ -357,8 +593,8 @@ function Settings() {
   return (
     <div className={styles.container}>
       <PageHeader
-        title="系统设置"
-        subtitle="管理个人资料、安全设置、通知偏好和系统配置"
+        title={t('settings.title')}
+        subtitle={t('settings.subtitle')}
       />
 
       <Tabs
@@ -375,35 +611,35 @@ function Settings() {
           loading={loading}
           onClick={handleSaveProfile}
         >
-          保存设置
+          {t('settings.saveSettings')}
         </Button>
       </div>
 
       <Modal
-        title="设置双因素认证"
+        title={t('settings.mfaSetup')}
         open={mfaModalVisible}
         onCancel={() => setMfaModalVisible(false)}
         footer={null}
       >
         <Space direction="vertical" style={{ width: '100%' }} align="center">
           <Typography.Title level={5}>
-            请使用身份验证器扫描下方二维码
+            {t('settings.mfaScanQR')}
           </Typography.Title>
-          {mfaSetupData?.qr_code_url && (
-            <QRCode value={mfaSetupData.qr_code_url} size={200} />
+          {mfaSetupData?.provisioning_uri && (
+            <QRCode value={mfaSetupData.provisioning_uri} size={200} />
           )}
-          <Text type="secondary">密钥: {mfaSetupData?.secret}</Text>
+          <Text type="secondary">{t('settings.mfaSecret')}: {mfaSetupData?.secret}</Text>
           <Divider />
           <Form form={mfaForm} layout="vertical" style={{ width: '100%' }}>
             <Form.Item
-              label="请输入验证码"
-              name="token"
-              rules={[{ required: true, message: '请输入验证码' }]}
+              label={t('settings.mfaCodeLabel')}
+              name="code"
+              rules={[{ required: true, message: t('settings.mfaCodeRequired') }]}
             >
               <Input.OTP length={6} />
             </Form.Item>
             <Button type="primary" block onClick={handleMFAVerify}>
-              验证并启用
+              {t('settings.mfaVerifyAndEnable')}
             </Button>
           </Form>
         </Space>

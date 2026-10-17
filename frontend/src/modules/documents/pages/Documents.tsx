@@ -22,7 +22,7 @@ import {
   DeleteOutlined,
   SyncOutlined,
 } from '@ant-design/icons'
-import { documentAPI } from '../../../api'
+import { documentAPI, auditAPI } from '../../../api'
 import { useDocumentStore } from '../../../stores/documents'
 import type { Document } from '../../../types'
 import { PageHeader, DataTable, StatusTag, MetricCard, UploadCard, PageSkeleton } from '../../../components/common'
@@ -40,11 +40,26 @@ const documentTypes = [
   { value: 'audit_worksheet', label: '审计工作底稿' },
 ]
 
+const FILE_TYPE_LABELS: Record<string, string> = {
+  doc: 'Word文档',
+  docx: 'Word文档',
+  xls: 'Excel表格',
+  xlsx: 'Excel表格',
+  pdf: 'PDF文档',
+  txt: '文本文档',
+  png: '图片',
+  jpg: '图片',
+  jpeg: '图片',
+  md: 'Markdown',
+  csv: 'CSV文件',
+}
+
 const allowedFileTypes = ['.doc', '.docx', '.xls', '.xlsx', '.pdf', '.png', '.jpg', '.jpeg', '.txt']
 
 export default function Documents() {
   const [loading, setLoading] = useState(false)
   const [data, setData] = useState<Document[]>([])
+  const [projectOptions, setProjectOptions] = useState<{ value: string; label: string }[]>([])
   const [stats, setStats] = useState({ total: 0, thisMonth: 0, pending: 0, completed: 0 })
   const [generateModalVisible, setGenerateModalVisible] = useState(false)
   const [previewModalVisible, setPreviewModalVisible] = useState(false)
@@ -56,14 +71,31 @@ export default function Documents() {
 
   useEffect(() => {
     fetchDocuments()
+    fetchProjects()
   }, [])
+
+  const fetchProjects = async () => {
+    try {
+      const response = await auditAPI.list({ page: 1, page_size: 100 }) as any
+      const projects = response?.items || response?.data || response || []
+      const list = Array.isArray(projects) ? projects : []
+      setProjectOptions(
+        list.map((p: any) => ({
+          value: p.id,
+          label: p.name || p.project_name || p.title || `项目-${p.id?.slice(0, 8) || ''}`,
+        }))
+      )
+    } catch (err) {
+      console.error('[文档管理] 获取项目列表失败:', err)
+      setProjectOptions([])
+    }
+  }
 
   const fetchDocuments = async () => {
     setLoading(true)
     try {
       const response = await documentAPI.list()
       const result = response as any
-      // 后端可能返回分页结构或数组
       const documentsArray = Array.isArray(result?.items) ? result.items
         : Array.isArray(result?.data) ? result.data
         : Array.isArray(result?.documents) ? result.documents
@@ -72,13 +104,13 @@ export default function Documents() {
       setDocuments(documentsArray)
 
       const total = documentsArray.length
-      const thisMonth = documentsArray.filter((d: Document) => {
-        const docDate = new Date(d.created_at)
+      const thisMonth = documentsArray.filter((d: any) => {
+        const docDate = new Date(d.created_at || d.uploaded_at)
         const now = new Date()
         return docDate.getMonth() === now.getMonth() && docDate.getFullYear() === now.getFullYear()
       }).length
-      const pending = documentsArray.filter((d: Document) => d.status === 'draft').length
-      const completed = documentsArray.filter((d: Document) => d.status === 'approved').length
+      const pending = documentsArray.filter((d: any) => (d.status || 'approved') === 'draft').length
+      const completed = documentsArray.filter((d: any) => (d.status || 'approved') === 'approved').length
       setStats({ total, thisMonth, pending, completed })
     } catch (err) {
       console.error('[文档管理] 获取文档列表失败:', err)
@@ -92,27 +124,43 @@ export default function Documents() {
   const handleGenerate = async () => {
     try {
       const values = await form.validateFields()
-      await documentAPI.generateReport({
+      const result = await documentAPI.generateReport({
         template: values.template,
         project_id: values.project || '',
-      })
-      message.success('文书生成成功')
+      }) as any
+      const msg = result?.message || result?.data?.message || '文书生成成功'
+      message.success(msg)
       setGenerateModalVisible(false)
       form.resetFields()
       fetchDocuments()
     } catch (err: any) {
-      // 表单验证错误不提示
       if (err?.errorFields) return
       console.error('[文档管理] 文书生成失败:', err)
-      message.error(err?.message || '文书生成失败，请重试')
+      message.error(err?.response?.data?.message || err?.message || '文书生成失败，请重试')
     }
   }
 
+  const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null)
+
   const handlePreview = async (record: Document) => {
     try {
+      if (previewBlobUrl) {
+        URL.revokeObjectURL(previewBlobUrl)
+        setPreviewBlobUrl(null)
+      }
       const response = await documentAPI.preview(record.id) as any
-      if (response) {
-        setPreviewData(response.data || response)
+      const previewResult = response?.data || response
+      if (previewResult) {
+        if (previewResult.is_image || previewResult.is_pdf) {
+          try {
+            const blobUrl = await documentAPI.viewUrl(record.id)
+            setPreviewBlobUrl(blobUrl)
+            previewResult.preview_url = blobUrl
+          } catch {
+            message.warning('无法加载预览文件')
+          }
+        }
+        setPreviewData(previewResult)
         setPreviewModalVisible(true)
       } else {
         message.warning('该文档暂不支持预览')
@@ -123,15 +171,24 @@ export default function Documents() {
     }
   }
 
+  const handleClosePreview = () => {
+    if (previewBlobUrl) {
+      URL.revokeObjectURL(previewBlobUrl)
+      setPreviewBlobUrl(null)
+    }
+    setPreviewModalVisible(false)
+  }
+
   const handleDownload = async (record: Document) => {
     try {
-      const blob = await documentAPI.download(record.id) as any
-      // 创建下载链接
+      const result = await documentAPI.download(record.id) as any
+      const blob = result?.blob || result
+      const serverFilename = result?.filename || ''
       if (blob instanceof Blob) {
         const url = window.URL.createObjectURL(blob)
         const a = document.createElement('a')
         a.href = url
-        a.download = record.name || record.filename || 'document'
+        a.download = serverFilename || record.name || record.filename || 'document'
         document.body.appendChild(a)
         a.click()
         document.body.removeChild(a)
@@ -164,9 +221,6 @@ export default function Documents() {
     })
   }
 
-  /**
-   * 处理文件上传 — 使用 documentAPI.upload 并跟踪进度
-   */
   const handleFileUpload = async (files: File[]) => {
     if (files.length === 0) return
     setUploading(true)
@@ -184,7 +238,6 @@ export default function Documents() {
       try {
         await documentAPI.upload(formData, {
           onUploadProgress: (progressEvent) => {
-            // 计算整体进度: 已完成文件 + 当前文件进度
             const fileProgress = progressEvent.total
               ? Math.round((progressEvent.loaded / progressEvent.total) * 100)
               : 0
@@ -213,10 +266,19 @@ export default function Documents() {
     fetchDocuments()
   }
 
-  const formatSize = (bytes: number) => {
+  const formatSize = (bytes?: number | null) => {
+    if (bytes == null || isNaN(bytes) || bytes < 0) return '0 B'
     if (bytes < 1024) return `${bytes} B`
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
     return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+  }
+
+  const getDocTypeLabel = (type?: string) => {
+    if (!type) return '未知类型'
+    const typeStr = String(type)
+    const docType = documentTypes.find((t) => t.value === typeStr)
+    if (docType) return docType.label
+    return FILE_TYPE_LABELS[typeStr] || typeStr.toUpperCase()
   }
 
   const columns: DataTableColumn<Document>[] = [
@@ -225,10 +287,10 @@ export default function Documents() {
       dataIndex: 'name',
       key: 'name',
       ellipsis: true,
-      render: (text: string) => (
+      render: (_: unknown, record: Document) => (
         <Space>
           <FileTextOutlined style={{ color: '#1E3A8A' }} />
-          <strong>{text}</strong>
+          <strong>{record.name || record.filename}</strong>
         </Space>
       ),
     },
@@ -237,31 +299,31 @@ export default function Documents() {
       dataIndex: 'type',
       key: 'type',
       width: 120,
-      render: (type: string) => {
-        const docType = documentTypes.find((t) => t.value === type)
-        return <span>{docType?.label || type}</span>
-      },
+      render: (type: string) => <span>{getDocTypeLabel(type)}</span>,
     },
     {
       title: '大小',
       dataIndex: 'size',
       key: 'size',
       width: 100,
-      render: (size: number) => formatSize(size),
+      render: (_: unknown, record: any) => formatSize(record.size || record.file_size || record.size_bytes),
     },
     {
       title: '状态',
       dataIndex: 'status',
       key: 'status',
       width: 100,
-      render: (status: string) => <StatusTag status={status} />,
+      render: (status: string) => <StatusTag status={status || 'approved'} />,
     },
     {
       title: '创建时间',
       dataIndex: 'created_at',
       key: 'created_at',
       width: 160,
-      render: (text: string) => new Date(text).toLocaleString(),
+      render: (_: unknown, record: any) => {
+        const dateStr = record.created_at || record.uploaded_at
+        return dateStr ? new Date(dateStr).toLocaleString() : '-'
+      },
     },
     {
       title: '操作',
@@ -312,7 +374,6 @@ export default function Documents() {
             maxSize={50}
             accept={allowedFileTypes.join(',')}
             onFilesReady={(files: File[]) => {
-              // 使用新的上传方法，支持进度跟踪和错误处理
               handleFileUpload(files)
             }}
             disabled={uploading}
@@ -326,7 +387,7 @@ export default function Documents() {
 
           <div className={styles.uploadTips}>
             <Text type="secondary">
-              支持格式: doc, docx, xls, xlsx, pdf, pdf-ocr, png, jpg, txt
+              支持格式: doc, docx, xls, xlsx, pdf, png, jpg, txt
               <br />
               单个文件大小不超过 50MB
             </Text>
@@ -406,21 +467,21 @@ export default function Documents() {
           <Form.Item name="project" label="关联项目">
             <Select
               placeholder="选择审计项目"
-              options={[
-                { value: '1', label: '2024年度财务审计' },
-                { value: '2', label: '内部控制专项审计' },
-              ]}
+              options={projectOptions}
+              allowClear
+              showSearch
+              optionFilterProp="label"
             />
           </Form.Item>
         </Form>
       </Modal>
 
       <Modal
-        title="文档预览"
+        title={previewData?.is_image ? '图片预览' : previewData?.is_pdf ? 'PDF预览' : '文档预览'}
         open={previewModalVisible}
-        onCancel={() => setPreviewModalVisible(false)}
+        onCancel={handleClosePreview}
         footer={[
-          <Button key="close" onClick={() => setPreviewModalVisible(false)}>
+          <Button key="close" onClick={handleClosePreview}>
             关闭
           </Button>,
           <Button
@@ -429,29 +490,55 @@ export default function Documents() {
             icon={<DownloadOutlined />}
             onClick={() => {
               if (previewData) {
-                handleDownload({ id: previewData.document_id } as Document)
+                handleDownload({
+                  id: previewData.document_id || previewData.id,
+                  name: previewData.filename || previewData.name,
+                } as Document)
               }
             }}
           >
             下载
           </Button>,
         ]}
-        width={800}
+        width={previewData?.is_image ? 700 : previewData?.is_pdf ? 960 : 800}
+        style={previewData?.is_pdf ? { top: 20 } : undefined}
       >
         {previewData && (
           <div>
-            <p><strong>文件名:</strong> {previewData.name}</p>
-            <p><strong>文件类型:</strong> {previewData.file_type}</p>
-            <p><strong>文件大小:</strong> {formatSize(previewData.file_size)}</p>
-            <p><strong>创建时间:</strong> {new Date(previewData.created_at).toLocaleString()}</p>
-            {previewData.content && (
+            <p><strong>文件名:</strong> {previewData.name || previewData.filename}</p>
+            <p><strong>文件类型:</strong> {previewData.file_type} ({previewData.extension?.toUpperCase()})</p>
+            <p><strong>文件大小:</strong> {formatSize(previewData.file_size || previewData.size)}</p>
+            <p><strong>创建时间:</strong> {previewData.created_at ? new Date(previewData.created_at).toLocaleString() : '-'}</p>
+
+            {previewData.is_image && previewData.preview_url && (
+              <div className={styles.previewImage}>
+                <img
+                  src={previewData.preview_url}
+                  alt={previewData.name || previewData.filename}
+                  style={{ maxWidth: '100%', maxHeight: '70vh', objectFit: 'contain' }}
+                />
+              </div>
+            )}
+
+            {previewData.is_pdf && previewData.preview_url && (
+              <div className={styles.previewPdf}>
+                <iframe
+                  src={previewData.preview_url}
+                  style={{ width: '100%', height: '75vh', border: '1px solid #d9d9d9', borderRadius: 4 }}
+                  title={previewData.name || 'PDF预览'}
+                />
+              </div>
+            )}
+
+            {!previewData.is_image && !previewData.is_pdf && (previewData.content || previewData.text) && (
               <div className={styles.previewContent}>
                 <pre className={styles.previewText}>
-                  {previewData.content}
+                  {previewData.content || previewData.text}
                 </pre>
               </div>
             )}
-            {!previewData.content && previewData.preview_url && (
+
+            {!previewData.is_image && !previewData.is_pdf && !previewData.content && !previewData.text && (
               <div className={styles.previewFallback}>
                 <Text type="secondary">该文件类型不支持在线预览，请下载后查看</Text>
               </div>

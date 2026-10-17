@@ -51,7 +51,7 @@ function Compliance() {
     setLoading(true)
     try {
       const response = await bidReviewAPI.compliance.list() as any
-      setItems(response.data?.data || response.data || [])
+      setItems(response.items || response.data?.items || response.data || response || [])
     } catch {
       message.error('加载符合性审查列表失败')
     } finally {

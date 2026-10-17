@@ -77,9 +77,9 @@ export const useSyncStore = create<SyncState>((set) => ({
     try {
       const [tasks, importTasks, exportTasks, stats] = await Promise.all([
         syncAPI.list({ signal: scope.controller.signal }) as Promise<SyncTask[]>,
-        syncAPI.getImportTasks({ signal: scope.controller.signal }).then((r) => (r as { data: unknown }).data as SyncTask[]),
-        syncAPI.getExportTasks({ signal: scope.controller.signal }).then((r) => (r as { data: unknown }).data as SyncTask[]),
-        syncAPI.getStats({ signal: scope.controller.signal }).then((r) => (r as { data: unknown }).data as SyncStats),
+        syncAPI.getImportTasks({ signal: scope.controller.signal }) as Promise<SyncTask[]>,
+        syncAPI.getExportTasks({ signal: scope.controller.signal }) as Promise<SyncTask[]>,
+        syncAPI.getStats({ signal: scope.controller.signal }) as Promise<SyncStats>,
       ])
       if (scope.id !== _scopeFactory.nextId()) return
       set({ tasks, importTasks, exportTasks, stats, loading: false })

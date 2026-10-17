@@ -17,9 +17,7 @@ export default function PageHeader({ title, subtitle, breadcrumbs, extra }: Page
 
   const items = [
     { title: '首页', path: '/dashboard' },
-    ...(breadcrumbs || [])
-      .filter((b): b is { title: string; path: string } => b.path !== undefined)
-      .map((b) => ({ title: b.title, path: b.path })),
+    ...(breadcrumbs || []).map((b) => ({ title: b.title, path: b.path })),
   ]
 
   return (

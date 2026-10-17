@@ -1,22 +1,26 @@
 /**
  * 多端适配 Hooks - Round 101
- *
- * 提供:
- *  - useDeviceType 设备类型(手机/平板/桌面)
- *  - useOrientation 横竖屏
- *  - useSafeAreaInsets 安全区(刘海/底部)
- *  - useSwipeGesture 滑动手势
- *  - useLongPress 长按手势
- *  - useAdaptiveColumns 自适应列数
- *  - useTouchTarget 触摸目标尺寸
- *  - useHapticFeedback 触觉反馈
- *  - useNetworkQuality 网络质量
- *  - useFullscreen 全屏切换
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 export type DeviceCategory = 'mobile' | 'tablet' | 'desktop'
+
+interface NetworkInformation {
+  effectiveType?: string
+  downlink?: number
+  rtt?: number
+  saveData?: boolean
+  addEventListener?: (type: string, listener: EventListener) => void
+  removeEventListener?: (type: string, listener: EventListener) => void
+}
+
+interface NavigatorWithConnection extends Navigator {
+  connection?: NetworkInformation
+  mozConnection?: NetworkInformation
+  webkitConnection?: NetworkInformation
+  msMaxTouchPoints?: number
+}
 
 /** 设备类型 */
 export function useDeviceType(): DeviceCategory {
@@ -173,7 +177,7 @@ export function useLongPress({ delay = 500, onLongPress, onCancel }: LongPressOp
   const triggered = useRef(false)
 
   const start = useCallback(
-    (e: TouchEvent | MouseEvent) => {
+    (_e: TouchEvent | MouseEvent) => {
       triggered.current = false
       timerRef.current = window.setTimeout(() => {
         triggered.current = true
@@ -228,7 +232,8 @@ export function useNetworkQuality(): NetworkQuality {
   const [quality, setQuality] = useState<NetworkQuality>('fast')
   useEffect(() => {
     const update = () => {
-      const conn = (navigator as any).connection
+      const nav = navigator as NavigatorWithConnection
+      const conn = nav.connection
       if (!navigator.onLine) {
         setQuality('offline')
         return
@@ -245,7 +250,8 @@ export function useNetworkQuality(): NetworkQuality {
     update()
     window.addEventListener('online', update)
     window.addEventListener('offline', update)
-    const conn = (navigator as any).connection
+    const nav = navigator as NavigatorWithConnection
+    const conn = nav.connection
     if (conn) conn.addEventListener?.('change', update)
     return () => {
       window.removeEventListener('online', update)
@@ -334,10 +340,11 @@ export function usePlatform(): 'mac' | 'windows' | 'linux' | 'ios' | 'android' |
 export function useIsTouchDevice(): boolean {
   const [touch, setTouch] = useState(false)
   useEffect(() => {
+    const nav = navigator as NavigatorWithConnection
     setTouch(
       'ontouchstart' in window ||
-        (navigator as any).maxTouchPoints > 0 ||
-        (navigator as any).msMaxTouchPoints > 0
+        nav.maxTouchPoints > 0 ||
+        (nav.msMaxTouchPoints ?? 0) > 0
     )
   }, [])
   return touch
