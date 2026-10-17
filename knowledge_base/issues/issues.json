@@ -7,10 +7,17 @@
     "detection_method": "比较分析法",
     "impact": "影响财政资金使用效益,可能导致财政风险累积。",
     "recommendation": "加强预算编制科学性,建立预算执行进度监控机制,完善预算调整审批程序。",
-    "related_regulations": ["中华人民共和国预算法", "中华人民共和国审计法"],
+    "related_regulations": [
+      "中华人民共和国预算法",
+      "中华人民共和国审计法"
+    ],
     "severity": "重要",
     "created_at": "2026-05-04T08:00:00",
-    "tags": ["预算", "执行", "财政"]
+    "tags": [
+      "预算",
+      "执行",
+      "财政"
+    ]
   },
   "ISSUE_2026_002": {
     "issue_id": "ISSUE_2026_002",
@@ -20,178 +27,3306 @@
     "detection_method": "账龄分析、函证法",
     "impact": "可能虚增资产,形成坏账损失,影响企业资金周转。",
     "recommendation": "加强应收账款管理,定期评估回收风险,合理计提坏账准备,加大催收力度。",
-    "related_regulations": ["企业会计准则", "企业内部控制基本规范"],
+    "related_regulations": [
+      "企业会计准则",
+      "企业内部控制基本规范"
+    ],
     "severity": "重要",
     "created_at": "2026-05-04T08:01:00",
-    "tags": ["应收账款", "坏账", "资产"]
+    "tags": [
+      "应收账款",
+      "坏账",
+      "资产"
+    ]
   },
   "ISSUE_2026_003": {
     "issue_id": "ISSUE_2026_003",
     "issue_name": "内部控制缺陷",
     "issue_type": "内部控制",
     "description": "被审计单位在业务流程、授权审批、职责分离等方面存在控制设计或执行的缺陷。",
-    "detection_method": "穿行测试、控制测试",
+    "detection_method": "穿行测试",
     "impact": "可能导致舞弊、错误、损失风险加大,影响组织目标实现。",
     "recommendation": "完善内部控制制度设计,加强控制执行监督,定期开展内控评价。",
-    "related_regulations": ["企业内部控制基本规范", "行政事业单位内部控制规范(试行)"],
+    "related_regulations": [
+      "企业内部控制基本规范",
+      "行政事业单位内部控制规范(试行)"
+    ],
     "severity": "重要",
     "created_at": "2026-05-04T08:02:00",
-    "tags": ["内部控制", "风险", "合规"]
+    "tags": [
+      "内部控制",
+      "风险",
+      "合规"
+    ]
   },
   "ISSUE_2026_004": {
     "issue_id": "ISSUE_2026_004",
     "issue_name": "关联交易不规范",
-    "issue_type": "公司治理",
+    "issue_type": "内部控制",
     "description": "关联方识别不充分、关联交易定价不合理、披露不充分等。",
-    "detection_method": "关联方识别、定价分析、披露检查",
+    "detection_method": "检查合同文件、比较分析法",
     "impact": "可能损害公司及中小股东利益,影响财务报告公允性。",
     "recommendation": "完善关联方识别机制,加强关联交易定价公允性论证,严格关联交易披露要求。",
-    "related_regulations": ["企业会计准则第36号", "中华人民共和国公司法"],
+    "related_regulations": [
+      "企业会计准则第36号",
+      "中华人民共和国公司法"
+    ],
     "severity": "重大",
     "created_at": "2026-05-04T08:03:00",
-    "tags": ["关联交易", "公司治理", "披露"]
+    "tags": [
+      "关联交易",
+      "公司治理",
+      "披露"
+    ]
   },
   "ISSUE_2026_005": {
     "issue_id": "ISSUE_2026_005",
     "issue_name": "工程变更管理不规范",
-    "issue_type": "建设项目",
+    "issue_type": "工程管理",
     "description": "工程建设过程中变更频繁、变更审批不规范、变更金额超概算等。",
-    "detection_method": "检查法、重新计算、比较分析",
+    "detection_method": "检查合同文件、比较分析法",
     "impact": "可能导致工程造价失控、工程质量隐患,影响投资效益。",
     "recommendation": "建立工程变更分级审批制度,严格变更必要性论证,加强变更后概算调整管理。",
-    "related_regulations": ["中华人民共和国招标投标法", "政府投资条例"],
+    "related_regulations": [
+      "中华人民共和国建筑法",
+      "政府投资条例"
+    ],
     "severity": "重要",
     "created_at": "2026-05-04T08:04:00",
-    "tags": ["工程变更", "建设项目", "造价"]
+    "tags": [
+      "工程变更",
+      "建设项目",
+      "造价"
+    ]
   },
   "ISSUE_2026_006": {
     "issue_id": "ISSUE_2026_006",
     "issue_name": "采购程序违规",
     "issue_type": "采购管理",
     "description": "采购方式选择不当、规避公开招标、采购档案不规范、供应商资质审核不严等。",
-    "detection_method": "检查法、抽样审计",
+    "detection_method": "检查合同文件、招投标文件审查",
     "impact": "可能产生采购舞弊、采购价格偏高,影响资金使用效益。",
     "recommendation": "严格执行采购法规,完善采购方式选择决策机制,加强采购档案管理。",
-    "related_regulations": ["中华人民共和国政府采购法", "中华人民共和国招标投标法"],
+    "related_regulations": [
+      "中华人民共和国政府采购法",
+      "中华人民共和国招标投标法"
+    ],
     "severity": "重要",
     "created_at": "2026-05-04T08:05:00",
-    "tags": ["采购", "招投标", "合规"]
+    "tags": [
+      "采购",
+      "招投标",
+      "合规"
+    ]
   },
   "ISSUE_2026_007": {
     "issue_id": "ISSUE_2026_007",
     "issue_name": "收入确认跨期",
     "issue_type": "会计核算",
     "description": "收入确认时点不符合权责发生制要求,提前或推迟确认收入。",
-    "detection_method": "截止性测试、重新计算",
+    "detection_method": "分析性复核",
     "impact": "可能导致利润操纵,影响财务报告真实性。",
     "recommendation": "规范收入确认政策,加强截止性测试,完善收入核算内部控制。",
-    "related_regulations": ["企业会计准则第14号", "中华人民共和国会计法"],
+    "related_regulations": [
+      "企业会计准则第14号",
+      "中华人民共和国会计法"
+    ],
     "severity": "重大",
     "created_at": "2026-05-04T08:06:00",
-    "tags": ["收入", "跨期", "利润"]
+    "tags": [
+      "收入",
+      "跨期",
+      "利润"
+    ]
   },
   "ISSUE_2026_008": {
     "issue_id": "ISSUE_2026_008",
     "issue_name": "三公经费管理不规范",
-    "issue_type": "行政事业单位",
+    "issue_type": "三公经费",
     "description": "公务接待、公务用车、因公出国(境)费用管理不规范,超预算或超标准。",
-    "detection_method": "检查法、比较分析",
+    "detection_method": "比较分析法、发票核查",
     "impact": "可能造成财政资金浪费,影响政府形象。",
     "recommendation": "完善三公经费管理制度,加强预算控制,定期公开三公经费使用情况。",
-    "related_regulations": ["党政机关厉行节约反对浪费条例", "中华人民共和国预算法"],
+    "related_regulations": [
+      "党政机关厉行节约反对浪费条例",
+      "中华人民共和国预算法"
+    ],
     "severity": "一般",
     "created_at": "2026-05-04T08:07:00",
-    "tags": ["三公经费", "行政", "廉政"]
+    "tags": [
+      "三公经费",
+      "行政",
+      "廉政"
+    ]
   },
   "ISSUE_2026_009": {
     "issue_id": "ISSUE_2026_009",
     "issue_name": "重复参保",
-    "issue_type": "社保基金",
+    "issue_type": "社会保障",
     "description": "同一参保人重复参加基本养老、医疗保险,导致财政重复补贴。",
-    "detection_method": "数据分析、跨部门数据比对",
+    "detection_method": "大数据分析筛查、跨部门数据比对",
     "impact": "造成财政资金浪费,影响社保基金公平性。",
     "recommendation": "建立跨部门数据共享机制,定期开展重复参保清理,加强参保信息核查。",
-    "related_regulations": ["中华人民共和国社会保险法"],
+    "related_regulations": [
+      "中华人民共和国社会保险法"
+    ],
     "severity": "重要",
     "created_at": "2026-05-04T08:08:00",
-    "tags": ["社保", "重复参保", "数据"]
+    "tags": [
+      "社保",
+      "重复参保",
+      "数据"
+    ]
   },
   "ISSUE_2026_010": {
     "issue_id": "ISSUE_2026_010",
     "issue_name": "扶贫项目实施进度滞后",
-    "issue_type": "民生资金",
+    "issue_type": "专项资金",
     "description": "扶贫项目开工迟缓、建设进度慢、验收不及时等,影响扶贫资金效益。",
-    "detection_method": "现场观察、检查法",
+    "detection_method": "现场查勘、检查合同文件",
     "impact": "影响脱贫攻坚目标实现,可能造成资金沉淀。",
     "recommendation": "建立项目进度预警机制,加强项目实施过程监督,及时解决项目推进中的困难。",
-    "related_regulations": ["财政专项扶贫资金管理办法"],
+    "related_regulations": [
+      "财政专项扶贫资金管理办法"
+    ],
     "severity": "重要",
     "created_at": "2026-05-04T08:09:00",
-    "tags": ["扶贫", "项目", "民生"]
+    "tags": [
+      "扶贫",
+      "项目",
+      "民生"
+    ]
   },
   "ISSUE_2026_011": {
     "issue_id": "ISSUE_2026_011",
     "issue_name": "存货跌价准备不足",
     "issue_type": "资产管理",
     "description": "存货成本高于可变现净值,但未充分计提跌价准备,导致资产虚增。",
-    "detection_method": "重新计算、监盘法",
+    "detection_method": "实地盘点、分析性复核",
     "impact": "虚增资产和利润,误导报表使用者。",
     "recommendation": "完善存货跌价测试方法,定期开展存货清查,合理计提跌价准备。",
-    "related_regulations": ["企业会计准则第1号", "企业内部控制基本规范"],
+    "related_regulations": [
+      "企业会计准则第1号",
+      "企业内部控制基本规范"
+    ],
     "severity": "重大",
     "created_at": "2026-05-04T08:10:00",
-    "tags": ["存货", "跌价", "资产"]
+    "tags": [
+      "存货",
+      "跌价",
+      "资产"
+    ]
   },
   "ISSUE_2026_012": {
     "issue_id": "ISSUE_2026_012",
     "issue_name": "贷款分类不准确",
-    "issue_type": "金融业务",
+    "issue_type": "金融风险",
     "description": "贷款五级分类与实际风险状况不符,可能高估正常类贷款。",
-    "detection_method": "抽样审计、穿行测试",
+    "detection_method": "穿行测试、分析性复核",
     "impact": "可能低估不良贷款规模,影响金融风险防控。",
     "recommendation": "完善贷款分类认定标准,加强借款人财务状况监测,定期开展分类认定复核。",
-    "related_regulations": ["贷款风险分类指引", "商业银行风险监管核心指标"],
+    "related_regulations": [
+      "贷款风险分类指引",
+      "商业银行风险监管核心指标"
+    ],
     "severity": "重大",
     "created_at": "2026-05-04T08:11:00",
-    "tags": ["贷款", "银行", "风险"]
+    "tags": [
+      "贷款",
+      "银行",
+      "风险"
+    ]
   },
   "ISSUE_2026_013": {
     "issue_id": "ISSUE_2026_013",
     "issue_name": "专项资金结余过大",
-    "issue_type": "预算管理",
+    "issue_type": "专项资金",
     "description": "专项资金年末结余规模过大,资金沉淀未发挥效益。",
-    "detection_method": "分析性复核、检查法",
+    "detection_method": "分析性复核、检查合同文件",
     "impact": "影响财政资金使用效益,可能造成资金闲置浪费。",
     "recommendation": "加强专项资金使用进度管理,优化项目立项评审,完善资金统筹使用机制。",
-    "related_regulations": ["中华人民共和国预算法"],
+    "related_regulations": [
+      "中华人民共和国预算法"
+    ],
     "severity": "一般",
     "created_at": "2026-05-04T08:12:00",
-    "tags": ["专项资金", "结余", "绩效"]
+    "tags": [
+      "专项资金",
+      "结余",
+      "绩效"
+    ]
   },
   "ISSUE_2026_014": {
     "issue_id": "ISSUE_2026_014",
     "issue_name": "商誉减值测试不充分",
     "issue_type": "会计核算",
     "description": "并购形成的商誉减值测试中,关键假设不合理或测试方法不严谨。",
-    "detection_method": "重新计算、专家审阅",
+    "detection_method": "分析性复核",
     "impact": "可能导致商誉虚高,影响后续期间损益。",
     "recommendation": "完善商誉减值测试模型,引入独立评估,定期复核关键假设的合理性。",
-    "related_regulations": ["企业会计准则第8号", "企业会计准则第20号"],
+    "related_regulations": [
+      "企业会计准则第8号",
+      "企业会计准则第20号"
+    ],
     "severity": "重大",
     "created_at": "2026-05-04T08:13:00",
-    "tags": ["商誉", "减值", "并购"]
+    "tags": [
+      "商誉",
+      "减值",
+      "并购"
+    ]
   },
   "ISSUE_2026_015": {
     "issue_id": "ISSUE_2026_015",
     "issue_name": "转移支付资金拨付不及时",
     "issue_type": "预算管理",
     "description": "上级转移支付资金下达基层不及时,影响基层预算执行和项目实施。",
-    "detection_method": "检查法、抽样审计",
+    "detection_method": "检查合同文件、银行流水比对",
     "impact": "可能影响基层正常运转和项目实施进度。",
     "recommendation": "优化转移支付资金拨付流程,加强资金使用进度监控,建立定期通报机制。",
-    "related_regulations": ["中华人民共和国预算法", "中央对地方专项转移支付管理办法"],
+    "related_regulations": [
+      "中华人民共和国预算法",
+      "中央对地方专项转移支付管理办法"
+    ],
     "severity": "一般",
     "created_at": "2026-05-04T08:14:00",
-    "tags": ["转移支付", "预算", "财政"]
+    "tags": [
+      "转移支付",
+      "预算",
+      "财政"
+    ]
+  },
+  "ISSUE_2026_016": {
+    "issue_id": "ISSUE_2026_016",
+    "issue_name": "工程项目超概算",
+    "issue_type": "工程管理",
+    "description": "工程项目实际投资超过批准概算金额,未按规定程序办理概算调整审批。",
+    "detection_method": "比较分析法、现场勘察测量",
+    "impact": "造成政府投资失控,资金浪费,可能引发工程腐败风险。",
+    "recommendation": "严格初步设计和概算审查,建立概算执行动态监控,超概算必须按规定程序报批。",
+    "related_regulations": [
+      "中华人民共和国建筑法",
+      "政府投资条例"
+    ],
+    "severity": "重大",
+    "created_at": "2026-05-04T08:15:00",
+    "tags": [
+      "工程",
+      "超概算",
+      "投资"
+    ]
+  },
+  "ISSUE_2026_017": {
+    "issue_id": "ISSUE_2026_017",
+    "issue_name": "工程签证虚假不实",
+    "issue_type": "工程管理",
+    "description": "施工现场签证内容与实际不符,存在虚假签证、重复签证、事后补签等问题。",
+    "detection_method": "现场查勘、检查合同文件、延伸审计",
+    "impact": "虚增工程造价,造成财政资金损失,为腐败提供可乘之机。",
+    "recommendation": "建立签证多方联签机制,加强签证真实性核查,对隐蔽工程实行影像留存制度。",
+    "related_regulations": [
+      "中华人民共和国建筑法",
+      "财政违法行为处罚处分条例"
+    ],
+    "severity": "重大",
+    "created_at": "2026-05-04T08:16:00",
+    "tags": [
+      "工程签证",
+      "虚假",
+      "造价"
+    ]
+  },
+  "ISSUE_2026_018": {
+    "issue_id": "ISSUE_2026_018",
+    "issue_name": "违法分包转包工程",
+    "issue_type": "工程管理",
+    "description": "承包单位将工程违法分包给不具备资质单位,或转包给他人谋取非法利益。",
+    "detection_method": "检查合同文件、延伸审计、现场查勘",
+    "impact": "工程质量安全难以保障,扰乱建筑市场秩序,易引发质量安全事故。",
+    "recommendation": "严格承包商资质审查,加强施工现场人员核查,建立分包备案制度,加大违法分包处罚力度。",
+    "related_regulations": [
+      "中华人民共和国建筑法",
+      "中华人民共和国招标投标法"
+    ],
+    "severity": "重大",
+    "created_at": "2026-05-04T08:17:00",
+    "tags": [
+      "分包",
+      "转包",
+      "工程质量"
+    ]
+  },
+  "ISSUE_2026_019": {
+    "issue_id": "ISSUE_2026_019",
+    "issue_name": "未招标先施工",
+    "issue_type": "工程管理",
+    "description": "依法必须招标的工程项目,在未完成招标程序前擅自开工建设。",
+    "detection_method": "招投标文件审查、检查合同文件、现场查勘",
+    "impact": "规避公开竞争,易滋生腐败,可能导致合同纠纷和工程质量隐患。",
+    "recommendation": "严格执行招标前置程序,加强项目开工审批,对未招先建行为严肃追责。",
+    "related_regulations": [
+      "中华人民共和国招标投标法",
+      "中华人民共和国建筑法"
+    ],
+    "severity": "重大",
+    "created_at": "2026-05-04T08:18:00",
+    "tags": [
+      "招投标",
+      "工程",
+      "程序违规"
+    ]
+  },
+  "ISSUE_2026_020": {
+    "issue_id": "ISSUE_2026_020",
+    "issue_name": "多计工程价款",
+    "issue_type": "基建管理",
+    "description": "工程结算中存在高套定额、重复计算工程量、虚增材料价格等多计工程款问题。",
+    "detection_method": "现场勘察测量、分析性复核、发票核查",
+    "impact": "虚增建设成本,造成财政资金损失浪费。",
+    "recommendation": "引入第三方造价审核,加强结算资料真实性审查,建立结算审计制度。",
+    "related_regulations": [
+      "中华人民共和国审计法",
+      "财政违法行为处罚处分条例",
+      "建设工程价款结算暂行办法"
+    ],
+    "severity": "重要",
+    "created_at": "2026-05-04T08:19:00",
+    "tags": [
+      "工程款",
+      "结算",
+      "造价审计"
+    ]
+  },
+  "ISSUE_2026_021": {
+    "issue_id": "ISSUE_2026_021",
+    "issue_name": "偷工减料材料以次充好",
+    "issue_type": "工程管理",
+    "description": "施工过程中不按设计要求施工,使用不合格建筑材料,降低工程质量标准。",
+    "detection_method": "现场查勘、延伸审计",
+    "impact": "严重影响工程结构安全,埋下重大质量安全隐患,威胁人民生命财产安全。",
+    "recommendation": "加强进场材料检验,严格工序质量验收,落实监理质量责任,建立质量终身责任制。",
+    "related_regulations": [
+      "中华人民共和国建筑法",
+      "建设工程质量管理条例"
+    ],
+    "severity": "重大",
+    "created_at": "2026-05-04T08:20:00",
+    "tags": [
+      "工程质量",
+      "材料",
+      "安全隐患"
+    ]
+  },
+  "ISSUE_2026_022": {
+    "issue_id": "ISSUE_2026_022",
+    "issue_name": "工程监理履职不到位",
+    "issue_type": "工程管理",
+    "description": "监理单位未按规定履行监理职责,存在旁站不到位、签证不审核、质量隐患不报告等问题。",
+    "detection_method": "检查合同文件、穿行测试、延伸审计",
+    "impact": "工程质量失去有效监督,质量问题难以及时发现和纠正。",
+    "recommendation": "加强监理单位履约考核,建立监理失职追责机制,推行监理报告备案制度。",
+    "related_regulations": [
+      "中华人民共和国建筑法",
+      "建设工程质量管理条例"
+    ],
+    "severity": "重要",
+    "created_at": "2026-05-04T08:21:00",
+    "tags": [
+      "监理",
+      "工程质量",
+      "履职"
+    ]
+  },
+  "ISSUE_2026_023": {
+    "issue_id": "ISSUE_2026_023",
+    "issue_name": "工程未按期完工",
+    "issue_type": "基建管理",
+    "description": "工程项目未按合同约定工期竣工交付,长期拖延工期造成资金占用和损失。",
+    "detection_method": "检查合同文件、现场查勘、比较分析法",
+    "impact": "增加项目融资成本,影响投资效益发挥,可能引发合同纠纷。",
+    "recommendation": "严格合同工期管理,建立工期延误预警机制,明确工期延误责任追究。",
+    "related_regulations": [
+      "中华人民共和国建筑法",
+      "中华人民共和国民法典"
+    ],
+    "severity": "一般",
+    "created_at": "2026-05-04T08:22:00",
+    "tags": [
+      "工期",
+      "工程",
+      "合同履约"
+    ]
+  },
+  "ISSUE_2026_024": {
+    "issue_id": "ISSUE_2026_024",
+    "issue_name": "围标串标",
+    "issue_type": "采购管理",
+    "description": "投标人之间相互串通投标报价,或与招标人、招标代理机构串通操纵中标结果。",
+    "detection_method": "大数据分析筛查、招投标文件审查、银行流水比对",
+    "impact": "破坏公平竞争市场秩序,抬高采购价格,损害国家和招标人利益。",
+    "recommendation": "推行电子招投标,加强投标文件雷同分析,建立投标人关联关系筛查机制,严肃查处围标串标行为。",
+    "related_regulations": [
+      "中华人民共和国招标投标法",
+      "中华人民共和国政府采购法",
+      "中华人民共和国刑法"
+    ],
+    "severity": "重大",
+    "created_at": "2026-05-04T08:23:00",
+    "tags": [
+      "围标",
+      "串标",
+      "招投标"
+    ]
+  },
+  "ISSUE_2026_025": {
+    "issue_id": "ISSUE_2026_025",
+    "issue_name": "拆分项目规避招标",
+    "issue_type": "采购管理",
+    "description": "将达到公开招标数额标准的项目化整为零,或采用其他方式规避公开招标。",
+    "detection_method": "比较分析法、大数据分析筛查、检查合同文件",
+    "impact": "规避公开竞争,易滋生腐败,造成财政资金损失。",
+    "recommendation": "建立项目立项联审机制,加强同类项目合并筛查,严格采购方式变更审批。",
+    "related_regulations": [
+      "中华人民共和国招标投标法",
+      "中华人民共和国政府采购法"
+    ],
+    "severity": "重要",
+    "created_at": "2026-05-04T08:24:00",
+    "tags": [
+      "规避招标",
+      "拆分项目",
+      "采购"
+    ]
+  },
+  "ISSUE_2026_026": {
+    "issue_id": "ISSUE_2026_026",
+    "issue_name": "评标倾向性明显",
+    "issue_type": "采购管理",
+    "description": "评标委员会成员在评审过程中存在倾向性打分,为特定投标人中标提供便利。",
+    "detection_method": "招投标文件审查、比较分析法、延伸审计",
+    "impact": "影响评标公正性,损害其他投标人合法权益,导致采购质次价高。",
+    "recommendation": "规范评标专家抽取,推行电子化评标,加强评标过程监督,建立评标异常打分复核机制。",
+    "related_regulations": [
+      "中华人民共和国招标投标法",
+      "中华人民共和国政府采购法"
+    ],
+    "severity": "重要",
+    "created_at": "2026-05-04T08:25:00",
+    "tags": [
+      "评标",
+      "倾向性",
+      "采购不公"
+    ]
+  },
+  "ISSUE_2026_027": {
+    "issue_id": "ISSUE_2026_027",
+    "issue_name": "采购价格明显偏高",
+    "issue_type": "采购管理",
+    "description": "采购货物、工程或服务价格显著高于市场同期公允价格,存在利益输送嫌疑。",
+    "detection_method": "比较分析法、大数据分析筛查",
+    "impact": "造成财政资金浪费,损害公共利益,易引发腐败问题。",
+    "recommendation": "建立采购价格数据库,加强市场价格调研,推行批量集中采购,严格单一来源采购审批。",
+    "related_regulations": [
+      "中华人民共和国政府采购法",
+      "财政违法行为处罚处分条例"
+    ],
+    "severity": "重要",
+    "created_at": "2026-05-04T08:26:00",
+    "tags": [
+      "采购价格",
+      "高价采购",
+      "资金浪费"
+    ]
+  },
+  "ISSUE_2026_028": {
+    "issue_id": "ISSUE_2026_028",
+    "issue_name": "采购未按规定验收",
+    "issue_type": "采购管理",
+    "description": "采购物资到货或工程完工后,未按规定组织验收或验收流于形式,未发现质量问题。",
+    "detection_method": "检查合同文件、实地盘点、穿行测试",
+    "impact": "可能导致不合格产品流入,影响项目质量,造成资金损失。",
+    "recommendation": "建立采购验收制度,明确验收标准和责任,推行第三方验收,加强验收资料归档管理。",
+    "related_regulations": [
+      "中华人民共和国政府采购法",
+      "企业内部控制基本规范"
+    ],
+    "severity": "一般",
+    "created_at": "2026-05-04T08:27:00",
+    "tags": [
+      "验收",
+      "采购",
+      "质量"
+    ]
+  },
+  "ISSUE_2026_029": {
+    "issue_id": "ISSUE_2026_029",
+    "issue_name": "收入不入账私设小金库",
+    "issue_type": "财务管理",
+    "description": "将各项收入不入法定账册核算,账外设账、私存私放资金设立小金库。",
+    "detection_method": "银行流水比对、延伸审计、大数据分析筛查",
+    "impact": "逃避监管,造成国家财政收入流失,易引发贪污、私分等腐败问题。",
+    "recommendation": "严格收支两条线管理,加强银行账户监管,定期开展小金库专项治理,严肃查处相关责任人。",
+    "related_regulations": [
+      "中华人民共和国会计法",
+      "财政违法行为处罚处分条例"
+    ],
+    "severity": "重大",
+    "created_at": "2026-05-04T08:28:00",
+    "tags": [
+      "小金库",
+      "账外账",
+      "收入"
+    ]
+  },
+  "ISSUE_2026_030": {
+    "issue_id": "ISSUE_2026_030",
+    "issue_name": "虚列支出套取资金",
+    "issue_type": "财务管理",
+    "description": "通过虚构业务、伪造单据、虚开发票等方式虚列支出,套取财政资金。",
+    "detection_method": "发票核查、银行流水比对、延伸审计、实地盘点",
+    "impact": "套取骗取财政资金,造成国有资产流失,易引发贪污腐败。",
+    "recommendation": "加强支出真实性审核,严格原始凭证审核,推行公务卡结算,建立异常支出预警机制。",
+    "related_regulations": [
+      "中华人民共和国会计法",
+      "财政违法行为处罚处分条例",
+      "中华人民共和国刑法"
+    ],
+    "severity": "重大",
+    "created_at": "2026-05-04T08:29:00",
+    "tags": [
+      "虚列支出",
+      "套取资金",
+      "造假"
+    ]
+  },
+  "ISSUE_2026_031": {
+    "issue_id": "ISSUE_2026_031",
+    "issue_name": "违规使用虚开发票",
+    "issue_type": "财务管理",
+    "description": "接受或开具与实际业务不符的发票,使用虚假发票入账报销。",
+    "detection_method": "发票核查、大数据分析筛查、延伸审计",
+    "impact": "偷逃国家税款,造成财政资金损失,相关责任人面临法律风险。",
+    "recommendation": "加强发票真伪查验,建立发票合规审核机制,推行电子发票,杜绝虚假发票报销。",
+    "related_regulations": [
+      "中华人民共和国发票管理办法",
+      "中华人民共和国税收征收管理法",
+      "中华人民共和国刑法"
+    ],
+    "severity": "重大",
+    "created_at": "2026-05-04T08:30:00",
+    "tags": [
+      "虚开发票",
+      "发票",
+      "税务"
+    ]
+  },
+  "ISSUE_2026_032": {
+    "issue_id": "ISSUE_2026_032",
+    "issue_name": "违规发放津贴补贴",
+    "issue_type": "财务管理",
+    "description": "超标准、超范围或自行设立项目发放津贴补贴、奖金福利等。",
+    "detection_method": "比较分析法、银行流水比对",
+    "impact": "违反财经纪律,造成财政资金浪费,影响收入分配公平。",
+    "recommendation": "严格执行津贴补贴政策,规范工资福利发放,加强发放审批,严肃查处违规发放行为。",
+    "related_regulations": [
+      "中华人民共和国预算法",
+      "财政违法行为处罚处分条例"
+    ],
+    "severity": "重要",
+    "created_at": "2026-05-04T08:31:00",
+    "tags": [
+      "津补贴",
+      "违规发放",
+      "福利"
+    ]
+  },
+  "ISSUE_2026_033": {
+    "issue_id": "ISSUE_2026_033",
+    "issue_name": "公款私存",
+    "issue_type": "财务管理",
+    "description": "将公款以个人名义存入银行,或违规将单位资金转入个人账户。",
+    "detection_method": "银行流水比对、实地盘点、函证法",
+    "impact": "资金安全缺乏保障,易引发挪用、贪污等问题,违反资金管理规定。",
+    "recommendation": "严格单位银行账户管理,严禁公款私存,定期核对银行账户,加强大额资金支付审批。",
+    "related_regulations": [
+      "中华人民共和国商业银行法",
+      "财政违法行为处罚处分条例"
+    ],
+    "severity": "重大",
+    "created_at": "2026-05-04T08:32:00",
+    "tags": [
+      "公款私存",
+      "资金安全",
+      "账户管理"
+    ]
+  },
+  "ISSUE_2026_034": {
+    "issue_id": "ISSUE_2026_034",
+    "issue_name": "白条抵库",
+    "issue_type": "财务管理",
+    "description": "以不符合财务制度规定的字条或单据抵充库存现金,账实不符。",
+    "detection_method": "实地盘点",
+    "impact": "造成财务管理混乱,资金被挪用侵占,易引发腐败问题。",
+    "recommendation": "严格现金管理制度,严禁白条抵库,定期盘点现金,加强现金使用审批。",
+    "related_regulations": [
+      "中华人民共和国会计法",
+      "现金管理暂行条例"
+    ],
+    "severity": "重要",
+    "created_at": "2026-05-04T08:33:00",
+    "tags": [
+      "白条抵库",
+      "现金管理",
+      "财务"
+    ]
+  },
+  "ISSUE_2026_035": {
+    "issue_id": "ISSUE_2026_035",
+    "issue_name": "坐收坐支现金",
+    "issue_type": "财务管理",
+    "description": "将收入的现金不按规定存入银行,直接用于各项支出,违反收支两条线规定。",
+    "detection_method": "银行流水比对、实地盘点、分析性复核",
+    "impact": "逃避银行监管,资金使用缺乏监督,易引发贪污挪用问题。",
+    "recommendation": "严格执行收支两条线,所有收入及时足额缴存银行,支出通过银行转账结算。",
+    "related_regulations": [
+      "中华人民共和国商业银行法",
+      "现金管理暂行条例"
+    ],
+    "severity": "重要",
+    "created_at": "2026-05-04T08:34:00",
+    "tags": [
+      "坐收坐支",
+      "现金",
+      "收支两条线"
+    ]
+  },
+  "ISSUE_2026_036": {
+    "issue_id": "ISSUE_2026_036",
+    "issue_name": "预算编制不科学",
+    "issue_type": "预算管理",
+    "description": "预算编制脱离实际,依据不充分,方法简单,导致预算与实际执行差距大。",
+    "detection_method": "比较分析法、分析性复核、穿行测试",
+    "impact": "预算缺乏约束力和指导性,影响财政资源配置效率。",
+    "recommendation": "完善预算编制方法,推行零基预算,加强项目论证,建立预算编制评审机制。",
+    "related_regulations": [
+      "中华人民共和国预算法"
+    ],
+    "severity": "一般",
+    "created_at": "2026-05-04T08:35:00",
+    "tags": [
+      "预算编制",
+      "零基预算",
+      "财政"
+    ]
+  },
+  "ISSUE_2026_037": {
+    "issue_id": "ISSUE_2026_037",
+    "issue_name": "预算执行率低",
+    "issue_type": "预算管理",
+    "description": "年度预算执行进度缓慢,资金拨付不及时,大量预算资金当年未形成实际支出。",
+    "detection_method": "比较分析法、分析性复核、检查合同文件",
+    "impact": "资金使用效益低下,影响政策落地和项目实施进度。",
+    "recommendation": "加强预算执行分析,建立预算执行通报机制,加快项目实施进度,及时盘活存量资金。",
+    "related_regulations": [
+      "中华人民共和国预算法"
+    ],
+    "severity": "一般",
+    "created_at": "2026-05-04T08:36:00",
+    "tags": [
+      "预算执行",
+      "执行率",
+      "资金效益"
+    ]
+  },
+  "ISSUE_2026_038": {
+    "issue_id": "ISSUE_2026_038",
+    "issue_name": "年终突击花钱",
+    "issue_type": "预算管理",
+    "description": "年末集中支出大量预算资金,存在无预算、超预算或不合理支出。",
+    "detection_method": "比较分析法、大数据分析筛查、发票核查",
+    "impact": "造成财政资金浪费,易滋生腐败,资金使用效益低下。",
+    "recommendation": "加强预算执行进度监控,建立结余资金统筹使用机制,严格年末支出审核。",
+    "related_regulations": [
+      "中华人民共和国预算法",
+      "党政机关厉行节约反对浪费条例"
+    ],
+    "severity": "重要",
+    "created_at": "2026-05-04T08:37:00",
+    "tags": [
+      "突击花钱",
+      "年末支出",
+      "预算"
+    ]
+  },
+  "ISSUE_2026_039": {
+    "issue_id": "ISSUE_2026_039",
+    "issue_name": "无预算超预算支出",
+    "issue_type": "预算管理",
+    "description": "未编制预算或超出预算批准范围列支资金,预算调整未履行审批程序。",
+    "detection_method": "比较分析法、检查合同文件、分析性复核",
+    "impact": "预算失去约束力,财政资金使用失控,易引发违规违纪问题。",
+    "recommendation": "严格预算执行,坚持无预算不支出,确需调整的按规定程序报批。",
+    "related_regulations": [
+      "中华人民共和国预算法",
+      "财政违法行为处罚处分条例"
+    ],
+    "severity": "重要",
+    "created_at": "2026-05-04T08:38:00",
+    "tags": [
+      "无预算支出",
+      "超预算",
+      "预算约束"
+    ]
+  },
+  "ISSUE_2026_040": {
+    "issue_id": "ISSUE_2026_040",
+    "issue_name": "往来款项长期挂账",
+    "issue_type": "资产管理",
+    "description": "应收应付款项长期挂账未清理,形成呆账坏账,未及时进行账务处理。",
+    "detection_method": "账龄分析、函证法、检查合同文件",
+    "impact": "虚增资产负债,影响财务状况真实性,可能造成资金损失。",
+    "recommendation": "建立往来款定期清理机制,及时催收应收款项,按规定核销呆账坏账。",
+    "related_regulations": [
+      "企业会计准则",
+      "行政单位财务规则"
+    ],
+    "severity": "一般",
+    "created_at": "2026-05-04T08:39:00",
+    "tags": [
+      "往来款",
+      "挂账",
+      "资产清理"
+    ]
+  },
+  "ISSUE_2026_041": {
+    "issue_id": "ISSUE_2026_041",
+    "issue_name": "固定资产账实不符",
+    "issue_type": "资产管理",
+    "description": "固定资产账薄记录与实际实物不符,存在有账无物、有物无账、账卡不符等问题。",
+    "detection_method": "实地盘点",
+    "impact": "资产家底不清,易造成国有资产流失,影响财务报告真实性。",
+    "recommendation": "建立固定资产定期清查盘点制度,完善资产卡片管理,及时处理盘盈盘亏。",
+    "related_regulations": [
+      "行政事业单位国有资产管理办法",
+      "企业内部控制基本规范"
+    ],
+    "severity": "重要",
+    "created_at": "2026-05-04T08:40:00",
+    "tags": [
+      "固定资产",
+      "账实不符",
+      "资产盘点"
+    ]
+  },
+  "ISSUE_2026_042": {
+    "issue_id": "ISSUE_2026_042",
+    "issue_name": "国有资产流失",
+    "issue_type": "国有资产",
+    "description": "在国有资产处置、对外投资、改制重组等过程中,违规操作造成国有资产损失。",
+    "detection_method": "检查合同文件、延伸审计、比较分析法",
+    "impact": "造成国有资产损失,损害国家利益,易引发腐败问题。",
+    "recommendation": "规范国有资产评估和处置程序,加强对外投资监管,建立资产损失责任追究制度。",
+    "related_regulations": [
+      "中华人民共和国企业国有资产法",
+      "行政事业单位国有资产管理办法",
+      "财政违法行为处罚处分条例"
+    ],
+    "severity": "重大",
+    "created_at": "2026-05-04T08:41:00",
+    "tags": [
+      "国有资产",
+      "资产流失",
+      "产权"
+    ]
+  },
+  "ISSUE_2026_043": {
+    "issue_id": "ISSUE_2026_043",
+    "issue_name": "资产闲置浪费",
+    "issue_type": "资产管理",
+    "description": "购置的固定资产、建设的项目长期闲置不用,未发挥应有使用效益。",
+    "detection_method": "实地盘点、现场查勘、分析性复核",
+    "impact": "造成财政资金浪费,资产使用效益低下,增加资产管理成本。",
+    "recommendation": "加强资产购置可行性论证,建立资产共享共用机制,盘活闲置资产,提高资产使用效率。",
+    "related_regulations": [
+      "行政事业单位国有资产管理办法",
+      "党政机关厉行节约反对浪费条例"
+    ],
+    "severity": "一般",
+    "created_at": "2026-05-04T08:42:00",
+    "tags": [
+      "资产闲置",
+      "浪费",
+      "使用效益"
+    ]
+  },
+  "ISSUE_2026_044": {
+    "issue_id": "ISSUE_2026_044",
+    "issue_name": "违规处置国有资产",
+    "issue_type": "国有资产",
+    "description": "未经批准擅自处置国有资产,或处置过程中不按规定评估、公开交易,低价转让资产。",
+    "detection_method": "检查合同文件、延伸审计",
+    "impact": "造成国有资产流失,损害国家权益,易引发腐败。",
+    "recommendation": "严格资产处置审批程序,规范资产评估,坚持公开交易,加强处置收入管理。",
+    "related_regulations": [
+      "中华人民共和国企业国有资产法",
+      "行政事业单位国有资产管理办法"
+    ],
+    "severity": "重大",
+    "created_at": "2026-05-04T08:43:00",
+    "tags": [
+      "资产处置",
+      "国有资产",
+      "违规"
+    ]
+  },
+  "ISSUE_2026_045": {
+    "issue_id": "ISSUE_2026_045",
+    "issue_name": "截留挪用专项资金",
+    "issue_type": "专项资金",
+    "description": "将专项资金截留、挤占、挪用于其他项目或日常经费支出。",
+    "detection_method": "银行流水比对、检查合同文件、延伸审计",
+    "impact": "影响特定政策目标实现,损害群众利益,违反专款专用原则。",
+    "recommendation": "严格专项资金专款专用,加强资金使用跟踪监控,建立专项资金台账管理制度。",
+    "related_regulations": [
+      "中华人民共和国预算法",
+      "财政违法行为处罚处分条例"
+    ],
+    "severity": "重大",
+    "created_at": "2026-05-04T08:44:00",
+    "tags": [
+      "专项资金",
+      "截留",
+      "挪用"
+    ]
+  },
+  "ISSUE_2026_046": {
+    "issue_id": "ISSUE_2026_046",
+    "issue_name": "骗取套取财政资金",
+    "issue_type": "专项资金",
+    "description": "通过虚构项目、伪造申报材料、虚报冒领等手段骗取财政资金。",
+    "detection_method": "大数据分析筛查、延伸审计、现场查勘、实地盘点",
+    "impact": "造成财政资金被骗取套取,严重损害国家利益,涉嫌违法犯罪。",
+    "recommendation": "加强项目申报审核,建立项目库管理,推行资金绩效评价,严肃追责问责。",
+    "related_regulations": [
+      "中华人民共和国预算法",
+      "财政违法行为处罚处分条例",
+      "中华人民共和国刑法"
+    ],
+    "severity": "重大",
+    "created_at": "2026-05-04T08:45:00",
+    "tags": [
+      "套取资金",
+      "骗取资金",
+      "财政资金"
+    ]
+  },
+  "ISSUE_2026_047": {
+    "issue_id": "ISSUE_2026_047",
+    "issue_name": "专项资金闲置沉淀",
+    "issue_type": "专项资金",
+    "description": "专项资金拨付后长期闲置,未及时安排使用,资金沉淀未发挥效益。",
+    "detection_method": "分析性复核、检查合同文件、比较分析法",
+    "impact": "影响财政资金使用效益,造成资金闲置浪费,影响政策实施效果。",
+    "recommendation": "优化专项资金分配机制,加快项目实施进度,建立资金动态调整机制,及时盘活沉淀资金。",
+    "related_regulations": [
+      "中华人民共和国预算法"
+    ],
+    "severity": "一般",
+    "created_at": "2026-05-04T08:46:00",
+    "tags": [
+      "资金沉淀",
+      "闲置",
+      "专项资金"
+    ]
+  },
+  "ISSUE_2026_048": {
+    "issue_id": "ISSUE_2026_048",
+    "issue_name": "配套资金不到位",
+    "issue_type": "专项资金",
+    "description": "项目要求的地方配套资金、单位自筹资金未按规定及时足额到位。",
+    "detection_method": "检查合同文件、银行流水比对、比较分析法",
+    "impact": "影响项目整体实施进度,导致项目难以按期完工,影响投资效益。",
+    "recommendation": "科学评估地方配套能力,建立配套资金承诺机制,加强配套资金到位情况监控。",
+    "related_regulations": [
+      "中华人民共和国预算法",
+      "中央对地方专项转移支付管理办法"
+    ],
+    "severity": "重要",
+    "created_at": "2026-05-04T08:47:00",
+    "tags": [
+      "配套资金",
+      "资金到位",
+      "项目"
+    ]
+  },
+  "ISSUE_2026_049": {
+    "issue_id": "ISSUE_2026_049",
+    "issue_name": "偷逃税款",
+    "issue_type": "税收合规",
+    "description": "纳税人采取伪造、变造、隐匿、擅自销毁账簿凭证,或在账簿上多列支出、不列少列收入等手段不缴或少缴税款。",
+    "detection_method": "大数据分析筛查、银行流水比对、发票核查、延伸审计",
+    "impact": "造成国家税收流失,破坏税收公平秩序,情节严重构成犯罪。",
+    "recommendation": "加强税务监管,完善税收风险预警,推行信息管税,加大税务稽查和处罚力度。",
+    "related_regulations": [
+      "中华人民共和国税收征收管理法",
+      "中华人民共和国刑法",
+      "中华人民共和国发票管理办法"
+    ],
+    "severity": "重大",
+    "created_at": "2026-05-04T08:48:00",
+    "tags": [
+      "偷税",
+      "逃税",
+      "税收"
+    ]
+  },
+  "ISSUE_2026_050": {
+    "issue_id": "ISSUE_2026_050",
+    "issue_name": "骗取社保医保待遇",
+    "issue_type": "社会保障",
+    "description": "通过伪造证明材料、虚构劳动关系、虚报费用等手段骗取养老、医疗等社会保险待遇。",
+    "detection_method": "大数据分析筛查、跨部门数据比对、延伸审计",
+    "impact": "造成社保基金流失,损害参保人合法权益,影响社保制度可持续性。",
+    "recommendation": "加强社保待遇资格认证,建立跨部门数据共享机制,加大欺诈骗保查处力度。",
+    "related_regulations": [
+      "中华人民共和国社会保险法",
+      "中华人民共和国刑法"
+    ],
+    "severity": "重大",
+    "created_at": "2026-05-04T08:49:00",
+    "tags": [
+      "骗保",
+      "社保",
+      "欺诈骗取"
+    ]
+  },
+  "ISSUE_RES_0051": {
+    "issue_id": "ISSUE_RES_0051",
+    "issue_name": "审计行政事业单位常见违纪问题定性及处理",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 审计行政事业单位常见违纪问题定性及处理.doc  docx: file 'd:\\资料包\\审计行政事业单位常见违纪问题定性及处理.doc' is not a Word file, content type is 'application/vnd.openxmlformats-officedocument.themeManager+xml' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 审计行政事业单位常见违纪问题定性及处理.doc  docx: file 'd:\\资料包\\审计行政事业单位常见违纪问题定性及处理.doc' is not a Word file, content type is 'application/vnd.openxmlformats-officedocument.themeManager+xml' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\审计行政事业单位常见违纪问题定性及处理.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0052": {
+    "issue_id": "ISSUE_RES_0052",
+    "issue_name": "违反财经法规行为审计定性和处理处罚向导",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 违反财经法规行为审计定性和处理处罚向导.doc  docx: Package not found at 'd:\\资料包\\违反财经法规行为审计定性和处理处罚向导.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 违反财经法规行为审计定性和处理处罚向导.doc  docx: Package not found at 'd:\\资料包\\违反财经法规行为审计定性和处理处罚向导.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\违反财经法规行为审计定性和处理处罚向导.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0053": {
+    "issue_id": "ISSUE_RES_0053",
+    "issue_name": "固定资产投资审计定性",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 固定资产投资审计定性.doc  docx: file 'd:\\资料包\\固定资产审计资料\\固定资产投资审计定性.doc' is not a Word file, content type is 'application/vnd.openxmlformats-officedocument.themeManager+xml' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 固定资产投资审计定性.doc  docx: file 'd:\\资料包\\固定资产审计资料\\固定资产投资审计定性.doc' is not a Word file, content type is 'application/vnd.openxmlformats-officedocument.themeManager+xml' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\固定资产审计资料\\固定资产投资审计定性.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0054": {
+    "issue_id": "ISSUE_RES_0054",
+    "issue_name": "审计定性与处理处罚依据",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 审计定性与处理处罚依据.doc  docx: file 'd:\\资料包\\固定资产审计资料\\审计定性与处理处罚依据.doc' is not a Word file, content type is 'application/vnd.openxmlformats-officedocument.themeManager+xml' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 审计定性与处理处罚依据.doc  docx: file 'd:\\资料包\\固定资产审计资料\\审计定性与处理处罚依据.doc' is not a Word file, content type is 'application/vnd.openxmlformats-officedocument.themeManager+xml' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\固定资产审计资料\\审计定性与处理处罚依据.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0055": {
+    "issue_id": "ISSUE_RES_0055",
+    "issue_name": "审计常见问题定性、处理处罚依据",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 审计常见问题定性、处理处罚依据.doc  docx: Package not found at 'd:\\资料包\\固定资产审计资料\\审计常见问题定性、处理处罚依据.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 审计常见问题定性、处理处罚依据.doc  docx: Package not found at 'd:\\资料包\\固定资产审计资料\\审计常见问题定性、处理处罚依据.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\固定资产审计资料\\审计常见问题定性、处理处罚依据.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0056": {
+    "issue_id": "ISSUE_RES_0056",
+    "issue_name": "投资审计常见问题及处理处罚依据",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 投资审计常见问题及处理处罚依据.doc  docx: file 'd:\\资料包\\固定资产审计资料\\投资审计常见问题及处理处罚依据.doc' is not a Word file, content type is 'application/vnd.openxmlformats-officedocument.themeManager+xml' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 投资审计常见问题及处理处罚依据.doc  docx: file 'd:\\资料包\\固定资产审计资料\\投资审计常见问题及处理处罚依据.doc' is not a Word file, content type is 'application/vnd.openxmlformats-officedocument.themeManager+xml' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\固定资产审计资料\\投资审计常见问题及处理处罚依据.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0057": {
+    "issue_id": "ISSUE_RES_0057",
+    "issue_name": "中办国办关于进一步严格控制党政机关办公楼等楼堂馆所建设问题的通知-中办发[2007]11号",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 中办国办关于进一步严格控制党政机关办公楼等楼堂馆所建设问题的通知-中办发[2007]11号.doc  docx: Package not found at 'd:\\资料包\\奢华浪费建设审计相关的国家文件\\中办国办关于进一步严格控制党政机关办公楼等楼堂馆所建设问题的通知-中办发[2007]11号.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 中办国办关于进一步严格控制党政机关办公楼等楼堂馆所建设问题的通知-中办发[2007]11号.doc  docx: Package not found at 'd:\\资料包\\奢华浪费建设审计相关的国家文件\\中办国办关于进一步严格控制党政机关办公楼等楼堂馆所建设问题的通知-中办发[2007]11号.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\奢华浪费建设审计相关的国家文件\\中办国办关于进一步严格控制党政机关办公楼等楼堂馆所建设问题的通知-中办发[2007]11号.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0058": {
+    "issue_id": "ISSUE_RES_0058",
+    "issue_name": "审计移送处理书",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 审计移送处理书.doc  docx: Package not found at 'd:\\资料包\\审计公文\\审计移送处理书.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 审计移送处理书.doc  docx: Package not found at 'd:\\资料包\\审计公文\\审计移送处理书.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\审计公文\\审计移送处理书.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0059": {
+    "issue_id": "ISSUE_RES_0059",
+    "issue_name": "审计定性与处理处罚依据(一)固定资产投资审计部分",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 审计定性与处理处罚依据(一)固定资产投资审计部分.doc  docx: Package not found at 'd:\\资料包\\审计法规\\审计定性与处理处罚依据(一)固定资产投资审计部分.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 审计定性与处理处罚依据(一)固定资产投资审计部分.doc  docx: Package not found at 'd:\\资料包\\审计法规\\审计定性与处理处罚依据(一)固定资产投资审计部分.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\审计法规\\审计定性与处理处罚依据(一)固定资产投资审计部分.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0060": {
+    "issue_id": "ISSUE_RES_0060",
+    "issue_name": "审计移送处理常见的误区和应当严格",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 审计移送处理常见的误区和应当严格.doc  docx: Package not found at 'd:\\资料包\\审计法规\\审计移送处理常见的误区和应当严格.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 审计移送处理常见的误区和应当严格.doc  docx: Package not found at 'd:\\资料包\\审计法规\\审计移送处理常见的误区和应当严格.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\审计法规\\审计移送处理常见的误区和应当严格.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0061": {
+    "issue_id": "ISSUE_RES_0061",
+    "issue_name": "常见违规行为的审计定性和处理处罚依据(word)",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 常见违规行为的审计定性和处理处罚依据(word).doc  docx: file 'd:\\资料包\\审计法规\\常见违规行为的审计定性和处理处罚依据(word).doc' is not a Word file, content type is 'application/vnd.openxmlformats-officedocument.themeManager+xml' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 常见违规行为的审计定性和处理处罚依据(word).doc  docx: file 'd:\\资料包\\审计法规\\常见违规行为的审计定性和处理处罚依据(word).doc' is not a Word file, content type is 'application/vnd.openxmlformats-officedocument.themeManager+xml' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\审计法规\\常见违规行为的审计定性和处理处罚依据(word).md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0062": {
+    "issue_id": "ISSUE_RES_0062",
+    "issue_name": "新编审计查出违纪问题定性及处理处罚依据",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 新编审计查出违纪问题定性及处理处罚依据.doc  docx: Package not found at 'd:\\资料包\\审计法规\\新编审计查出违纪问题定性及处理处罚依据.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 新编审计查出违纪问题定性及处理处罚依据.doc  docx: Package not found at 'd:\\资料包\\审计法规\\新编审计查出违纪问题定性及处理处罚依据.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\审计法规\\新编审计查出违纪问题定性及处理处罚依据.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0063": {
+    "issue_id": "ISSUE_RES_0063",
+    "issue_name": "江西省审计厅行政处罚目录",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 江西省审计厅行政处罚目录.doc  docx: Package not found at 'd:\\资料包\\审计法规\\江西省审计厅行政处罚目录.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 江西省审计厅行政处罚目录.doc  docx: Package not found at 'd:\\资料包\\审计法规\\江西省审计厅行政处罚目录.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\审计法规\\江西省审计厅行政处罚目录.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0064": {
+    "issue_id": "ISSUE_RES_0064",
+    "issue_name": "江西省审计处罚裁量权",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 江西省审计处罚裁量权.doc  docx: Package not found at 'd:\\资料包\\审计法规\\江西省审计处罚裁量权.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 江西省审计处罚裁量权.doc  docx: Package not found at 'd:\\资料包\\审计法规\\江西省审计处罚裁量权.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\审计法规\\江西省审计处罚裁量权.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0065": {
+    "issue_id": "ISSUE_RES_0065",
+    "issue_name": "古树移植工程结算审计中的难点及对策 ",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 古树移植工程结算审计中的难点及对策 .doc  docx: Package not found at 'd:\\资料包\\工程审计难点与常见问题素材\\古树移植工程结算审计中的难点及对策 .doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 古树移植工程结算审计中的难点及对策 .doc  docx: Package not found at 'd:\\资料包\\工程审计难点与常见问题素材\\古树移植工程结算审计中的难点及对策 .doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\工程审计难点与常见问题素材\\古树移植工程结算审计中的难点及对策 .md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0066": {
+    "issue_id": "ISSUE_RES_0066",
+    "issue_name": "工程建设项目审计的现状、难点及其对策",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 工程建设项目审计的现状、难点及其对策.doc  docx: Package not found at 'd:\\资料包\\工程审计难点与常见问题素材\\工程建设项目审计的现状、难点及其对策.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 工程建设项目审计的现状、难点及其对策.doc  docx: Package not found at 'd:\\资料包\\工程审计难点与常见问题素材\\工程建设项目审计的现状、难点及其对策.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\工程审计难点与常见问题素材\\工程建设项目审计的现状、难点及其对策.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0067": {
+    "issue_id": "ISSUE_RES_0067",
+    "issue_name": "工程结算审计常见问题及审计方法",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 工程结算审计常见问题及审计方法.doc  docx: Package not found at 'd:\\资料包\\工程审计难点与常见问题素材\\工程结算审计常见问题及审计方法.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 工程结算审计常见问题及审计方法.doc  docx: Package not found at 'd:\\资料包\\工程审计难点与常见问题素材\\工程结算审计常见问题及审计方法.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\工程审计难点与常见问题素材\\工程结算审计常见问题及审计方法.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0068": {
+    "issue_id": "ISSUE_RES_0068",
+    "issue_name": "浅谈工程结算审计",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 浅谈工程结算审计.doc  docx: Package not found at 'd:\\资料包\\工程审计难点与常见问题素材\\浅谈工程结算审计.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 浅谈工程结算审计.doc  docx: Package not found at 'd:\\资料包\\工程审计难点与常见问题素材\\浅谈工程结算审计.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\工程审计难点与常见问题素材\\浅谈工程结算审计.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0069": {
+    "issue_id": "ISSUE_RES_0069",
+    "issue_name": "论防范工程造价审计风险的五个环节",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 论防范工程造价审计风险的五个环节.doc  docx: Package not found at 'd:\\资料包\\工程审计难点与常见问题素材\\论防范工程造价审计风险的五个环节.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 论防范工程造价审计风险的五个环节.doc  docx: Package not found at 'd:\\资料包\\工程审计难点与常见问题素材\\论防范工程造价审计风险的五个环节.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\工程审计难点与常见问题素材\\论防范工程造价审计风险的五个环节.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0070": {
+    "issue_id": "ISSUE_RES_0070",
+    "issue_name": "常见违规行为的审计定性和处理处罚依据",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 常见违规行为的审计定性和处理处罚依据.doc  docx: Package not found at 'd:\\资料包\\工程造价法规\\常见违规行为的审计定性和处理处罚依据.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 常见违规行为的审计定性和处理处罚依据.doc  docx: Package not found at 'd:\\资料包\\工程造价法规\\常见违规行为的审计定性和处理处罚依据.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\工程造价法规\\常见违规行为的审计定性和处理处罚依据.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0071": {
+    "issue_id": "ISSUE_RES_0071",
+    "issue_name": "建设工程施工合同纠纷中的鉴定问题",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 建设工程施工合同纠纷中的鉴定问题.doc  docx: Package not found at 'd:\\资料包\\工程造价法规\\建设工程施工合同纠纷中的鉴定问题.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 建设工程施工合同纠纷中的鉴定问题.doc  docx: Package not found at 'd:\\资料包\\工程造价法规\\建设工程施工合同纠纷中的鉴定问题.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\工程造价法规\\建设工程施工合同纠纷中的鉴定问题.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0072": {
+    "issue_id": "ISSUE_RES_0072",
+    "issue_name": "江西省发改委关于制定江西电力物资采购供应进销差率及有关问题的批复",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 江西省发改委关于制定江西电力物资采购供应进销差率及有关问题的批复.doc  docx: Package not found at 'd:\\资料包\\水利水电法规\\江西省发改委关于制定江西电力物资采购供应进销差率及有关问题的批复.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 江西省发改委关于制定江西电力物资采购供应进销差率及有关问题的批复.doc  docx: Package not found at 'd:\\资料包\\水利水电法规\\江西省发改委关于制定江西电力物资采购供应进销差率及有关问题的批复.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\水利水电法规\\江西省发改委关于制定江西电力物资采购供应进销差率及有关问题的批复.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0073": {
+    "issue_id": "ISSUE_RES_0073",
+    "issue_name": "审计署 人民银行 银保监会 证监会关于审计机关查询单位和个人在金融机构账户和存款有关问题的通知",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 审计署 人民银行 银保监会 证监会关于审计机关查询单位和个人在金融机构账户和存款有关问题的通知.doc  docx: \"no relationship of type 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument' in collection\" -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 审计署 人民银行 银保监会 证监会关于审计机关查询单位和个人在金融机构账户和存款有关问题的通知.doc  docx: \"no relationship of type 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument' in collection\" -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\法定文书\\审计署 人民银行 银保监会 证监会关于审计机关查询单位和个人在金融机构账户和存款有关问题的通知.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0074": {
+    "issue_id": "ISSUE_RES_0074",
+    "issue_name": "检验表004   挤实砂桩处理软土地基",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 检验表004   挤实砂桩处理软土地基.doc  docx: Package not found at 'd:\\资料包\\公路法规\\竣工资料及资料编制（下载）\\公路工程施工质量评定表\\公路技术类表格\\检验表004   挤实砂桩处理软土地基.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 检验表004   挤实砂桩处理软土地基.doc  docx: Package not found at 'd:\\资料包\\公路法规\\竣工资料及资料编制（下载）\\公路工程施工质量评定表\\公路技术类表格\\检验表004   挤实砂桩处理软土地基.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\公路法规\\竣工资料及资料编制（下载）\\公路工程施工质量评定表\\公路技术类表格\\检验表004   挤实砂桩处理软土地基.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0075": {
+    "issue_id": "ISSUE_RES_0075",
+    "issue_name": "检验表005   垂直排水井（即袋装砂井、塑料排水板）处理软基现场质量检验报告单",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 检验表005   垂直排水井（即袋装砂井、塑料排水板）处理软基现场质量检验报告单.doc  docx: Package not found at 'd:\\资料包\\公路法规\\竣工资料及资料编制（下载）\\公路工程施工质量评定表\\公路技术类表格\\检验表005   垂直排水井（即袋装砂井、塑料排水板）处理软基现场质量检验报告单.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 检验表005   垂直排水井（即袋装砂井、塑料排水板）处理软基现场质量检验报告单.doc  docx: Package not found at 'd:\\资料包\\公路法规\\竣工资料及资料编制（下载）\\公路工程施工质量评定表\\公路技术类表格\\检验表005   垂直排水井（即袋装砂井、塑料排水板）处理软基现场质量检验报告单.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\公路法规\\竣工资料及资料编制（下载）\\公路工程施工质量评定表\\公路技术类表格\\检验表005   垂直排水井（即袋装砂井、塑料排水板）处理软基现场质量检验报告单.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0076": {
+    "issue_id": "ISSUE_RES_0076",
+    "issue_name": "特殊路基处理一览表",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 特殊路基处理一览表.doc  docx: Package not found at 'd:\\资料包\\公路法规\\竣工资料及资料编制（下载）\\公路竣工资料范本(表格、编制办法)\\用户定制资料\\特殊路基处理一览表.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 特殊路基处理一览表.doc  docx: Package not found at 'd:\\资料包\\公路法规\\竣工资料及资料编制（下载）\\公路竣工资料范本(表格、编制办法)\\用户定制资料\\特殊路基处理一览表.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\公路法规\\竣工资料及资料编制（下载）\\公路竣工资料范本(表格、编制办法)\\用户定制资料\\特殊路基处理一览表.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0077": {
+    "issue_id": "ISSUE_RES_0077",
+    "issue_name": "路基用地清表掘除压实处理工程",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 路基用地清表掘除压实处理工程.doc  docx: Package not found at 'd:\\资料包\\公路法规\\竣工资料及资料编制（下载）\\分项工程质量保证资料\\路基土石方工程\\路基用地清表掘除压实处理工程.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 路基用地清表掘除压实处理工程.doc  docx: Package not found at 'd:\\资料包\\公路法规\\竣工资料及资料编制（下载）\\分项工程质量保证资料\\路基土石方工程\\路基用地清表掘除压实处理工程.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\公路法规\\竣工资料及资料编制（下载）\\分项工程质量保证资料\\路基土石方工程\\路基用地清表掘除压实处理工程.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0078": {
+    "issue_id": "ISSUE_RES_0078",
+    "issue_name": "2015年12月16日工程审计-合同部分-口述部分",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 2015年12月16日工程审计-合同部分-口述部分.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\2015年12月16日工程审计-合同部分-口述部分.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 2015年12月16日工程审计-合同部分-口述部分.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\2015年12月16日工程审计-合同部分-口述部分.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\2015年12月16日工程审计-合同部分-口述部分.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0079": {
+    "issue_id": "ISSUE_RES_0079",
+    "issue_name": "2017年4月22日工程审计-合同部分-口述部分 - 22",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 2017年4月22日工程审计-合同部分-口述部分 - 22.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\2017年4月22日工程审计-合同部分-口述部分 - 22.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 2017年4月22日工程审计-合同部分-口述部分 - 22.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\2017年4月22日工程审计-合同部分-口述部分 - 22.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\2017年4月22日工程审计-合同部分-口述部分 - 22.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0080": {
+    "issue_id": "ISSUE_RES_0080",
+    "issue_name": "中山陵绩效审计(宁审固报〔2010〕81号)",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 中山陵绩效审计(宁审固报〔2010〕81号).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\中山陵绩效审计(宁审固报〔2010〕81号).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 中山陵绩效审计(宁审固报〔2010〕81号).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\中山陵绩效审计(宁审固报〔2010〕81号).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\中山陵绩效审计(宁审固报〔2010〕81号).md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0081": {
+    "issue_id": "ISSUE_RES_0081",
+    "issue_name": "工程类--建设、施工需准备资料--1",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 工程类--建设、施工需准备资料--1.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\工程类--建设、施工需准备资料--1.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 工程类--建设、施工需准备资料--1.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\工程类--建设、施工需准备资料--1.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\工程类--建设、施工需准备资料--1.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0082": {
+    "issue_id": "ISSUE_RES_0082",
+    "issue_name": "市南河整治工程绩效情况审计（）宁审固报〔2010〕57）号",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 市南河整治工程绩效情况审计（）宁审固报〔2010〕57）号.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\市南河整治工程绩效情况审计（）宁审固报〔2010〕57）号.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 市南河整治工程绩效情况审计（）宁审固报〔2010〕57）号.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\市南河整治工程绩效情况审计（）宁审固报〔2010〕57）号.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\市南河整治工程绩效情况审计（）宁审固报〔2010〕57）号.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0083": {
+    "issue_id": "ISSUE_RES_0083",
+    "issue_name": "被审计单位基本情况表（建设项目）",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 被审计单位基本情况表（建设项目）.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\被审计单位基本情况表（建设项目）.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 被审计单位基本情况表（建设项目）.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\被审计单位基本情况表（建设项目）.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\被审计单位基本情况表（建设项目）.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0084": {
+    "issue_id": "ISSUE_RES_0084",
+    "issue_name": "20.扬州－污水处理厂建设和运行情况审计",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 20.扬州－污水处理厂建设和运行情况审计.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\环境绩效审计案例指南-----25篇\\20.扬州－污水处理厂建设和运行情况审计.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 20.扬州－污水处理厂建设和运行情况审计.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\环境绩效审计案例指南-----25篇\\20.扬州－污水处理厂建设和运行情况审计.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\环境绩效审计案例指南-----25篇\\20.扬州－污水处理厂建设和运行情况审计.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0085": {
+    "issue_id": "ISSUE_RES_0085",
+    "issue_name": "农村生活污水处理项目-基本情况--13",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 农村生活污水处理项目-基本情况--13.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\表格-----工程大、小项目、环境、专项\\农村生活污水处理项目-基本情况--13.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 农村生活污水处理项目-基本情况--13.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\表格-----工程大、小项目、环境、专项\\农村生活污水处理项目-基本情况--13.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\表格-----工程大、小项目、环境、专项\\农村生活污水处理项目-基本情况--13.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0086": {
+    "issue_id": "ISSUE_RES_0086",
+    "issue_name": "社区---在管理中有可能存在的问题--（往年在对社区审计中，已查证的问题之二）",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 社区---在管理中有可能存在的问题--（往年在对社区审计中，已查证的问题之二）.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\领导干部经济责任离任审计-表格--部、委、办、局、乡镇、村\\社区---在管理中有可能存在的问题--（往年在对社区审计中，已查证的问题之二）.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 社区---在管理中有可能存在的问题--（往年在对社区审计中，已查证的问题之二）.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\领导干部经济责任离任审计-表格--部、委、办、局、乡镇、村\\社区---在管理中有可能存在的问题--（往年在对社区审计中，已查证的问题之二）.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\领导干部经济责任离任审计-表格--部、委、办、局、乡镇、村\\社区---在管理中有可能存在的问题--（往年在对社区审计中，已查证的问题之二）.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0087": {
+    "issue_id": "ISSUE_RES_0087",
+    "issue_name": "社区--在管理中有可能存在的问题--（往年在对社区审计中，已查证的问题之一）",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 社区--在管理中有可能存在的问题--（往年在对社区审计中，已查证的问题之一）.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\领导干部经济责任离任审计-表格--部、委、办、局、乡镇、村\\社区--在管理中有可能存在的问题--（往年在对社区审计中，已查证的问题之一）.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 社区--在管理中有可能存在的问题--（往年在对社区审计中，已查证的问题之一）.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\领导干部经济责任离任审计-表格--部、委、办、局、乡镇、村\\社区--在管理中有可能存在的问题--（往年在对社区审计中，已查证的问题之一）.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\领导干部经济责任离任审计-表格--部、委、办、局、乡镇、村\\社区--在管理中有可能存在的问题--（往年在对社区审计中，已查证的问题之一）.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0088": {
+    "issue_id": "ISSUE_RES_0088",
+    "issue_name": "2011至2013年农田水利工程重点片区和重点县建设资金进行了专项审计调查（初稿）doc",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 2011至2013年农田水利工程重点片区和重点县建设资金进行了专项审计调查（初稿）doc.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\2011至2013年农田水利工程重点片区和重点县建设资金进行了专项审计调查（初稿）doc.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 2011至2013年农田水利工程重点片区和重点县建设资金进行了专项审计调查（初稿）doc.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\2011至2013年农田水利工程重点片区和重点县建设资金进行了专项审计调查（初稿）doc.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\2011至2013年农田水利工程重点片区和重点县建设资金进行了专项审计调查（初稿）doc.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0089": {
+    "issue_id": "ISSUE_RES_0089",
+    "issue_name": "李吉坤个人情况介绍--2016年1月",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 李吉坤个人情况介绍--2016年1月.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\李吉坤个人情况介绍--2016年1月.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 李吉坤个人情况介绍--2016年1月.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\李吉坤个人情况介绍--2016年1月.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\李吉坤个人情况介绍--2016年1月.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0090": {
+    "issue_id": "ISSUE_RES_0090",
+    "issue_name": "正式报告--主要问题、意见、建议",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 正式报告--主要问题、意见、建议.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\正式报告--主要问题、意见、建议.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 正式报告--主要问题、意见、建议.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\正式报告--主要问题、意见、建议.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\正式报告--主要问题、意见、建议.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0091": {
+    "issue_id": "ISSUE_RES_0091",
+    "issue_name": "正式稿---2011至2013年农田水利工程重点片区和重点县建设资金进行了专项审计调查审计报告修改稿",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 正式稿---2011至2013年农田水利工程重点片区和重点县建设资金进行了专项审计调查审计报告修改稿.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\正式稿---2011至2013年农田水利工程重点片区和重点县建设资金进行了专项审计调查审计报告修改稿.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 正式稿---2011至2013年农田水利工程重点片区和重点县建设资金进行了专项审计调查审计报告修改稿.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\正式稿---2011至2013年农田水利工程重点片区和重点县建设资金进行了专项审计调查审计报告修改稿.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\正式稿---2011至2013年农田水利工程重点片区和重点县建设资金进行了专项审计调查审计报告修改稿.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0092": {
+    "issue_id": "ISSUE_RES_0092",
+    "issue_name": "江宁区农业综合开发审计报告--代拟稿",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 江宁区农业综合开发审计报告--代拟稿.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\江宁区农业综合开发审计报告--代拟稿.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 江宁区农业综合开发审计报告--代拟稿.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\江宁区农业综合开发审计报告--代拟稿.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\江宁区农业综合开发审计报告--代拟稿.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0093": {
+    "issue_id": "ISSUE_RES_0093",
+    "issue_name": "江宁报告--改后",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 江宁报告--改后.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\江宁报告--改后.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 江宁报告--改后.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\江宁报告--改后.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\江宁报告--改后.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0094": {
+    "issue_id": "ISSUE_RES_0094",
+    "issue_name": "白下的报告",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 白下的报告.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\白下的报告.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 白下的报告.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\白下的报告.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\白下的报告.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0095": {
+    "issue_id": "ISSUE_RES_0095",
+    "issue_name": "跟踪审计报告---交通局--草稿",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 跟踪审计报告---交通局--草稿.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\跟踪审计报告---交通局--草稿.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 跟踪审计报告---交通局--草稿.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\跟踪审计报告---交通局--草稿.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\写讲稿资料\\跟踪审计报告---交通局--草稿.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0096": {
+    "issue_id": "ISSUE_RES_0096",
+    "issue_name": "土地项目--建设、施工、分包单位需提供的资料清单",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 土地项目--建设、施工、分包单位需提供的资料清单.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\表格--大、小项目\\多部门工程项目表：主管、分包、施工建设、合同\\土地项目--建设、施工、分包单位需提供的资料清单.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 土地项目--建设、施工、分包单位需提供的资料清单.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\表格--大、小项目\\多部门工程项目表：主管、分包、施工建设、合同\\土地项目--建设、施工、分包单位需提供的资料清单.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\表格--大、小项目\\多部门工程项目表：主管、分包、施工建设、合同\\土地项目--建设、施工、分包单位需提供的资料清单.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0097": {
+    "issue_id": "ISSUE_RES_0097",
+    "issue_name": "审前调查情况表",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 审前调查情况表.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\表格--大、小项目\\大项目--工程类\\审前调查情况表.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 审前调查情况表.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\表格--大、小项目\\大项目--工程类\\审前调查情况表.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\表格--大、小项目\\大项目--工程类\\审前调查情况表.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0098": {
+    "issue_id": "ISSUE_RES_0098",
+    "issue_name": "工程类--建设、施工需准备资料-环境、项目",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 工程类--建设、施工需准备资料-环境、项目.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\表格--大、小项目\\小项目表：财政、乡镇财政、施工\\工程类--建设、施工需准备资料-环境、项目.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 工程类--建设、施工需准备资料-环境、项目.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\表格--大、小项目\\小项目表：财政、乡镇财政、施工\\工程类--建设、施工需准备资料-环境、项目.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\2019年10月29日--工程项目审计常见问题与案例分析--审计--江西省审计\\表格--大、小项目\\小项目表：财政、乡镇财政、施工\\工程类--建设、施工需准备资料-环境、项目.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0099": {
+    "issue_id": "ISSUE_RES_0099",
+    "issue_name": "2016保障性安居工程---处罚依据--问题定性、处理及法规引用参考意见",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 2016保障性安居工程---处罚依据--问题定性、处理及法规引用参考意见.doc  docx: file 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\保障性安居工程\\2016保障性安居工程---处罚依据--问题定性、处理及法规引用参考意见.doc' is not a Word file, content type is 'application/vnd.openxmlformats-officedocument.themeManager+xml' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 2016保障性安居工程---处罚依据--问题定性、处理及法规引用参考意见.doc  docx: file 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\保障性安居工程\\2016保障性安居工程---处罚依据--问题定性、处理及法规引用参考意见.doc' is not a Word file, content type is 'application/vnd.openxmlformats-officedocument.themeManager+xml' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\保障性安居工程\\2016保障性安居工程---处罚依据--问题定性、处理及法规引用参考意见.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0100": {
+    "issue_id": "ISSUE_RES_0100",
+    "issue_name": "中国农村生活污水处理技术现状分析及评价",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 中国农村生活污水处理技术现状分析及评价.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\农村生活污水\\中国农村生活污水处理技术现状分析及评价.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 中国农村生活污水处理技术现状分析及评价.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\农村生活污水\\中国农村生活污水处理技术现状分析及评价.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\农村生活污水\\中国农村生活污水处理技术现状分析及评价.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0101": {
+    "issue_id": "ISSUE_RES_0101",
+    "issue_name": "农村污水处理现状",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 农村污水处理现状.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\农村生活污水\\农村污水处理现状.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 农村污水处理现状.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\农村生活污水\\农村污水处理现状.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\农村生活污水\\农村污水处理现状.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0102": {
+    "issue_id": "ISSUE_RES_0102",
+    "issue_name": "农村污水处理面临的问题和解决方案",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 农村污水处理面临的问题和解决方案.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\农村生活污水\\农村污水处理面临的问题和解决方案.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 农村污水处理面临的问题和解决方案.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\农村生活污水\\农村污水处理面临的问题和解决方案.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\农村生活污水\\农村污水处理面临的问题和解决方案.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0103": {
+    "issue_id": "ISSUE_RES_0103",
+    "issue_name": "我国农村污水处理技术现状及发展前景",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 我国农村污水处理技术现状及发展前景.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\农村生活污水\\我国农村污水处理技术现状及发展前景.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 我国农村污水处理技术现状及发展前景.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\农村生活污水\\我国农村污水处理技术现状及发展前景.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\农村生活污水\\我国农村污水处理技术现状及发展前景.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0104": {
+    "issue_id": "ISSUE_RES_0104",
+    "issue_name": "江苏建的-----195个农村污水处理设施有146个闲置",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 江苏建的-----195个农村污水处理设施有146个闲置.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\农村生活污水\\江苏建的-----195个农村污水处理设施有146个闲置.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 江苏建的-----195个农村污水处理设施有146个闲置.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\农村生活污水\\江苏建的-----195个农村污水处理设施有146个闲置.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\农村生活污水\\江苏建的-----195个农村污水处理设施有146个闲置.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0105": {
+    "issue_id": "ISSUE_RES_0105",
+    "issue_name": "工程建设、管理、、合同签订、审计过程中需要重点关注的问题",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 工程建设、管理、、合同签订、审计过程中需要重点关注的问题.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\各地---《政府投资管理办法》\\工程建设、管理、、合同签订、审计过程中需要重点关注的问题.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 工程建设、管理、、合同签订、审计过程中需要重点关注的问题.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\各地---《政府投资管理办法》\\工程建设、管理、、合同签订、审计过程中需要重点关注的问题.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\各地---《政府投资管理办法》\\工程建设、管理、、合同签订、审计过程中需要重点关注的问题.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0106": {
+    "issue_id": "ISSUE_RES_0106",
+    "issue_name": "工程建设、管理、审核过程中需要重点关注的问题",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 工程建设、管理、审核过程中需要重点关注的问题.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\各地---《政府投资管理办法》\\工程建设、管理、审核过程中需要重点关注的问题.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 工程建设、管理、审核过程中需要重点关注的问题.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\各地---《政府投资管理办法》\\工程建设、管理、审核过程中需要重点关注的问题.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\各地---《政府投资管理办法》\\工程建设、管理、审核过程中需要重点关注的问题.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0107": {
+    "issue_id": "ISSUE_RES_0107",
+    "issue_name": "审计署--深圳市审计局实施《审计、监督社会审计组织暂行规定》有关问题请示的批复",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 审计署--深圳市审计局实施《审计、监督社会审计组织暂行规定》有关问题请示的批复.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\审计暑\\审计署--深圳市审计局实施《审计、监督社会审计组织暂行规定》有关问题请示的批复.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 审计署--深圳市审计局实施《审计、监督社会审计组织暂行规定》有关问题请示的批复.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\审计暑\\审计署--深圳市审计局实施《审计、监督社会审计组织暂行规定》有关问题请示的批复.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\审计暑\\审计署--深圳市审计局实施《审计、监督社会审计组织暂行规定》有关问题请示的批复.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0108": {
+    "issue_id": "ISSUE_RES_0108",
+    "issue_name": "南京市 2013 年城镇生活污水处理能力提升项目 (2)",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 南京市 2013 年城镇生活污水处理能力提升项目 (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\市政府文件\\南京市 2013 年城镇生活污水处理能力提升项目 (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 南京市 2013 年城镇生活污水处理能力提升项目 (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\市政府文件\\南京市 2013 年城镇生活污水处理能力提升项目 (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\市政府文件\\南京市 2013 年城镇生活污水处理能力提升项目 (2).md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0109": {
+    "issue_id": "ISSUE_RES_0109",
+    "issue_name": "南京市 2013 年城镇生活污水处理能力提升项目",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 南京市 2013 年城镇生活污水处理能力提升项目.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\市政府文件\\南京市 2013 年城镇生活污水处理能力提升项目.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 南京市 2013 年城镇生活污水处理能力提升项目.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\市政府文件\\南京市 2013 年城镇生活污水处理能力提升项目.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\市政府文件\\南京市 2013 年城镇生活污水处理能力提升项目.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0110": {
+    "issue_id": "ISSUE_RES_0110",
+    "issue_name": "农业综合开发财政资金违规违纪行为处理暂行办法",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 农业综合开发财政资金违规违纪行为处理暂行办法.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\农业综合开发\\农业综合开发财政资金违规违纪行为处理暂行办法.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 农业综合开发财政资金违规违纪行为处理暂行办法.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\农业综合开发\\农业综合开发财政资金违规违纪行为处理暂行办法.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\农业综合开发\\农业综合开发财政资金违规违纪行为处理暂行办法.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0111": {
+    "issue_id": "ISSUE_RES_0111",
+    "issue_name": "（1993财政部国家土地管理局解放军总后勤部）关于军队有偿转让空余军用土地有关问题的通知",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: （1993财政部国家土地管理局解放军总后勤部）关于军队有偿转让空余军用土地有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\出让转让环节\\（1993财政部国家土地管理局解放军总后勤部）关于军队有偿转让空余军用土地有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: （1993财政部国家土地管理局解放军总后勤部）关于军队有偿转让空余军用土地有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\出让转让环节\\（1993财政部国家土地管理局解放军总后勤部）关于军队有偿转让空余军用土地有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\出让转让环节\\（1993财政部国家土地管理局解放军总后勤部）关于军队有偿转让空余军用土地有关问题的通知.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0112": {
+    "issue_id": "ISSUE_RES_0112",
+    "issue_name": "（2003国土资源部）关于进一步治理整顿土地市场秩序中自查资纠若干问题的处理意见",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: （2003国土资源部）关于进一步治理整顿土地市场秩序中自查资纠若干问题的处理意见.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\利用环节\\（2003国土资源部）关于进一步治理整顿土地市场秩序中自查资纠若干问题的处理意见.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: （2003国土资源部）关于进一步治理整顿土地市场秩序中自查资纠若干问题的处理意见.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\利用环节\\（2003国土资源部）关于进一步治理整顿土地市场秩序中自查资纠若干问题的处理意见.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\利用环节\\（2003国土资源部）关于进一步治理整顿土地市场秩序中自查资纠若干问题的处理意见.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0113": {
+    "issue_id": "ISSUE_RES_0113",
+    "issue_name": "（1999国土资源部）关于土地开发整理工作有关问题的通知",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: （1999国土资源部）关于土地开发整理工作有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\土地开发整理\\（1999国土资源部）关于土地开发整理工作有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: （1999国土资源部）关于土地开发整理工作有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\土地开发整理\\（1999国土资源部）关于土地开发整理工作有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\土地开发整理\\（1999国土资源部）关于土地开发整理工作有关问题的通知.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0114": {
+    "issue_id": "ISSUE_RES_0114",
+    "issue_name": "（2006国土资源部）关于严格考核耕地占补平衡有关问题的通知",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: （2006国土资源部）关于严格考核耕地占补平衡有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\土地开发整理\\（2006国土资源部）关于严格考核耕地占补平衡有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: （2006国土资源部）关于严格考核耕地占补平衡有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\土地开发整理\\（2006国土资源部）关于严格考核耕地占补平衡有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\土地开发整理\\（2006国土资源部）关于严格考核耕地占补平衡有关问题的通知.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0115": {
+    "issue_id": "ISSUE_RES_0115",
+    "issue_name": "（2004国务院）关于将部分土地出让金用于农业土地开发有关问题的通知",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: （2004国务院）关于将部分土地出让金用于农业土地开发有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\土地资金\\（2004国务院）关于将部分土地出让金用于农业土地开发有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: （2004国务院）关于将部分土地出让金用于农业土地开发有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\土地资金\\（2004国务院）关于将部分土地出让金用于农业土地开发有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\土地资金\\（2004国务院）关于将部分土地出让金用于农业土地开发有关问题的通知.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0116": {
+    "issue_id": "ISSUE_RES_0116",
+    "issue_name": "（2006财政部国土资源部中国人民银行）关于调整新增建设用地土地有偿使用费政策等问题的通知",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: （2006财政部国土资源部中国人民银行）关于调整新增建设用地土地有偿使用费政策等问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\土地资金\\（2006财政部国土资源部中国人民银行）关于调整新增建设用地土地有偿使用费政策等问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: （2006财政部国土资源部中国人民银行）关于调整新增建设用地土地有偿使用费政策等问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\土地资金\\（2006财政部国土资源部中国人民银行）关于调整新增建设用地土地有偿使用费政策等问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\土地资金\\（2006财政部国土资源部中国人民银行）关于调整新增建设用地土地有偿使用费政策等问题的通知.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0117": {
+    "issue_id": "ISSUE_RES_0117",
+    "issue_name": "（2006国务院）关于加强土地调控有关问题的通知",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: （2006国务院）关于加强土地调控有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\综合\\（2006国务院）关于加强土地调控有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: （2006国务院）关于加强土地调控有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\综合\\（2006国务院）关于加强土地调控有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\综合\\（2006国务院）关于加强土地调控有关问题的通知.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0118": {
+    "issue_id": "ISSUE_RES_0118",
+    "issue_name": "（2004国土资源部）关于国有划拨土地使用权抵押登记有关问题的通知",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: （2004国土资源部）关于国有划拨土地使用权抵押登记有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\出让转让环节\\划拨\\（2004国土资源部）关于国有划拨土地使用权抵押登记有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: （2004国土资源部）关于国有划拨土地使用权抵押登记有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\出让转让环节\\划拨\\（2004国土资源部）关于国有划拨土地使用权抵押登记有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\出让转让环节\\划拨\\（2004国土资源部）关于国有划拨土地使用权抵押登记有关问题的通知.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0119": {
+    "issue_id": "ISSUE_RES_0119",
+    "issue_name": "（2004国务院）关于做好省级以下国土资源管理体制改革有关问题的通知",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: （2004国务院）关于做好省级以下国土资源管理体制改革有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\出让转让环节\\国企及改制\\（2004国务院）关于做好省级以下国土资源管理体制改革有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: （2004国务院）关于做好省级以下国土资源管理体制改革有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\出让转让环节\\国企及改制\\（2004国务院）关于做好省级以下国土资源管理体制改革有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\出让转让环节\\国企及改制\\（2004国务院）关于做好省级以下国土资源管理体制改革有关问题的通知.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0120": {
+    "issue_id": "ISSUE_RES_0120",
+    "issue_name": "（93国家土地管理局 国家体改委）关于到境外上市的股份制试点企业土地资产管理若干问题的通知",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: （93国家土地管理局 国家体改委）关于到境外上市的股份制试点企业土地资产管理若干问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\出让转让环节\\国企及改制\\（93国家土地管理局 国家体改委）关于到境外上市的股份制试点企业土地资产管理若干问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: （93国家土地管理局 国家体改委）关于到境外上市的股份制试点企业土地资产管理若干问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\出让转让环节\\国企及改制\\（93国家土地管理局 国家体改委）关于到境外上市的股份制试点企业土地资产管理若干问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\出让转让环节\\国企及改制\\（93国家土地管理局 国家体改委）关于到境外上市的股份制试点企业土地资产管理若干问题的通知.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0121": {
+    "issue_id": "ISSUE_RES_0121",
+    "issue_name": "（2004国土资源部）关于基本农田保护中有关问题的整改意见",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: （2004国土资源部）关于基本农田保护中有关问题的整改意见.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\征用环节\\基本农田保护\\（2004国土资源部）关于基本农田保护中有关问题的整改意见.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: （2004国土资源部）关于基本农田保护中有关问题的整改意见.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\征用环节\\基本农田保护\\（2004国土资源部）关于基本农田保护中有关问题的整改意见.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\征用环节\\基本农田保护\\（2004国土资源部）关于基本农田保护中有关问题的整改意见.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0122": {
+    "issue_id": "ISSUE_RES_0122",
+    "issue_name": "（2000国土资源部）关于报国务院批准的建设用地审查报批工作有关问题通知",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: （2000国土资源部）关于报国务院批准的建设用地审查报批工作有关问题通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\征用环节\\建设用地审批\\（2000国土资源部）关于报国务院批准的建设用地审查报批工作有关问题通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: （2000国土资源部）关于报国务院批准的建设用地审查报批工作有关问题通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\征用环节\\建设用地审批\\（2000国土资源部）关于报国务院批准的建设用地审查报批工作有关问题通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\征用环节\\建设用地审批\\（2000国土资源部）关于报国务院批准的建设用地审查报批工作有关问题通知.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0123": {
+    "issue_id": "ISSUE_RES_0123",
+    "issue_name": "（2003国土资源部）关于加强城市建设用地审查报批工作有关问题的通知",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: （2003国土资源部）关于加强城市建设用地审查报批工作有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\征用环节\\建设用地审批\\（2003国土资源部）关于加强城市建设用地审查报批工作有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: （2003国土资源部）关于加强城市建设用地审查报批工作有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\征用环节\\建设用地审批\\（2003国土资源部）关于加强城市建设用地审查报批工作有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\征用环节\\建设用地审批\\（2003国土资源部）关于加强城市建设用地审查报批工作有关问题的通知.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0124": {
+    "issue_id": "ISSUE_RES_0124",
+    "issue_name": "（2006国土资源部）关于调整报国务院批准城市建设用地审批方式有关问题的通知",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: （2006国土资源部）关于调整报国务院批准城市建设用地审批方式有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\征用环节\\建设用地审批\\（2006国土资源部）关于调整报国务院批准城市建设用地审批方式有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: （2006国土资源部）关于调整报国务院批准城市建设用地审批方式有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\征用环节\\建设用地审批\\（2006国土资源部）关于调整报国务院批准城市建设用地审批方式有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\征用环节\\建设用地审批\\（2006国土资源部）关于调整报国务院批准城市建设用地审批方式有关问题的通知.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0125": {
+    "issue_id": "ISSUE_RES_0125",
+    "issue_name": "（1999国土资源部）关于土地利用总体规划审批和实施管理工作若干问题的通知",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: （1999国土资源部）关于土地利用总体规划审批和实施管理工作若干问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\征用环节\\规划计划\\（1999国土资源部）关于土地利用总体规划审批和实施管理工作若干问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: （1999国土资源部）关于土地利用总体规划审批和实施管理工作若干问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\征用环节\\规划计划\\（1999国土资源部）关于土地利用总体规划审批和实施管理工作若干问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\征用环节\\规划计划\\（1999国土资源部）关于土地利用总体规划审批和实施管理工作若干问题的通知.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0126": {
+    "issue_id": "ISSUE_RES_0126",
+    "issue_name": "关于共、伴生矿产征收矿产资源补偿费问题的复函",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 关于共、伴生矿产征收矿产资源补偿费问题的复函.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\矿产资源审计法规\\矿产资源补偿费\\关于共、伴生矿产征收矿产资源补偿费问题的复函.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 关于共、伴生矿产征收矿产资源补偿费问题的复函.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\矿产资源审计法规\\矿产资源补偿费\\关于共、伴生矿产征收矿产资源补偿费问题的复函.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\矿产资源审计法规\\矿产资源补偿费\\关于共、伴生矿产征收矿产资源补偿费问题的复函.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0127": {
+    "issue_id": "ISSUE_RES_0127",
+    "issue_name": "关于矿产资源补偿费有关问题的复函",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 关于矿产资源补偿费有关问题的复函.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\矿产资源审计法规\\矿产资源补偿费\\关于矿产资源补偿费有关问题的复函.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 关于矿产资源补偿费有关问题的复函.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\矿产资源审计法规\\矿产资源补偿费\\关于矿产资源补偿费有关问题的复函.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\矿产资源审计法规\\矿产资源补偿费\\关于矿产资源补偿费有关问题的复函.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0128": {
+    "issue_id": "ISSUE_RES_0128",
+    "issue_name": "关于矿产资源补偿费管理工作中若干问题的补充规定",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 关于矿产资源补偿费管理工作中若干问题的补充规定.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\矿产资源审计法规\\矿产资源补偿费\\关于矿产资源补偿费管理工作中若干问题的补充规定.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 关于矿产资源补偿费管理工作中若干问题的补充规定.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\矿产资源审计法规\\矿产资源补偿费\\关于矿产资源补偿费管理工作中若干问题的补充规定.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\矿产资源审计法规\\矿产资源补偿费\\关于矿产资源补偿费管理工作中若干问题的补充规定.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0129": {
+    "issue_id": "ISSUE_RES_0129",
+    "issue_name": "关于计征矿产资源补偿费有关问题的复函",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 关于计征矿产资源补偿费有关问题的复函.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\矿产资源审计法规\\矿产资源补偿费\\关于计征矿产资源补偿费有关问题的复函.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 关于计征矿产资源补偿费有关问题的复函.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\矿产资源审计法规\\矿产资源补偿费\\关于计征矿产资源补偿费有关问题的复函.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\矿产资源审计法规\\矿产资源补偿费\\关于计征矿产资源补偿费有关问题的复函.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0130": {
+    "issue_id": "ISSUE_RES_0130",
+    "issue_name": "关于矿产资源整合中采矿登记程序有关问题的通知",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 关于矿产资源整合中采矿登记程序有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\矿产资源审计法规\\综合\\规划管理\\关于矿产资源整合中采矿登记程序有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 关于矿产资源整合中采矿登记程序有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\矿产资源审计法规\\综合\\规划管理\\关于矿产资源整合中采矿登记程序有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\矿产资源审计法规\\综合\\规划管理\\关于矿产资源整合中采矿登记程序有关问题的通知.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0131": {
+    "issue_id": "ISSUE_RES_0131",
+    "issue_name": "国务院办公厅关于加强煤炭行业管理有关问题的意见国办发2006年49号",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 国务院办公厅关于加强煤炭行业管理有关问题的意见国办发2006年49号.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\矿产资源审计法规\\能源类\\煤炭资源\\国务院办公厅关于加强煤炭行业管理有关问题的意见国办发2006年49号.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 国务院办公厅关于加强煤炭行业管理有关问题的意见国办发2006年49号.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\矿产资源审计法规\\能源类\\煤炭资源\\国务院办公厅关于加强煤炭行业管理有关问题的意见国办发2006年49号.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\矿产资源审计法规\\能源类\\煤炭资源\\国务院办公厅关于加强煤炭行业管理有关问题的意见国办发2006年49号.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0132": {
+    "issue_id": "ISSUE_RES_0132",
+    "issue_name": "国家发展改革委关于加强煤炭基本建设项目管理有关问题的通知",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 国家发展改革委关于加强煤炭基本建设项目管理有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\矿产资源审计法规\\能源类\\煤炭资源\\国家发展改革委关于加强煤炭基本建设项目管理有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 国家发展改革委关于加强煤炭基本建设项目管理有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\矿产资源审计法规\\能源类\\煤炭资源\\国家发展改革委关于加强煤炭基本建设项目管理有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\土地管理、出让、矿产--审计法规\\矿产资源审计法规\\能源类\\煤炭资源\\国家发展改革委关于加强煤炭基本建设项目管理有关问题的通知.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0133": {
+    "issue_id": "ISSUE_RES_0133",
+    "issue_name": "关于对未排入污水集中处理设施单位的污水征收污水排污费问题的复函(环函[2003]320号)",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 关于对未排入污水集中处理设施单位的污水征收污水排污费问题的复函(环函[2003]320号).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\关于对未排入污水集中处理设施单位的污水征收污水排污费问题的复函(环函[2003]320号).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 关于对未排入污水集中处理设施单位的污水征收污水排污费问题的复函(环函[2003]320号).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\关于对未排入污水集中处理设施单位的污水征收污水排污费问题的复函(环函[2003]320号).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\关于对未排入污水集中处理设施单位的污水征收污水排污费问题的复函(环函[2003]320号).md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0134": {
+    "issue_id": "ISSUE_RES_0134",
+    "issue_name": "关于征收污水超标准排污费问题的复函",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 关于征收污水超标准排污费问题的复函.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\关于征收污水超标准排污费问题的复函.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 关于征收污水超标准排污费问题的复函.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\关于征收污水超标准排污费问题的复函.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\关于征收污水超标准排污费问题的复函.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0135": {
+    "issue_id": "ISSUE_RES_0135",
+    "issue_name": "关于排污费征收核定有关问题的通知(环发[2003]187号)",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 关于排污费征收核定有关问题的通知(环发[2003]187号).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\关于排污费征收核定有关问题的通知(环发[2003]187号).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 关于排污费征收核定有关问题的通知(环发[2003]187号).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\关于排污费征收核定有关问题的通知(环发[2003]187号).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\关于排污费征收核定有关问题的通知(环发[2003]187号).md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0136": {
+    "issue_id": "ISSUE_RES_0136",
+    "issue_name": "财政部国家发展改革委国家环保总局关于减免及缓缴排污费有关问题的通知",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 财政部国家发展改革委国家环保总局关于减免及缓缴排污费有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\财政部国家发展改革委国家环保总局关于减免及缓缴排污费有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 财政部国家发展改革委国家环保总局关于减免及缓缴排污费有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\财政部国家发展改革委国家环保总局关于减免及缓缴排污费有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\财政部国家发展改革委国家环保总局关于减免及缓缴排污费有关问题的通知.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0137": {
+    "issue_id": "ISSUE_RES_0137",
+    "issue_name": "26、国家发展改革委办公厅水利部办公厅关于进一步加强病险水库除险加固工程管理有关问题的通知 (发改办农经〔2005〕806号)",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 26、国家发展改革委办公厅水利部办公厅关于进一步加强病险水库除险加固工程管理有关问题的通知 (发改办农经〔2005〕806号).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\水污染防治审计法规\\水利\\26、国家发展改革委办公厅水利部办公厅关于进一步加强病险水库除险加固工程管理有关问题的通知 (发改办农经〔2005〕806号).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 26、国家发展改革委办公厅水利部办公厅关于进一步加强病险水库除险加固工程管理有关问题的通知 (发改办农经〔2005〕806号).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\水污染防治审计法规\\水利\\26、国家发展改革委办公厅水利部办公厅关于进一步加强病险水库除险加固工程管理有关问题的通知 (发改办农经〔2005〕806号).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\水污染防治审计法规\\水利\\26、国家发展改革委办公厅水利部办公厅关于进一步加强病险水库除险加固工程管理有关问题的通知 (发改办农经〔2005〕806号).md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0138": {
+    "issue_id": "ISSUE_RES_0138",
+    "issue_name": "关于事业单位和社会团体有关收费管理问题的通知",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 关于事业单位和社会团体有关收费管理问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\财政部、财政厅等文件\\财务有关文件\\关于事业单位和社会团体有关收费管理问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 关于事业单位和社会团体有关收费管理问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\财政部、财政厅等文件\\财务有关文件\\关于事业单位和社会团体有关收费管理问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\其它事项、审计的法规\\财政部、财政厅等文件\\财务有关文件\\关于事业单位和社会团体有关收费管理问题的通知.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0139": {
+    "issue_id": "ISSUE_RES_0139",
+    "issue_name": "关于对未排入污水集中处理设施单位的污水征收污水排污费问题的复函(环函[2003]320号) (2)",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 关于对未排入污水集中处理设施单位的污水征收污水排污费问题的复函(环函[2003]320号) (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\关于对未排入污水集中处理设施单位的污水征收污水排污费问题的复函(环函[2003]320号) (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 关于对未排入污水集中处理设施单位的污水征收污水排污费问题的复函(环函[2003]320号) (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\关于对未排入污水集中处理设施单位的污水征收污水排污费问题的复函(环函[2003]320号) (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\关于对未排入污水集中处理设施单位的污水征收污水排污费问题的复函(环函[2003]320号) (2).md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0140": {
+    "issue_id": "ISSUE_RES_0140",
+    "issue_name": "关于征收污水超标准排污费问题的复函 (2)",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 关于征收污水超标准排污费问题的复函 (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\关于征收污水超标准排污费问题的复函 (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 关于征收污水超标准排污费问题的复函 (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\关于征收污水超标准排污费问题的复函 (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\关于征收污水超标准排污费问题的复函 (2).md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0141": {
+    "issue_id": "ISSUE_RES_0141",
+    "issue_name": "关于排污费征收核定有关问题的通知(环发[2003]187号) (2)",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 关于排污费征收核定有关问题的通知(环发[2003]187号) (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\关于排污费征收核定有关问题的通知(环发[2003]187号) (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 关于排污费征收核定有关问题的通知(环发[2003]187号) (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\关于排污费征收核定有关问题的通知(环发[2003]187号) (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\关于排污费征收核定有关问题的通知(环发[2003]187号) (2).md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0142": {
+    "issue_id": "ISSUE_RES_0142",
+    "issue_name": "财政部国家发展改革委国家环保总局关于减免及缓缴排污费有关问题的通知 (2)",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 财政部国家发展改革委国家环保总局关于减免及缓缴排污费有关问题的通知 (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\财政部国家发展改革委国家环保总局关于减免及缓缴排污费有关问题的通知 (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 财政部国家发展改革委国家环保总局关于减免及缓缴排污费有关问题的通知 (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\财政部国家发展改革委国家环保总局关于减免及缓缴排污费有关问题的通知 (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\太湖水污染治理---法规\\与太湖有关的--排污费和污水处理\\财政部国家发展改革委国家环保总局关于减免及缓缴排污费有关问题的通知 (2).md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0143": {
+    "issue_id": "ISSUE_RES_0143",
+    "issue_name": "交通招投标有关问题的处理意见 (2)",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 交通招投标有关问题的处理意见 (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\交通工程--法规\\交通招投标有关问题的处理意见 (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 交通招投标有关问题的处理意见 (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\交通工程--法规\\交通招投标有关问题的处理意见 (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\交通工程--法规\\交通招投标有关问题的处理意见 (2).md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0144": {
+    "issue_id": "ISSUE_RES_0144",
+    "issue_name": "交通招投标有关问题的处理意见",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 交通招投标有关问题的处理意见.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\交通工程--法规\\交通招投标有关问题的处理意见.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 交通招投标有关问题的处理意见.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\交通工程--法规\\交通招投标有关问题的处理意见.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\交通工程--法规\\交通招投标有关问题的处理意见.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0145": {
+    "issue_id": "ISSUE_RES_0145",
+    "issue_name": "建委关于----招标不良记录处理处罚事 (2)",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 建委关于----招标不良记录处理处罚事 (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\市建委规定\\建委关于----招标不良记录处理处罚事 (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 建委关于----招标不良记录处理处罚事 (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\市建委规定\\建委关于----招标不良记录处理处罚事 (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\市建委规定\\建委关于----招标不良记录处理处罚事 (2).md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0146": {
+    "issue_id": "ISSUE_RES_0146",
+    "issue_name": "建委关于----招标不良记录处理处罚事",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 建委关于----招标不良记录处理处罚事.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\市建委规定\\建委关于----招标不良记录处理处罚事.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 建委关于----招标不良记录处理处罚事.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\市建委规定\\建委关于----招标不良记录处理处罚事.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\市建委规定\\建委关于----招标不良记录处理处罚事.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0147": {
+    "issue_id": "ISSUE_RES_0147",
+    "issue_name": "工程建设、管理、、合同签订、审计过程中需要重点关注的问题 (2)",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 工程建设、管理、、合同签订、审计过程中需要重点关注的问题 (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\水利工程管理、招投标的有关法规\\工程建设、管理、、合同签订、审计过程中需要重点关注的问题 (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 工程建设、管理、、合同签订、审计过程中需要重点关注的问题 (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\水利工程管理、招投标的有关法规\\工程建设、管理、、合同签订、审计过程中需要重点关注的问题 (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\水利工程管理、招投标的有关法规\\工程建设、管理、、合同签订、审计过程中需要重点关注的问题 (2).md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0148": {
+    "issue_id": "ISSUE_RES_0148",
+    "issue_name": "房屋建筑和市政工程施工招标投标监管问题（60-80分）（苏建招（2001）385号）",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 房屋建筑和市政工程施工招标投标监管问题（60-80分）（苏建招（2001）385号）.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\江苏省政府--工程管理、建设、招标、投标、审计\\房屋建筑和市政工程施工招标投标监管问题（60-80分）（苏建招（2001）385号）.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 房屋建筑和市政工程施工招标投标监管问题（60-80分）（苏建招（2001）385号）.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\江苏省政府--工程管理、建设、招标、投标、审计\\房屋建筑和市政工程施工招标投标监管问题（60-80分）（苏建招（2001）385号）.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\江苏省政府--工程管理、建设、招标、投标、审计\\房屋建筑和市政工程施工招标投标监管问题（60-80分）（苏建招（2001）385号）.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0149": {
+    "issue_id": "ISSUE_RES_0149",
+    "issue_name": "省建设厅关于明确当前招投标监督管理若干问题的通知",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 省建设厅关于明确当前招投标监督管理若干问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\江苏省政府--工程管理、建设、招标、投标、审计\\省建设厅关于明确当前招投标监督管理若干问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 省建设厅关于明确当前招投标监督管理若干问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\江苏省政府--工程管理、建设、招标、投标、审计\\省建设厅关于明确当前招投标监督管理若干问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\江苏省政府--工程管理、建设、招标、投标、审计\\省建设厅关于明确当前招投标监督管理若干问题的通知.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0150": {
+    "issue_id": "ISSUE_RES_0150",
+    "issue_name": "（招标代理服务收费有关问题的通知）（协商付费单位）发改办价格［2003］857号",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: （招标代理服务收费有关问题的通知）（协商付费单位）发改办价格［2003］857号.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\国家、部、委的-工程投资方面规章制度\\招投标\\（招标代理服务收费有关问题的通知）（协商付费单位）发改办价格［2003］857号.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: （招标代理服务收费有关问题的通知）（协商付费单位）发改办价格［2003］857号.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\国家、部、委的-工程投资方面规章制度\\招投标\\（招标代理服务收费有关问题的通知）（协商付费单位）发改办价格［2003］857号.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\工程建设、管理、投资、招标、审计的法规、规定\\国家、部、委的-工程投资方面规章制度\\招投标\\（招标代理服务收费有关问题的通知）（协商付费单位）发改办价格［2003］857号.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0151": {
+    "issue_id": "ISSUE_RES_0151",
+    "issue_name": "26、国家发展改革委办公厅水利部办公厅关于进一步加强病险水库除险加固工程管理有关问题的通知 (发改办农经〔2005〕806号) (2)",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 26、国家发展改革委办公厅水利部办公厅关于进一步加强病险水库除险加固工程管理有关问题的通知 (发改办农经〔2005〕806号) (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\水污染防治审计法规\\水利\\26、国家发展改革委办公厅水利部办公厅关于进一步加强病险水库除险加固工程管理有关问题的通知 (发改办农经〔2005〕806号) (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 26、国家发展改革委办公厅水利部办公厅关于进一步加强病险水库除险加固工程管理有关问题的通知 (发改办农经〔2005〕806号) (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\水污染防治审计法规\\水利\\26、国家发展改革委办公厅水利部办公厅关于进一步加强病险水库除险加固工程管理有关问题的通知 (发改办农经〔2005〕806号) (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\水污染防治审计法规\\水利\\26、国家发展改革委办公厅水利部办公厅关于进一步加强病险水库除险加固工程管理有关问题的通知 (发改办农经〔2005〕806号) (2).md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0152": {
+    "issue_id": "ISSUE_RES_0152",
+    "issue_name": "国务院关于环境保护若干问题的决定 (2)",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 国务院关于环境保护若干问题的决定 (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\综合类\\国务院关于环境保护若干问题的决定 (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 国务院关于环境保护若干问题的决定 (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\综合类\\国务院关于环境保护若干问题的决定 (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\综合类\\国务院关于环境保护若干问题的决定 (2).md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0153": {
+    "issue_id": "ISSUE_RES_0153",
+    "issue_name": "国务院关于环境保护若干问题的决定",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 国务院关于环境保护若干问题的决定.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\综合类\\国务院关于环境保护若干问题的决定.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 国务院关于环境保护若干问题的决定.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\综合类\\国务院关于环境保护若干问题的决定.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\综合类\\国务院关于环境保护若干问题的决定.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0154": {
+    "issue_id": "ISSUE_RES_0154",
+    "issue_name": "关于进一步贯彻落实差别电价政策有关问题的通知 (2)",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 关于进一步贯彻落实差别电价政策有关问题的通知 (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\节能类\\关于进一步贯彻落实差别电价政策有关问题的通知 (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 关于进一步贯彻落实差别电价政策有关问题的通知 (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\节能类\\关于进一步贯彻落实差别电价政策有关问题的通知 (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\节能类\\关于进一步贯彻落实差别电价政策有关问题的通知 (2).md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0155": {
+    "issue_id": "ISSUE_RES_0155",
+    "issue_name": "关于进一步贯彻落实差别电价政策有关问题的通知",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 关于进一步贯彻落实差别电价政策有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\节能类\\关于进一步贯彻落实差别电价政策有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 关于进一步贯彻落实差别电价政策有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\节能类\\关于进一步贯彻落实差别电价政策有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\节能类\\关于进一步贯彻落实差别电价政策有关问题的通知.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0156": {
+    "issue_id": "ISSUE_RES_0156",
+    "issue_name": "国务院关于酸雨控制区和二氧化硫污染控制区有关问题的答复 (2)",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 国务院关于酸雨控制区和二氧化硫污染控制区有关问题的答复 (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\减排类\\大气\\国务院关于酸雨控制区和二氧化硫污染控制区有关问题的答复 (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 国务院关于酸雨控制区和二氧化硫污染控制区有关问题的答复 (2).doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\减排类\\大气\\国务院关于酸雨控制区和二氧化硫污染控制区有关问题的答复 (2).doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\减排类\\大气\\国务院关于酸雨控制区和二氧化硫污染控制区有关问题的答复 (2).md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0157": {
+    "issue_id": "ISSUE_RES_0157",
+    "issue_name": "国务院关于酸雨控制区和二氧化硫污染控制区有关问题的答复",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 国务院关于酸雨控制区和二氧化硫污染控制区有关问题的答复.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\减排类\\大气\\国务院关于酸雨控制区和二氧化硫污染控制区有关问题的答复.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 国务院关于酸雨控制区和二氧化硫污染控制区有关问题的答复.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\减排类\\大气\\国务院关于酸雨控制区和二氧化硫污染控制区有关问题的答复.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\减排类\\大气\\国务院关于酸雨控制区和二氧化硫污染控制区有关问题的答复.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0158": {
+    "issue_id": "ISSUE_RES_0158",
+    "issue_name": "2007全国投运城镇污水处理和燃煤电厂脱硫设施公告",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 2007全国投运城镇污水处理和燃煤电厂脱硫设施公告.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\减排类\\水\\2007全国投运城镇污水处理和燃煤电厂脱硫设施公告.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 2007全国投运城镇污水处理和燃煤电厂脱硫设施公告.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\减排类\\水\\2007全国投运城镇污水处理和燃煤电厂脱硫设施公告.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\减排类\\水\\2007全国投运城镇污水处理和燃煤电厂脱硫设施公告.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0159": {
+    "issue_id": "ISSUE_RES_0159",
+    "issue_name": "2008全国投运城镇污水处理和燃煤电厂脱硫设施公告",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 2008全国投运城镇污水处理和燃煤电厂脱硫设施公告.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\减排类\\水\\2008全国投运城镇污水处理和燃煤电厂脱硫设施公告.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 2008全国投运城镇污水处理和燃煤电厂脱硫设施公告.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\减排类\\水\\2008全国投运城镇污水处理和燃煤电厂脱硫设施公告.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\减排类\\水\\2008全国投运城镇污水处理和燃煤电厂脱硫设施公告.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0160": {
+    "issue_id": "ISSUE_RES_0160",
+    "issue_name": "移送处理书",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 移送处理书.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\表格-----工程大、小项目、环境、专项\\审计进点、过程所需表格\\移送处理书.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 移送处理书.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\表格-----工程大、小项目、环境、专项\\审计进点、过程所需表格\\移送处理书.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\表格-----工程大、小项目、环境、专项\\审计进点、过程所需表格\\移送处理书.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0161": {
+    "issue_id": "ISSUE_RES_0161",
+    "issue_name": "移送处理书送达回执处理格式",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 移送处理书送达回执处理格式.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\表格-----工程大、小项目、环境、专项\\审计进点、过程所需表格\\移送处理书送达回执处理格式.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 移送处理书送达回执处理格式.doc  docx: Package not found at 'd:\\资料包\\南京培训\\南京\\表格-----工程大、小项目、环境、专项\\审计进点、过程所需表格\\移送处理书送达回执处理格式.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\南京培训\\南京\\表格-----工程大、小项目、环境、专项\\审计进点、过程所需表格\\移送处理书送达回执处理格式.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0162": {
+    "issue_id": "ISSUE_RES_0162",
+    "issue_name": "关于新型冠状病毒肺炎疫情引起的房屋建筑与市政基础设施工程施工合同履约及工程价款问题调整的若干指导意见",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 关于新型冠状病毒肺炎疫情引起的房屋建筑与市政基础设施工程施工合同履约及工程价款问题调整的若干指导意见.doc  docx: Package not found at 'd:\\资料包\\政府投资项目审计相关法规\\建筑法规\\关于新型冠状病毒肺炎疫情引起的房屋建筑与市政基础设施工程施工合同履约及工程价款问题调整的若干指导意见.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 关于新型冠状病毒肺炎疫情引起的房屋建筑与市政基础设施工程施工合同履约及工程价款问题调整的若干指导意见.doc  docx: Package not found at 'd:\\资料包\\政府投资项目审计相关法规\\建筑法规\\关于新型冠状病毒肺炎疫情引起的房屋建筑与市政基础设施工程施工合同履约及工程价款问题调整的若干指导意见.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\政府投资项目审计相关法规\\建筑法规\\关于新型冠状病毒肺炎疫情引起的房屋建筑与市政基础设施工程施工合同履约及工程价款问题调整的若干指导意见.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0163": {
+    "issue_id": "ISSUE_RES_0163",
+    "issue_name": "国家税务总局关于建筑企业所得税征管有关问题的通知",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 国家税务总局关于建筑企业所得税征管有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\政府投资项目审计相关法规\\财务法规\\国家税务总局关于建筑企业所得税征管有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 国家税务总局关于建筑企业所得税征管有关问题的通知.doc  docx: Package not found at 'd:\\资料包\\政府投资项目审计相关法规\\财务法规\\国家税务总局关于建筑企业所得税征管有关问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\政府投资项目审计相关法规\\财务法规\\国家税务总局关于建筑企业所得税征管有关问题的通知.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0164": {
+    "issue_id": "ISSUE_RES_0164",
+    "issue_name": "国家税务总局关于跨地区经营汇总纳税企业所得税征收管理若干问题的通知",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 国家税务总局关于跨地区经营汇总纳税企业所得税征收管理若干问题的通知.doc  docx: Package not found at 'd:\\资料包\\政府投资项目审计相关法规\\财务法规\\国家税务总局关于跨地区经营汇总纳税企业所得税征收管理若干问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 国家税务总局关于跨地区经营汇总纳税企业所得税征收管理若干问题的通知.doc  docx: Package not found at 'd:\\资料包\\政府投资项目审计相关法规\\财务法规\\国家税务总局关于跨地区经营汇总纳税企业所得税征收管理若干问题的通知.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\政府投资项目审计相关法规\\财务法规\\国家税务总局关于跨地区经营汇总纳税企业所得税征收管理若干问题的通知.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0165": {
+    "issue_id": "ISSUE_RES_0165",
+    "issue_name": "关于进一步加强就业专项资金管理有关问题的通知（赣财社〔2012〕71号）",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 关于进一步加强就业专项资金管理有关问题的通知（赣财社〔2012〕71号）.doc  docx: Package not found at 'd:\\资料包\\民生法规\\人社\\关于进一步加强就业专项资金管理有关问题的通知（赣财社〔2012〕71号）.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 关于进一步加强就业专项资金管理有关问题的通知（赣财社〔2012〕71号）.doc  docx: Package not found at 'd:\\资料包\\民生法规\\人社\\关于进一步加强就业专项资金管理有关问题的通知（赣财社〔2012〕71号）.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\民生法规\\人社\\关于进一步加强就业专项资金管理有关问题的通知（赣财社〔2012〕71号）.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0166": {
+    "issue_id": "ISSUE_RES_0166",
+    "issue_name": "江西省人力资源和社会保障厅、财政厅关于国有困难农林水企事业单位、困难农垦企业和城镇困难大集体企业职工参加城镇职工基本医疗保险有关问题的通知（赣人社字[2010]293号）",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 江西省人力资源和社会保障厅、财政厅关于国有困难农林水企事业单位、困难农垦企业和城镇困难大集体企业职工参加城镇职工基本医疗保险有关问题的通知（赣人社字[2010]293号）.doc  docx: file 'd:\\资料包\\民生法规\\人社\\江西省人力资源和社会保障厅、财政厅关于国有困难农林水企事业单位、困难农垦企业和城镇困难大集体企业职工参加城镇职工基本医疗保险有关问题的通知（赣人社字[2010]293号）.doc' is not a Word file, content type is 'application/vnd.openxmlformats-officedocument.themeManager+xml' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 江西省人力资源和社会保障厅、财政厅关于国有困难农林水企事业单位、困难农垦企业和城镇困难大集体企业职工参加城镇职工基本医疗保险有关问题的通知（赣人社字[2010]293号）.doc  docx: file 'd:\\资料包\\民生法规\\人社\\江西省人力资源和社会保障厅、财政厅关于国有困难农林水企事业单位、困难农垦企业和城镇困难大集体企业职工参加城镇职工基本医疗保险有关问题的通知（赣人社字[2010]293号）.doc' is not a Word file, content type is 'application/vnd.openxmlformats-officedocument.themeManager+xml' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\民生法规\\人社\\江西省人力资源和社会保障厅、财政厅关于国有困难农林水企事业单位、困难农垦企业和城镇困难大集体企业职工参加城镇职工基本医疗保险有关问题的通知（赣人社字[2010]293号）.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0167": {
+    "issue_id": "ISSUE_RES_0167",
+    "issue_name": "财政部 人社部关于进一步加强就业专项资金管理有关问题的通知（财社〔2011〕64号）",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 财政部 人社部关于进一步加强就业专项资金管理有关问题的通知（财社〔2011〕64号）.doc  docx: Package not found at 'd:\\资料包\\民生法规\\人社\\财政部 人社部关于进一步加强就业专项资金管理有关问题的通知（财社〔2011〕64号）.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 财政部 人社部关于进一步加强就业专项资金管理有关问题的通知（财社〔2011〕64号）.doc  docx: Package not found at 'd:\\资料包\\民生法规\\人社\\财政部 人社部关于进一步加强就业专项资金管理有关问题的通知（财社〔2011〕64号）.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\民生法规\\人社\\财政部 人社部关于进一步加强就业专项资金管理有关问题的通知（财社〔2011〕64号）.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0168": {
+    "issue_id": "ISSUE_RES_0168",
+    "issue_name": "审计常用定性表述及适用",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 审计常用定性表述及适用.doc  docx: Package not found at 'd:\\资料包\\民生法规\\工程\\审计常用定性表述及适用.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 审计常用定性表述及适用.doc  docx: Package not found at 'd:\\资料包\\民生法规\\工程\\审计常用定性表述及适用.doc' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\民生法规\\工程\\审计常用定性表述及适用.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0169": {
+    "issue_id": "ISSUE_RES_0169",
+    "issue_name": "病害动物和病害动物产品生物安全处理规程",
+    "issue_category": "违规问题",
+    "description": "<!-- 转换失败: 病害动物和病害动物产品生物安全处理规程.doc  docx: file 'd:\\资料包\\民生法规\\工程\\病害动物和病害动物产品生物安全处理规程.doc' is not a Word file, content type is 'application/vnd.openxmlformats-officedocument.themeManager+xml' -->\n\n此文件无法自动解析，请手动处理。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "<!-- 转换失败: 病害动物和病害动物产品生物安全处理规程.doc  docx: file 'd:\\资料包\\民生法规\\工程\\病害动物和病害动物产品生物安全处理规程.doc' is not a Word file, content type is 'application/vnd.openxmlformats-officedocument.themeManager+xml' -->\n\n此文件无法自动解析，请手动处理。",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "doc\\民生法规\\工程\\病害动物和病害动物产品生物安全处理规程.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0170": {
+    "issue_id": "ISSUE_RES_0170",
+    "issue_name": "江西省政府采购常见违法违规行为清单",
+    "issue_category": "违规问题",
+    "description": "__江西省财政厅文件__\n\n赣财购〔2022〕14号\n\n![](data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAHA4ADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDgdN/5Bdp/1xT/ANBFWqKK+bn8TP2rC/wIei/IKKKKk3CiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/2Q==)\n\n__江西省财政厅关于印发《江西省政府采购__ __常见违法违规行为清单》的通知__\n\n各市、县\\(区\\)财政局，赣江新区财政金融局，省直各单位，\n\n各政府采购当事人：\n\n为进一步促进政府采购领域公平竞争、优化政府采购营\n\n商环境，助推发展和改革双“一号工程”,根据《中华人民\n\n![](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAPIAAAD2CAYAAADs+dqyAAAgAElEQVR4nOy925NlWZLe9XNfa5+IzMqqvvf0XNWIAUY8AAIZQmCYYfDIn8C/x6Me4BkzHgDTGxeZaTRCkvWMZuhuzfRlZqq6KiPOXsudB3df+0TeL5FVWZdVlpWXiDhnn72XL3f//PPPxd159nLsk7/ik5/9in/6T/53fv+P/pB/5x/9d8/53qfXr371Gd/97kNEAH6d//rdV/75V1sG/Anw7wMb7vDP/+Jv+cMffcjVSe9+6+6Mv/0V/fvff+mr/uZnP+fRD38Avb/0e8fNb/hnf/wv+auf/5ybs+E6+S//4X/KD3779wHBpmM45s55TnBoKtgwelNaaziOAyoK7sx9p2kDBHdwB+2KY7QmmE8QBRdEBBzMgLEj2wmzgaqgorjA3B1nIqqoCKqCINyedwRwd1pTRBQEbh8PbOzc3N7y7e99xNYbiOHmGCDS2Pedv/zLX/GTf/1n/PjHP6bvn/Kbn/8Zj378H/B7f+f3n75RDuPXH9MfKjx49IwbCb/6yU/h018i+6/57t//h7A9fOG932/O/G//0//CSQb/6L//b+iPv",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "__江西省财政厅文件__\n\n赣财购〔2022〕14号\n\n![](data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAHA4ADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "docx\\审计法规\\江西省政府采购常见违法违规行为清单.md",
+    "created_at": "2026-06-29T12:15:05"
+  },
+  "ISSUE_RES_0171": {
+    "issue_id": "ISSUE_RES_0171",
+    "issue_name": "公款“私存私放”的主要表现形式及定性处理处罚依据",
+    "issue_category": "违规问题",
+    "description": "__公款“私存私放”的主要表现形式及定性处理处罚依据__\n\n  主要表现形式：收入不入单位财务账，部分收支未纳入单位统一会计核算，通过虚列支出、资金返还等方式套取资金将资金转到本单位财务会计部门账外，截留、转移应当上缴财政的行政事业性收费、罚没收入、企业利润等，将单位的资金以个人名义开立账户存储，或将单位资金转入个人储蓄账户。\n\n  公款“私存私放”的定性依据：国务院办公厅《转发财政部、审计署、中国人民银行关于清理检查‘小金库’意见的通知》（国办发【1995】第29号第一条：凡违反国家财经法规及其他有关规定，侵占、截留国家和单位收入，未列入本单位财务会计部门帐内或未纳入预算管理，私存私放的各项资金，均属小金库。\n\n  公款“私存私放”的处理处罚依据：国务院办公厅《转发财政部、审计署、中国人民银行关于清理检查‘小金库’意见的通知》（国办发【1995】第29号第三条：对清查出的“小金库”资金，按照“自查从宽，被查从严”的原则进行处理。凡自清自查出的资金，要如数转入单位财务帐内，按照税法的有关规定单独计算交纳流转税、所得税或全额上交财政。\n\n  《财政违法行为处理处罚条例》第十七条：单位和个人违反财务管理的规定，私存私放财政资金或者其他公款的，责令改正，调整有关会计账目，追回私存私放的资金，没收违法所得。对单位处3000元以上5万元以下的罚款；对直接负责的主管人员和其他直接责任人员处2000元以上2万元以下的罚款。属于国家公务员的，还应当给予记大过处分；情节严重的，给予降级或者撤职处分。\n\n   《中华人民共和国审计法实施条例》第五十三条对被审计单位违反国家规定的财务收支行为由审计机关在法定职权范围内责令改正，给予警告，通报批评，依照本条例第五十二条规定对违法取得的资产作出处理；有违法所得的，处以违法所得1倍以上5倍以下的罚款；没有违法所得的，处以5万元以下的罚款。\n\n  对于有财政违法行为的单位，其直接负责的主管人员和其他直接责任人员的处理：《财政违法行为处理处罚条例》第二条……有财政违法行为的单位，其直接负责的主管人员和其他直接责任人员，以及有财政违法行为的个人，属于国家公务员的，由监察机关及其派出机构\\(以下统称监察机关\\)或者任免机关依照人事管理权限，依法给予行政处分。\n\n  对于违反财经纪律行为的处理：《中国共产党纪律处分条例》第十一章违反财经纪律的行为第一百一十三条：隐瞒、截留、坐支应当上交国家的财政收入的，对主要责任者和其他直接责任人员，给予严重警告处分；情节较重的，给予撤销党内职务或者留党察看处分；情节严重的，给予开除党籍处分。将隐瞒、截留款合伙私分的，对主要责任者和其他直接责任人员，依照前款规定从重或者加重处分，直至开除党籍。第一百一十七条：以个人名义存储公款的，追究主要责任者和其他直接责任人员的责任，情节较轻的，给予警告处分；情节较重的，给予严重警告处分；情节严重的，给予撤销党内职务处分。第一百一十九条：违反有关规定擅自开设银行账户的，对主要责任者和其他直接责任人员，给予严重警告处分；情节较重的，给予撤销党内职务或者留党察看处分；情节严重的，给予开除党籍处分。第一百二十六条在财经方面有其他违纪违法行为，情节较轻的，给予警告或者严重警告处分；情节较重的，给予撤销党内职务或者留党察看处分；情节严重的，给予开除党籍处分。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "__公款“私存私放”的主要表现形式及定性处理处罚依据__\n\n  主要表现形式：收入不入单位财务账，部分收支未纳入单位统一会计核算，通过虚列支出、资金返还等方式套取资金将资金转到本单位财务会计部门账外，截留、转移应当上缴财政的行政事业性收费、罚没收入、企业利润等，将单位的资金以个人名义开立账户存储，或将单位资金转入个人储蓄账户。\n\n  公款“私存私放”的定性依据：国务院办公厅《转发财政部、审计署、中国人民银行关于清理检查‘小金库’意见的通知》（国办发【1995】第29号第一条：凡违反国家财经法规及其他有关规定，侵占、截留国家和单位收入，未列入本单位财务会计部门帐内或未纳入预算管理，私存私放的各项资金，均属小金库。\n\n  公款“私存私放”的处理处罚依据：国务院办公厅《转发财政部、审计署、中国人民银行关于清理检查‘小金库’意见的通知》（国办发【1995】第29号第三条：对清查出的“小金库”资金，按照“自查从宽，被查从严”的原则进行处理。凡自清自查出的资金，要如数转入单位财务帐内，按照税法的有关规定单独计算交纳流转税、所得税或全额上交财政。\n\n  《财政违法行为处理处罚条例》第十七条：单位和个",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "docx\\涉农资金法规\\公款“私存私放”的主要表现形式及定性处理处罚依据.md",
+    "created_at": "2026-06-29T12:15:06"
+  },
+  "ISSUE_RES_0172": {
+    "issue_id": "ISSUE_RES_0172",
+    "issue_name": "4关于我省房屋建筑和市政基础设施工程 招标投标活动中有关问题处理意见的通知",
+    "issue_category": "违规问题",
+    "description": "__关于我省房屋建筑和市政基础设施工程 招标投标活动中有关问题处理意见的通知__\n\n 各设区市和省直管试点县（市）建设局（建委）、宜春市城管局，省农垦、冶金、南昌铁路建管站（办）：\n\n为进一步规范我省房屋建筑和市政基础设施工程招标投标活动中各方主体的行为，减少投诉纠纷的产生。根据有关规定，现将有关问题的处理意见通知如下：\n\n一、在建设工程招标投标活动中，投标人对评标结果有异议的，在中标候选人公示期间，应当按照《中华人民共和国招标投标法实施条例》第五十四条的规定，向招标人提出异议。招标人应当自收到异议之日起3日内作出答复；作出答复前，招标人应当暂停招标投标活动。异议答复期间不计算在有效投诉期内。\n\n二、建设工程招标投标活动中发生投诉，经查实属于评标活动未依法进行，评标专家评标显失公正,评标活动有明显错误,招标人或者投标人对评标结论有重大争议等情形的，招标人应当重新组建复评委员会复评，招标人在组织复评前应当将需要复评的相关依据和资料书面报招标投标监督管理机构，并将复评的时间告知相关投标人。复评原则上应当在江西省南昌公共资源交易中心进行，由招标人从省综合评标专家库省直专家库中随机抽取5人以上单数组成复评委员会，招标人、招标代理机构或其他利害关系人不得担任复评委员会成员。招标人和各级招投标监管机构在启动复评前应当对投诉事项进行认真研判，慎重启动复评程序，同一事项不再组织复评。\n\n对于经查实因评标专家的违规原因引起投诉的，按《评标专家和评标专家库管理暂行办法》由招投标监管机构对专家的违规行为进行追究。\n\n三、在建设工程招标投标活动中，中标候选人申报的注册建造师存在《注册建造师管理规定》（建设部令第153号）第二十六条第六项规定“同时在两个或者两个以上单位受聘或者执业”的行为，但未在本投标项目之外以注册建造师身份担任项目负责人的，应当按照《注册建造师管理规定》（建设部令第153号）第三十七条的规定进行处理。中标候选人申报的注册建造师应在招标人规定的时间（30日以内）改正，注册建造师改正后能够履约的，可担任该中标项目的项目负责人；注册建造师不能在招标人规定时间内改正的，招标人应按注册建造师无法履约处理，取消其中标资格。\n\n四、建设工程招标投标活动中，投标人或中标候选人申报的关键岗位人员（指八大员，下同）同时受聘或受任于两个或以上单位的，或者有在建工程的，或者关键岗位符合岗位要求但相关专业存在偏差的，招标人应允许其进行关键岗位人员变更。中标候选人在招标人规定的时间内办理完变更手续的，其中标候选人资格有效。经建设行政主管部门查实八大员同时受聘或受任于两个或以上单位的，责令改正并记录不良行为一次。",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "__关于我省房屋建筑和市政基础设施工程 招标投标活动中有关问题处理意见的通知__\n\n 各设区市和省直管试点县（市）建设局（建委）、宜春市城管局，省农垦、冶金、南昌铁路建管站（办）：\n\n为进一步规范我省房屋建筑和市政基础设施工程招标投标活动中各方主体的行为，减少投诉纠纷的产生。根据有关规定，现将有关问题的处理意见通知如下：\n\n一、在建设工程招标投标活动中，投标人对评标结果有异议的，在中标候选人公示期间，应当按照《中华人民共和国招标投标法实施条例》第五十四条的规定，向招标人提出异议。招标人应当自收到异议之日起3日内作出答复；作出答复前，招标人应当暂停招标投标活动。异议答复期间不计算在有效投诉期内。\n\n二、建设工程招标投标活动中发生投诉，经查实属于评标活动未依法进行，评标专家评标显失公正,评标活动有明显错误,招标人或者投标人对评标结论有重大争议等情形的，招标人应当重新组建复评委员会复评，招标人在组织复评前应当将需要复评的相关依据和资料书面报招标投标监督管理机构，并将复评的时间告知相关投标人。复评原则上应当在江西省南昌公共资源交易中心进行，由招标人从省综合评标专家库省直专家库中随机抽取5人以上",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "docx\\民生法规\\工程\\4关于我省房屋建筑和市政基础设施工程 招标投标活动中有关问题处理意见的通知.md",
+    "created_at": "2026-06-29T12:15:06"
+  },
+  "ISSUE_RES_0173": {
+    "issue_id": "ISSUE_RES_0173",
+    "issue_name": "大数据环境下的数据审计-张熠",
+    "issue_category": "违规问题",
+    "description": "大数据环境下的数据审计-张熠\n\n\n第 1 页\n\n0\n大数据环境下的数据审计\nBig Data Auditing\n姓名：张熠\n手机：13851928020\n邮箱：zhangyi@nau.edu.cn\n0\n\n第 2 页\n\n喝啤酒问题\n1\n一瓶啤酒2块钱, 1、每个盖子价值 2÷4=0.5(元)\n两个瓶盖送一瓶， 2、每个空瓶价值 2÷2=1(元)\n四个空瓶换一瓶。 3、实际每瓶酒需要 2-0.5-\n10元一共可以喝几瓶? 1=0.5(元)\n4、可以喝10÷0.5=20(瓶)\n\n第 3 页\n\n丢番图活了多少岁\n2\n丢番图的墓志铭：\n过路的人，这儿埋葬着丢番图。\n请计算下列题目，便可知道他一生经过了多少年。\n他一生的六分之一是幸福的童年，\n十二分之一是无忧无虑的少年，\n再过去七分之一的年程，\n他建立了美满的家庭。\n五年后儿子出生，\n不料儿子竟在父亲临终前四年丧生，\n年龄不过父亲享年的一半。\n他在悲痛之中度过了风烛残年。\n请你算一算，\n丢番图活到多少岁，才和死神见面。\n\n第 4 页\n\n丢番图活了多少岁\n3\n解：设丢番图活了x岁\n由题意得：\nx x x x\n+ + + 5 + + 4 = x\n6 12 7 2\n解之得：x=84\n答：丢番图活了84岁\n\n第 5 页\n\n大数据思维 4\n工业革命的机械思维\n1、世界变化的规律是确定的。\n2、世界变化的规律是可以被认识的\n，可以用简单的公式或语言描述清\n楚。\n3、这些规律可以放之四海而皆准的\n，可以应用到各种未知领域指导实\n确定性（可预测性）\n践。\n因果关系\n\n第 6 页\n\n大数据思维（大数据成为消除不确定性的利器） 5\n信息时代大背景下：\n• 1、并非所有的规律都可以用简单的原理描述；\n• 2、简单的因果关系规律性都被发现了，之前寻找因果\n关系的方法已经变得非常困难;\n• 3、人类对世界认识得越来越清楚，人们发现世界本身\n存在着很大的不确定性。\n\n第 7 页\n\n大数据思维（大数据成为消除不确定性的利器） 6\n智能革命的大数据思维\n1、本质是信息论思维，世界是不确定的。可以利用数据信息消\n除世界的不确定性。\n2、变一切智能问题为数据问题。大数据的全面性，使死记硬背\n和穷举成为机器学习的内部逻辑。\n3、从因果关系到强相关关系，相关性可以一定程度上取代因果\n关系，帮助我们得到答案。\n\n第 8 页\n\n目录\n7\n第一模块：传统数据审计模式、流程、方法\n第二模块：从数据分析走向大数据分析\n第三模块：创新审计技术方法\n\n第 9 页\n\nPART 1\n8\n传统数据审计模式和方法\n\n第 10 页\n\n计算机数据审计作业模式\n9\n• 计算机审计的作业方式主要有3种：\n– 现场单机审计模式\n• 审计人员运用台式机或笔记本电脑，一个一个独立地开展工作。这\n种方式灵活方便，适用于被审计单位的规模小，数据量小的情况。\n\n第 11 页\n\n计算机数据审计作业模式\n10\n– 远程网上审计\n• 通过设立审计服务器，从被审计单位实时下载数据，远程网上开展审计。一些审计机\n关已经对这种方式进行了成功的实施。\n\n第 12 页\n\n计算机数据审计作业模式\n11\n– 现场网络审计模式\n• 审计组在审计现场组建专用的小型局域网，有专门的服务器存放和处理数据，审计人员\n分设若干个工作站，在网上协同工作。这种方式适用于被审计单位规模大、数据量大的\n情况，也便于人员信息共享，有利于对审计进行信息化管理。目前在海关、金融、企业\n审计中许多地方都采用了这种模式。\n• 这是目前使用最广泛的一种作业模式。\n\n第 13 页\n\n计算机数据审计建模分析方法\n12\n合规性验证\n勾稽关系复核\n关联性分析\n\n第 14 页\n\n基于数据流图的审计分析模型构造方法\nA Construction Method of the Auditing Analysis\nModel Based on the Data Flow Graph\n\n第 15 页\n\n第一步：熟悉业务过程，画出业务流程图\n14\n业务流程图中共有 5 种符号：\n⚫ 圆表示业务处理单位或部门；\n⚫ 方框表示业务处理内容；\n⚫ 报表符号表示输入输出数据（报表、\n报告、文件等）；\n⚫ 不封口的方框表示存档文件；\n⚫ 矢量连线表示业务过程联系\n\n第 16 页\n\n第二步：画数据流图 15\n数据流图同样只有很少的 4\n种图形符号：\n⚫ 矩形表示数据的外部单位实体数据；\n⚫ 圆表示变换数据的处理逻辑；\n⚫ 少右边的矩形表示数据的存储；\n⚫ 箭头表示数据流。\n\n第 17 页\n\n总结：传统数据审计存在的问题\n16\n1、数据源及置信度问题；\n2、数据模型的效率及科学性；\n3、数据分析结果的展现。\n16\n\n第 18 页\n\nPART 2\n17\n从数据分析走向大数据分析\n◎大数据分析的发展路径\n◎大数据的基本概念与特征\n◎对大数据分析局限性的认识\n",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "大数据环境下的数据审计-张熠\n\n\n第 1 页\n\n0\n大数据环境下的数据审计\nBig Data Auditing\n姓名：张熠\n手机：13851928020\n邮箱：zhangyi@nau.edu.cn\n0\n\n第 2 页\n\n喝啤酒问题\n1\n一瓶啤酒2块钱, 1、每个盖子价值 2÷4=0.5(元)\n两个瓶盖送一瓶， 2、每个空瓶价值 2÷2=1(元)\n四个空瓶换一瓶。 3、实际每瓶酒需要 2-0.5-\n10元一共可以喝几瓶? 1=0.5(元)\n4、可以喝10÷0.5=20(瓶)\n\n第 3 页\n\n丢番图活了多少岁\n2\n丢番图的墓志铭：\n过路的人，这儿埋葬着丢番图。\n请计算下列题目，便可知道他一生经过了多少年。\n他一生的六分之一是幸福的童年，\n十二分之一是无忧无虑的少年，\n再过去七分之一的年程，\n他建立了美满的家庭。\n五年后儿子出生，\n不料儿子竟在父亲临终前四年丧生，\n年龄不过父亲享年的一半。\n他在悲痛之中度过了风烛残年。\n请你算一算，\n丢番图活到多少岁，才和死神见面。\n\n第 4 页\n\n丢番图活了多少岁\n3\n解：设丢番图活了x岁\n由题意得：\nx x x x\n+ + + 5 + + 4 = x\n6 ",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "pdf\\2023南审培训\\大数据环境下的数据审计-张熠.md",
+    "created_at": "2026-06-29T12:15:06"
+  },
+  "ISSUE_RES_0174": {
+    "issue_id": "ISSUE_RES_0174",
+    "issue_name": "审计发现共性问题清单（十类294个）",
+    "issue_category": "违规问题",
+    "description": "审计发现共性问题清单（十类294个）\n\n\n第 1 页\n\n仅限审计同行学习\n禁止用于商业用途\n欢迎 案例\n扫码 思路\n关注 方法",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "审计发现共性问题清单（十类294个）\n\n\n第 1 页\n\n仅限审计同行学习\n禁止用于商业用途\n欢迎 案例\n扫码 思路\n关注 方法",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "pdf\\固定资产审计资料\\审计发现共性问题清单（十类294个）.md",
+    "created_at": "2026-06-29T12:15:06"
+  },
+  "ISSUE_RES_0175": {
+    "issue_id": "ISSUE_RES_0175",
+    "issue_name": "ch07",
+    "issue_category": "违规问题",
+    "description": "ch07\n\n\n第 1 页\n\n第 章\n建设工程竣工验收阶段工程\n造价控制\n学习目标\n了解竣工决算的内容、竣工财务决算报表的结构；熟悉竣工决算与竣工结算\n的区别；掌握新增固定资产、无形资产、流动资产、其他资产价值的确定；掌握\n工程保修费用的处理原则。\n学习要求\n能力目标 知识要点 权重\n了解竣工决算的概念；\n掌握竣工决算与竣工结算在内容以及作 竣工决算与竣工结算 20%\n用方面的区别\n熟悉工程新增固定资产价值的构成； 新增固定资产和新增无形资产的价\n50%\n熟悉新增无形资产的计价原则 值确定\n熟知各类工程保修问题的处理原则 工程保修费用处理规定 30%\n\n第 2 页\n\n引例\n某建设单位根据建设工程的竣工及交付使用等工程完成情况，需要编制建设项目竣工决算。建设单位\n所掌握的资料包括该建设项目筹建过程中决策阶段经批准的可行性研究报告、投资估算书；设计阶段的设\n计概算、设计交底文件；招投标阶段的标底价格、开标、评标的相关记录文件；施工阶段与承包方所签订\n的承包合同以及施工过程中按照工程进度与承包方进行的工程价款的结算资料、工程师签发的工程变更记\n录单、工程竣工平面示意图等文件。\n该建设单位编制建设项目竣工决算所需要的资料是否完备？应该如何取得、管理编制竣工决算所需资\n料？竣工决算应该包括哪些内容？\n7.1 竣 工 决 算\n竣工决算是以实物量和货币指标为计量单位，综合反映竣工项目从筹建开始到项目竣\n工交付使用为止的全部建设费用、建设成果和财务情况的总结性文件，是竣工验收报告的\n重要组成部分。\n7.1.1 竣工决算的概念\n竣工决算是建设工程经济效益的全面反映，是项目法人核定建设工程各类新增资产价\n值、办理建设项目交付使用的依据。\n竣工决算对建设单位而言具有重要作用，具体表现在以下几个方面。\n(1) 总结性，即竣工决算能够准确反映建设工程的实际造价和投资结果，便于业主掌\n握工程投资金额。\n(2) 指导性，即通过对竣工决算与概算、预算的对比分析，考核投资控制的工作成效，\n总结经验教训，积累技术经济方面的基础资料，提高未来建设工程的投资效益。另外还是\n业主核定各类新增资产价值和办理其交付使用的依据。\n竣工决算不同于竣工结算，区别在于以下几个方面。\n(1) 编制单位。竣工决算由建设单位的财务部门负责编制；竣工结算由施工单位的预\n算部门负责编制。\n(2) 反映内容。竣工决算是建设项目从开始筹建到竣工交付使用为止所发生的全部建\n设费用；竣工结算是承包方承包施工的建筑安装工程的全部费用。\n(3) 性质。竣工决算反映建设单位工程的投资效益；竣工结算反映施工单位完成的施\n工产值。\n(4) 作用。竣工决算是业主办理交付、验收、各类新增资产的依据，是竣工报告的重\n要组成部分；竣工结算是施工单位与业主办理工程价款结算的依据，是编制竣工决算的重\n要资料。\n特别提示\n(cid:122) 本章引例中的所需资料是完备的，建设工程竣工阶段是建设项目从筹建到竣工验收交付使用的最\n后阶段，建设项目经过决策阶段、设计阶段、招投标阶段、施工阶段直至竣工验收。在这些阶段\n应该有步骤地收集整理资料，编制工程竣工决算报告，比较投资计划与实际造价，确定投资结果\n并总结经验，确认各类新增资产并核算资产价值。\n194\n\n第 3 页\n\nJ\n建设工程竣工验收阶段工程造价控制 第 章\n7.1.2 竣工决算的内容\n竣工决算是建设项目从筹建到竣工交付使用为止所发生的全部建设费用。为了全面反\n映建设工程经济效益，竣工决算由竣工财务决算说明书、竣工财务决算报表、竣工工程平\n面示意图、工程造价比较分析四部分组成。前两个部分又称之为工程项目竣工财务决算，\n是竣工决算的核心部分。\n1. 竣工财务决算说明书\n有时也称为竣工决算报告情况说明书。在说明书中主要反映竣工工程建设成果，是竣\n工财务决算的组成部分，主要包括以下内容。\n(1) 建设项目概况。从工程进度、质量、安全、造价和施工等方面进行分析和说明。\n(2) 资金来源及运用的财务分析。包括工程价款结算、会计账务处理、财产物资情况\n以及债权债务的清偿情况。\n(3) 建设收入、资金结余以及结余资金的分配处理情况。\n(4) 主要技术经济指标的分析、计算情况。例如：新增生产能力的效益分析等。\n(5) 工程项目管理及决算中存在的问题，并提出建议。\n(6) 需要说明的其他事项。\n2. 竣工财务决算报表\n根据财政部印发的有关规定和通知，工程项目竣工财务决算报表应按大、中型工程项\n目和小型项目分别编制。\n(1) 大、中型项目需填报：工程项目竣工财务决算审批表；大、中型项目概况表；大、中\n型项目竣工财务决算表；大、中型项目交付使用资产总表；工程项目交付使用资产明细表。\n(2) 小型项目需填报：工程项目竣工财务决算审批表(同大、中型项目)；小型项目竣工\n财务决算总表；工程项目交付使用",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "ch07\n\n\n第 1 页\n\n第 章\n建设工程竣工验收阶段工程\n造价控制\n学习目标\n了解竣工决算的内容、竣工财务决算报表的结构；熟悉竣工决算与竣工结算\n的区别；掌握新增固定资产、无形资产、流动资产、其他资产价值的确定；掌握\n工程保修费用的处理原则。\n学习要求\n能力目标 知识要点 权重\n了解竣工决算的概念；\n掌握竣工决算与竣工结算在内容以及作 竣工决算与竣工结算 20%\n用方面的区别\n熟悉工程新增固定资产价值的构成； 新增固定资产和新增无形资产的价\n50%\n熟悉新增无形资产的计价原则 值确定\n熟知各类工程保修问题的处理原则 工程保修费用处理规定 30%\n\n第 2 页\n\n引例\n某建设单位根据建设工程的竣工及交付使用等工程完成情况，需要编制建设项目竣工决算。建设单位\n所掌握的资料包括该建设项目筹建过程中决策阶段经批准的可行性研究报告、投资估算书；设计阶段的设\n计概算、设计交底文件；招投标阶段的标底价格、开标、评标的相关记录文件；施工阶段与承包方所签订\n的承包合同以及施工过程中按照工程进度与承包方进行的工程价款的结算资料、工程师签发的工程变更记\n录单、工程竣工平面示意图等文件。\n该建设单位编制建",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "pdf\\造价员\\ch07.md",
+    "created_at": "2026-06-29T12:15:06"
+  },
+  "ISSUE_RES_0176": {
+    "issue_id": "ISSUE_RES_0176",
+    "issue_name": "竣工文件编制中一些问题的探讨",
+    "issue_category": "违规问题",
+    "description": "竣工文件编制中一些问题的探讨\n\n\n第 1 页\n\n中国工程预算网、资料网 http://www.yusuan.com http://www.jianzhu.biz\n竣工文件编制中一些问题的探讨\n李富生 金伟康\n(浙江奔腾建设工程有限公司)\n摘要 本文对编制竣工文件过程中出现的主要问题作了汇总，并提出解决方\n法。\n关键词 竣工文件 编制 问题 解决\n笔者曾负责两个工地的竣工资料的编制工作，现仅对编制工作中发现的问题\n做一探讨。\n、\n一、竣工资料编制工作的重要性和必要性 件\n软\n竣工文件是基本设计的重要技术资料，是国家科技档案的理重要组成部分。高\n管\n速 工 一 批 造 公 程 项 准 项 路 竣 细 1 的 目 在 工 致 设 的 根 建 后 的 计 竣 据 设 、 、 文 工 国 验 过 艰 件 验 中 家 收 国 程 巨 所 收 档 前 工 中 的 规 ， 案 h ， 均 程 逐 工 定 t 局 按 t 预 应 渐 作 的p 《 照 : 算 包 形 ， 内 / 建 / 一 网 括 成 其 容 w w 设 定 对 w 了 重 新 . 项 的 档 y 大 要 建 u 地 目 顺 s 案 量 性 、 u 工 ( 序 a 扩 的 的 和 工 n 程 做 . 建 验 技 必 程 c 预 好 软 o 、 收 术 要 ) m 算 档 件 技 改 ” 资 性 软 、 案 术 建 工 。 料 主 件 建 验 资 的 交 组 ， 要、 材收 料 基 织 通 并 表 工 管 安 办 的 本 设 部 随 现 程 理 全 法 计 整 建 发 着 资 在 软 计 及 》 理 设 布 工 料 ： （ 件 算 施 第 和 项 的 程 上 、 软 工 三 竣 目 《 的 千 件 系 方 条 工 ( 公 进 万 工 、 统 案 的 图 路 展 字 程 软 报 规 纸 工 而 施 ) 件 价 定 的 和 程 工 积 系 “ 绘 技 竣 工 6 累 5 统 凡 制 术 工 艺 6 。 5 免 库 按 在 是 改 验 1 费 ） 下 载\n各 价 施 工 师 库 修 1 6\n收办法》规定，在竣工验收的“\n国\n工程质计量综（合评分施”和大“施工图管理\n装\n综合\n\n评5分”中，\n全 单 件 、 底 工 、 1 0\n竣工资料的分值均占总分\n供\n的10%。清因此软，编制）符合交规范施要求的\n件\n竣\n：\n工0文件是公路建\n提 量 作 库 全 及 软话\n设 项目竣工验收的必备条件程。 制 材 安 作 划电\n工 书 素 、 制 计询\n2 编制一套高质量 的 竣标工文件\n0\nM也是争 术 创国图优工络程的咨一项重要内容。\n0 技 面\n0 网\n3 竣 工文件是 真 实记录工2程详细 工 情况平的技目术文 件 ，是工程验收、维护、改\n施\n工\n项\n建、扩建的依据 ，是养护、管理部门施必须长工期保 存的重要技术挡案。\n施\n4 竣工文件编制的工作量十分繁重 ，对 此，必须有足够的认识，任何忽视、\n轻视这项工作，以为不足道的思想都 会 损害编制工作的正常进行，以致影响工程\n竣工验收。\n二、竣工文件的主要内容\n各省对竣工文件内容要求略有不同，需根据各自的要求分别编制竣工文件。\n各省对竣工文件内容要求大同小异，主要有以下内容：\n中国工程预算网、资料网 http://www.yusuan.com http://www.jianzhu.biz\n\n第 2 页\n\n中国工程预算网、资料网 http://www.yusuan.com http://www.jianzhu.biz\n1 综合卷。主要反映工程总的情况，包括竣工验收文件、征地拆迁、工程\n总体、主要工程一览表等。\n2 竣工决算。\n3 竣工图表。\n4 设计施工文件。包括设计文件、监理文件及承包商质检资料及质量评定\n资料等。\n三、竣工文件编制过程中具体操作的要求\n对竣工文件的收集、整理应尽早开始，专人负责，并保持稳定以保证编制工\n作的顺利进行。竣工文件的有关资料应结合工程建设进度同步积累与、整 理，工程\n件\n竣工时竣工文件相应也应编制完毕。 软\n理\n掌 证 。 这\n1\n竣 竣\n在 一\n工\n开 套\n工\n竣\n图\n工 施\n图\n工\n中\n前 工\n应\n图\n所\n就 图 中\n依\n表\n国\n用\n应 的\n现\n的\n工\n图\n留 完\n场\n编\nh 程\n柜\n一 整\n实\nt\n制\nt\n预 应\n套 、 p\n际\n:\n算 统\n施 清 /\n情\n/\n网 一\n工 洁 w\n况\nw w\n规\n图 ，\n绘\n. y\n定\n作 待\n制\nu 地\ns ，\n为 绘\n， u\n工\na 确\n绘 制\n这 n\n程\n.保\n制 竣\nc 就\n预 软\no 整\n竣 工\nm\n算\n要\n件\n洁\n工 图 软\n求\n、 工\n、\n图 时 件\n对\n建 组\n美\n使 方 、\n所\n材 织\n观\n用 拿\n工\n管\n有\n安 设\n。\n， 出\n程\n理 全\n的\n计 一\n资\n使\n软\n",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "竣工文件编制中一些问题的探讨\n\n\n第 1 页\n\n中国工程预算网、资料网 http://www.yusuan.com http://www.jianzhu.biz\n竣工文件编制中一些问题的探讨\n李富生 金伟康\n(浙江奔腾建设工程有限公司)\n摘要 本文对编制竣工文件过程中出现的主要问题作了汇总，并提出解决方\n法。\n关键词 竣工文件 编制 问题 解决\n笔者曾负责两个工地的竣工资料的编制工作，现仅对编制工作中发现的问题\n做一探讨。\n、\n一、竣工资料编制工作的重要性和必要性 件\n软\n竣工文件是基本设计的重要技术资料，是国家科技档案的理重要组成部分。高\n管\n速 工 一 批 造 公 程 项 准 项 路 竣 细 1 的 目 在 工 致 设 的 根 建 后 的 计 竣 据 设 、 、 文 工 国 验 过 艰 件 验 中 家 收 国 程 巨 所 收 档 前 工 中 的 规 ， 案 h ， 均 程 逐 工 定 t 局 按 t 预 应 渐 作 的p 《 照 : 算 包 形 ， 内 / 建 / 一 网 括 成 其 容 w w 设 定 对 w 了 重 新 . 项 的 档 y 大 要 建 u 地 目 顺 s 案 量",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "pdf\\公路法规\\竣工资料及资料编制（下载）\\竣工文件编制讨论\\竣工文件编制中一些问题的探讨.md",
+    "created_at": "2026-06-29T12:15:06"
+  },
+  "ISSUE_RES_0177": {
+    "issue_id": "ISSUE_RES_0177",
+    "issue_name": "污水处理厂 (2)",
+    "issue_category": "违规问题",
+    "description": "污水处理厂 (2)\n\n\n第 1 页\n\n三、污水处理厂\n北京市\n行政代码 污水处理厂名称\n110105 北京城市排水集团高碑店污水处理厂\n110105 北京城市排水集团酒仙桥污水处理厂\n110105 北京城市排水集团北小河污水处理厂\n110105 北京城市排水集团小红门污水处理厂\n110106 北京城市排水集团方庄污水处理厂\n110106 北京城市排水集团吴家村污水处理厂\n110106 北京卢南污水运营有限责任公司\n110108 北京城市排水集团清河污水处理厂\n110108 北京肖家河污水处理有限公司\n110111 北京中设水处理有限公司\n110112 北京市碧水污水处理厂\n110113 北京市顺义区水质净化厂\n110114 北京市昌平污水处理中心\n110115 北京兴水水务有限责任公司\n110116 北京市怀柔区污水处理厂\n110119 北京金源经开污水处理有限责任公司\n110228 北京市自来水集团檀州污水处理有限责任公司\n110229 北京市自来水集团夏都缙阳污水处理有限公司\n合计 18家\n1\n\n第 2 页\n\n天津市\n行政代码 污水处理厂名称\n120107 塘沽区环科新河污水处理有限公司\n120109 天津市大港区环科蓝天污水处理有限公司\n120110 天津创业环保股份有限公司东郊污水处理厂\n120111 纪庄子污水处理厂\n120111 咸阳路污水处理厂\n120112 天津市津南区环科污水处理有限公司\n120114 天津世升水治理有限公司\n120115 天津市宝坻区环科碧水污水处理有限公司\n120116 天津开发区污水处理厂\n合计 9家\n2\n\n第 3 页\n\n河北省\n行政代码 污水处理厂名称\n130101 石家庄高新技术产业开发区供水排水公司\n130101 石家庄市桥西污水处理厂\n130107 石家庄市矿区污水处理厂\n130123 正定县污水处理厂\n130131 河北西柏坡第二发电公司平山县污水处理厂\n130181 辛集市水处理中心\n130182 石家庄市经济开发区污水处理厂\n130183 晋州市亚太污水处理有限责任公司\n130184 新乐市升美水净化有限公司\n130185 鹿泉市污水处理厂\n130202 唐山市西郊污水处理厂\n130202 唐山市东郊污水处理厂\n130203 唐山市北郊污水处理厂\n130207 南堡开发区污水处理厂\n130208 唐山市丰润区污水处理厂\n130283 迁安市城市污水处理有限公司\n130302 国中（秦皇岛）污水处理有限公司\n130302 北戴河东部污水处理厂\n130302 秦皇岛市海港区东部污水处理厂\n130304 秦皇岛市北戴河西部污水处理厂\n130403 邯郸市东污水处理厂\n130404 西污水处理厂\n130406 峰峰矿区峰峰供水有限责任公司\n130500 邢台市污水处理厂\n130602 保定市排水总公司鲁岗污水处理厂\n130604 保定市排水总公司银定庄污水处理厂\n131002 廊坊市东方污水处理有限公司\n131082 三河市第三建筑工程有限公司\n131102 衡水市污水处理厂\n合计 29家\n3\n\n第 4 页\n\n山西省\n行政代码 污水处理厂名称\n140100 太原市杨家堡污水净化厂\n140100 太原市殷家堡污水净化厂\n140100 太原市河西北中部污水净化有限公司\n140100 太原市北郊污水净化厂\n140200 大同市开发区污水处理有限责任公司\n140200 大同市西郊污水处理厂\n140200 大同市东郊区污水处理厂\n140302 阳泉市污水处理厂\n140402 长治市供水总公司污水处理厂\n140481 潞城市城市污水处理厂\n140602 山西神头发电有限责任公司\n140602 平朔煤炭工业公司\n140702 榆次区第一污水净化厂\n141002 临汾市污水处理厂\n合计 14家\n4\n\n第 5 页\n\n内蒙古自治区\n行政代码 污水处理厂名称\n150100 辛辛板污水处理厂\n150202 包头市排水产业有限责任公司东河西水质净化\n150202 包头市排水产业有限责任公司东河东水质净化\n150203 包头市排水产业有限责任公司南郊水质净化厂\n150204 包头市排水产业有限责任公司北郊水质净化厂\n150302 乌海紫光水业有限公司海勃湾污水处理厂\n150402 赤峰中心城区污水处理厂\n150403 元宝山区污水处理厂\n150502 通辽市污水处理厂\n150602 鄂尔多斯市东胜区污水处理厂\n150622 神华集团准格尔能源有限公司\n150702 海拉尔污水处理厂\n150783 扎兰屯市排水公司\n152201 乌兰浩特市利环污水处理厂\n152801 巴彦淖尔临河区污水处理场\n合计 15家\n5\n\n第 6 页\n\n辽宁省\n行政代码 污水处理厂名称\n210105 沈阳市北部污水处理厂\n210112 ",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "污水处理厂 (2)\n\n\n第 1 页\n\n三、污水处理厂\n北京市\n行政代码 污水处理厂名称\n110105 北京城市排水集团高碑店污水处理厂\n110105 北京城市排水集团酒仙桥污水处理厂\n110105 北京城市排水集团北小河污水处理厂\n110105 北京城市排水集团小红门污水处理厂\n110106 北京城市排水集团方庄污水处理厂\n110106 北京城市排水集团吴家村污水处理厂\n110106 北京卢南污水运营有限责任公司\n110108 北京城市排水集团清河污水处理厂\n110108 北京肖家河污水处理有限公司\n110111 北京中设水处理有限公司\n110112 北京市碧水污水处理厂\n110113 北京市顺义区水质净化厂\n110114 北京市昌平污水处理中心\n110115 北京兴水水务有限责任公司\n110116 北京市怀柔区污水处理厂\n110119 北京金源经开污水处理有限责任公司\n110228 北京市自来水集团檀州污水处理有限责任公司\n110229 北京市自来水集团夏都缙阳污水处理有限公司\n合计 18家\n1\n\n第 2 页\n\n天津市\n行政代码 污水处理厂名称\n120107 塘沽区环科新河污水处理有",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "pdf\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\减排类\\国控重点污染源监控名单\\污水处理厂 (2).md",
+    "created_at": "2026-06-29T12:15:06"
+  },
+  "ISSUE_RES_0178": {
+    "issue_id": "ISSUE_RES_0178",
+    "issue_name": "污水处理厂",
+    "issue_category": "违规问题",
+    "description": "污水处理厂\n\n\n第 1 页\n\n三、污水处理厂\n北京市\n行政代码 污水处理厂名称\n110105 北京城市排水集团高碑店污水处理厂\n110105 北京城市排水集团酒仙桥污水处理厂\n110105 北京城市排水集团北小河污水处理厂\n110105 北京城市排水集团小红门污水处理厂\n110106 北京城市排水集团方庄污水处理厂\n110106 北京城市排水集团吴家村污水处理厂\n110106 北京卢南污水运营有限责任公司\n110108 北京城市排水集团清河污水处理厂\n110108 北京肖家河污水处理有限公司\n110111 北京中设水处理有限公司\n110112 北京市碧水污水处理厂\n110113 北京市顺义区水质净化厂\n110114 北京市昌平污水处理中心\n110115 北京兴水水务有限责任公司\n110116 北京市怀柔区污水处理厂\n110119 北京金源经开污水处理有限责任公司\n110228 北京市自来水集团檀州污水处理有限责任公司\n110229 北京市自来水集团夏都缙阳污水处理有限公司\n合计 18家\n1\n\n第 2 页\n\n天津市\n行政代码 污水处理厂名称\n120107 塘沽区环科新河污水处理有限公司\n120109 天津市大港区环科蓝天污水处理有限公司\n120110 天津创业环保股份有限公司东郊污水处理厂\n120111 纪庄子污水处理厂\n120111 咸阳路污水处理厂\n120112 天津市津南区环科污水处理有限公司\n120114 天津世升水治理有限公司\n120115 天津市宝坻区环科碧水污水处理有限公司\n120116 天津开发区污水处理厂\n合计 9家\n2\n\n第 3 页\n\n河北省\n行政代码 污水处理厂名称\n130101 石家庄高新技术产业开发区供水排水公司\n130101 石家庄市桥西污水处理厂\n130107 石家庄市矿区污水处理厂\n130123 正定县污水处理厂\n130131 河北西柏坡第二发电公司平山县污水处理厂\n130181 辛集市水处理中心\n130182 石家庄市经济开发区污水处理厂\n130183 晋州市亚太污水处理有限责任公司\n130184 新乐市升美水净化有限公司\n130185 鹿泉市污水处理厂\n130202 唐山市西郊污水处理厂\n130202 唐山市东郊污水处理厂\n130203 唐山市北郊污水处理厂\n130207 南堡开发区污水处理厂\n130208 唐山市丰润区污水处理厂\n130283 迁安市城市污水处理有限公司\n130302 国中（秦皇岛）污水处理有限公司\n130302 北戴河东部污水处理厂\n130302 秦皇岛市海港区东部污水处理厂\n130304 秦皇岛市北戴河西部污水处理厂\n130403 邯郸市东污水处理厂\n130404 西污水处理厂\n130406 峰峰矿区峰峰供水有限责任公司\n130500 邢台市污水处理厂\n130602 保定市排水总公司鲁岗污水处理厂\n130604 保定市排水总公司银定庄污水处理厂\n131002 廊坊市东方污水处理有限公司\n131082 三河市第三建筑工程有限公司\n131102 衡水市污水处理厂\n合计 29家\n3\n\n第 4 页\n\n山西省\n行政代码 污水处理厂名称\n140100 太原市杨家堡污水净化厂\n140100 太原市殷家堡污水净化厂\n140100 太原市河西北中部污水净化有限公司\n140100 太原市北郊污水净化厂\n140200 大同市开发区污水处理有限责任公司\n140200 大同市西郊污水处理厂\n140200 大同市东郊区污水处理厂\n140302 阳泉市污水处理厂\n140402 长治市供水总公司污水处理厂\n140481 潞城市城市污水处理厂\n140602 山西神头发电有限责任公司\n140602 平朔煤炭工业公司\n140702 榆次区第一污水净化厂\n141002 临汾市污水处理厂\n合计 14家\n4\n\n第 5 页\n\n内蒙古自治区\n行政代码 污水处理厂名称\n150100 辛辛板污水处理厂\n150202 包头市排水产业有限责任公司东河西水质净化\n150202 包头市排水产业有限责任公司东河东水质净化\n150203 包头市排水产业有限责任公司南郊水质净化厂\n150204 包头市排水产业有限责任公司北郊水质净化厂\n150302 乌海紫光水业有限公司海勃湾污水处理厂\n150402 赤峰中心城区污水处理厂\n150403 元宝山区污水处理厂\n150502 通辽市污水处理厂\n150602 鄂尔多斯市东胜区污水处理厂\n150622 神华集团准格尔能源有限公司\n150702 海拉尔污水处理厂\n150783 扎兰屯市排水公司\n152201 乌兰浩特市利环污水处理厂\n152801 巴彦淖尔临河区污水处理场\n合计 15家\n5\n\n第 6 页\n\n辽宁省\n行政代码 污水处理厂名称\n210105 沈阳市北部污水处理厂\n210112 沈阳市五",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "污水处理厂\n\n\n第 1 页\n\n三、污水处理厂\n北京市\n行政代码 污水处理厂名称\n110105 北京城市排水集团高碑店污水处理厂\n110105 北京城市排水集团酒仙桥污水处理厂\n110105 北京城市排水集团北小河污水处理厂\n110105 北京城市排水集团小红门污水处理厂\n110106 北京城市排水集团方庄污水处理厂\n110106 北京城市排水集团吴家村污水处理厂\n110106 北京卢南污水运营有限责任公司\n110108 北京城市排水集团清河污水处理厂\n110108 北京肖家河污水处理有限公司\n110111 北京中设水处理有限公司\n110112 北京市碧水污水处理厂\n110113 北京市顺义区水质净化厂\n110114 北京市昌平污水处理中心\n110115 北京兴水水务有限责任公司\n110116 北京市怀柔区污水处理厂\n110119 北京金源经开污水处理有限责任公司\n110228 北京市自来水集团檀州污水处理有限责任公司\n110229 北京市自来水集团夏都缙阳污水处理有限公司\n合计 18家\n1\n\n第 2 页\n\n天津市\n行政代码 污水处理厂名称\n120107 塘沽区环科新河污水处理有限公司\n",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "pdf\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\减排类\\国控重点污染源监控名单\\污水处理厂.md",
+    "created_at": "2026-06-29T12:15:06"
+  },
+  "ISSUE_RES_0179": {
+    "issue_id": "ISSUE_RES_0179",
+    "issue_name": "2007年全国投运城镇污水处理设施清单",
+    "issue_category": "违规问题",
+    "description": "2007年全国投运城镇污水处理设施清单\n\n\n第 1 页\n\n附件一：\n2007 年全国投运城镇污水处理设施清单\n设计处理能力 平均日处理水量\n编号 省份 污 水 处 理 设 施 名 称 处理工艺 投 运 时 间\n（吨/日） （吨/日）\n1 北京 北京城市排水集团北小河污水处理厂 二级生化 1990年9月 60000 59000\n2 北京 北京市自来水集团檀州污水处理有限责任公司 二级生化 1991年11月 45000 23500\n3 北京 北京燕山威立雅水务有限公司（牛口峪污水处理厂） 二级生化 1994年1月 60000 25178\n4 北京 北京城市排水集团方庄污水处理厂 二级生化 1995年12月 40000 40000\n5 北京 中航云岗污水处理厂 二级生化 1996年7月 12000 10520\n6 北京 北京城市排水集团高碑店污水处理厂 活性污泥 1999年11月 1000000 736000\n7 北京 密云县太师屯镇污水处理厂 二级生化 2000年1月 2000 800\n8 北京 北京市怀柔区污水处理厂 二级生化 2000年6月 35000 35000\n9 北京 北京兴水水务有限责任公司污水处理厂 氧化沟 2000年7月 80000 54200\n10 北京 北京城市排水集团酒仙桥污水处理厂 二级生化 2000年10月 200000 202000\n11 北京 北京燕山威立雅水务有限公司（星城污水处理厂） 二级生化 2001年1月 6000 2657\n12 北京 北京市自来水集团夏都缙阳污水处理有限公司 SBR 2001年5月 30000 18000\n13 北京 北京中设水处理有限公司 A/0 2002年1月 40000 27700\n— 3 —\n\n第 2 页\n\n设计处理能力 平均日处理水量\n编号 省份 污 水 处 理 设 施 名 称 处理工艺 投 运 时 间\n（吨/日） （吨/日）\n14 北京 北京市昌平区水务局小汤山污水处理厂 二级生化 2002年3月 10500 5400\n15 北京 北京金源经开污水处理有限公司 二级生化 2002年4月 50000 38000\n16 北京 北京肖家河污水处理有限公司 二级生化 2002年10月 20000 20000\n17 北京 北京城市排水集团清河污水处理厂 二级生化 2002年10月 400000 400000\n18 北京 北京市顺义区水质净化厂 二级生化 2002年10月 80000 50000\n19 北京 北京市昌平污水处理中心 二级生化 2003年9月 54000 26200\n20 北京 北京城市排水集团吴家村污水处理厂 二级生化 2003年10月 80000 13000\n21 北京 北京卢南污水运营有限责任公司 A2/O 2004年12月 100000 70500\n22 北京 北京市自来水集团门城污水处理有限公司 二级生化 2004年12月 40000 11200\n23 北京 北京市碧水污水处理厂 二级生化 2005年4月 100000 41000\n24 北京 北京城市排水集团小红门污水处理厂 二级生化 2006年1月 600000 575500\n25 北京 北京清晨水处理剂有限公司水处理分公司 氧化沟 2006年1月 40000 32055\n26 北京 重庆康达环保股份有限公司北京采育污水处理厂 二级生化 2006年7月 15000 350\n27 北京 温泉太舟坞污水处理厂 A2/O 2007年1月 4000 3500\n28 北京 昌平四海镇污水处理厂 活性污泥 2007年1月 260 160\n29 北京 北京天竺污水处理厂 二级生化 2007年1月 20000 9500\n30 北京 门头沟门城污水处理厂 SBR 2007年6月 40000 13000\n31 北京 顺义区污水处理厂 氧化沟 2007年6月 80000 70000\n— 4 —\n\n第 3 页\n\n设计处理能力 平均日处理水量\n编号 省份 污 水 处 理 设 施 名 称 处理工艺 投 运 时 间\n（吨/日） （吨/日）\n32 天津 天津创业环保股份有限公司东郊污水处理厂 二级生化 1993年4月 400000 341000\n33 天津 天津世升水治理有限公司 二级生化 2003年11月 10000 8049\n34 天津 天津市津南区环科污水处理有限公司 二级生化 2004年1月 30000 24137\n35 天津 天津市大港区环科蓝天污水处理有限公司 二级生化 2004年1月 30000 25917\n36 天津 天津市塘沽区环科新河污水处理有限公司 二级生化 2006年1月 50000 41000\n37 天津 天津保税区天保市政公司污水处理厂 SBR 2006年1月 5000 4000\n38 天津 天津创业",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "2007年全国投运城镇污水处理设施清单\n\n\n第 1 页\n\n附件一：\n2007 年全国投运城镇污水处理设施清单\n设计处理能力 平均日处理水量\n编号 省份 污 水 处 理 设 施 名 称 处理工艺 投 运 时 间\n（吨/日） （吨/日）\n1 北京 北京城市排水集团北小河污水处理厂 二级生化 1990年9月 60000 59000\n2 北京 北京市自来水集团檀州污水处理有限责任公司 二级生化 1991年11月 45000 23500\n3 北京 北京燕山威立雅水务有限公司（牛口峪污水处理厂） 二级生化 1994年1月 60000 25178\n4 北京 北京城市排水集团方庄污水处理厂 二级生化 1995年12月 40000 40000\n5 北京 中航云岗污水处理厂 二级生化 1996年7月 12000 10520\n6 北京 北京城市排水集团高碑店污水处理厂 活性污泥 1999年11月 1000000 736000\n7 北京 密云县太师屯镇污水处理厂 二级生化 2000年1月 2000 800\n8 北京 北京市怀柔区污水处理厂 二级生化 2000年6月 35000 35000\n9 北京 北京兴水水",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "pdf\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\减排类\\水\\2007年全国投运城镇污水处理设施清单.md",
+    "created_at": "2026-06-29T12:15:06"
+  },
+  "ISSUE_RES_0180": {
+    "issue_id": "ISSUE_RES_0180",
+    "issue_name": "2008年全国投运污水处理设施清单",
+    "issue_category": "违规问题",
+    "description": "2008年全国投运污水处理设施清单\n\n\n第 1 页\n\n附件一：\n2008 年 全 国 投 运 城 镇 污 水 处 理 设 施 清 单\n设计处理能力 平均处理水量\n序号 省 份 项 目 名 称 主体处理工艺 投运时间\n(万立方米/日) (万立方米/日)\n1 北 京 北京城市排水集团小红门污水处理厂 A/A/0 2006年1月 60 57.6\n2 北 京 北京城市排水集团酒仙桥污水处理厂 氧化沟 2000年10月 20 20.3\n3 北 京 北京城市排水集团北小河污水处理厂 A/A/0 1990年3月 10 7.4\n4 北 京 北京城市排水集团高碑店污水处理厂 A/A/0 1999年9月 100 70.8\n5 北 京 北京肖家河污水处理有限公司 A/A/0 2003年7月 2 2.0\n6 北 京 北京城市排水集团清河污水处理厂 A/A/0 2004年12月 40 45.0\n7 北 京 北京卢沟桥污水处理厂 A/A/0 2004年9月 10 6.3\n8 北 京 北京城市排水集团吴家村污水处理厂 A/A/0 2003年10月 8 1.3\n9 北 京 北京城市排水集团方庄污水处理厂 A/A/0 1995年12月 4 4.0\n10 北 京 北京市自来水集团门城污水处理有限公司 SBR 2004年12月 4 1.1\n11 北 京 房山中设水处理有限公司 A/0 2003年10月 4 3.2\n12 北 京 通州碧水污水处理厂 二级生化 2005年4月 10 6.5\n13 北 京 昌平污水处理中心 氧化沟 2003年9月 5.4 2.4\n— 3 —\n\n第 2 页\n\n设计处理能力 平均处理水量\n序号 省 份 项 目 名 称 主体处理工艺 投运时间\n(万立方米/日) (万立方米/日)\n14 北 京 北京兴水水务有限责任公司污水处理厂 氧化沟 2000年7月 8 5.4\n一期氧化沟，二期\n15 北 京 怀柔区污水处理厂 2007年11月 7 3.5\nMBR\n一期氧化沟，二期\n16 北 京 平谷洳河污水处理厂 2008年7月 8 4.2\nMBR\n17 北 京 北京金源经开污水处理有限公司 MBR 2002年4月 5 3.8\n18 北 京 顺义区污水处理厂 氧化沟 2007年6月 8 6.8\n19 北 京 昌平北七家污水处理厂 CASS 2008年6月 2.5 1.0\n20 北 京 北京市自来水集团密云檀州污水处理厂 二级生化 1991年11月 4.5 2.4\n21 北 京 北京市自来水集团夏都缙阳污水处理有限公司 SBR 2001年5月 3 1.8\n22 北 京 房山长阳污水处理有限责任公司 CASS 2008年9月 2 0.5\n23 北 京 顺义天竺污水处理厂 MHA 2006年12月 2 1.2\n24 北 京 牛口峪污水处理厂 氧化沟 1995年1月 6 2.5\n25 北 京 中航丰台云岗污水处理厂 二级生化 1996年7月 1.2 1.1\n26 北 京 昌平区水务局小汤山污水处理厂 CASS 2006年3月 1.05 0.6\n27 天 津 天津创业环保股份有限公司东郊污水处理厂 二级生化 1993年4月 40 36.0\n28 天 津 天津创业环保股份有限公司纪庄子污水处理厂 A/A/0 1984年4月 54 33.7\n29 天 津 塘沽区环科新河污水处理有限公司 A/0 2005年11月 5 5.0\n30 天 津 天津市大港区环科蓝天污水处理有限公司 二级生化 2004年1月 3 2.8\n31 天 津 天津创业环保股份有限公司咸阳路污水处理厂 A/0 2005年2月 45 22.0\n— 4 —\n\n第 3 页\n\n设计处理能力 平均处理水量\n序号 省 份 项 目 名 称 主体处理工艺 投运时间\n(万立方米/日) (万立方米/日)\n32 天 津 天津市津南区环科污水处理有限公司 二级生化 2001年1月 3 2.4\n33 天 津 天津世升水治理有限公司 二级生化 2003年11月 1 0.9\n34 天 津 天津重科水处理有限公司 MHA 2006年8月 1.5 1.3\n35 天 津 天津市宝坻区环科碧水污水处理有限公司 二级生化 2004年9月 1.3 1.3\n36 天 津 扩展区污水处理厂 SBR 2007年12月 1 0.2\n天津泰达威立雅水务有限公司（天津经济技术开发\n37 天 津 SBR 1999年12月 10 7.9\n区污水处理厂）\n38 天 津 天津创业环保股份有限公司北辰污水处理厂 A/0 2006年4月 10 4.5\n天津市赛达恒洁环保科技有限公司天津市西青大寺\n39 天 津 奥贝尔氧化沟 2008年10月 3 2.6\n污水处理厂\n40 天 津 天津经济技术开发区西区污水处理厂 BAF 2006年9月 1.25 0.6\n41 天 津 天",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "2008年全国投运污水处理设施清单\n\n\n第 1 页\n\n附件一：\n2008 年 全 国 投 运 城 镇 污 水 处 理 设 施 清 单\n设计处理能力 平均处理水量\n序号 省 份 项 目 名 称 主体处理工艺 投运时间\n(万立方米/日) (万立方米/日)\n1 北 京 北京城市排水集团小红门污水处理厂 A/A/0 2006年1月 60 57.6\n2 北 京 北京城市排水集团酒仙桥污水处理厂 氧化沟 2000年10月 20 20.3\n3 北 京 北京城市排水集团北小河污水处理厂 A/A/0 1990年3月 10 7.4\n4 北 京 北京城市排水集团高碑店污水处理厂 A/A/0 1999年9月 100 70.8\n5 北 京 北京肖家河污水处理有限公司 A/A/0 2003年7月 2 2.0\n6 北 京 北京城市排水集团清河污水处理厂 A/A/0 2004年12月 40 45.0\n7 北 京 北京卢沟桥污水处理厂 A/A/0 2004年9月 10 6.3\n8 北 京 北京城市排水集团吴家村污水处理厂 A/A/0 2003年10月 8 1.3\n9 北 京 北京城市排水集团方庄污水处理厂 A/A/0 ",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "pdf\\南京培训\\南京\\H文件、法规、规定、资料\\节能减排政策法规\\减排类\\水\\2008年全国投运污水处理设施清单.md",
+    "created_at": "2026-06-29T12:15:06"
+  },
+  "ISSUE_RES_0181": {
+    "issue_id": "ISSUE_RES_0181",
+    "issue_name": "2008年度待摊投资明细表",
+    "issue_category": "违规问题",
+    "description": "2008年度待摊投资明细表\n\n\n第 1 页\n\n待 摊 投 资 明 细 表\n财建03表\n编制单位： 2008年12月31日 单位：元\n项 目 行次 本年数 累计数 项 目 行次 本年数 累计数\n1.建设单位管理费 1 20.耕地占用税 20\n2.代建管理费 2 21.车船使用税 21\n3.土地征用及迁移补偿费 3 22.汇兑损益 22\n4.土地复垦及补偿费 4 23.报废工程损失 23\n5.勘察设计费 5 24.坏账损失 24\n6.研究试验费 6 25.借款利息 25\n7.可行性研究费 7 26.减:财政贴息资金 26\n8.临时设施费 8 27.减:存款利息收入 27\n9.设备检验费 9 28.固定资产损失 28\n10.负荷联合试车费 10 29.器材处理亏损 29\n11.合同公证及工程质量监理费 11 30.设备盘亏及毁损 30\n12.（贷款）项目评估费 12 31.调整器材调拨价格折价 31\n13.国外借款手续费及承诺费 13 32.企业债券发行费用 32\n14.社会中介机构审计（查）费 14 33.航道维护费 33\n15.招投标费 15 34.航标设施费 34\n16.经济合同仲裁费 16 35.航测费 35\n17.诉讼费 17 36.其他待摊投资 36\n18.律师代理费 18 37.合 计 37\n19.土地使用税 19 38.已摊销数 38\n本表主要公式：（1+2+3+4+5+6+7+8+9+10+11+12+13+14+15+16+17+18+19+20+21+22+23+24+25-26-27+28+29+30+31+32+33+34+35+36）行=37行；\n37行 累计数 - 38行 累计数 =01表12行年末数；37行 本年数 -38行 本年数 =01表12行 年末数 -01表12行 年初数 。\nCreate PDF with GO2PDF for free, if you wish to remove this line, click here to buy Virtual PDF Printer",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "2008年度待摊投资明细表\n\n\n第 1 页\n\n待 摊 投 资 明 细 表\n财建03表\n编制单位： 2008年12月31日 单位：元\n项 目 行次 本年数 累计数 项 目 行次 本年数 累计数\n1.建设单位管理费 1 20.耕地占用税 20\n2.代建管理费 2 21.车船使用税 21\n3.土地征用及迁移补偿费 3 22.汇兑损益 22\n4.土地复垦及补偿费 4 23.报废工程损失 23\n5.勘察设计费 5 24.坏账损失 24\n6.研究试验费 6 25.借款利息 25\n7.可行性研究费 7 26.减:财政贴息资金 26\n8.临时设施费 8 27.减:存款利息收入 27\n9.设备检验费 9 28.固定资产损失 28\n10.负荷联合试车费 10 29.器材处理亏损 29\n11.合同公证及工程质量监理费 11 30.设备盘亏及毁损 30\n12.（贷款）项目评估费 12 31.调整器材调拨价格折价 31\n13.国外借款手续费及承诺费 13 32.企业债券发行费用 32\n14.社会中介机构审计（查）费 14 33.航道维护费 33\n15.招投标费 15 34.航标设施费 34\n16.经济合同仲裁费",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "pdf\\南审培训\\建设单位审计——张竹林\\2008年度财政性资金基本建设项目决算报表\\2008年度待摊投资明细表.md",
+    "created_at": "2026-06-29T12:15:06"
+  },
+  "ISSUE_RES_0182": {
+    "issue_id": "ISSUE_RES_0182",
+    "issue_name": "2008年度资金平衡表",
+    "issue_category": "违规问题",
+    "description": "2008年度资金平衡表\n\n\n第 1 页\n\n资 金 平 衡 表\n财建01表\n编制单位： 2008年12月31日 单位：元\n资 金 占 用 行次 年初数 年末数 资 金 来 源 行次 年末数\n一、基本建设支出合计 1 一、基本建设拨款合计 45\n（一）交付使用资产 2 （一）以前年度拨款 46\n1、固定资产 3 1、中央财政性资金拨款 47\n2、流动资产 4 其中：以前年度部门自筹 48\n3、无形资产 5 2、地方财政性资金拨款 49\n4、递延资产 6 其中：以前年度部门自筹 50\n（二）待核销基建支出 7 3、其他拨款 51\n（三）转出投资 8 （二）本年拨款 52\n（四）在建工程 9 1、中央财政性资金拨款 53\n1、建筑安装工程投资 10 其中：中央预算内基建拨款 54\n2、设备投资 11 国债专项资金拨款 55\n3、待摊投资 12 中央财政专项资金 56\n4、其他投资 13 中央政府性基金 57\n二、应收生产单位投资借款 14 其他资金（中央部门自筹） 58\n三、器材 15 2、地方财政性资金拨款 59\n其中：待处理器材损失 16 其中：省级拨款 60\n四、货币资金合计 17 地市级拨款 61\n其中：银行存款 18 县市级拨款 62\n财政应返还额度 19 其他资金（地方部门自筹） 63\n其中：直接支付 20 3、其他拨款 64\n授权支付 21 （三）预收下年度财政性资金拨款 65\n现金 22 其中：部门自筹 66\n有价证券 23 （四）本年交回结余资金（均以 一 号表示） 67\n五、预付及应收款合计 24 1、应交中央财政 68\n1、预付备料款 25 2、应交地方财政 69\n2、预付工程款 26 3、应交主管部门 70\n3、预付设备款 27 二、项目资本 71\n4、应收有偿调出器材及工程款 28 三、项目资本公积 72\n5、应收票据 29 四、基建借款 73\n6、其他应收款 30 其中：企业债券资金 74\n六、固定资产合计 31 五、待冲基建支出 75\n固定资产原价 32 六、应付款合计 76\n减：累计折旧 33 （一）应付器材款 77\n固定资产净值 34 （二）应付工程款 78\n固定资产清理 35 （三）应付有偿调入器材及工程款 79\n待处理固定资产损失 36 （四）应付票据 80\n37 （五）应付工资及福利费 81\n38 （六）其他应付款 82\n39 七、未交款合计 83\n40 （一）未交税金 84\n41 （二）未交基建收入 85\n42 （三）其他未交款 86\n43 八、留成收入 87\n资金占用合计 44 资金来源合计 88\nCreate PDF with GO2PDF for free, if you wish to remove this line, click here to buy Virtual PDF Printer\n\n第 2 页\n\n本表主要公式：1行=（2+7+8+9）行；2行=（3+4+5+6）行；9行=（10+11+12+13）行；15行≥16行；17行=（18+19+22+23）行；19行=(20+21)行；24行=（25+26+27+28+29+30）行；31行=（34+35+36）行；34\n行=（32-33）行；44行=（1+14+15+17+24+31）行；45行=（46+52+65+67）行；46行=（47+49+51）行；47行≥48行；49行≥50行；52行=（53+59+64）行；53行=（54+55+56+57+58）行；59行=\n（60+61+62+63）行；65行≥66行；67行=（68+69+70）行；73行≥74行；76行=（77+78+79+80+81+82）行；83行=（84+85+86）行；88行=（45+71+72+73+75+76+83+87）行；44行=88行。\nCreate PDF with GO2PDF for free, if you wish to remove this line, click here to buy Virtual PDF Printer",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "2008年度资金平衡表\n\n\n第 1 页\n\n资 金 平 衡 表\n财建01表\n编制单位： 2008年12月31日 单位：元\n资 金 占 用 行次 年初数 年末数 资 金 来 源 行次 年末数\n一、基本建设支出合计 1 一、基本建设拨款合计 45\n（一）交付使用资产 2 （一）以前年度拨款 46\n1、固定资产 3 1、中央财政性资金拨款 47\n2、流动资产 4 其中：以前年度部门自筹 48\n3、无形资产 5 2、地方财政性资金拨款 49\n4、递延资产 6 其中：以前年度部门自筹 50\n（二）待核销基建支出 7 3、其他拨款 51\n（三）转出投资 8 （二）本年拨款 52\n（四）在建工程 9 1、中央财政性资金拨款 53\n1、建筑安装工程投资 10 其中：中央预算内基建拨款 54\n2、设备投资 11 国债专项资金拨款 55\n3、待摊投资 12 中央财政专项资金 56\n4、其他投资 13 中央政府性基金 57\n二、应收生产单位投资借款 14 其他资金（中央部门自筹） 58\n三、器材 15 2、地方财政性资金拨款 59\n其中：待处理器材损失 16 其中：省级拨款 60\n四、货币资金合计 17 地市",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "pdf\\南审培训\\建设单位审计——张竹林\\2008年度财政性资金基本建设项目决算报表\\2008年度资金平衡表.md",
+    "created_at": "2026-06-29T12:15:06"
+  },
+  "ISSUE_RES_0183": {
+    "issue_id": "ISSUE_RES_0183",
+    "issue_name": "千万元国债资金成了糊涂账",
+    "issue_category": "违规问题",
+    "description": "千万元国债资金成了糊涂账\n\n\n第 1 页\n\n千万元国债资金成了糊涂账\n广州办查处东平渔港建港指挥部挪用国债资金纪实\n2002年 12月，审计署一份关于广东东平渔港国债项目\n管理混乱的审计信息递到国务院领导人案头，引起高度重\n视。几位国务院领导在该信息上批示，要求中纪委牵头，严\n肃查处此事。广东省纪委、省监察厅等部门根据批示，于 2003\n年 1月组成联合调查组，对此问题进行调查。之后，省纪委、\n监察厅对阳东县东平渔港建设指挥部挪用国债资金和项目\n招标严重违规等问题全省通报，并对包括两名副县长在内的\n16名有关责任人员予以党纪政纪处分，其中一人移交司法机\n关进一步处理。\n2003年 9月 16日，中央电视台《焦点访谈》对此事进\n行专题报道：1800万国债资金，白条入帐 500万，无账可查\n700万，建设、施工、监理三方糊涂，资金多少用于工程？\n国债成了糊涂账！ 报道播出后，在社会引起强烈反响。审\n计人奔走相告，审计成果进一步扩大，审计权威进一步提高！\n时至今日，审计人员谈起此事时记忆依旧清晰。思绪也\n再次回到去年那个深秋，回到粤西那原本并不惹人注意的小\n镇，回到那些惊心动魄的日子。\n一、目标选定\n2002年 10月，按照审计署的要求，审计署驻广州特派\n办开始对广东省 2001年至 2002年 8月的国债专项资金管理\nCreate PDF with GO2PDF for free, if you wish to remove this line, click here to buy Virtual PDF Printer\n\n第 2 页\n\n使用情况进行审计。由于国债项目数量繁多，审计人员和时\n间有限，如何选择具体审计项目，成为审计组的首要任务。\n通过审前调查，审计人员了解到，1999年至 2001年，广东\n省大部分地区国债项目和国债资金都经过审计、财政、计划\n等部门的检查，资金拨付和项目管理逐渐规范。因此，必须\n重点下移，更多地关注县、乡镇级国债项目。同时，经济不\n发达地区在国债资金的管理和使用上往往存在较多问题。从\n时间看，2000年以后安排的国债项目无论在基建程序还是资\n金管理上都较 2000年以前的项目规范。东平渔港是 1998年\n安排立项的国债项目，建设单位是阳东县东平镇政府，阳东\n在广东属经济不发达地区。这样，东平渔港顺理成章成为审\n计项目之一。另据有关材料，得知该项目已建成完工，审计\n组决定将其作为效益审计试点，并试图在发现、揭露问题的\n基础上对其社会经济效益进行评价分析。\n按照审计工作实施方案，审计组始终抓住\"基建程序的\n合规性和国债资金的安全性\"这两根主线，合理确定分工。\n一组负责审查项目的立项、审批、建设管理情况，另一组负\n责审查国债资金的拨付、使用情况。审计人员出发的当天早\n晨，阳东下起了阵阵细雨，夹带的清风给晚秋的粤西带来丝\n丝寒意。审计组一行四人肩负重任来到这个动用 1800万元\n国债资金建设渔港的东平小镇。\n二、疑云初起\nCreate PDF with GO2PDF for free, if you wish to remove this line, click here to buy Virtual PDF Printer\n\n第 3 页\n\n东平渔港位于粤西阳东县东平镇，该建设项目是 1998\n年国家计委批准的国债建设项目，安排国债转贷资金 1800\n万元。1999年 1月和 2000年 3月农业部渔业局批复初步设\n计，批准建设 100米卸鱼码头、315米东南防波堤、允泊湾\n1310米护岸堤和 25万立方米疏浚港池等 4个子项工程。该\n项目计划 1999年 12月开工，2000年 10月竣工，实际开工\n时间为 1999年 12月，截止 2002年 9月底，账面反映已完\n成投资 1996万元。项目建设单位是阳东县东平镇建港指挥\n部（以下简称建港指挥部），指挥长先后由镇长谭某、金某\n某担任；设计单位为某水产设计院和某建港设计院；监理单\n位为阳东建设监理公司；施工单位分别为负责建设卸鱼码头\n的某县一建阳东工程处，负责建设允泊湾护岸堤的阳东建安\n公司，负责建设东南防波堤和疏浚港池的阳东市政公司。阳\n东建安公司和市政公司又将上述工程分别转包给阮某、冯某\n和蔡某 3个个体承包人。\n一来到小镇，审计人员即开始了紧张有序的工作。经过\n几天耐心细致地查阅账簿凭证和有关工程立项、审批文件等\n材料后，他们发现了这样一条可疑线索：在渔港建设期间，\n指挥部用几万至二十几万元现金支付工程勘察费和设计费\n给广州和阳江市有关勘察设计单位，入账发票却为当地税务\n部门代开，且没有收款单位盖章。其中一张现金支票 13.3\n万元为2001年9月28日以监理费名义付给阳东监理公司的，\nCreate PDF with GO2PDF for free,",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "千万元国债资金成了糊涂账\n\n\n第 1 页\n\n千万元国债资金成了糊涂账\n广州办查处东平渔港建港指挥部挪用国债资金纪实\n2002年 12月，审计署一份关于广东东平渔港国债项目\n管理混乱的审计信息递到国务院领导人案头，引起高度重\n视。几位国务院领导在该信息上批示，要求中纪委牵头，严\n肃查处此事。广东省纪委、省监察厅等部门根据批示，于 2003\n年 1月组成联合调查组，对此问题进行调查。之后，省纪委、\n监察厅对阳东县东平渔港建设指挥部挪用国债资金和项目\n招标严重违规等问题全省通报，并对包括两名副县长在内的\n16名有关责任人员予以党纪政纪处分，其中一人移交司法机\n关进一步处理。\n2003年 9月 16日，中央电视台《焦点访谈》对此事进\n行专题报道：1800万国债资金，白条入帐 500万，无账可查\n700万，建设、施工、监理三方糊涂，资金多少用于工程？\n国债成了糊涂账！ 报道播出后，在社会引起强烈反响。审\n计人奔走相告，审计成果进一步扩大，审计权威进一步提高！\n时至今日，审计人员谈起此事时记忆依旧清晰。思绪也\n再次回到去年那个深秋，回到粤西那原本并不惹人注意的小\n镇，回到那些惊心动魄的日子。\n一、",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "pdf\\南审培训\\建设单位审计——张竹林\\案例1\\千万元国债资金成了糊涂账.md",
+    "created_at": "2026-06-29T12:15:06"
+  },
+  "ISSUE_RES_0184": {
+    "issue_id": "ISSUE_RES_0184",
+    "issue_name": "国债项目广西北海市红坎污水处理厂审计纪实",
+    "issue_category": "违规问题",
+    "description": "国债项目广西北海市红坎污水处理厂审计纪实\n\n\n第 1 页\n\n国债项目广西北海市红坎污水处理厂审计纪实\n2001年 9月初，审计署驻武汉特派办一个 4人审计小组\n悄然进驻广西北海市红坎污水处理厂。美丽的南国海滨城市\n北海依然那么婀娜多姿，但早已没有了当年房地产开发热潮\n时的喧闹，遍布大街小巷的\"烂尾楼\"让人们依稀联想到当年\n\"盛况\"。看到这些耗资数百亿而基本不能发挥作用的\"半拉\n子工程\"，审计组的同志们心情沉重，感到了肩上的责任，\n坚定了确保国债资金安全、有效使用的决心。\n一、明 确 重 点\n审计人员经过两天的基础工作，仔细分析了文字资料，\n勘察了污水处理厂和管网的施工现场，大致了解了被审计单\n位和国债项目的基本情况。一切看起来都是那么正常：项目\n立项手续齐全，招投标程序完备，资金来源、使用清晰，财\n务核算还算规范。审计组针对该项目进口设备投资比重较\n大，进口设备代理单位多、代理费偏高的特点，确定将进口\n设备环节作为审计重点之一；针对项目施工标段分得较多、\n每标段投资较小的特点，确定将施工单位的资格和资质条\n件、可能存在的转包现象作为审计的重点之二。在作出这些\n分析之后，审计组制订了详细的项目审计方案，并将确定的\n重点审计内容作为现场审计的主要突破口。\n二、疑 点 初 现\nCreate PDF with GO2PDF for free, if you wish to remove this line, click here to buy Virtual PDF Printer\n\n第 2 页\n\n审计组在明确了重点之后，即对相关资料进行了重点\n分析，随即发现几处疑点，引起了审计人员的高度重视。\n疑点一：在仔细对照分析了进口设备合同的中、英文\n版本后，审计人员发现英文版合同中双方的培训费、交流费、\n服务费和管理费等各种的标准明显偏高，而中文版合同中却\n对各种费用反映较为含糊。审计组要求提供详细的费用支出\n清单，污水处理厂却无法提供，厂方还表示对合同签订情况\n一无所知；参与合同谈判的主要负责人员之一的北海市政环\n保国外贷款项目领导小组办公室（简称项目办）负责人，也\n以\"不清楚\"搪塞，拒绝提供有关资料。项目建设管理单位和\n项目法人单位居然都声称对合同细节不了解，审计人员疑窦\n顿生。\n疑点二：审计组在对进口污水处理专用设备业务进行审\n计时发现，该批设备进口时不在免税期间，污水处理厂没有\n办理报关手续，也没有缴纳关税和进口环节增值税，却支付\n给北海市边贸局 17万多元的手续费。污水处理厂从非周边\n国家（加拿大）进口大额设备，为何没有报关？和边贸局有\n什么关系？\n疑点三：审计组在审计广西 A外贸公司代理 7台专用车\n辆的进口报关手续业务时发现，污水处理厂共按 A公司的要\n求以理货费的名义支付给广西 B贸易公司 253万多元。污水\n处理厂将 B贸易公司提供的 99万元进口环节税税票、27万\nCreate PDF with GO2PDF for free, if you wish to remove this line, click here to buy Virtual PDF Printer\n\n第 3 页\n\n元理货费发票、广州市某运输公司开具的 127万元运费发票\n列支报销。既然是 A外贸公司的代理业务，代理费为何支付\n给 B贸易公司？车辆进口怎么会出现如此巨额运费？\n疑点四：审计组在对北海市某建筑工程公司承担的工程\n进行审计时发现，该公司将项目以内部承包的名义包给个\n人，并提供了内部承包协议和项目负责人的聘书。审计组要\n求该公司提供近期人员花名册和工资（下岗生活补助）表，\n结果发现，所谓\"内部职工\"根本就不是该公司的人员；进而\n要求承包人提供财务资料，结果却无一承包人能提供。\n二、突 破 重 点\n面对上述种种疑点，审计组的同志既兴奋又甚感焦虑。\n兴奋的是审计有了明显的线索和突破方向；焦虑的是被审计\n单位拒绝合作，下一步工作难以推进，而审计组人手少时间\n紧，恐怕难以按时完成任务。经过反复研究，审计组决定不\n扩大审计面，除非发现新的重要线索；对有疑点的几个问题\n绝不放弃，一查到底；如果可能存在重大违纪违规问题，可\n以不受原定时间限制。审计小组立即向特派办特派员汇报，\n特派员当即同意审计组的意见，同时指示：要重点突破，必\n要时调减国债审计项目数量，抽调其他审计小组人员投入北\n海组的工作。\n审计人员轻装上阵，开始了紧锣密鼓的审计取证工作。\n首先与项目办负责人交涉，义正词严地告诉他：作为参加合\nCreate PDF with GO2PDF for free, if you wish to remove this line, click here to buy Virtual PDF Printer\n\n第 4 页\n\n同谈判、签字的主要参与者，肯定知道形成",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "国债项目广西北海市红坎污水处理厂审计纪实\n\n\n第 1 页\n\n国债项目广西北海市红坎污水处理厂审计纪实\n2001年 9月初，审计署驻武汉特派办一个 4人审计小组\n悄然进驻广西北海市红坎污水处理厂。美丽的南国海滨城市\n北海依然那么婀娜多姿，但早已没有了当年房地产开发热潮\n时的喧闹，遍布大街小巷的\"烂尾楼\"让人们依稀联想到当年\n\"盛况\"。看到这些耗资数百亿而基本不能发挥作用的\"半拉\n子工程\"，审计组的同志们心情沉重，感到了肩上的责任，\n坚定了确保国债资金安全、有效使用的决心。\n一、明 确 重 点\n审计人员经过两天的基础工作，仔细分析了文字资料，\n勘察了污水处理厂和管网的施工现场，大致了解了被审计单\n位和国债项目的基本情况。一切看起来都是那么正常：项目\n立项手续齐全，招投标程序完备，资金来源、使用清晰，财\n务核算还算规范。审计组针对该项目进口设备投资比重较\n大，进口设备代理单位多、代理费偏高的特点，确定将进口\n设备环节作为审计重点之一；针对项目施工标段分得较多、\n每标段投资较小的特点，确定将施工单位的资格和资质条\n件、可能存在的转包现象作为审计的重点之二。在作出这些\n分析之后，审计组制订了详细",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "pdf\\南审培训\\建设单位审计——张竹林\\案例1\\国债项目广西北海市红坎污水处理厂审计纪实.md",
+    "created_at": "2026-06-29T12:15:06"
+  },
+  "ISSUE_RES_0185": {
+    "issue_id": "ISSUE_RES_0185",
+    "issue_name": "审计捉拿绿叶丛中的蛀虫",
+    "issue_category": "违规问题",
+    "description": "审计捉拿绿叶丛中的蛀虫\n\n\n第 1 页\n\n审计捉拿绿叶丛中的 蛀虫\n浙江省景宁县审计局查处侵吞道路绿化工程资金的始末\n2007年末，按照县里的按排要求，浙江省景宁县审计\n局对 2006年度全县林业专项资金的使用及管理情况进行了\n专项审计调查。审计查出景宁县天工绿化工程有限公司（以\n下简称天工公司）六名职工通过虚开苗木发票、多报劳务工\n资的手段套取工程资金 40.07万元，其中大部分被六名经办\n人员以加班费、生活补贴等名义发放或私分，其余用于招待\n费等支出。现违纪款已全部收缴，涉案的两名主要责任人已\n被追究刑事责任，其中一名被判处有期徒刑三年，缓刑四年，\n另一名被判处有期徒刑二年半，缓刑四年。\n一、疑点的发现\n审计人员在审计调查过程中发现，县林业局财务账近几\n年往来款科目挂账的金额均高达数百万元之多，其中 2006\n年末 其他应收款 余额 662.85万元， 其他应付款 余额\n674.94万元。为什么有如此大额的往来款？其中是不是有不\n合理的挂账？\n带着这一疑问，审计人员对其债权债务明细账进行了仔\n细审查，从中发现 其他应付款--绿色通道绿化工程款 218\n万元； 其他应收款--天工公司 110.52万元； 其他应收款\n-其他-绿色通道工程款预付款 90万元；这些账目的发生时\n间基本上为 2004年间。审计人员向县林业局有关人员了解\nCreate PDF with GO2PDF for free, if you wish to remove this line, click here to buy Virtual PDF Printer\n\n第 2 页\n\n到，天工公司是 2003年 10月由景宁县营林公司和鄞州区天\n工实业有限公司投资组建的股份有限公司，2004年 3月景宁\n县林业局以 238.05万元的价格将 52省道云寿（景宁段）线\n的绿色通道工程承包给景宁县天工公司，该工程在 2004年\n末竣工，并通过了验收。按照我县对国家投资项目的管理规\n定，此类工程完工就应送审，但从县基建审计中心得知该工\n程至今尚未送审。2004年就已竣工验收的工程至审计时，已\n过去两年多，为何尚未送审？工程款也不结算？为此审计人\n员到县天工公司，对此工程的相关情况进行了延伸审计调\n查。\n二、溯源追根\n调查发现，截止 2006年末 绿色通道绿化工程 总支\n出仅 90余万元，其中苗木支出就达 60万元。为什么 238.05\n万元的工程成本只有 90万元？是预算不合理还是天工公司\n根本没按工程要求施工？为此我们查阅了该工程设计方案。\n2004年 5月向金华和萧山采购的 14种苗木，其中 12种苗木\n的数量与工程施工设计的数量完全一致，难道真的就这么巧\n吗？52省道云寿（景宁段）线绿化种植路段为 36.69公里，\n要求种植爬山虎的边坡路段应该更短，但 2004年 10月一次\n性向本县澄照乡金丘村村民潘某购买爬山虎苗木 48010株，\n2006年又向景宁的夏某采购了 19800株，真的有这么多爬山\n虎种植在这一路段吗？\nCreate PDF with GO2PDF for free, if you wish to remove this line, click here to buy Virtual PDF Printer\n\n第 3 页\n\n带着这些疑问，我们约请了县园林管理所专业人员，一\n起实地查看了该路段的绿化情况。然而一路看去，除了杜英\n较多外，其他苗木实际种植数量与购买数量出入很大，其中\n购买的 67810棵爬山虎能看到的也是屈指可数，另外 13种\n苗木除樟树、小叶蚊母、红花继木、大叶黄杨、马褂木 5种\n苗木有少量种植，而其余 8个品种共计 6305株苗木根本不\n见踪影。据了解，我们看到数量最多的杜英当年因苗木供过\n于求，市场价格非常便宜，一般为 3元/株，而天工公司账\n面反映 6.9元/株。至此，审计人员认为该工程的苗木采购\n很可能存在问题。\n于是审计人员向本县的苗木供应商潘某，了解天工公司\n向其购买苗木的有关情况。经潘某回忆，他总共向天工公司\n出售过两次苗木，金额约 1.4万元。第一次在 2004年初，\n出售爬山虎 100株、马褂木 1000株左右，苗木款共计 1.1\n万元左右；第二次是 2005年初，出售马褂木小苗 4000株左\n右，款项约 0.3万元。两次的发票均为天工公司人员把潘某\n的身份证及私章拿去，到税务局自行开具。然而天工公司的\n会计账中反映的是2004年10月向潘某购买了马褂木431株，\n每株 10元、爬山虎苗木 48010株，每株 2.1元，总价值 10.51\n万元，这与 1.4万元的实际采购金额显然不符，特别是爬山\n虎的数量出入大得惊人！\n审计人员将审计调查的情况向局领导作了汇报，并决定\nCreate PDF with GO2PDF",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "审计捉拿绿叶丛中的蛀虫\n\n\n第 1 页\n\n审计捉拿绿叶丛中的 蛀虫\n浙江省景宁县审计局查处侵吞道路绿化工程资金的始末\n2007年末，按照县里的按排要求，浙江省景宁县审计\n局对 2006年度全县林业专项资金的使用及管理情况进行了\n专项审计调查。审计查出景宁县天工绿化工程有限公司（以\n下简称天工公司）六名职工通过虚开苗木发票、多报劳务工\n资的手段套取工程资金 40.07万元，其中大部分被六名经办\n人员以加班费、生活补贴等名义发放或私分，其余用于招待\n费等支出。现违纪款已全部收缴，涉案的两名主要责任人已\n被追究刑事责任，其中一名被判处有期徒刑三年，缓刑四年，\n另一名被判处有期徒刑二年半，缓刑四年。\n一、疑点的发现\n审计人员在审计调查过程中发现，县林业局财务账近几\n年往来款科目挂账的金额均高达数百万元之多，其中 2006\n年末 其他应收款 余额 662.85万元， 其他应付款 余额\n674.94万元。为什么有如此大额的往来款？其中是不是有不\n合理的挂账？\n带着这一疑问，审计人员对其债权债务明细账进行了仔\n细审查，从中发现 其他应付款--绿色通道绿化工程款 218\n万元； 其他应收款--天工公司",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "pdf\\南审培训\\建设单位审计——张竹林\\案例1\\审计捉拿绿叶丛中的蛀虫.md",
+    "created_at": "2026-06-29T12:15:06"
+  },
+  "ISSUE_RES_0186": {
+    "issue_id": "ISSUE_RES_0186",
+    "issue_name": "挪用专项资金建设楼堂馆所问题查处纪实",
+    "issue_category": "违规问题",
+    "description": "挪用专项资金建设楼堂馆所问题查处纪实\n\n\n第 1 页\n\n挪用专项资金建设楼堂馆所问题查处纪实\n2001年 4月，审计署京津冀特派办审计组在对 1999年\n及 2000年铁路建设资金管理和使用情况审计中，从建设程\n序合法性和资金来源合规性两方面入手，查出某铁路局越权\n审批、挪用巨额铁路建设专项资金违规建设楼堂馆所---某\n铁路文体活动中心的严重违纪问题，取得了较好的效果。\n一、发现线索进行延伸审计\n审计人员在审查某铁路局 2000年设备更新改造计划时，\n发现其中的\"某附属配套工程\"项目，\"建设内容及说明\"栏中\n标注\"文化活动中心，由局建设项目管理处负责完成\"，当年\n计划安排 3000万元，累计安排投资已达 5.1亿元。根据该\n项目投资额巨大、建设年度较长的特点，审计人员判断其很\n可能是\"楼堂馆所\"项目，为此进行了延伸审计。经现场实地\n勘察，发现该\"文化活动中心\"实际建设内容主要为四星级标\n准的宾馆。25层的主楼中，星级客房占了 20层，会议中心、\n裙房中大宴会厅、商务中心、大舞厅及 KTV包间、游泳池与\n桑拿浴室等多种高档的酒店设施一应俱全。至此审计人员判\n断该项目为典型的经营性\"楼堂馆所\"项目无疑。\n二、审查立项审批的合法性\n审计人员要求被审计单位提供该\"文体活动中心\"的立\n项审批资料，该局提供了 1994年 1月上报有关部门《关于\n报送铁路工程配套工程\"某铁路文体活动中心\"任务书的请\nCreate PDF with GO2PDF for free, if you wish to remove this line, click here to buy Virtual PDF Printer\n\n第 2 页\n\n示》和该部门 1994年 6月《关于在铁路工程中建设某铁路\n职工文体活动中心及某工程南站房增加高度等建筑设施的\n批复》。审计人员通过审阅上述文件发现，设计任务书中仅\n提出建设文体活动中心的规划设想，根据功能要求规划三组\n建筑，文化活动馆 50000平方米、多功能体育馆 12000平方\n米、职工之家 15000平方米，未提出项目建设总投资及资金\n安排。有关上级部门下达文件也仅对此设想表示同意，未下\n达文件批准该项目立项，也未批示该项目建设总投资。根据\n规定，此类项目应向有关部门申请立项并报国务院审批。当\n我们进一步索要上述审批文件时，该局又称该文体中心属于\n铁路工程的附属配套工程，这些文件以及基建投资计划包含\n在该工程的相应审批文件及投资计划当中。为此，审计人员\n又调出该工程项目的设计任务书、国家有关批复文件、历年\n的投资计划、初步设计概算、设计单位所做的工程技术设计\n文件以及调整总概算等资料。通过对大量的设计文件和批复\n文件的分析对比发现，有关部门批复的工程技术设计文件、\n调整总概算中，仅将该工程附属工程--\"乘务员活动中心项\n目\"的规模 15000平方米纳入了工程总体设计中，未明确投\n资来源及相应资金。而\"乘务员活动中心\"项目属于该路局\"\n文体活动中心\"设计任务书中的三组建筑之一--\"职工之家\n\"。现场勘察表明，三组建筑中的\"职工之家\"和\"多功能体育\n馆\"尚未建设，实际建设的仅是\"文化活动馆\"，与该工程附\nCreate PDF with GO2PDF for free, if you wish to remove this line, click here to buy Virtual PDF Printer\n\n第 3 页\n\n属工程的\"乘务员活动中心项目\"不是同一项目，属于挂靠建\n设。\n经查，该铁路局 1993年 5月上报市政府批准职工活动\n中心的规划中，提出\"东路至西路一带是铁路职工生产、办\n公和居住生活的集中地区，目前有职工家属十万多人，铁路\n工程建成后还将新增职工近万人，没有职工活动场所，在工\n程建设同时，兴建职工活动中心是铁路职工多年来的夙愿\";\n并提出\"在铁路工程设计中，职工活动中心已列为配套建设\n项目\"，但具体建设内容、规模及投资均未提及，项目性质\n与实际建设也不一致。市政府及有关部门从未出具过同意建\n设的正式文件或会议纪要。审计人员还发现，在该路局及有\n关部门的有关\"文体中心\"立项文件及纪要中，均无该项目的\n估算总投资或概算总投资的有关内容，直至 1997年 12月，\n设计院编制的\"文体中心\"修正概算中才确定总投资为 56711\n万元。\n经以上分析，审计人员认定，该路局有意逃避楼堂馆所\n审批权限，挂靠铁路工程项目、未经审批擅自建设铁路职工\n文体活动中心。\n三、审查资金来源的合规性\n该路局财务资料反映，自 1995年以来，局财务处每年\n根据年度\"设备更新改造计划\"从企业财务拨付资金给项目\n建设管理处，用于\"某铁路文体活动中心\"项目建设，累计达\nCreate PDF with GO2PDF for free, i",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "挪用专项资金建设楼堂馆所问题查处纪实\n\n\n第 1 页\n\n挪用专项资金建设楼堂馆所问题查处纪实\n2001年 4月，审计署京津冀特派办审计组在对 1999年\n及 2000年铁路建设资金管理和使用情况审计中，从建设程\n序合法性和资金来源合规性两方面入手，查出某铁路局越权\n审批、挪用巨额铁路建设专项资金违规建设楼堂馆所---某\n铁路文体活动中心的严重违纪问题，取得了较好的效果。\n一、发现线索进行延伸审计\n审计人员在审查某铁路局 2000年设备更新改造计划时，\n发现其中的\"某附属配套工程\"项目，\"建设内容及说明\"栏中\n标注\"文化活动中心，由局建设项目管理处负责完成\"，当年\n计划安排 3000万元，累计安排投资已达 5.1亿元。根据该\n项目投资额巨大、建设年度较长的特点，审计人员判断其很\n可能是\"楼堂馆所\"项目，为此进行了延伸审计。经现场实地\n勘察，发现该\"文化活动中心\"实际建设内容主要为四星级标\n准的宾馆。25层的主楼中，星级客房占了 20层，会议中心、\n裙房中大宴会厅、商务中心、大舞厅及 KTV包间、游泳池与\n桑拿浴室等多种高档的酒店设施一应俱全。至此审计人员判\n断该项目为典型的经营性\"楼堂馆",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "pdf\\南审培训\\建设单位审计——张竹林\\案例1\\挪用专项资金建设楼堂馆所问题查处纪实.md",
+    "created_at": "2026-06-29T12:15:06"
+  },
+  "ISSUE_RES_0187": {
+    "issue_id": "ISSUE_RES_0187",
+    "issue_name": "湖北黄冈审计局查处一起违规套取项目建设资金问题始末",
+    "issue_category": "违规问题",
+    "description": "湖北黄冈审计局查处一起违规套取项目建设资金问题始末\n\n\n第 1 页\n\n多方串通匿踪迹 审计面前现原形——湖北黄冈审计局查处一起违规套取\n项目建设资金问题始末\n2009 年，湖北省黄冈市审计局在对一大型建设项目的审计过程中，从业主\n单位的“会议纪要”入手，延伸到多家施工单位和开户银行，查处了一起甲乙多\n方通过虚报工程量和工程造价的虚假合同，套取巨额项目建设资金的重大违规问\n题，可谓一曲九转，值得一道。\n会议纪要布谜云\n在对被审计单位的决策程序进行详细座谈了解以后，黄冈市审计局审计人员\n调阅了该业主单位成立 6年来所有的 1000多份会议纪要。其中 2006年10月 30\n日一份会议纪要记录：“进行‘大干 60 天’活动的奖励兑现 23.3 万元，同时按\n照工程进度分元旦和春节两个时间排定奖励兑现计划 135 万元。但要按工程节点\n合理安排奖金发放批次。设计审核发放单据”；2008 年 7 月 24 日一份会议纪中\n再次提到：“针对 xx 工程节点，计划对施工单位安排奖励基金 100万元；原计划\n安排xx 公司、xx 公司项目部的 2100 万元工程奖励中，双方各已发生 20万元，\n其余 280 万元要制定安排方案；„„以上各项奖励总数按 300 万元制定安排计\n划。”可是，在随后审计人员集中对业主单位的项目资金账册检查中，却找不到\n这些资金支付记录。这么大的奖金数额，账面怎么可能没有反映呢？审计人员一\n头雾水。\n多重假设定策略\n针对这一疑虑，审计组在集体分析讨论后，提出了一个大胆的假设：这其中\n可能存在与参建单位串通隐瞒资金账外操作的情况。但资金量这么大，参建单位\n100多家，业主到底会选择哪一家、采用什么方式操作呢？经过反复的分析推断，\n审计人员认为，业主方很可能通过某一个或者几个施工单位违规进行上述资金操\n作。理由有四：一是参与操作的单位中标金额要大，业主容易操作，具有隐蔽性。\n而只有承担工程直接建设任务的施工单位才符合这个条件。其他的参建单位，中\n标金额从几十万至几百万不等，对于动辄几百万的奖金金额，不具操作性，并且\n既然想“暗箱操作”，业主不可能“普遍撒网”。二是这个企业要有一定的信誉，\n才会使业主放心。三是参与操作的单位，应该是与业主、特别是与业主所在的行\n业或业主的上级公司关系很密切。四是从中标情况看，价格明显偏高的标段疑点\n\n第 2 页\n\n最大。根据上述判断，审计组从中标金额较大的 30 多家施工单位中划定了三家\n作为延伸调查重点，要求财务各小组密切留意这三家施工单位财务方面是否存在\n资金异常情况。\n穷追不舍露马脚\n果然，财务审计第三小组在检查其中一家施工企业的财务账时发现，该企业\n项目部账面反映代业主垫付资金 1050 万元，挂在“其他应收款”账下。审计人\n员再三追问，该项目部财务人员总是支支吾吾，只说帮业主代垫的工程建设奖励\n资金。\n审计人员感到奇怪：业主账面经常性存量资金均以亿计，不存在缺钱问题，\n工程建设奖金为什么不直接在业主账面发放，而是转着圈到施工单位“借钱”呢？\n再说整个垫付的资金从 2007 年起到审计时快两年了，这么大的资金施工单位真\n的垫付得起、也愿意垫吗？带着这些疑问，审计组采取了四项措施继续深挖：一\n是安排负责业主财务审计的财务审计一组，迅速收集、审阅项目审批文件和项目\n概算，追查工程建设奖金是否有资金来源，并对该项目部工程款支付情况进行核\n对；二是安排管理审计组，对该项目部所承建项目的招投标文件和经济合同协议\n进行查证分析；三是要求工程造价组集中优势兵力进行突击，迅速拿出该项目部\n所承建项目的工程造价审计结果；四是要求负责施工单位财务审计的财务审计第\n三小组继续对该项目部财务账和所有经济合同进行审计。\n功夫不负苦心人。经过一翻紧锣密鼓地奋战，财务第三小组发现一个怪现象：\n该项目部“其他应付款”账面挂有 400 万元，2008 年以来一直没有发生额。接\n着，审计人员迅速翻阅该项目部自建账以来的所有财务账簿和往来账记账凭证，\n发现这400万元全部是 2006年至2007 年间以“现金交款单”存入该项目部账户\n的，但具体是谁缴上来的，是什么性质的资金，相关附件并不明晰。\n审计组负责人当机立断，迅速派人赶到该项目部在当地的开户银行，进行账\n户查询，想从银行里面发现一点线索。可是，银行拒绝审计人员直接翻阅其收付\n凭证，仅由派来配合的专人就审计组提供的缴款单逐个核对，结果与审计组在施\n工单位账上看到的附件完全一样，根本找不到新的线索。正在大家倍感失望的时\n候，一位一直盯着不断翻动凭证的审计人员惊喜地喊了一个名字，大家一下子兴\n奋起来。原来在银行的附件里，审计人员看到一张银行“取款凭条”上写着该施\n\n第 3 页\n\n工单位一个分包商的名字，取款金额 30万元，与隔页该施工单位的一张 30万元\n缴款单数字一",
+    "severity": "一般",
+    "legal_basis": "",
+    "penalty_basis": "",
+    "typical_scenario": "湖北黄冈审计局查处一起违规套取项目建设资金问题始末\n\n\n第 1 页\n\n多方串通匿踪迹 审计面前现原形——湖北黄冈审计局查处一起违规套取\n项目建设资金问题始末\n2009 年，湖北省黄冈市审计局在对一大型建设项目的审计过程中，从业主\n单位的“会议纪要”入手，延伸到多家施工单位和开户银行，查处了一起甲乙多\n方通过虚报工程量和工程造价的虚假合同，套取巨额项目建设资金的重大违规问\n题，可谓一曲九转，值得一道。\n会议纪要布谜云\n在对被审计单位的决策程序进行详细座谈了解以后，黄冈市审计局审计人员\n调阅了该业主单位成立 6年来所有的 1000多份会议纪要。其中 2006年10月 30\n日一份会议纪要记录：“进行‘大干 60 天’活动的奖励兑现 23.3 万元，同时按\n照工程进度分元旦和春节两个时间排定奖励兑现计划 135 万元。但要按工程节点\n合理安排奖金发放批次。设计审核发放单据”；2008 年 7 月 24 日一份会议纪中\n再次提到：“针对 xx 工程节点，计划对施工单位安排奖励基金 100万元；原计划\n安排xx 公司、xx 公司项目部的 2100 万元工程奖励中，双方各已发生 20万元，\n其余 ",
+    "detection_method": "",
+    "tags": [
+      "审计问题",
+      "违规定性"
+    ],
+    "source_path": "pdf\\南审培训\\建设单位审计——张竹林\\案例1\\湖北黄冈审计局查处一起违规套取项目建设资金问题始末.md",
+    "created_at": "2026-06-29T12:15:06"
   }
 }

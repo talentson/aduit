@@ -175,6 +175,7 @@ archive_docs.sh
 .codeartsdoer/
 .workbuddy/
 .mimocode/
+.claude/settings.local.json
 
 # Sisyphus planning
 .sisyphus/
@@ -223,6 +224,14 @@ data/.secret_key
 data/.generated_admin_password
 data/.startup_report
 data/knowledge_graph.json
+data/state_snapshot.json
+data/sync_tasks.json
+data/backups/
+data/chroma.bak*/
+data/*.backup_*
+data/check_routes.py
+data/integration_test.py
+data/test_project_setup.py
 data/audit.db-shm
 data/audit.db-wal
 data/uvicorn*.err
