@@ -14,13 +14,13 @@ import time
 import uuid
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 logger = logging.getLogger("audit.tracing")
 
 
-class SpanKind(str, Enum):
+class SpanKind(StrEnum):
     """Span 类型。"""
 
     INTERNAL = "internal"
@@ -30,7 +30,7 @@ class SpanKind(str, Enum):
     CONSUMER = "consumer"
 
 
-class SpanStatus(str, Enum):
+class SpanStatus(StrEnum):
     """Span 状态。"""
 
     UNSET = "unset"

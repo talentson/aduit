@@ -12,18 +12,17 @@ import asyncio
 import hashlib
 import threading
 import time
-import uuid
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
-from enum import Enum
-from typing import Any, Awaitable, Callable, TypeVar
-
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any, TypeVar
 
 T = TypeVar("T")
 
 
 # ─── 重试 ───
-class RetryStrategy(str, Enum):
+class RetryStrategy(StrEnum):
     """重试退避策略。"""
 
     FIXED = "fixed"           # 固定间隔
@@ -270,7 +269,7 @@ def get_idempotency_store() -> IdempotencyStore:
 
 
 # ─── 熔断器 ───
-class CircuitState(str, Enum):
+class CircuitState(StrEnum):
     """熔断器状态。"""
 
     CLOSED = "closed"          # 正常
@@ -433,7 +432,7 @@ class Bulkhead:
                 yield
             finally:
                 self._sem.release()
-        except asyncio.TimeoutError:
+        except TimeoutError:
             with self._lock:
                 self._rejected += 1
             from app.core.exceptions import ServiceError

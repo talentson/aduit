@@ -16,11 +16,12 @@ from app.api.response import api_success
 from app.core.audit_log import get_audit_logger
 from app.core.config import get_settings
 from app.core.container import get_container
+from app.core.exceptions import AppError
+from app.core.logging import get_logger
 from app.core.profiling import (
     get_module_sizes,
     take_memory_snapshot,
 )
-from app.core.logging import get_logger
 from app.infrastructure.cache import get_cache
 from app.services.ai_enhance import get_prompt_cache
 
@@ -32,29 +33,58 @@ router = APIRouter(tags=["内部仪表盘"])
 async def overview(user: dict = Depends(get_current_user)):
     """R141: 系统综合指标 — 单次请求获取所有关键数据。"""
     settings = get_settings()
-    container = get_container()
 
     # 内存
-    mem = take_memory_snapshot().to_dict()
+    try:
+        mem = take_memory_snapshot().to_dict()
+    except AppError:
+        raise
+    except Exception:
+        mem = {}
 
     # 缓存
-    cache = get_cache()
-    cache_stats = cache.stats()
+    try:
+        cache = get_cache()
+        cache_stats = cache.stats()
+    except AppError:
+        raise
+    except Exception:
+        cache_stats = {}
 
     # Prompt 缓存
-    prompt_cache_stats = get_prompt_cache().stats()
+    try:
+        prompt_cache_stats = get_prompt_cache().stats()
+    except AppError:
+        raise
+    except Exception:
+        prompt_cache_stats = {}
 
-    # 审计
-    audit_stats = get_audit_logger().stats()
+    # 审计日志
+    try:
+        audit_stats = get_audit_logger().stats()
+    except AppError:
+        raise
+    except Exception:
+        audit_stats = {}
 
-    # 容器
-    services = container.list() if hasattr(container, "list") else []
+    # 容器服务列表
+    services = []
+    try:
+        container = get_container()
+        if hasattr(container, "list"):
+            services = container.list()
+        elif hasattr(container, "services"):
+            services = list(container.services.keys()) if isinstance(container.services, dict) else []
+    except AppError:
+        raise
+    except Exception:
+        services = []
 
     return api_success(data={
         "uptime": {
-            "version": settings.version,
-            "env": settings.environment,
-            "db": settings.database_url.split("+")[0],
+            "version": getattr(settings, "version", "unknown"),
+            "env": getattr(settings, "env", "development"),
+            "db": settings.database_url.split("+")[0] if getattr(settings, "database_url", None) else "unknown",
         },
         "memory": mem,
         "cache": cache_stats,
@@ -83,6 +113,8 @@ async def health_deep(user: dict = Depends(get_current_user)):
         await cache.set("__health__", "ok", ttl=10)
         v = await cache.get("__health__")
         results["cache"] = {"ok": v == "ok", "stats": cache.stats()}
+    except AppError:
+        raise
     except Exception as e:
         results["cache"] = {"ok": False, "error": str(e)}
         overall = "degraded"
@@ -94,13 +126,20 @@ async def health_deep(user: dict = Depends(get_current_user)):
         results["database"] = health
         if health.get("status") != "connected":
             overall = "degraded"
+    except AppError:
+        raise
     except Exception as e:
         results["database"] = {"ok": False, "error": str(e)}
         overall = "degraded"
 
     # 内存
-    mem = take_memory_snapshot()
-    results["memory"] = mem.to_dict()
+    try:
+        mem = take_memory_snapshot()
+        results["memory"] = mem.to_dict()
+    except AppError:
+        raise
+    except Exception:
+        results["memory"] = {}
 
     return api_success(data={
         "overall": overall,

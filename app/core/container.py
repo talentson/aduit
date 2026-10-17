@@ -19,7 +19,8 @@
 """
 from __future__ import annotations
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from app.core.config import Settings
 from app.core.logging import get_logger
@@ -116,6 +117,18 @@ class AppContainer:
     def cache(self):
         return self.get("cache")
 
+    def skill_manager(self):
+        return self.get("skill_manager")
+
+    def skill_orchestrator(self):
+        return self.get("skill_orchestrator")
+
+    def skill_agent(self):
+        return self.get("skill_agent")
+
+    def trigger_manager(self):
+        return self.get("trigger_manager")
+
 
 def _build_default_factories(container: AppContainer) -> None:
     """注册所有默认服务工厂。
@@ -200,14 +213,18 @@ def _build_default_factories(container: AppContainer) -> None:
         """知识服务工厂。"""
         try:
             from app.infrastructure.repositories.repository import KnowledgeRepository
+            from app.knowledge.embedder import create_embedder
             from app.services.knowledge_service import KnowledgeService
-            return KnowledgeService(
+            svc = KnowledgeService(
                 repo=KnowledgeRepository(),
-                vector_store=None,  # 搜索时按需懒加载
-                ai=None,  # 通过 property 懒加载
-                cache=None,  # 通过 property 懒加载
-                container=container,  # 注入容器引用,支持懒加载
+                vector_store=None,
+                ai=None,
+                cache=None,
+                container=container,
             )
+            embedder, is_semantic = create_embedder()
+            svc.set_embedder(embedder, is_semantic=is_semantic)
+            return svc
         except Exception as e:
             logger.error("知识服务创建失败: %s", e, exc_info=True)
             raise
@@ -284,6 +301,54 @@ def _build_default_factories(container: AppContainer) -> None:
             logger.error("Cache 创建失败: %s", e, exc_info=True)
             raise
 
+    def _skill_manager():
+        """Skills技能管理器工厂。"""
+        try:
+            from app.skills import SkillManager
+            manager = SkillManager()
+            logger.info("Skills技能管理器创建成功，已注册 %d 个内置技能", len(manager.list_skills()))
+            return manager
+        except Exception as e:
+            logger.error("SkillManager 创建失败: %s", e, exc_info=True)
+            raise
+
+    def _skill_orchestrator():
+        """Skills技能编排器工厂。"""
+        try:
+            from app.skills import SkillOrchestrator
+            manager = container.get("skill_manager")
+            orchestrator = SkillOrchestrator(manager)
+            logger.info("Skills技能编排器创建成功")
+            return orchestrator
+        except Exception as e:
+            logger.error("SkillOrchestrator 创建失败: %s", e, exc_info=True)
+            raise
+
+    def _skill_agent():
+        """审计技能智能融合Agent工厂。"""
+        try:
+            from app.skills.agent import AuditSkillAgent
+            manager = container.get("skill_manager")
+            agent = AuditSkillAgent(manager)
+            logger.info("AuditSkillAgent创建成功")
+            return agent
+        except Exception as e:
+            logger.error("AuditSkillAgent 创建失败: %s", e, exc_info=True)
+            raise
+
+    def _trigger_manager():
+        """触发器管理器工厂。"""
+        try:
+            from app.skills.trigger_manager import TriggerManager
+            agent = container.get("skill_agent")
+            tm = TriggerManager.get_instance()
+            tm.agent = agent
+            logger.info("TriggerManager初始化成功")
+            return tm
+        except Exception as e:
+            logger.error("TriggerManager 创建失败: %s", e, exc_info=True)
+            raise
+
     container.register("database", _db)
     container.register("llm_manager", _llm)
     container.register("vector_store", _vector)
@@ -295,6 +360,10 @@ def _build_default_factories(container: AppContainer) -> None:
     container.register("document_service", _document)
     container.register("evidence_service", _evidence)
     container.register("cache", _cache)
+    container.register("skill_manager", _skill_manager)
+    container.register("skill_orchestrator", _skill_orchestrator)
+    container.register("skill_agent", _skill_agent)
+    container.register("trigger_manager", _trigger_manager)
 
 
 # ─── 模块级单例 ───

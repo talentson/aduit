@@ -9,9 +9,10 @@
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from enum import Enum
-from typing import Any, Callable
+from enum import StrEnum
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -20,7 +21,7 @@ from app.core.logging import get_logger
 logger = get_logger("audit.routing")
 
 
-class Role(str, Enum):
+class Role(StrEnum):
     """系统角色 - 单一来源,所有 RouteGuard 引用此枚举。"""
 
     ADMIN = "admin"
@@ -113,7 +114,6 @@ class RouteRegistry:
     def _build_guarded_handler(self, spec: RouteSpec, method: str):
         """基于 spec 构建受保护的 handler。"""
         import inspect
-        from fastapi import Depends
 
         handler = spec.handler
         is_async = _is_async(handler)
@@ -159,7 +159,7 @@ class RouteRegistry:
 
         # 通过 inspect 让 FastAPI 看到签名
         new_params = []
-        for name, param in handler_sig.parameters.items():
+        for _name, param in handler_sig.parameters.items():
             new_params.append(param)
         new_params.append(
             inspect.Parameter(
@@ -204,21 +204,21 @@ def _is_async(fn: Callable[..., Any]) -> bool:
 def require_role(role: Role):
     """装饰器:要求最低角色等级。"""
     def _deco(fn: Callable[..., Any]) -> Callable[..., Any]:
-        setattr(fn, "_required_role", role)
+        fn._required_role = role
         return fn
     return _deco
 
 
 def require_auth(fn: Callable[..., Any]) -> Callable[..., Any]:
     """装饰器:标记需要登录。"""
-    setattr(fn, "_auth_required", True)
+    fn._auth_required = True
     return fn
 
 
 def rate_limit(value: str):
     """装饰器:声明限流(供 slowapi 或自研限流读取)。"""
     def _deco(fn: Callable[..., Any]) -> Callable[..., Any]:
-        setattr(fn, "_rate_limit", value)
+        fn._rate_limit = value
         return fn
     return _deco
 

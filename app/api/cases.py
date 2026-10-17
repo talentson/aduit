@@ -11,7 +11,6 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
@@ -26,6 +25,7 @@ from app.api.schemas import (
     CaseStatsResponse,
 )
 from app.core.container import get_container
+from app.core.exceptions import AppError
 from app.core.logging import get_logger
 from app.services.case_library import AuditCase, CaseLibrary
 from app.services.domain_rules import Domain, Severity
@@ -33,30 +33,48 @@ from app.services.domain_rules import Domain, Severity
 logger = get_logger("audit.cases_api")
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
-# ─── 模块级单例(线程安全懒加载) ───
+# ─── 模块级单例(由 lifespan 在启动时调用 init_case_library 初始化) ───
+_LIBRARY: CaseLibrary | None = None
 _lib_lock = threading.Lock()
-_lib_instance: CaseLibrary | None = None
+
+
+def init_case_library() -> int:
+    """在应用启动时初始化案例库(预置+文件)。返回总案例数。"""
+    global _LIBRARY
+    with _lib_lock:
+        if _LIBRARY is not None:
+            return _LIBRARY.size
+        from app.services.case_library import build_sample_library
+        lib = build_sample_library()
+        pre_size = lib.size
+        try:
+            f = Path("knowledge_base/cases/cases.json")
+            logger.info("案例库文件检查: exists=%s path=%s", f.exists(), f.absolute())
+            if f.exists():
+                loaded = lib.load_from_file(f)
+                logger.info("案例库已加载: %d 条预置 + %d 条文件 = %d", pre_size, loaded, lib.size)
+            else:
+                logger.info("案例库文件未找到,使用预置案例(%d条)", pre_size)
+        except AppError:
+            raise
+        except Exception as e:
+            logger.warning("加载案例文件失败(使用预置 %d 条): %s", pre_size, e, exc_info=True)
+        _LIBRARY = lib
+        return lib.size
 
 
 def get_case_library() -> CaseLibrary:
-    """获取全局案例库单例。"""
-    global _lib_instance
-    if _lib_instance is not None:
-        return _lib_instance
+    """获取全局案例库单例(如启动初始化失败,此处回退到仅预置)。"""
+    global _LIBRARY
+    if _LIBRARY is not None:
+        return _LIBRARY
     with _lib_lock:
-        if _lib_instance is not None:
-            return _lib_instance
+        if _LIBRARY is not None:
+            return _LIBRARY
         from app.services.case_library import build_sample_library
         lib = build_sample_library()
-        # 尝试从文件加载(允许运营人员扩展)
-        try:
-            f = Path("knowledge_base/cases/cases.json")
-            if f.exists():
-                loaded = lib.load_from_file(f)
-                logger.info("案例库已加载 %d 条预置 + %d 条文件案例", lib.size - loaded, loaded)
-        except Exception as e:
-            logger.warning("加载案例文件失败 (使用预置): %s", e)
-        _lib_instance = lib
+        logger.warning("案例库未在启动时初始化,使用预置案例(%d条)", lib.size)
+        _LIBRARY = lib
         return lib
 
 
@@ -234,10 +252,14 @@ async def case_remediation(
                     ],
                     temperature=0.3,
                 )
+            except AppError:
+                raise
             except Exception as e:
                 logger.warning("R18 整改建议 LLM 失败,回退: %s", e)
                 final_text = ""
                 fallback_used = True
+    except AppError:
+        raise
     except Exception as e:
         logger.warning("R18 整改建议容器失败: %s", e)
         fallback_used = True

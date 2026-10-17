@@ -17,7 +17,6 @@ from typing import Any
 
 from app.core.exceptions import ValidationError
 
-
 # ─── 大小限制 ───
 MAX_BODY_SIZE_BYTES = 50 * 1024 * 1024        # 50MB 普通请求体上限
 MAX_UPLOAD_SIZE_BYTES = 200 * 1024 * 1024     # 200MB 文件上传上限

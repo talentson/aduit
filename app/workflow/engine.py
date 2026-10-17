@@ -1,15 +1,19 @@
-"""工作流引擎主入口 - Round 57。
+"""工作流引擎主入口 - Round 57 + 持久化支持。
 
 聚合状态机、审批、分配、通知、审计日志,
 提供高层 API 驱动审计项目从立项到归档的全过程。
+支持内存模式与数据库持久化双模式。
 """
 from __future__ import annotations
 
+import asyncio
+import json
 import threading
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.core.logging import get_logger
 from app.workflow.approvals import (
     ApprovalChain,
     ApprovalDecision,
@@ -34,6 +38,7 @@ from app.workflow.types import (
     WorkflowInstance,
 )
 
+logger = get_logger("workflow.engine")
 
 # 默认标准审计工作流定义
 DEFAULT_DEFINITION = WorkflowDefinition(
@@ -122,6 +127,7 @@ class WorkflowEngine:
       - assignments: 任务分配
       - notifications: 通知中心
       - audit_log: 审计日志
+      - _persistent: 是否启用数据库持久化(默认True)
     """
 
     state_machine: StateMachine = field(
@@ -133,6 +139,148 @@ class WorkflowEngine:
     audit_log: WorkflowAuditLog = field(default_factory=WorkflowAuditLog)
     _instances: dict[str, WorkflowInstance] = field(default_factory=dict)
     _lock: threading.RLock = field(default_factory=threading.RLock)
+    _persistent: bool = field(default=True, repr=False)
+
+    def _serialize_instance(self, inst: WorkflowInstance) -> dict[str, Any]:
+        history_dicts = []
+        for r in inst.history:
+            history_dicts.append({
+                "stage": r.stage.value,
+                "status": r.status.value,
+                "entered_at": r.entered_at,
+                "completed_at": r.completed_at,
+                "assignee": r.assignee,
+                "note": r.note,
+                "metadata": r.metadata,
+            })
+        return {
+            "id": inst.instance_id,
+            "definition_id": inst.definition_id,
+            "project_id": inst.project_id,
+            "project_name": inst.project_name,
+            "state": inst.state.value,
+            "current_stage": inst.current_stage.value,
+            "history": history_dicts,
+            "metadata": inst.metadata,
+            "created_at": inst.created_at,
+            "updated_at": inst.updated_at,
+        }
+
+    def _deserialize_instance(self, data: dict[str, Any]) -> WorkflowInstance:
+        history = []
+        for rd in data.get("history", []):
+            rec = StageRecord(
+                stage=AuditStage(rd["stage"]),
+                status=StageStatus(rd["status"]),
+                entered_at=rd.get("entered_at", ""),
+                completed_at=rd.get("completed_at", ""),
+                assignee=rd.get("assignee", ""),
+                note=rd.get("note", ""),
+                metadata=rd.get("metadata", {}),
+            )
+            history.append(rec)
+        inst = WorkflowInstance(
+            instance_id=data["id"],
+            definition_id=data.get("definition_id", "standard_audit"),
+            project_id=data.get("project_id", ""),
+            project_name=data.get("project_name", ""),
+            state=AuditState(data.get("state", "active")),
+            current_stage=AuditStage(data.get("current_stage", "proposal")),
+            history=history,
+            created_at=data.get("created_at", ""),
+            updated_at=data.get("updated_at", ""),
+            metadata=data.get("metadata", {}),
+        )
+        return inst
+
+    async def _persist_instance(self, inst: WorkflowInstance) -> None:
+        if not self._persistent:
+            return
+        try:
+            from app.core.container import get_container
+            db = get_container().database()
+            from app.infrastructure.models import WorkflowInstanceModel
+            async with db.transaction() as session:
+                from sqlalchemy import select
+                result = await session.execute(
+                    select(WorkflowInstanceModel).where(WorkflowInstanceModel.id == inst.instance_id)
+                )
+                model = result.scalar_one_or_none()
+                ser = self._serialize_instance(inst)
+                if model is None:
+                    model = WorkflowInstanceModel(
+                        id=ser["id"],
+                        definition_id=ser["definition_id"],
+                        project_id=ser["project_id"],
+                        project_name=ser["project_name"],
+                        state=ser["state"],
+                        current_stage=ser["current_stage"],
+                        history_json=json.dumps(ser["history"], ensure_ascii=False),
+                        metadata_json=json.dumps(ser["metadata"], ensure_ascii=False),
+                    )
+                    session.add(model)
+                else:
+                    model.state = ser["state"]
+                    model.current_stage = ser["current_stage"]
+                    model.history_json = json.dumps(ser["history"], ensure_ascii=False)
+                    model.metadata_json = json.dumps(ser["metadata"], ensure_ascii=False)
+                    model.project_name = ser["project_name"]
+        except Exception as e:
+            logger.warning("工作流实例持久化失败(非致命): %s", e)
+
+    async def _load_from_db(self) -> int:
+        if not self._persistent:
+            return 0
+        try:
+            from app.core.container import get_container
+            db = get_container().database()
+            from sqlalchemy import select
+
+            from app.infrastructure.models import WorkflowInstanceModel
+            count = 0
+            async with db.session() as session:
+                result = await session.execute(
+                    select(WorkflowInstanceModel).where(WorkflowInstanceModel.state == "active")
+                )
+                models = result.scalars().all()
+                for m in models:
+                    try:
+                        data = {
+                            "id": m.id,
+                            "definition_id": m.definition_id,
+                            "project_id": m.project_id,
+                            "project_name": m.project_name,
+                            "state": m.state,
+                            "current_stage": m.current_stage,
+                            "history": json.loads(m.history_json or "[]"),
+                            "metadata": json.loads(m.metadata_json or "{}"),
+                            "created_at": m.created_at.isoformat() if m.created_at else "",
+                            "updated_at": m.updated_at.isoformat() if m.updated_at else "",
+                        }
+                        inst = self._deserialize_instance(data)
+                        self._instances[inst.instance_id] = inst
+                        count += 1
+                    except Exception as e:
+                        logger.warning("加载工作流实例 %s 失败: %s", m.id, e)
+            logger.info("从数据库恢复 %d 个活跃工作流实例", count)
+            return count
+        except Exception as e:
+            logger.warning("工作流实例加载失败(非致命): %s", e)
+            return 0
+
+    def _schedule_persist(self, inst: WorkflowInstance) -> None:
+        if not self._persistent:
+            return
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                loop.create_task(self._persist_instance(inst))
+            else:
+                loop.run_until_complete(self._persist_instance(inst))
+        except RuntimeError:
+            pass
+        except Exception as e:
+            logger.debug("调度持久化失败(非致命): %s", e)
 
     def create_instance(
         self,
@@ -156,6 +304,17 @@ class WorkflowEngine:
             target=inst.instance_id,
             metadata={"project_id": project_id, "stage": inst.current_stage.value},
         )
+        self._schedule_persist(inst)
+        return inst
+
+    async def async_create_instance(
+        self,
+        project_id: str,
+        project_name: str = "",
+        definition_id: str = "standard_audit",
+    ) -> WorkflowInstance:
+        inst = self.create_instance(project_id, project_name, definition_id)
+        await self._persist_instance(inst)
         return inst
 
     def get_instance(self, instance_id: str) -> WorkflowInstance | None:
@@ -173,33 +332,45 @@ class WorkflowEngine:
         note: str = "",
     ) -> WorkflowInstance:
         """推进到目标阶段。"""
-        inst = self._instances.get(instance_id)
-        if not inst:
-            raise KeyError(f"实例不存在: {instance_id}")
-        prev = inst.current_stage
-        t = self.state_machine.transition(inst, target, role=role, actor=actor)
-        # 关闭前一阶段记录
-        if inst.history:
-            last = inst.history[-1]
-            if last.stage == prev and last.status == StageStatus.IN_PROGRESS:
-                last.mark_completed(note=f"→ {target.value}")
-        # 添加新阶段记录
-        rec = StageRecord(stage=target, status=StageStatus.IN_PROGRESS, assignee=actor)
-        inst.add_record(rec)
-        self.audit_log.record(
-            actor=actor or "system",
-            action="workflow.advance",
-            target=instance_id,
-            metadata={"from": prev.value, "to": target.value, "event": t.event},
-        )
-        self.notifications.send(
-            title=f"项目 {inst.project_name} 推进到 {target.value}",
-            body=note or t.description,
-            level=NotificationLevel.INFO,
-            target_user=inst.metadata.get("owner", ""),
-            event="workflow.advance",
-            metadata={"instance_id": instance_id, "from": prev.value, "to": target.value},
-        )
+        with self._lock:
+            inst = self._instances.get(instance_id)
+            if not inst:
+                raise KeyError(f"实例不存在: {instance_id}")
+            prev = inst.current_stage
+            t = self.state_machine.transition(inst, target, role=role, actor=actor)
+            if inst.history:
+                last = inst.history[-1]
+                if last.stage == prev and last.status == StageStatus.IN_PROGRESS:
+                    last.mark_completed(note=f"→ {target.value}")
+            rec = StageRecord(stage=target, status=StageStatus.IN_PROGRESS, assignee=actor)
+            inst.add_record(rec)
+            self.audit_log.record(
+                actor=actor or "system",
+                action="workflow.advance",
+                target=instance_id,
+                metadata={"from": prev.value, "to": target.value, "event": t.event},
+            )
+            self.notifications.send(
+                title=f"项目 {inst.project_name} 推进到 {target.value}",
+                body=note or t.description,
+                level=NotificationLevel.INFO,
+                target_user=inst.metadata.get("owner", ""),
+                event="workflow.advance",
+                metadata={"instance_id": instance_id, "from": prev.value, "to": target.value},
+            )
+        self._schedule_persist(inst)
+        return inst
+
+    async def async_advance(
+        self,
+        instance_id: str,
+        target: AuditStage,
+        actor: str = "",
+        role: str = "",
+        note: str = "",
+    ) -> WorkflowInstance:
+        inst = self.advance(instance_id, target, actor, role, note)
+        await self._persist_instance(inst)
         return inst
 
     def cancel(

@@ -10,16 +10,15 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from functools import lru_cache
-from typing import Iterable
-
 
 # ─── 停用词表 ───
 _STOPWORDS_ZH: frozenset[str] = frozenset({
     "的", "了", "和", "是", "在", "就", "都", "而", "及", "与", "或",
     "一个", "没有", "我们", "你们", "他们", "它们", "自己", "这个", "那个",
     "这些", "那些", "可以", "应该", "必须", "需要", "已经", "正在", "将",
-    "会", "能", "要", "可", "不", "也", "还", "只", "才", "便", "且",
+    "会", "能", "要", "可", "不", "还", "只", "才", "便", "且",
     "但是", "然而", "因为", "所以", "如果", "虽然", "即使", "那么", "因此",
     "之", "乎", "者", "也", "矣", "哉", "其", "此", "彼", "夫",
 })
@@ -66,6 +65,9 @@ def chinese_tokenize(
 ) -> list[str]:
     """中文分词 - 返回 token 列表。
 
+    R15: 修复 BM25 中文分词 — jieba 优先,fallback 使用双字组合而非单字,
+    避免把每个汉字当作独立 token。
+
     Args:
         text: 输入文本
         min_length: 最小 token 长度(过滤单字)
@@ -88,7 +90,7 @@ def chinese_tokenize(
                     if len(tok) >= 2:
                         tokens.append(tok.lower())
                     continue
-                # 中文 token
+                # 中文 token — R15: 过滤单字(除非 min_length<=1)
                 if all(is_chinese_char(c) for c in tok):
                     if len(tok) >= min_length:
                         tokens.append(tok)
@@ -97,24 +99,21 @@ def chinese_tokenize(
                     tokens.append(tok)
         except Exception:
             tokens = []
-    # Fallback - 字符级
+    # R15: Fallback — 不再把每个汉字当独立 token,改用双字滑动窗口
     if not tokens:
         # 英文
         tokens.extend(t.lower() for t in _RE_EN_TOKEN.findall(text) if len(t) >= 2)
         # 数字
         tokens.extend(_RE_NUM_TOKEN.findall(text))
-        # 中文(双字组合 + 单字)
+        # 中文(双字滑动窗口,避免单字噪声)
         cn_chars = [c for c in text if is_chinese_char(c)]
-        for i in range(len(cn_chars)):
-            # 单字
-            if min_length <= 1:
-                tokens.append(cn_chars[i])
-            # 双字组合
-            if i + 1 < len(cn_chars) and min_length <= 2:
+        if min_length <= 2:
+            for i in range(len(cn_chars) - 1):
                 tokens.append(cn_chars[i] + cn_chars[i + 1])
-            # 三字组合
-            if i + 2 < len(cn_chars) and min_length <= 3:
-                tokens.append(cn_chars[i] + cn_chars[i + 1] + cn_chars[i + 2])
+        elif min_length <= 1:
+            # 仅当显式要求单字时才输出
+            for c in cn_chars:
+                tokens.append(c)
 
     # 停用词过滤
     if remove_stop and tokens:

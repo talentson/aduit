@@ -1,14 +1,12 @@
 """基准测试 - Round 98。"""
 from __future__ import annotations
 
-import asyncio
 import gc
 import statistics
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, TypeVar
-
 
 F = TypeVar("F")
 
@@ -128,7 +126,7 @@ class Benchmark:
         self._start: float = 0.0
         self._elapsed: float = 0.0
 
-    def __enter__(self) -> "Benchmark":
+    def __enter__(self) -> Benchmark:
         self._start = time.perf_counter()
         return self
 

@@ -20,6 +20,10 @@ Round 104 增强:
 安全加固修复:
   - 调整 Compression 在 Security 之后注册,确保安全头在压缩前已添加
   - 添加单个中间件注册异常处理,单个失败不影响其他
+
+R152 (2026-07-15): 健康检查路径白名单统一
+  - 消除 UNIFIED_WHITELIST 与 _HEALTH_PATHS 的重复定义
+  - 以 app.middleware.HEALTH_PATHS 为唯一来源
 """
 from __future__ import annotations
 
@@ -29,8 +33,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import Settings
-from app.core.limiter import limiter, _SLOWAPI_AVAILABLE
+from app.core.limiter import _SLOWAPI_AVAILABLE, limiter
 from app.middleware import (
+    HEALTH_PATHS,
     PerformanceMiddleware,
     RateLimiterMiddleware,
     RequestIDMiddleware,
@@ -41,19 +46,9 @@ from app.middleware.security import SecurityHeadersMiddleware
 
 _mw_logger = logging.getLogger("audit.middleware_setup")
 
-# Round 17: 统一白名单(供所有中间件共享,避免散落定义)
-UNIFIED_WHITELIST = (
-    "/api/_health_ping",
-    "/api/_startup_error",
-    "/api/v1/health",
-    "/api/docs",
-    "/api/redoc",
-    "/api/openapi.json",
-    "/api/v1/system/metrics",
-    "/metrics",
-    "/healthz",  # R37: k8s liveness
-    "/readyz",   # R37: k8s readiness
-)
+# R152: 统一白名单 — 由 app.middleware.HEALTH_PATHS 导出,
+# 本模块保留别名以保证向后兼容。
+UNIFIED_WHITELIST = HEALTH_PATHS
 
 
 def _safe_add_middleware(app: FastAPI, middleware_cls, **kwargs) -> bool:
@@ -68,7 +63,7 @@ def _safe_add_middleware(app: FastAPI, middleware_cls, **kwargs) -> bool:
         return True
     except Exception as e:
         _mw_logger.error(
-            "❌ 中间件注册失败: %s, 错误: %s", middleware_cls.__name__, e,
+            "[ERROR] 中间件注册失败: %s, 错误: %s", middleware_cls.__name__, e,
         )
         return False
 
@@ -137,7 +132,7 @@ def register_middlewares(app: FastAPI, settings: Settings) -> None:
             app.state.limiter = limiter
             _mw_logger.info("slowapi limiter 挂载到 app.state 成功")
         except Exception as e:
-            _mw_logger.error("❌ slowapi limiter 挂载失败: %s", e)
+            _mw_logger.error("[ERROR] slowapi limiter 挂载失败: %s", e)
     else:
         _mw_logger.warning("slowapi 不可用,仅使用兜底限流中间件")
 

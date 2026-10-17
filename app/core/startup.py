@@ -20,8 +20,8 @@ import traceback
 from pathlib import Path
 
 from app.core.config import Settings
-from app.core.logging import get_logger
 from app.core.container import AppContainer  # 仅类型注解
+from app.core.logging import get_logger
 
 logger = get_logger("audit.startup")
 
@@ -63,9 +63,9 @@ def run_startup_checks(settings: Settings, container: AppContainer | None = None
     # 1. 密钥检查
     def _check_secret():
         if settings.secret_key and len(settings.secret_key) >= 32:
-            logger.info("✅ SECRET_KEY 校验通过 (长度=%d)", len(settings.secret_key))
+            logger.info("[OK] SECRET_KEY 校验通过 (长度=%d)", len(settings.secret_key))
             return f"length={len(settings.secret_key)}"
-        logger.warning("⚠️ SECRET_KEY 不合规,生产环境可能拒绝启动")
+        logger.warning("[WARN] SECRET_KEY 不合规,生产环境可能拒绝启动")
         if settings.is_production:
             raise ValueError("生产环境 SECRET_KEY 不合规")
         return "dev mode, accepted"
@@ -75,7 +75,7 @@ def run_startup_checks(settings: Settings, container: AppContainer | None = None
     # 2. 数据库
     def _check_db():
         if settings.is_sqlite:
-            logger.info("📦 使用 SQLite 数据库: %s", settings.database_url)
+            logger.info("[DB] 使用 SQLite 数据库: %s", settings.database_url)
             # R14: 实际检查 SQLite 文件权限
             db_path = settings.database_url.replace("sqlite+aiosqlite:///", "")
             if db_path:
@@ -89,7 +89,7 @@ def run_startup_checks(settings: Settings, container: AppContainer | None = None
                 if db_file.exists() and not os.access(db_file, os.R_OK | os.W_OK):
                     raise ValueError(f"数据库文件不可读写: {db_file}")
             return f"sqlite: {settings.database_url}"
-        logger.info("🐘 使用 PostgreSQL 数据库")
+        logger.info("[DB] 使用 PostgreSQL 数据库")
         return "postgresql"
 
     report.append(_safe_check("database", _check_db))
@@ -98,12 +98,12 @@ def run_startup_checks(settings: Settings, container: AppContainer | None = None
     def _check_llm():
         if settings.llm_provider == "ollama":
             logger.info(
-                "🤖 LLM Provider: ollama (base=%s, model=%s)",
+                "[LLM] Provider: ollama (base=%s, model=%s)",
                 settings.ollama_base_url, settings.chat_model,
             )
             return f"ollama: {settings.ollama_base_url} / {settings.chat_model}"
         logger.info(
-            "🤖 LLM Provider: %s (base=%s, model=%s)",
+            "[LLM] Provider: %s (base=%s, model=%s)",
             settings.llm_provider, settings.deepseek_base_url, settings.chat_model,
         )
         if not settings.deepseek_api_key and settings.llm_provider == "deepseek":
@@ -115,7 +115,7 @@ def run_startup_checks(settings: Settings, container: AppContainer | None = None
 
     # 4. 端口
     def _check_port():
-        logger.info("🌐 监听端口: %s (host=%s)", settings.effective_port, settings.host)
+        logger.info("[NET] 监听端口: %s (host=%s)", settings.effective_port, settings.host)
         return f"{settings.host}:{settings.effective_port}"
 
     report.append(_safe_check("port", _check_port))
@@ -123,9 +123,9 @@ def run_startup_checks(settings: Settings, container: AppContainer | None = None
     # 5. 缓存
     def _check_cache():
         if settings.redis_url:
-            logger.info("💾 缓存: Redis (%s)", settings.redis_url)
+            logger.info("[CACHE] Redis (%s)", settings.redis_url)
             return f"redis: {settings.redis_url}"
-        logger.info("💾 缓存: 内存(Redis 未配置)")
+        logger.info("[CACHE] 内存(Redis 未配置)")
         return "in-memory"
 
     report.append(_safe_check("cache", _check_cache))
@@ -136,7 +136,7 @@ def run_startup_checks(settings: Settings, container: AppContainer | None = None
             logger.debug("容器未提供,跳过服务核对")
             return "skipped"
         registered = sorted(container._factories.keys())
-        logger.info("📦 容器已注册服务: %s", registered)
+        logger.info("[CONTAINER] 已注册服务: %s", registered)
         return f"{len(registered)} services"
 
     report.append(_safe_check("container", _check_container))
@@ -182,6 +182,7 @@ def get_startup_report() -> dict:
 def cli() -> None:
     """Round 7: console_scripts 入口 - audit-startup-report。"""
     import sys
+
     from app.core.config import get_settings
     from app.core.container import init_container
 

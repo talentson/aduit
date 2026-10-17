@@ -1,11 +1,14 @@
 """MT-3: 备份管理 API。
 
 端点:
-  - GET  /list   - 列出所有备份
-  - POST /create - 创建备份(SQLite 或 PostgreSQL)
-  - POST /restore - 从备份恢复
+  - GET    /list    - 列出所有备份
+  - POST   /create  - 创建备份(SQLite 或 PostgreSQL)
+  - POST   /restore - 从备份恢复
   - DELETE /{backup_id} - 删除指定备份
-  - GET  /status - 备份系统状态
+  - GET    /status  - 备份系统状态
+
+重要: 涉及同步I/O（文件复制、压缩、磁盘操作）的端点使用普通 def 而非 async def，
+让 FastAPI 自动将它们调度到线程池执行，避免阻塞事件循环和 TestClient 死锁问题。
 """
 from __future__ import annotations
 
@@ -20,16 +23,14 @@ from app.api.deps import get_current_user
 from app.api.response import api_success
 from app.core.backup_manager import BackupManager
 from app.core.config import get_settings
+from app.core.exceptions import AppError
 from app.core.logging import get_logger
 
 logger = get_logger("audit.backup_api")
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
 
-# ─── 请求/响应模型 ───
-
 class BackupCreateRequest(BaseModel):
-    """创建备份请求。"""
     db_type: Literal["sqlite", "postgres"] = Field(default="sqlite", description="数据库类型")
     source_path: str = Field(default="", description="SQLite 源数据库路径(postgres 时忽略)")
     connection_string: str = Field(default="", description="PostgreSQL 连接字符串(sqlite 时忽略)")
@@ -37,12 +38,9 @@ class BackupCreateRequest(BaseModel):
 
 
 class BackupRestoreRequest(BaseModel):
-    """恢复备份请求。"""
     backup_id: str = Field(description="备份文件名")
     target_path: str = Field(default="", description="恢复目标路径(为空则使用当前数据库路径)")
 
-
-# ─── BackupManager 单例 ───
 
 _backup_manager: BackupManager | None = None
 
@@ -54,11 +52,8 @@ def _get_backup_manager() -> BackupManager:
     return _backup_manager
 
 
-# ─── 端点 ───
-
 @router.get("/list", summary="MT-3 列出所有备份")
-async def list_backups(request: Request):
-    """列出所有备份文件。"""
+def list_backups(request: Request):
     mgr = _get_backup_manager()
     backups = mgr.list_backups()
     logger.info("列出备份, 共 %d 个", len(backups))
@@ -66,14 +61,13 @@ async def list_backups(request: Request):
 
 
 @router.post("/create", summary="MT-3 创建备份")
-async def create_backup(request: Request, body: BackupCreateRequest):
-    """创建数据库备份。"""
+def create_backup(request: Request, body: BackupCreateRequest):
+    """创建数据库备份。使用普通 def 让 FastAPI 在线程池中执行同步 I/O。"""
     mgr = _get_backup_manager()
     try:
         if body.db_type == "sqlite":
             source = body.source_path
             if not source:
-                # 尝试从 settings 获取默认路径
                 settings = get_settings()
                 db_url = getattr(settings, "database_url", "")
                 if db_url.startswith("sqlite"):
@@ -97,10 +91,7 @@ async def create_backup(request: Request, body: BackupCreateRequest):
                     body.connection_string = db_url
                 else:
                     raise HTTPException(400, "PostgreSQL 备份需要指定 connection_string")
-            result = mgr.backup_postgres(
-                body.connection_string,
-                compress=body.compress,
-            )
+            result = mgr.backup_postgres(body.connection_string, compress=body.compress)
             data = {
                 "status": result.get("status"),
                 "output": result.get("output", ""),
@@ -117,14 +108,16 @@ async def create_backup(request: Request, body: BackupCreateRequest):
         raise
     except FileNotFoundError as e:
         raise HTTPException(404, str(e))
+    except AppError:
+        raise
     except Exception as e:
         logger.error("备份创建失败: %s", e)
         raise HTTPException(500, f"备份创建失败: {e}")
 
 
 @router.post("/restore", summary="MT-3 恢复备份")
-async def restore_backup(request: Request, body: BackupRestoreRequest):
-    """从备份文件恢复数据库。"""
+def restore_backup(request: Request, body: BackupRestoreRequest):
+    """从备份文件恢复数据库。使用普通 def 让 FastAPI 在线程池中执行同步 I/O。"""
     mgr = _get_backup_manager()
     backup_path = str(mgr.backup_dir / body.backup_id)
     if not Path(backup_path).exists():
@@ -147,40 +140,19 @@ async def restore_backup(request: Request, body: BackupRestoreRequest):
         raise HTTPException(404, str(e))
     except ValueError as e:
         raise HTTPException(400, str(e))
+    except AppError:
+        raise
     except Exception as e:
         logger.error("备份恢复失败: %s", e)
         raise HTTPException(500, f"恢复失败: {e}")
 
 
-@router.delete("/{backup_id}", summary="MT-3 删除备份")
-async def delete_backup(request: Request, backup_id: str):
-    """删除指定备份文件及其元数据。"""
-    mgr = _get_backup_manager()
-    backup_path = mgr.backup_dir / backup_id
-    if not backup_path.exists():
-        raise HTTPException(404, f"备份文件不存在: {backup_id}")
-
-    try:
-        backup_path.unlink()
-        # 同时删除元数据文件
-        meta_file = mgr.backup_dir / f"{backup_id}.meta.json"
-        if meta_file.exists():
-            meta_file.unlink()
-        logger.info("备份已删除: %s", backup_id)
-        return api_success(data={"deleted": backup_id}, message="备份已删除")
-    except Exception as e:
-        logger.error("删除备份失败: %s", e)
-        raise HTTPException(500, f"删除失败: {e}")
-
-
 @router.get("/status", summary="MT-3 备份系统状态")
-async def backup_status(request: Request):
-    """获取备份系统状态信息。"""
+def backup_status(request: Request):
     mgr = _get_backup_manager()
     backups = mgr.list_backups()
     total_size = sum(b.get("size_mb", 0) for b in backups)
 
-    # 检查备份目录磁盘空间
     try:
         disk = shutil.disk_usage(str(mgr.backup_dir))
         free_gb = round(disk.free / (1024 ** 3), 2)
@@ -198,6 +170,27 @@ async def backup_status(request: Request):
         "disk_total_gb": total_gb,
     }
     return api_success(data=data)
+
+
+@router.delete("/{backup_id}", summary="MT-3 删除备份")
+def delete_backup(request: Request, backup_id: str):
+    mgr = _get_backup_manager()
+    backup_path = mgr.backup_dir / backup_id
+    if not backup_path.exists():
+        raise HTTPException(404, f"备份文件不存在: {backup_id}")
+
+    try:
+        backup_path.unlink()
+        meta_file = mgr.backup_dir / f"{backup_id}.meta.json"
+        if meta_file.exists():
+            meta_file.unlink()
+        logger.info("备份已删除: %s", backup_id)
+        return api_success(data={"deleted": backup_id}, message="备份已删除")
+    except AppError:
+        raise
+    except Exception as e:
+        logger.error("删除备份失败: %s", e)
+        raise HTTPException(500, f"删除失败: {e}")
 
 
 __all__ = ["router"]

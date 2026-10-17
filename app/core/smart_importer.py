@@ -13,8 +13,7 @@
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass, field
-
+from dataclasses import dataclass
 
 _CATEGORY_KEYWORDS: dict[str, set[str]] = {
     "工程": {"工程", "造价", "施工", "建设", "招标", "结算"},
@@ -44,7 +43,7 @@ class ImportResult:
 
 def _hash_item(title: str, content: str) -> str:
     raw = f"{title.strip()}|{content.strip()[:200]}"
-    return hashlib.md5(raw.encode("utf-8")).hexdigest()
+    return hashlib.md5(raw.encode("utf-8"), usedforsecurity=False).hexdigest()
 
 
 def _categorize(title: str, content: str) -> str:

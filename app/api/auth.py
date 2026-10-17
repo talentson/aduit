@@ -15,6 +15,7 @@
      显式注解 (无 PEP 563) 可让 Pydantic 在定义时即获取真实类型。
 """
 import uuid
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, Field, field_validator
@@ -22,27 +23,32 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_db_transaction
+from app.api.rate_limits import TIER_LOGIN
 from app.api.response import api_success
 from app.core.brute_force import get_guard
 from app.core.config import Settings, get_settings
+from app.core.exceptions import AppError
 from app.core.limiter import limiter
 from app.core.logging import get_logger
 from app.core.security import (
     create_access_token,
+    create_mfa_temp_token,
     create_refresh_token,
     decode_token,
+    decrypt_mfa_secret,
+    encrypt_mfa_secret,
+    generate_totp_secret,
+    get_totp_provisioning_uri,
     hash_password,
     validate_password_strength,
     verify_password,
+    verify_totp,
 )
 from app.core.token_blacklist import get_blacklist
-# R61: 审计日志 — 延迟导入,避免模块缺失导致整个 auth 模块崩溃
-# 原始: from app.core.audit_log import get_audit_logger
-# 改为在函数内部按需导入,见 login() 端点中的 _get_audit_logger()
+
+# R61: audit log - lazy import to avoid module-missing crash; see _get_audit_logger() in login()
 from app.core.utils import to_uuid_str
 from app.infrastructure.models import User
-from app.api.rate_limits import TIER_LOGIN
-
 
 logger = get_logger("audit.auth")
 router = APIRouter()
@@ -64,7 +70,10 @@ class RegisterRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    username: str = Field(..., min_length=1, max_length=100)
+    # R51-R60: Add pattern validation to limit username charset and prevent injection attempts.
+    # Allow letters, digits, underscore, dot, hyphen, @ (for email-style login).
+    # \w in Python 3 matches Unicode word chars (includes CJK), so Chinese usernames work.
+    username: str = Field(..., min_length=1, max_length=100, pattern=r"^[\w.\-@]+$")
     password: str = Field(..., min_length=1, max_length=128)
 
 
@@ -115,6 +124,8 @@ def _get_audit_logger():
     try:
         from app.core.audit_log import get_audit_logger
         return get_audit_logger()
+    except AppError:
+        raise
     except Exception as e:
         logger.debug("审计日志模块不可用(非致命): %s", e)
         return None
@@ -122,7 +133,11 @@ def _get_audit_logger():
 
 # ─── 端点 ───
 @router.post("/register")
+# R51-R60: Add strict rate limiting to prevent account creation spam and credential stuffing.
+@limiter.limit(TIER_LOGIN)
 async def register(
+    request: Request,
+    response: Response,
     body: RegisterRequest = Body(...),
     session: AsyncSession = Depends(get_db_transaction),
     settings: Settings = Depends(get_settings),
@@ -153,8 +168,12 @@ async def register(
 
 
 @router.post("/login")
+# R51-R60: Add strict rate limiting (5/minute) to login endpoint to complement brute-force protection.
+# Defense in depth: brute_force guard tracks failures, limiter caps total attempts (incl. successes).
+@limiter.limit(TIER_LOGIN)
 async def login(
     request: Request,
+    response: Response,
     body: LoginRequest = Body(...),
     session: AsyncSession = Depends(get_db_transaction),
     settings: Settings = Depends(get_settings),
@@ -219,6 +238,23 @@ async def login(
     guard.record_success(user_key, scope="login")
     guard.record_success(ip_key, scope="login_ip")
 
+    # MFA检查：如果用户启用MFA，返回mfa_required状态
+    if user.mfa_enabled and user.mfa_secret:
+        mfa_temp = create_mfa_temp_token(user.id, settings.secret_key)
+        logger.info("登录成功(待MFA验证): username=%s ip=%s", body.username, ip)
+        return api_success(data={
+            "mfa_required": True,
+            "mfa_token": mfa_temp,
+            "user": {
+                "id": user.id,
+                "username": user.username,
+                "email": user.email,
+                "role": user.role,
+                "is_active": user.is_active,
+                "mfa_enabled": True,
+            },
+        })
+
     logger.info("登录成功: username=%s role=%s ip=%s", body.username, user.role, ip)
     # R61: 审计日志 — 延迟导入,模块缺失时静默跳过
     try:
@@ -235,16 +271,23 @@ async def login(
                 user_agent=request.headers.get("user-agent"),
                 request_id=request.headers.get("X-Request-ID"),
             )
+    except AppError:
+        raise
     except Exception:
         pass
+    # 更新last_login
+    user.last_login = datetime.now(UTC)
+    await session.flush()
     return api_success(data={
         **_build_token_pair(user, settings),
+        "mfa_required": False,
         "user": {
             "id": user.id,
             "username": user.username,
             "email": user.email,
             "role": user.role,
             "is_active": user.is_active,
+            "mfa_enabled": user.mfa_enabled,
         },
     })
 
@@ -264,6 +307,8 @@ async def refresh(
     """
     try:
         payload = decode_token(body.refresh_token, settings.secret_key, expected_type="refresh")
+    except AppError:
+        raise
     except Exception as e:
         logger.warning("刷新令牌失败: %s", e)
         raise HTTPException(401, "无效的刷新令牌")
@@ -313,6 +358,8 @@ async def me(
         "email": db_user.email,
         "role": db_user.role,
         "is_active": db_user.is_active,
+        "mfa_enabled": db_user.mfa_enabled,
+        "last_login": db_user.last_login.isoformat() if db_user.last_login else None,
         "created_at": db_user.created_at.isoformat() if db_user.created_at else None,
     })
 
@@ -347,6 +394,8 @@ async def logout(
             if jti:
                 blacklist.add(jti, exp_ts=exp, reason="logout", actor_id=user.get("id"))
                 revoked_count += 1
+        except AppError:
+            raise
         except Exception:
             pass
 
@@ -359,6 +408,8 @@ async def logout(
             if jti:
                 blacklist.add(jti, exp_ts=exp, reason="logout", actor_id=user.get("id"))
                 revoked_count += 1
+        except AppError:
+            raise
         except Exception:
             pass
 
@@ -366,6 +417,322 @@ async def logout(
     return api_success(data={
         "revoked_count": revoked_count,
         "message": "已登出",
+    })
+
+
+# ─── 用户资料与改密 ───
+
+class UpdateProfileRequest(BaseModel):
+    """更新用户资料 — 仅支持 email(User 模型现有字段)。
+    full_name/phone 字段后端模型暂不支持,传入会被忽略并提示。
+
+    R101-R110: 使用 lenient email 校验(允许 .local/.test 等 TLD),
+    因为默认 admin 邮箱为 admin@audit.local,EmailStr 会拒绝。
+    """
+    email: str | None = Field(default=None, max_length=255)
+    full_name: str | None = Field(default=None, max_length=100)
+    phone: str | None = Field(default=None, max_length=30)
+
+    @field_validator("email")
+    @classmethod
+    def _validate_email_lenient(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        v = v.strip().lower()
+        if not v or "@" not in v or "." not in v.split("@", 1)[1]:
+            raise ValueError("邮箱格式不正确")
+        return v
+
+
+
+@router.put("/profile")
+async def update_profile(
+    request: Request,
+    body: UpdateProfileRequest = Body(...),
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
+):
+    """更新当前用户资料。
+
+    仅支持 email 更新(User 模型现有字段)。
+    full_name/phone 暂未在模型中实现,传入会被忽略。
+    """
+    user_id = user["id"]
+    db_user = (await session.execute(
+        select(User).where(User.id == user_id)
+    )).scalar_one_or_none()
+    if not db_user:
+        raise HTTPException(404, "用户不存在")
+
+    updated_fields: list[str] = []
+    if body.email is not None and body.email != db_user.email:
+        # 检查邮箱是否已被占用
+        existing = (await session.execute(
+            select(User).where(User.email == body.email, User.id != user_id)
+        )).scalar_one_or_none()
+        if existing:
+            raise HTTPException(409, "该邮箱已被其他用户占用")
+        db_user.email = body.email
+        updated_fields.append("email")
+
+    # full_name/phone 暂不支持,但不报错(向前兼容)
+    ignored = [f for f in ("full_name", "phone") if getattr(body, f, None) is not None]
+    if ignored and not updated_fields:
+        logger.info("update_profile: 字段 %s 暂不支持,已忽略", ignored)
+
+    if not updated_fields:
+        return api_success(data={
+            "id": db_user.id,
+            "username": db_user.username,
+            "email": db_user.email,
+            "role": db_user.role,
+            "message": "无更新字段(或字段暂不支持)",
+        })
+
+    logger.info("用户资料更新: user_id=%s fields=%s", user_id, updated_fields)
+    return api_success(data={
+        "id": db_user.id,
+        "username": db_user.username,
+        "email": db_user.email,
+        "role": db_user.role,
+        "is_active": db_user.is_active,
+    })
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def _validate_new_password(cls, v: str) -> str:
+        ok, msg = validate_password_strength(v)
+        if not ok:
+            raise ValueError(msg)
+        return v
+
+
+@router.post("/change-password")
+@limiter.limit(TIER_LOGIN)
+async def change_password(
+    request: Request,
+    response: Response,
+    body: ChangePasswordRequest = Body(...),
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
+):
+    """修改当前用户密码。
+
+    要求提供当前密码验证身份,新密码需满足强度规则。
+    """
+    user_id = user["id"]
+    db_user = (await session.execute(
+        select(User).where(User.id == user_id)
+    )).scalar_one_or_none()
+    if not db_user:
+        raise HTTPException(404, "用户不存在")
+
+    if not verify_password(body.current_password, db_user.hashed_password):
+        logger.warning("改密失败 - 当前密码错误: user_id=%s", user_id)
+        raise HTTPException(401, "当前密码错误")
+
+    if body.current_password == body.new_password:
+        raise HTTPException(400, "新密码不能与当前密码相同")
+
+    db_user.hashed_password = hash_password(body.new_password)
+    # transaction 上下文管理器会自动 commit
+    logger.info("用户密码已修改: user_id=%s username=%s", user_id, db_user.username)
+    return api_success(data={"message": "密码修改成功"})
+
+
+# ─── MFA 双因素认证 (TOTP RFC 6238) ───
+
+class MFASetupResponse(BaseModel):
+    secret: str
+    provisioning_uri: str
+
+
+class MFAEnableRequest(BaseModel):
+    code: str = Field(..., min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class MFADisableRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=128)
+
+
+class MFAVerifyRequest(BaseModel):
+    mfa_token: str = Field(..., min_length=10)
+    code: str = Field(..., min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+@router.post("/mfa/setup")
+@limiter.limit(TIER_LOGIN)
+async def mfa_setup(
+    request: Request,
+    response: Response,
+    user_dict: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
+    settings: Settings = Depends(get_settings),
+):
+    """生成MFA TOTP密钥和配置URI（尚未启用，需调用/mfa/enable验证后激活）。"""
+    user_id = user_dict["id"]
+    db_user = (await session.execute(
+        select(User).where(User.id == user_id)
+    )).scalar_one_or_none()
+    if not db_user:
+        raise HTTPException(404, "用户不存在")
+    if db_user.mfa_enabled:
+        raise HTTPException(400, "MFA已启用，如需重新配置请先禁用")
+
+    secret = generate_totp_secret()
+    db_user.mfa_secret = encrypt_mfa_secret(secret, settings.secret_key)
+    uri = get_totp_provisioning_uri(secret, db_user.username, issuer="AuditSystem")
+    logger.info("MFA setup: user_id=%s username=%s", user_id, db_user.username)
+    # P1 修复: 原实现把 provisioning URI(含 TOTP 明文共享密钥)拼进一个
+    # 第三方二维码服务 URL 后返回给前端:
+    #     qr_url = f"https://api.qrserver.com/v1/create-qr-code/?...&data={uri}"
+    #
+    # 前端用 antd 的 <QRCode value={...}/> 在本地渲染，因此不会真的去请求该服务
+    # (无主动出网泄漏)，但存在两个严重后果：
+    #   1. 功能失效 —— 二维码内容变成一个 https URL，而标准验证器
+    #      (Google/Microsoft Authenticator、Aegis、1Password) 期望扫到
+    #      otpauth://totp/... 才会注册。扫这个码无法完成绑定，且多数应用会
+    #      直接当成网页链接处理 → 反而会把密钥送到第三方。
+    #   2. 潜在泄漏 —— 该 URL 会驻留在浏览器状态/日志/复制粘贴中，一旦被访问
+    #      即等于把 2FA 共享密钥交给境外第三方。
+    #
+    # 现只返回 otpauth URI，由前端本地生成二维码。
+    # 保留 qr_code_url 字段一个版本周期并指向同一个 URI，以兼容尚未更新的前端
+    # (旧前端拿到 URI 后同样能正确渲染二维码，只是字段名有误导性)。
+    return api_success(data={
+        "secret": secret,
+        "provisioning_uri": uri,
+        "qr_code_url": uri,  # DEPRECATED: 语义已改为 provisioning_uri 的别名
+    })
+
+
+@router.post("/mfa/enable")
+@limiter.limit(TIER_LOGIN)
+async def mfa_enable(
+    request: Request,
+    response: Response,
+    body: MFAEnableRequest = Body(...),
+    user_dict: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
+    settings: Settings = Depends(get_settings),
+):
+    """验证TOTP码并启用MFA。"""
+    user_id = user_dict["id"]
+    db_user = (await session.execute(
+        select(User).where(User.id == user_id)
+    )).scalar_one_or_none()
+    if not db_user:
+        raise HTTPException(404, "用户不存在")
+    if db_user.mfa_enabled:
+        return api_success(data={"message": "MFA已启用", "mfa_enabled": True})
+    if not db_user.mfa_secret:
+        raise HTTPException(400, "请先调用 /mfa/setup 生成密钥")
+    decrypted_secret = decrypt_mfa_secret(db_user.mfa_secret, settings.secret_key)
+    if not verify_totp(decrypted_secret, body.code):
+        logger.warning("MFA启用失败 - 验证码错误: user_id=%s", user_id)
+        raise HTTPException(400, "验证码错误")
+    db_user.mfa_enabled = True
+    logger.info("MFA启用成功: user_id=%s username=%s", user_id, db_user.username)
+    return api_success(data={"message": "MFA已启用", "mfa_enabled": True})
+
+
+@router.post("/mfa/disable")
+@limiter.limit(TIER_LOGIN)
+async def mfa_disable(
+    request: Request,
+    response: Response,
+    body: MFADisableRequest = Body(...),
+    user_dict: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
+):
+    """验证当前密码后禁用MFA。"""
+    user_id = user_dict["id"]
+    db_user = (await session.execute(
+        select(User).where(User.id == user_id)
+    )).scalar_one_or_none()
+    if not db_user:
+        raise HTTPException(404, "用户不存在")
+    if not verify_password(body.current_password, db_user.hashed_password):
+        logger.warning("MFA禁用失败 - 密码错误: user_id=%s", user_id)
+        raise HTTPException(401, "当前密码错误")
+    db_user.mfa_enabled = False
+    db_user.mfa_secret = None
+    logger.info("MFA已禁用: user_id=%s username=%s", user_id, db_user.username)
+    return api_success(data={"message": "MFA已禁用", "mfa_enabled": False})
+
+
+@router.post("/mfa/verify")
+@limiter.limit(TIER_LOGIN)
+async def mfa_verify(
+    request: Request,
+    response: Response,
+    body: MFAVerifyRequest = Body(...),
+    session: AsyncSession = Depends(get_db_transaction),
+    settings: Settings = Depends(get_settings),
+):
+    """登录后MFA二阶段验证：验证mfa_token+TOTP码，返回完整token对。"""
+    try:
+        payload = decode_token(body.mfa_token, settings.secret_key, expected_type="mfa_pending")
+    except Exception as e:
+        logger.warning("MFA验证失败 - 无效临时token: %s", e)
+        raise HTTPException(401, "MFA验证会话已过期，请重新登录")
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(401, "无效的MFA验证会话")
+    try:
+        user_id = to_uuid_str(user_id)
+    except ValueError:
+        raise HTTPException(401, "无效的MFA验证会话")
+
+    db_user = (await session.execute(
+        select(User).where(User.id == user_id)
+    )).scalar_one_or_none()
+    if not db_user or not db_user.is_active:
+        raise HTTPException(401, "用户不存在或已禁用")
+    if not db_user.mfa_enabled or not db_user.mfa_secret:
+        raise HTTPException(400, "该用户未启用MFA")
+    decrypted_secret = decrypt_mfa_secret(db_user.mfa_secret, settings.secret_key)
+    if not verify_totp(decrypted_secret, body.code):
+        logger.warning("MFA验证失败 - 验证码错误: user_id=%s", user_id)
+        raise HTTPException(400, "验证码错误")
+
+    db_user.last_login = datetime.now(UTC)
+    logger.info("MFA验证成功，登录完成: user_id=%s username=%s", user_id, db_user.username)
+    try:
+        audit_logger = _get_audit_logger()
+        if audit_logger is not None:
+            await audit_logger.log_action(
+                action="login_mfa",
+                user_id=db_user.id,
+                username=db_user.username,
+                method="POST",
+                path="/api/v1/auth/mfa/verify",
+                status_code=200,
+                ip=_client_ip(request),
+                user_agent=request.headers.get("user-agent"),
+                request_id=request.headers.get("X-Request-ID"),
+            )
+    except AppError:
+        raise
+    except Exception:
+        pass
+
+    return api_success(data={
+        **_build_token_pair(db_user, settings),
+        "mfa_required": False,
+        "user": {
+            "id": db_user.id,
+            "username": db_user.username,
+            "email": db_user.email,
+            "role": db_user.role,
+            "is_active": db_user.is_active,
+            "mfa_enabled": True,
+        },
     })
 
 

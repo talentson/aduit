@@ -16,10 +16,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
-
-from app.core.sft_builder import SFTEntry
 
 
 @dataclass
@@ -152,7 +149,7 @@ class InferenceEngine:
 
         self._tokenizer = AutoTokenizer.from_pretrained(
             self.model_path, trust_remote_code=True,
-        )
+        )  # nosec B615 - 本地模型路径，非不受信任的HuggingFace下载
         if self._tokenizer.pad_token is None:
             self._tokenizer.pad_token = self._tokenizer.eos_token
         self._model = AutoModelForCausalLM.from_pretrained(
@@ -160,7 +157,7 @@ class InferenceEngine:
             torch_dtype=torch.float16,
             device_map="auto",
             trust_remote_code=True,
-        )
+        )  # nosec B615 - 本地模型路径，非不受信任的HuggingFace下载
         self._model.eval()
         self._loaded = True
 
@@ -320,11 +317,9 @@ class InferenceEngine:
         else:
             # mock 整段输出
             r = self._generate_mock(req, time.time())
-            for chunk in [r.text[i:i+10] for i in range(0, len(r.text), 10)]:
-                yield chunk
+            yield from [r.text[i:i+10] for i in range(0, len(r.text), 10)]
 
     def _stream_transformers(self, req: InferenceRequest) -> Iterator[str]:
-        import torch
         from transformers import TextIteratorStreamer
         messages: list[dict[str, str]] = []
         if req.system:
@@ -348,8 +343,7 @@ class InferenceEngine:
         from threading import Thread
         thread = Thread(target=self._model.generate, kwargs=gen_kwargs)
         thread.start()
-        for text_chunk in streamer:
-            yield text_chunk
+        yield from streamer
         thread.join()
 
     def _stream_llama_cpp(self, req: InferenceRequest) -> Iterator[str]:

@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from typing import Any, AsyncGenerator
+from collections.abc import AsyncGenerator
 
 from fastapi.responses import StreamingResponse
 
@@ -63,7 +63,7 @@ class CacheWarmer:
     def register_warmer(
         self,
         name: str,
-        loader: "callable",
+        loader: callable,
         ttl: float = 300.0,
         warm_at_startup: bool = True,
     ) -> None:

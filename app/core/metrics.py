@@ -14,7 +14,6 @@ from __future__ import annotations
 import threading
 import time
 from collections import defaultdict, deque
-from typing import Any
 
 # 慢请求阈值(毫秒)
 SLOW_REQUEST_THRESHOLD_MS = 1000.0

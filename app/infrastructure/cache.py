@@ -207,6 +207,7 @@ def get_cache() -> Cache:
     global _cache_instance
     if _cache_instance is None:
         _cache_instance = Cache()
+        register_cache(_cache_instance)  # R14: H-13 - register for coordinated invalidation
     return _cache_instance
 
 
@@ -216,4 +217,43 @@ def reset_cache() -> None:
     _cache_instance = None
 
 
-__all__ = ["Cache", "get_cache", "reset_cache"]
+# R14: H-13 - Coordinated cache invalidation registry.
+# Different cache instances (Cache, LLMCache, CachedEmbedder) may hold
+# inconsistent state. This registry lets callers clear all caches at once
+# to restore consistency after writes that span cache boundaries.
+_registered_caches: list[Any] = []
+
+
+def register_cache(cache: Any) -> None:
+    """R14: H-13 - Register a cache instance for coordinated invalidation.
+
+    Any cache object with a clear() method (sync or async) may register.
+    Duplicate registrations of the same object are ignored.
+    """
+    if cache not in _registered_caches:
+        _registered_caches.append(cache)
+
+
+async def clear_all_caches() -> dict[str, int]:
+    """R14: H-13 - Clear all registered caches to ensure consistency.
+
+    Handles both sync and async clear() methods. Returns a dict mapping
+    cache class name to 1 (cleared) or 0 (failed).
+    """
+    cleared: dict[str, int] = {}
+    for cache in list(_registered_caches):
+        name = type(cache).__name__
+        try:
+            clear_fn = getattr(cache, "clear", None)
+            if clear_fn is None:
+                continue
+            result = clear_fn()
+            if asyncio.iscoroutine(result):
+                await result
+            cleared[name] = 1
+        except Exception:
+            cleared[name] = 0
+    return cleared
+
+
+__all__ = ["Cache", "get_cache", "reset_cache", "register_cache", "clear_all_caches"]

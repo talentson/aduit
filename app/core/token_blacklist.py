@@ -27,7 +27,7 @@ class TokenBlacklist:
     def __init__(self, max_size: int = 50_000) -> None:
         self._lock = threading.Lock()
         # OrderedDict 保证插入顺序,可按 LRU 淘汰
-        self._revoked: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
+        self._revoked: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self._max_size = max_size
         self._last_gc = 0.0
         self._gc_interval = 30.0
@@ -120,7 +120,7 @@ class TokenBlacklist:
 
 
 # ─── 全局单例 ───
-_DEFAULT: "TokenBlacklist | None" = None
+_DEFAULT: TokenBlacklist | None = None
 _DEFAULT_LOCK = threading.Lock()
 
 

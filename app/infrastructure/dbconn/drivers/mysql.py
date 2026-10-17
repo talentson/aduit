@@ -1,22 +1,22 @@
 """MySQL 驱动实现"""
-from typing import Any, Optional
+from typing import Any
 
-from app.infrastructure.dbconn.drivers.base import DBDriver
-from app.infrastructure.dbconn.models import DBConnection
 from app.core.logging import get_logger
+from app.infrastructure.dbconn.drivers.base import DBDriver
+
 logger = get_logger(__name__)
 
 
 class MySQLDriver(DBDriver):
     """MySQL 数据库驱动"""
-    
+
     def connection_string(self) -> str:
         """生成 MySQL 连接字符串"""
         return (
             f"mysql+aiomysql://{self.conn.username}:{self.conn.password}"
             f"@{self.conn.host}:{self.conn.port}/{self.conn.database}"
         )
-    
+
     async def connect(self) -> Any:
         """建立 MySQL 连接"""
         try:
@@ -34,13 +34,13 @@ class MySQLDriver(DBDriver):
         except Exception as e:
             logger.error(f"Failed to connect to MySQL: {e}")
             raise
-    
+
     async def _close(self) -> None:
         """关闭 MySQL 连接"""
         if self._connection is not None:
             self._connection.close()
             await self._connection.wait_closed()
-    
+
     async def test_connection(self) -> bool:
         """测试 MySQL 连接"""
         try:

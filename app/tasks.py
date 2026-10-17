@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from celery import Celery
+
 from app.core.config import Settings
 
 settings = Settings()

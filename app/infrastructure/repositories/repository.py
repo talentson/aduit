@@ -6,10 +6,10 @@ R12 增强:
 """
 from __future__ import annotations
 
+import logging
 import uuid
-from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.models import Evidence, KnowledgeItem, Project
@@ -18,8 +18,30 @@ from app.infrastructure.models import Evidence, KnowledgeItem, Project
 class AuditRepository:
     """Repository for audit project operations."""
 
-    async def create_project(self, session: AsyncSession, name: str, description: str, created_by: str) -> Project:
-        project = Project(id=str(uuid.uuid4()), name=name, description=description, created_by=str(created_by))
+    async def create_project(
+        self,
+        session: AsyncSession,
+        name: str,
+        description: str,
+        created_by: str,
+        *,
+        audit_type: str | None = None,
+        audit_object: str | None = None,
+        audit_period: str | None = None,
+        audit_scope: str | None = None,
+        folder_plan: str | None = None,
+    ) -> Project:
+        project = Project(
+            id=str(uuid.uuid4()),
+            name=name,
+            description=description,
+            created_by=str(created_by),
+            audit_type=audit_type,
+            audit_object=audit_object,
+            audit_period=audit_period,
+            audit_scope=audit_scope,
+            folder_plan=folder_plan,
+        )
         session.add(project)
         return project
 
@@ -40,6 +62,47 @@ class AuditRepository:
             return False
         await session.delete(project)
         return True
+
+    async def update_project(
+        self,
+        session: AsyncSession,
+        project_id: str,
+        name: str | None = None,
+        description: str | None = None,
+        status: str | None = None,
+        *,
+        audit_type: str | None = "__skip__",
+        audit_object: str | None = "__skip__",
+        audit_period: str | None = "__skip__",
+        audit_scope: str | None = "__skip__",
+        folder_plan: str | None = "__skip__",
+    ) -> Project | None:
+        """R152: 更新项目信息（含审计类型与规划元数据）。
+
+        新增字段默认 "__skip__"（非 None），避免调用方未传时把已有值清空。
+        仅当显式传入非哨兵值时更新；folder_plan 显式传 None 表示清空。
+        """
+        result = await session.execute(select(Project).where(Project.id == str(project_id)))
+        project = result.scalar_one_or_none()
+        if not project:
+            return None
+        if name is not None:
+            project.name = name
+        if description is not None:
+            project.description = description
+        if status is not None:
+            project.status = status
+        if audit_type != "__skip__":
+            project.audit_type = audit_type
+        if audit_object != "__skip__":
+            project.audit_object = audit_object
+        if audit_period != "__skip__":
+            project.audit_period = audit_period
+        if audit_scope != "__skip__":
+            project.audit_scope = audit_scope
+        if folder_plan != "__skip__":
+            project.folder_plan = folder_plan
+        return project
 
 
 class EvidenceRepository:
@@ -161,20 +224,33 @@ class KnowledgeRepository:
         top_k: int = 10,
         max_tokens: int = 10,
     ) -> list[KnowledgeItem]:
-        """基于关键词 tokens 的 LIKE OR 搜索(title/content 任一包含)。"""
+        """基于关键词 tokens 的 LIKE OR 搜索(title/content 任一包含)。
+
+        R13: 转义 LIKE 通配符 (%, _, \\) 防止注入。
+        R15: 将相关度打分下推到 SQL (CASE 表达式),按 score DESC 排序后
+             再 LIMIT,避免加载全表后在 Python 中重排。
+        """
         if not tokens:
             return []
         q = select(KnowledgeItem)
         if category:
             q = q.where(KnowledgeItem.category == category)
         conditions = []
+        # R15: SQL-level relevance score — title match +2, content match +1
+        score_expr = literal(0)
         for tok in tokens[:max_tokens]:
-            like = f"%{tok}%"
-            conditions.append(KnowledgeItem.title.ilike(like))
-            conditions.append(KnowledgeItem.content.ilike(like))
+            # R13: 转义 LIKE 通配符
+            safe_tok = tok.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            like = f"%{safe_tok}%"
+            title_cond = KnowledgeItem.title.ilike(like, escape="\\")
+            content_cond = KnowledgeItem.content.ilike(like, escape="\\")
+            conditions.append(title_cond)
+            conditions.append(content_cond)
+            score_expr = score_expr + case((title_cond, 2), else_=0) + case((content_cond, 1), else_=0)
         if conditions:
             q = q.where(or_(*conditions))
-        q = q.order_by(KnowledgeItem.updated_at.desc()).limit(top_k)
+        # R15: 按 SQL 计算的相关度排序,再按 updated_at 兜底
+        q = q.order_by(score_expr.desc(), KnowledgeItem.updated_at.desc()).limit(top_k)
         result = await session.execute(q)
         return list(result.scalars().all())
 
@@ -185,7 +261,12 @@ class KnowledgeRepository:
         cursor: str | None = None,
         category: str | None = None,
     ) -> tuple[list[KnowledgeItem], int]:
-        """基于 id > cursor 的 cursor 分页,返回 (items, total)。"""
+        """基于 (created_at, id) 复合游标的稳定分页,返回 (items, total)。
+
+        R13: 修复 UUID 游标不可靠问题 — UUID 是随机的,id > cursor 无法保证顺序。
+        改用 (created_at DESC, id DESC) 排序 + 复合游标。
+        游标格式: "{created_at_iso}|{id}"
+        """
         count_q = select(func.count(KnowledgeItem.id))
         if category:
             count_q = count_q.where(KnowledgeItem.category == category)
@@ -194,9 +275,29 @@ class KnowledgeRepository:
         q = select(KnowledgeItem)
         if category:
             q = q.where(KnowledgeItem.category == category)
+
+        # R13: 解析复合游标
         if cursor:
-            q = q.where(KnowledgeItem.id > cursor)
-        q = q.order_by(KnowledgeItem.id).limit(limit + 1)
+            try:
+                parts = cursor.split("|", 1)
+                if len(parts) == 2:
+                    cursor_ts, cursor_id = parts[0], parts[1]
+                    from sqlalchemy import and_
+                    # (created_at, id) < (cursor_ts, cursor_id) 在 DESC 排序下
+                    q = q.where(
+                        or_(
+                            KnowledgeItem.created_at < cursor_ts,
+                            and_(
+                                KnowledgeItem.created_at == cursor_ts,
+                                KnowledgeItem.id < cursor_id,
+                            ),
+                        )
+                    )
+            except Exception:
+                # 游标解析失败,忽略游标从头开始
+                pass
+
+        q = q.order_by(KnowledgeItem.created_at.desc(), KnowledgeItem.id.desc()).limit(limit + 1)
         items = list((await session.execute(q)).scalars().all())
         return items, total
 
@@ -214,17 +315,91 @@ class KnowledgeRepository:
         return list((await session.execute(q)).scalars().all())
 
 
+logger = logging.getLogger("audit.repo.report")
+
+
 class ReportRepository:
-    """Repository for report operations."""
+    """Repository for report operations.
 
-    async def list_by_project(self, session: AsyncSession, project_id: uuid.UUID) -> list:
-        return []
+    已实现真实 CRUD: create / get_by_id / list_by_project / update /
+    update_status / delete。
+    """
 
-    async def get_by_id(self, session: AsyncSession, report_id: uuid.UUID):
-        return None
+    async def create(
+        self,
+        session: AsyncSession,
+        project_id: str,
+        title: str,
+        summary: str = "",
+        content: str = "",
+        format: str = "markdown",
+        risk_level: str = "low",
+        generated_by: str | None = None,
+        work_paper_id: str | None = None,
+    ):
+        from app.infrastructure.models import Report
+        report = Report(
+            id=str(uuid.uuid4()),
+            project_id=str(project_id),
+            title=title,
+            summary=summary,
+            content=content,
+            format=format,
+            risk_level=risk_level,
+            generated_by=generated_by,
+            work_paper_id=work_paper_id,
+            byte_size=len(content.encode("utf-8")) if content else 0,
+            status="draft",
+        )
+        session.add(report)
+        await session.flush()
+        return report
 
-    async def update(self, session: AsyncSession, report):
-        pass
+    async def get_by_id(self, session: AsyncSession, report_id: str):
+        from app.infrastructure.models import Report
+        result = await session.execute(
+            select(Report).where(Report.id == str(report_id))
+        )
+        return result.scalar_one_or_none()
+
+    async def list_by_project(
+        self, session: AsyncSession, project_id: str, limit: int = 20, offset: int = 0
+    ) -> tuple[list, int]:
+        from app.infrastructure.models import Report
+        pid = str(project_id)
+        count_q = select(func.count(Report.id)).where(Report.project_id == pid)
+        total = (await session.execute(count_q)).scalar_one()
+        result = await session.execute(
+            select(Report)
+            .where(Report.project_id == pid)
+            .order_by(Report.created_at.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        return list(result.scalars().all()), total
+
+    async def update(self, session: AsyncSession, report) -> None:
+        """更新报告 — 由 service 层修改属性后调用 flush。"""
+        await session.flush()
+
+    async def update_status(
+        self, session: AsyncSession, report_id: str, status: str
+    ):
+        report = await self.get_by_id(session, report_id)
+        if not report:
+            return None
+        report.status = status
+        report.version += 1
+        await session.flush()
+        return report
+
+    async def delete(self, session: AsyncSession, report_id: str) -> bool:
+        report = await self.get_by_id(session, report_id)
+        if not report:
+            return False
+        await session.delete(report)
+        await session.flush()
+        return True
 
 
 # ──────────────────────────────────────────────────────────
@@ -301,7 +476,6 @@ class WorkPaperRepository:
         reviewed_by: str | None = None,
         review_note: str = "",
     ):
-        from app.infrastructure.models import WorkPaper
         wp = await self.get_by_id(session, work_paper_id)
         if not wp:
             return None
@@ -322,7 +496,6 @@ class WorkPaperRepository:
         conclusion: str = "",
         findings: list[dict] | None = None,
     ):
-        from app.infrastructure.models import WorkPaper
         wp = await self.get_by_id(session, work_paper_id)
         if not wp:
             return None
@@ -337,7 +510,6 @@ class WorkPaperRepository:
         return wp
 
     async def delete(self, session: AsyncSession, work_paper_id: str) -> bool:
-        from app.infrastructure.models import WorkPaper
         wp = await self.get_by_id(session, work_paper_id)
         if not wp:
             return False
@@ -351,8 +523,9 @@ class WorkPaperRepository:
         work_paper_id: str,
         evidence_id: str,
     ):
-        from app.infrastructure.models import WorkPaperEvidenceLink
         from sqlalchemy import select as _sel
+
+        from app.infrastructure.models import WorkPaperEvidenceLink
         existing = (await session.execute(
             _sel(WorkPaperEvidenceLink.id).where(
                 (WorkPaperEvidenceLink.work_paper_id == str(work_paper_id))

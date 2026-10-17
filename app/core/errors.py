@@ -13,7 +13,6 @@ from __future__ import annotations
 from typing import Any
 
 from app.core.exceptions import (
-    AppError,
     AuthError,
     ConflictError,
     DatabaseError,

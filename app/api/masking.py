@@ -34,7 +34,7 @@ def _count_masked_fields(original: Any, masked: Any) -> int:
                     count += 1
                 count += _count_masked_fields(original[k], masked[k])
     elif isinstance(original, list) and isinstance(masked, list):
-        for o, m in zip(original, masked):
+        for o, m in zip(original, masked, strict=False):
             count += _count_masked_fields(o, m)
     return count
 

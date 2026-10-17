@@ -16,11 +16,11 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sqlite3
 from datetime import datetime
 from pathlib import Path
-from typing import Tuple
 
 from app.core.logging import get_logger
 
@@ -40,12 +40,32 @@ _OPTIONAL_COLUMNS: dict[str, tuple[str, ...]] = {
 }
 
 
+def _chromadb_needs_topic() -> bool:
+    """判断当前安装的 chromadb 是否要求 collections.topic 列。
+
+    chromadb 0.4.x 的 sysdb 内部查询 collections.topic;
+    chromadb 0.5.x 起在迁移 00005 中 DROP COLUMN topic。
+    因此:
+      - 安装 0.4.x 但库由 0.5+ 创建 → 缺 topic → 必然报错 → 需要重建
+      - 安装 0.5+ → 不需要 topic
+    """
+    try:
+        import chromadb
+
+        ver = (chromadb.__version__ or "0").split(".")
+        major, minor = int(ver[0]), int(ver[1]) if len(ver) > 1 else 0
+        return (major, minor) < (0, 5)
+    except Exception:
+        return False  # 未知版本按宽松处理,交由必需列检查兜底
+
+
+
 def _get_chroma_db_path(persist_dir: str | Path) -> Path:
     """根据 persist_dir 推导 chroma.sqlite3 路径。"""
     return Path(persist_dir) / "chroma.sqlite3"
 
 
-def check_chroma_integrity(persist_dir: str | Path) -> Tuple[bool, str]:
+def check_chroma_integrity(persist_dir: str | Path) -> tuple[bool, str]:
     """检查 chroma 数据完整性。
 
     Returns:
@@ -68,11 +88,27 @@ def check_chroma_integrity(persist_dir: str | Path) -> Tuple[bool, str]:
                     return False, f"缺少表: {table}"
 
                 # 2. 必需的列必须存在
+                # R51-R60: Defense in depth - validate table name against whitelist
+                # before interpolating into PRAGMA (SQLite PRAGMA doesn't support
+                # parameter binding). Table comes from hardcoded _REQUIRED_COLUMNS,
+                # but we validate anyway to prevent future regressions.
+                if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", table):
+                    return False, f"非法表名: {table}"
                 cur = conn.execute(f"PRAGMA table_info({table})")
                 existing_cols = {row[1] for row in cur.fetchall()}
                 missing = set(required_cols) - existing_cols
                 if missing:
                     return False, f"表 {table} 缺少列: {sorted(missing)}"
+
+                # R13: 版本感知检测 — 库 schema 与安装版本错配
+                # 典型场景: chroma.sqlite3 由 0.5+ 创建(无 topic 列),
+                # 但当前安装 chromadb 0.4.x(内部查询 collections.topic)
+                if table == "collections" and _chromadb_needs_topic():
+                    if "topic" not in existing_cols:
+                        return False, (
+                            "schema 版本错配: chromadb 0.4.x 需要 collections.topic 列, "
+                            "但库由 chromadb 0.5+ 创建(已 DROP topic), 需重建"
+                        )
 
             return True, "chroma schema 完整"
         finally:
@@ -101,14 +137,14 @@ def reset_chroma(persist_dir: str | Path, backup: bool = True) -> bool:
         backup_path = persist.parent / f"{persist.name}.bak-{ts}"
         try:
             shutil.move(str(persist), str(backup_path))
-            logger.warning("⚠️ 已备份 chroma 目录: %s -> %s", persist, backup_path)
+            logger.warning("[WARN] 已备份 chroma 目录: %s -> %s", persist, backup_path)
         except Exception as e:
             logger.error("备份 chroma 目录失败: %s", e)
             return False
     else:
         try:
             shutil.rmtree(persist, ignore_errors=True)
-            logger.warning("⚠️ 已清空 chroma 目录: %s", persist)
+            logger.warning("[WARN] 已清空 chroma 目录: %s", persist)
         except Exception as e:
             logger.error("清空 chroma 目录失败: %s", e)
             return False
@@ -141,21 +177,21 @@ def auto_repair_if_needed(persist_dir: str | Path, *, env: str, debug: bool) -> 
         no_repair = os.environ.get("CHROMA_NO_REPAIR", "").lower() in ("1", "true", "yes")
 
     if no_repair and not force:
-        logger.info("🔒 CHROMA_NO_REPAIR=true,跳过修复检查")
+        logger.info("[LOCK] CHROMA_NO_REPAIR=true,跳过修复检查")
         return True
 
     ok, msg = check_chroma_integrity(persist_dir)
     if ok:
-        logger.info("✅ chroma 完整性自检通过: %s", msg)
+        logger.info("[OK] chroma 完整性自检通过: %s", msg)
         return True
 
-    logger.warning("⚠️ chroma 完整性异常: %s | dir=%s", msg, persist_dir)
+    logger.warning("[WARN] chroma 完整性异常: %s | dir=%s", msg, persist_dir)
 
     is_dev = env in ("development", "test", "dev") or debug or force
 
     if not is_dev:
         logger.error(
-            "❌ 生产环境 chroma schema 不全 — 拒绝自动修复以避免数据丢失"
+            "[ERROR] 生产环境 chroma schema 不全 — 拒绝自动修复以避免数据丢失"
             " | 请手动备份并重建: rm -rf %s"
             " | 或设置 CHROMA_FORCE_REPAIR=true 强制修复",
             persist_dir,
@@ -164,7 +200,7 @@ def auto_repair_if_needed(persist_dir: str | Path, *, env: str, debug: bool) -> 
 
     # 开发模式 或 强制修复: 备份 + 重建
     logger.info(
-        "🔧 触发 chroma 自动修复 (env=%s, debug=%s, force=%s)",
+        "[FIX] 触发 chroma 自动修复 (env=%s, debug=%s, force=%s)",
         env, debug, force,
     )
     return reset_chroma(persist_dir, backup=True)

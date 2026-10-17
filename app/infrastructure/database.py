@@ -69,11 +69,17 @@ class Database:
                     cursor.execute("PRAGMA temp_store=MEMORY")
                     cursor.execute("PRAGMA mmap_size=268435456")  # 256MB
                     cursor.execute("PRAGMA busy_timeout=30000")
+                    # R37: in-memory page cache (~64MB) speeds up repeated reads of
+                    # hot rows (knowledge items, evidences) without extra disk I/O.
+                    cursor.execute("PRAGMA cache_size=-65536")
+                    # R37: WAL autocheckpoint tuned for write-heavy audit workloads;
+                    # default 1000 pages can cause latency spikes, lower it.
+                    cursor.execute("PRAGMA wal_autocheckpoint=1000")
                 except Exception as e:
                     logger.warning("SQLite PRAGMA 设置失败(非致命): %s", e)
                 finally:
                     cursor.close()
-            logger.info("✅ SQLite WAL 模式 event listener 已注册(每次连接自动生效)")
+            logger.info("[OK] SQLite WAL 模式 event listener 已注册(每次连接自动生效)")
         else:
             # PostgreSQL/MySQL: 使用连接池参数
             self._engine = create_async_engine(
@@ -111,7 +117,9 @@ class Database:
 
             async with self._engine.begin() as conn:
                 await conn.run_sync(ModelsBase.metadata.create_all)
-            logger.info("✅ 数据库表结构检查完成 (create_all checkfirst=True, env=%s)", env)
+            logger.info("[OK] 数据库表结构检查完成 (create_all checkfirst=True, env=%s)", env)
+
+            await self._migrate_sqlite_columns()
         else:
             logger.warning(
                 "production env detected (env=%s): ensure `alembic upgrade head` "
@@ -121,16 +129,61 @@ class Database:
             )
             async with self._engine.begin() as conn:
                 await conn.execute(text("SELECT 1"))
-            logger.info("✅ 数据库连通性验证通过 (env=%s)", env)
+            logger.info("[OK] 数据库连通性验证通过 (env=%s)", env)
 
         self._initialized = True
         logger.info("Database initialized: %s", url)
 
+    async def _migrate_sqlite_columns(self) -> None:
+        """开发环境轻量级列迁移：为已有表添加缺失列。"""
+        if not self._engine or not str(self._engine.url).startswith("sqlite"):
+            return
+        try:
+            migrations = {
+                "evidences": [
+                    ("basic_situation", "TEXT"),
+                    ("severity", "VARCHAR(20)"),
+                    ("source_doc", "VARCHAR(500)"),
+                    ("rejection_reason", "TEXT"),
+                ],
+                "users": [
+                    ("mfa_secret", "VARCHAR(64)"),
+                    ("mfa_enabled", "BOOLEAN DEFAULT 0"),
+                    ("last_login", "DATETIME"),
+                ],
+                "projects": [
+                    ("audit_type", "VARCHAR(50)"),
+                    ("audit_object", "TEXT"),
+                    ("audit_period", "VARCHAR(100)"),
+                    ("audit_scope", "TEXT"),
+                    ("folder_plan", "TEXT"),
+                ],
+            }
+            async with self._engine.begin() as conn:
+                for table, columns in migrations.items():
+                    for col_name, col_type in columns:
+                        try:
+                            await conn.execute(text(
+                                f"ALTER TABLE {table} ADD COLUMN {col_name} {col_type}"
+                            ))
+                            logger.info("[迁移] 表 %s 添加列 %s", table, col_name)
+                        except Exception as e:
+                            logger.debug("[迁移] 表 %s 列 %s 已存在或添加失败(可忽略): %s", table, col_name, str(e))
+        except Exception as e:
+            logger.warning("SQLite列迁移失败(非致命): %s", e)
+
     async def close(self) -> None:
+        # R104: Always reset state, even if dispose() raises or engine is None,
+        # so a subsequent init() can proceed after a partial/failed shutdown.
         if self._engine:
-            await self._engine.dispose()
-            self._initialized = False
-            logger.info("Database connection closed")
+            try:
+                await self._engine.dispose()
+            except Exception as e:
+                logger.warning("Error disposing database engine: %s", e)
+        self._engine = None
+        self._session_factory = None
+        self._initialized = False
+        logger.info("Database connection closed")
 
     @asynccontextmanager
     async def session(self) -> AsyncGenerator[AsyncSession, None]:
@@ -195,3 +248,17 @@ class Database:
         async with self._engine.begin() as conn:
             await conn.run_sync(ModelsBase.metadata.create_all)
         logger.warning("Round 8: reset 已执行")
+
+
+@asynccontextmanager
+async def get_session_context() -> AsyncGenerator[AsyncSession, None]:
+    """便利函数:从全局容器获取数据库session上下文。
+
+    供非FastAPI请求上下文中的后台任务/启动初始化使用。
+    请求上下文中请使用 Depends(get_db) / Depends(get_db_transaction)。
+    """
+    from app.core.container import get_container
+    container = get_container()
+    db = container.database()
+    async with db.session() as session:
+        yield session

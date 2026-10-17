@@ -12,7 +12,7 @@ from __future__ import annotations
 import abc
 import asyncio
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import Any, Union
 
@@ -23,7 +23,7 @@ from app.core.logging import get_logger
 logger = get_logger("audit.ocr.base")
 
 
-class OcrBackend(str, Enum):
+class OcrBackend(StrEnum):
     """OCR 后端标识。"""
 
     PADDLE = "paddle"        # 优先级 1 - 中文识别精度最高

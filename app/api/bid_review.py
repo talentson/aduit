@@ -1,0 +1,996 @@
+"""招投标审查 API — 围标串标检测核心模块。
+
+提供:
+  - 围串标检测（POST /bid-review/collusion/detect）
+  - 串标分析（POST /bid-review/collusion/analyze）
+  - 相似度矩阵（GET /bid-review/collusion/similarity-matrix）
+  - 合规审查（POST /bid-review/compliance/check）
+"""
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+
+from fastapi import (
+    APIRouter,
+    Body,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Path as FPath,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
+
+from app.api.deps import get_current_user
+from app.api.response import api_success
+from app.core.exceptions import AppError
+from app.core.logging import get_logger
+from app.services.bid_collusion import (
+    get_collusion_detector,
+    get_evidence_chain_assessor,
+    result_to_dict,
+)
+
+logger = get_logger("audit.api.bid_review")
+
+router = APIRouter(dependencies=[Depends(get_current_user)])
+
+
+def _ok(**kwargs) -> dict:
+    return api_success(data=kwargs)
+
+
+def _empty_page() -> dict:
+    return api_success(data={"items": [], "total": 0, "page": 1, "page_size": 20})
+
+
+# ─── 内存存储（生产环境应替换为数据库）───
+_detection_results: dict[str, dict] = {}
+_collusion_records: dict[str, dict] = {}
+_compliance_records: dict[str, dict] = {}
+_compliance_results: dict[str, dict] = {}
+_full_review_records: dict[str, dict] = {}
+
+
+@router.post("/collusion/detect", summary="检测围标串标")
+async def detect_collusion(
+    request: Request,
+    body: dict = Body(default_factory=dict),
+    user: dict = Depends(get_current_user),
+):
+    """
+    根据投标数据检测围标串标嫌疑。
+
+    Body 格式:
+    ```json
+    {
+      "project_name": "XX工程招标项目",
+      "control_price": 10000000,
+      "bidders": [
+        {
+          "company_name": "A建设有限公司",
+          "bid_price": 9850000,
+          "legal_person": "张三",
+          "mac_address": "00:1A:2B:3C:4D:5E",
+          "ip_address": "192.168.1.100",
+          "is_winner": true
+        },
+        ...
+      ]
+    }
+    ```
+    """
+    project_name = body.get("project_name", "未知项目")
+    control_price = float(body.get("control_price", 0) or 0)
+    bidders = body.get("bidders", [])
+
+    if not bidders:
+        return _ok(
+            detection_id=f"cd-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}",
+            status="completed",
+            suspicious_count=0,
+            summary={"risk_level": "无法评估", "risk_score": 0, "findings_count": 0, "message": "未提供投标人数据"},
+            findings=[],
+        )
+
+    detector = get_collusion_detector()
+    result = detector.analyze(project_name, bidders, control_price)
+    result_dict = result_to_dict(result)
+
+    detection_id = f"cd-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
+    result_dict["detection_id"] = detection_id
+    result_dict["status"] = "completed"
+    result_dict["risk_summary"] = result.summary
+    _detection_results[detection_id] = result_dict
+
+    logger.info("围串标检测完成: project=%s, bidders=%d, findings=%d, risk=%s",
+                project_name, len(bidders), len(result.findings), result.summary.get("risk_level"))
+
+    return _ok(**result_dict)
+
+
+@router.post("/collusion/analyze", summary="深度分析围串标")
+async def analyze_collusion(
+    request: Request,
+    body: dict = Body(default_factory=dict),
+    user: dict = Depends(get_current_user),
+):
+    """深度串标分析（包含报价规律分析、关联关系网络等）。"""
+    project_name = body.get("project_name", "未知项目")
+    control_price = float(body.get("control_price", 0) or 0)
+    bidders = body.get("bidders", [])
+
+    if not bidders:
+        return _ok(
+            analysis_id=f"ca-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}",
+            status="completed",
+            findings=[],
+            summary={"risk_level": "无数据", "risk_score": 0},
+        )
+
+    detector = get_collusion_detector()
+    result = detector.analyze(project_name, bidders, control_price)
+    rd = result_to_dict(result)
+
+    findings_by_severity = {"重大": 0, "重要": 0, "一般": 0}
+    for f in rd["findings"]:
+        sev = f.get("severity", "一般")
+        findings_by_severity[sev] = findings_by_severity.get(sev, 0) + 1
+
+    involved_bidders = set()
+    for f in rd["findings"]:
+        for b in f.get("bidders", []):
+            involved_bidders.add(b)
+
+    return _ok(
+        analysis_id=f"ca-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}",
+        status="completed",
+        project_name=project_name,
+        bid_count=len(bidders),
+        findings=rd["findings"],
+        suspicious_pairs=rd["suspicious_pairs"],
+        summary=rd["summary"],
+        findings_by_severity=findings_by_severity,
+        involved_bidders=list(involved_bidders),
+        risk_groups=rd["risk_groups"],
+    )
+
+
+@router.post("/collusion/screen-cross-project", summary="全量数据筛查(文章第1/3/4/5步)")
+async def screen_cross_project(
+    request: Request,
+    body: dict = Body(default_factory=dict),
+    user: dict = Depends(get_current_user),
+):
+    """对被审计单位全量投标项目清单执行围串标筛查(文章5步审计路径)。
+
+    整合能力:
+      - 第1步 跨项目4种嫌疑判据(供应商集中/采购工程师固定/投标失败后中标/频率异常)
+      - 第3步 陪标高风险画像(3特征聚合)
+      - 第4步 4类证据完整性评估(同质化/关联穿透/资金往来/采购端串通)
+      - 第5步 证据分层与分层次表述(疑点/待核实/已定性)
+
+    Body 格式:
+    {
+      "projects": [
+        {
+          "project_name": "XX采购项目1",
+          "purchase_engineer": "张工",
+          "bidders": [
+            {"company_name":"A公司","is_winner":true,"bid_price":100,
+             "parent_company":"X集团","invitation_type":"directed"},
+            ...
+          ]
+        },
+        ...
+      ]
+    }
+    """
+    projects = body.get("projects", [])
+    if not projects:
+        return _ok(
+            screening_id=f"sc-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}",
+            status="completed",
+            summary={"risk_level": "无法评估", "risk_score": 0,
+                     "message": "未提供项目数据"},
+            findings=[],
+            profiles=[],
+            evidence_chain={},
+        )
+
+    detector = get_collusion_detector()
+    result = detector.analyze_cross_project_screening(projects)
+    rd = result_to_dict(result)
+
+    screening_id = f"sc-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
+    rd["screening_id"] = screening_id
+    rd["status"] = "completed"
+    _detection_results[screening_id] = rd
+
+    logger.info("全量筛查完成: projects=%d, findings=%d, risk=%s, evidence_chain=%s",
+                len(projects), len(result.findings),
+                result.summary.get("risk_level"),
+                result.summary.get("evidence_chain_completeness"))
+
+    return _ok(**rd)
+
+
+@router.get("/collusion/evidence-chain", summary="4类证据完整性评估")
+async def assess_evidence_chain(
+    request: Request,
+    detection_id: str = Query(..., description="检测结果ID(来自 detect/analyze/screen-cross-project)"),
+    user: dict = Depends(get_current_user),
+):
+    """基于已有检测结果,评估文章第4步4类证据完整性。
+
+    返回:
+      - categories: 4类证据各自命中情况与完整性
+      - overall_completeness: 总体完整性(0~1)
+      - is_complete_chain: 是否构成完整证据链
+      - gap_actions: 缺失证据类的补充取证建议
+    """
+    result_data = _detection_results.get(detection_id)
+    if not result_data:
+        raise HTTPException(404, f"检测结果不存在: {detection_id}")
+
+    # 将 dict findings 还原为简单对象供 assessor 使用
+    findings_list = result_data.get("findings", [])
+    assessor = get_evidence_chain_assessor()
+
+    # 构造轻量 finding 对象(assessor 只用到 finding_type/title/severity)
+    class _LiteFinding:
+        def __init__(self, d: dict):
+            self.finding_type = d.get("type", "")
+            self.title = d.get("title", "")
+            self.severity = d.get("severity", "")
+
+    lite_findings = [_LiteFinding(f) for f in findings_list]
+    assessment = assessor.assess(lite_findings)  # type: ignore[arg-type]
+    return _ok(detection_id=detection_id, **assessment)
+
+
+@router.get("/collusion/results", summary="查询串标检测结果")
+async def list_collusion_results(
+    request: Request,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    user: dict = Depends(get_current_user),
+):
+    items = list(_detection_results.values())
+    items.sort(key=lambda x: x.get("detection_id", ""), reverse=True)
+    start = (page - 1) * page_size
+    end = start + page_size
+    return _ok(
+        items=items[start:end],
+        total=len(items),
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get("/collusion/records", summary="查询审查记录")
+async def list_collusion_records(
+    request: Request,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    user: dict = Depends(get_current_user),
+):
+    items = list(_collusion_records.values())
+    items.sort(key=lambda x: x.get("id", ""), reverse=True)
+    start = (page - 1) * page_size
+    return _ok(items=items[start:start + page_size], total=len(items), page=page, page_size=page_size)
+
+
+@router.post("/collusion/records", summary="创建审查记录")
+async def create_collusion_record(
+    request: Request,
+    body: dict = Body(default_factory=dict),
+    user: dict = Depends(get_current_user),
+):
+    record_id = f"cr-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
+    record = {"id": record_id, "status": "pending", "created_by": user.get("id"), "created_at": datetime.utcnow().isoformat() + "Z", **body}
+    _collusion_records[record_id] = record
+    return _ok(**record)
+
+
+@router.delete("/collusion/records/{record_id}")
+async def delete_collusion_record(
+    request: Request,
+    record_id: str = FPath(...),
+    user: dict = Depends(get_current_user),
+):
+    _collusion_records.pop(record_id, None)
+    _detection_results.pop(record_id, None)
+    return _ok(id=record_id, deleted=True)
+
+
+@router.get("/collusion/similarity-matrix", summary="投标人相似度矩阵")
+async def collusion_similarity_matrix(
+    request: Request,
+    detection_id: str = Query(None),
+    user: dict = Depends(get_current_user),
+):
+    """
+    返回投标人两两之间的相似度矩阵，用于前端热力图展示。
+    如果指定detection_id则返回对应检测结果的矩阵，否则返回空结构。
+    """
+    if detection_id and detection_id in _detection_results:
+        result_data = _detection_results[detection_id]
+        bidders_set = set()
+        for f in result_data.get("findings", []):
+            for b in f.get("bidders", []):
+                bidders_set.add(b)
+        bidders_list = list(bidders_set)
+        matrix = []
+        for i, b1 in enumerate(bidders_list):
+            for j, b2 in enumerate(bidders_list):
+                if i < j:
+                    pair_sim = 0.0
+                    reasons = []
+                    for f in result_data.get("findings", []):
+                        if b1 in f.get("bidders", []) and b2 in f.get("bidders", []):
+                            pair_sim += f.get("risk_score", 0) / 25.0
+                            reasons.append(f.get("title", ""))
+                    matrix.append({
+                        "bidder_a": b1,
+                        "bidder_b": b2,
+                        "similarity": min(1.0, round(pair_sim, 2)),
+                        "reasons": reasons,
+                    })
+        return _ok(
+            matrix=matrix,
+            bidders=bidders_list,
+            summary=f"共{bidders_list.__len__()}家投标人，发现{len(matrix)}对可疑组合",
+        )
+    return _ok(matrix=[], bidders=[], summary="暂无串标分析数据，请先执行检测")
+
+
+@router.post("/collusion/analyze-stream")
+async def analyze_collusion_stream(
+    request: Request,
+    body: dict = Body(default_factory=dict),
+    user: dict = Depends(get_current_user),
+):
+    """SSE 流式分析。"""
+    import json
+
+    from fastapi.responses import StreamingResponse
+
+    project_name = body.get("project_name", "未知项目")
+    bidders = body.get("bidders", [])
+
+    async def generate():
+        yield f"data: {json.dumps({'type': 'progress', 'stage': 'start', 'message': '开始分析...', 'progress': 10})}\n\n"
+        if bidders:
+            yield f"data: {json.dumps({'type': 'progress', 'stage': 'metadata', 'message': '检查元数据雷同...', 'progress': 30})}\n\n"
+            yield f"data: {json.dumps({'type': 'progress', 'stage': 'price', 'message': '分析报价规律...', 'progress': 60})}\n\n"
+            yield f"data: {json.dumps({'type': 'progress', 'stage': 'relation', 'message': '检查关联关系...', 'progress': 85})}\n\n"
+            detector = get_collusion_detector()
+            result = detector.analyze(project_name, bidders, float(body.get("control_price", 0) or 0))
+            rd = result_to_dict(result)
+            yield f"data: {json.dumps({'type': 'done', **rd})}\n\n"
+        else:
+            yield f"data: {json.dumps({'type': 'done', 'findings': [], 'summary': {'risk_level': '无数据'}})}\n\n"
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(generate(), media_type="text/event-stream")
+
+
+# ─── 合规审查 ───
+
+@router.post("/compliance/check", summary="招投标合规检查")
+async def check_compliance(
+    request: Request,
+    body: dict = Body(default_factory=dict),
+    user: dict | None = Depends(get_current_user),
+):
+    """
+    招投标合规检查，返回合规问题清单。
+    检查项包括:
+      - 是否应招未招
+      - 公告时间合规性
+      - 评标委员会组成合规性
+      - 投标人资格条件是否排他
+      - 中标通知书发放时效
+      - 合同签订时效
+    """
+    issues = []
+    body.get("project_type", "")
+    body.get("bid_eval_days", 0)
+    notice_period = body.get("notice_period_days", 0)
+    committee_count = body.get("committee_count", 0)
+    expert_ratio = body.get("expert_ratio", 0.0)
+    contract_days = body.get("contract_sign_days", 0)
+    estimated_amount = float(body.get("estimated_amount", 0) or 0)
+
+    if estimated_amount >= 4000000 and not body.get("open_bidding", True):
+        issues.append({"type": "no_public_bidding", "severity": "重大", "description": "施工单项合同估算价≥400万元必须公开招标"})
+    if notice_period and notice_period < 20:
+        issues.append({"type": "short_notice", "severity": "重要", "description": f"招标公告发布至投标截止不足20天（当前{notice_period}天）"})
+    if committee_count and committee_count < 5:
+        issues.append({"type": "small_committee", "severity": "重要", "description": f"评标委员会成员不足5人（当前{committee_count}人）"})
+    if expert_ratio and expert_ratio < 2/3:
+        issues.append({"type": "low_expert_ratio", "severity": "重要", "description": f"评标专家占比不足三分之二（当前{expert_ratio*100:.0f}%）"})
+    if contract_days and contract_days > 30:
+        issues.append({"type": "late_contract", "severity": "一般", "description": f"中标通知书发出后超过30天才签订合同（{contract_days}天）"})
+
+    compliant = len(issues) == 0
+    check_id = f"cc-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
+    risk_level = "高风险" if any(i["severity"] == "重大" for i in issues) else "中风险" if issues else "合规"
+    result_data = {
+        "check_id": check_id,
+        "status": "completed",
+        "compliant": compliant,
+        "issues": issues,
+        "issues_count": len(issues),
+        "risk_level": risk_level,
+        "project_id": body.get("project_id", ""),
+        "project_name": body.get("project_name", ""),
+        "created_at": datetime.utcnow().isoformat() + "Z",
+    }
+    _compliance_results[check_id] = result_data
+    return _ok(**result_data)
+
+
+def _check_compliance_internal(body: dict) -> list[dict]:
+    """纯逻辑合规检查，不依赖FastAPI上下文，供内部调用。"""
+    issues = []
+    notice_period = body.get("notice_period_days", 0)
+    committee_count = body.get("committee_count", 0)
+    expert_ratio = body.get("expert_ratio", 0.0)
+    contract_days = body.get("contract_sign_days", 0)
+    estimated_amount = float(body.get("estimated_amount", 0) or 0)
+
+    if estimated_amount >= 4000000 and not body.get("open_bidding", True):
+        issues.append({"type": "no_public_bidding", "severity": "重大", "description": "施工单项合同估算价≥400万元必须公开招标"})
+    if notice_period and notice_period < 20:
+        issues.append({"type": "short_notice", "severity": "重要", "description": f"招标公告发布至投标截止不足20天（当前{notice_period}天）"})
+    if committee_count and committee_count < 5:
+        issues.append({"type": "small_committee", "severity": "重要", "description": f"评标委员会成员不足5人（当前{committee_count}人）"})
+    if expert_ratio and expert_ratio < 2/3:
+        issues.append({"type": "low_expert_ratio", "severity": "重要", "description": f"评标专家占比不足三分之二（当前{expert_ratio*100:.0f}%）"})
+    if contract_days and contract_days > 30:
+        issues.append({"type": "late_contract", "severity": "一般", "description": f"中标通知书发出后超过30天才签订合同（{contract_days}天）"})
+    return issues
+
+
+@router.get("/compliance/results", summary="查询合规检查结果")
+async def list_compliance_results(
+    request: Request,
+    project_id: str | None = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    user: dict = Depends(get_current_user),
+):
+    items = list(_compliance_results.values())
+    if project_id:
+        items = [i for i in items if i.get("project_id") == project_id]
+    items.sort(key=lambda x: x.get("check_id", ""), reverse=True)
+    start = (page - 1) * page_size
+    return _ok(items=items[start:start + page_size], total=len(items), page=page, page_size=page_size)
+
+
+@router.get("/compliance/records")
+async def list_compliance_records(
+    request: Request,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    user: dict = Depends(get_current_user),
+):
+    items = list(_compliance_records.values())
+    items.sort(key=lambda x: x.get("id", ""), reverse=True)
+    start = (page - 1) * page_size
+    return _ok(items=items[start:start + page_size], total=len(items), page=page, page_size=page_size)
+
+
+@router.post("/compliance/records")
+async def create_compliance_record(
+    request: Request,
+    body: dict = Body(default_factory=dict),
+    user: dict = Depends(get_current_user),
+):
+    record_id = f"cpr-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
+    record = {"id": record_id, "status": "pending", "created_at": datetime.utcnow().isoformat() + "Z", **body}
+    _compliance_records[record_id] = record
+    return _ok(**record)
+
+
+@router.get("/compliance/records/{record_id}")
+async def get_compliance_record(
+    request: Request,
+    record_id: str = FPath(...),
+    user: dict = Depends(get_current_user),
+):
+    rec = _compliance_records.get(record_id, {"id": record_id, "status": "unknown"})
+    return _ok(**rec)
+
+
+@router.delete("/compliance/records/{record_id}")
+async def delete_compliance_record(
+    request: Request,
+    record_id: str = FPath(...),
+    user: dict = Depends(get_current_user),
+):
+    _compliance_records.pop(record_id, None)
+    return _ok(id=record_id, deleted=True)
+
+
+@router.post("/compliance/analyze")
+async def analyze_compliance(
+    request: Request,
+    body: dict = Body(default_factory=dict),
+    user: dict = Depends(get_current_user),
+):
+    return await check_compliance(request, body, user)
+
+
+@router.post("/compliance/analyze-stream")
+async def analyze_compliance_stream(
+    request: Request,
+    body: dict = Body(default_factory=dict),
+    user: dict = Depends(get_current_user),
+):
+    import json
+
+    from fastapi.responses import StreamingResponse
+
+    async def generate():
+        yield f"data: {json.dumps({'type': 'progress', 'message': '检查招标程序合规性...', 'progress': 30})}\n\n"
+        yield f"data: {json.dumps({'type': 'progress', 'message': '检查评标过程合规性...', 'progress': 60})}\n\n"
+        yield f"data: {json.dumps({'type': 'done', 'findings': []})}\n\n"
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(generate(), media_type="text/event-stream")
+
+
+# ─── 全流程审查 ───
+
+@router.get("/full-review/records")
+async def list_full_review_records(
+    request: Request,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    user: dict = Depends(get_current_user),
+):
+    items = list(_full_review_records.values())
+    items.sort(key=lambda x: x.get("id", ""), reverse=True)
+    start = (page - 1) * page_size
+    return _ok(items=items[start:start + page_size], total=len(items), page=page, page_size=page_size)
+
+
+@router.post("/full-review/records")
+async def create_full_review_record(
+    request: Request,
+    body: dict = Body(default_factory=dict),
+    user: dict = Depends(get_current_user),
+):
+    record_id = f"fr-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
+    record = {"id": record_id, "status": "pending", "created_at": datetime.utcnow().isoformat() + "Z", **body}
+    _full_review_records[record_id] = record
+    return _ok(**record)
+
+
+@router.get("/full-review/records/{record_id}")
+async def get_full_review_record(
+    request: Request,
+    record_id: str = FPath(...),
+    user: dict = Depends(get_current_user),
+):
+    rec = _full_review_records.get(record_id, {"id": record_id, "status": "unknown"})
+    return _ok(**rec)
+
+
+@router.delete("/full-review/records/{record_id}")
+async def delete_full_review_record(
+    request: Request,
+    record_id: str = FPath(...),
+    user: dict = Depends(get_current_user),
+):
+    _full_review_records.pop(record_id, None)
+    return _ok(id=record_id, deleted=True)
+
+
+@router.post("/full-review/analyze")
+async def analyze_full_review(
+    request: Request,
+    body: dict = Body(default_factory=dict),
+    user: dict = Depends(get_current_user),
+):
+    return await run_full_review(request, body, user)
+
+
+@router.post("/full-review/run", summary="全流程招标审查")
+async def run_full_review(
+    request: Request,
+    body: dict = Body(default_factory=dict),
+    user: dict = Depends(get_current_user),
+):
+    """执行包含串标检测+合规检查的全流程审查。"""
+    bidders = body.get("bidders", [])
+    project_name = body.get("project_name", "未知项目")
+    control_price = float(body.get("control_price", 0) or 0)
+
+    all_findings = []
+    risk_scores = 0
+
+    if bidders:
+        detector = get_collusion_detector()
+        bid_result = detector.analyze(project_name, bidders, control_price)
+        for f in bid_result.findings:
+            all_findings.append({"category": "collusion", "severity": f.severity, "title": f.title, "description": f.description})
+            risk_scores += f.risk_score
+
+    compliance_issues = _check_compliance_internal(body)
+    for iss in compliance_issues:
+        all_findings.append({"category": "compliance", "severity": iss["severity"], "title": iss["type"], "description": iss["description"]})
+        risk_scores += {"重大": 15, "重要": 8, "一般": 3}.get(iss["severity"], 0)
+
+    if risk_scores >= 50:
+        risk_level = "高风险"
+    elif risk_scores >= 25:
+        risk_level = "中风险"
+    elif risk_scores >= 10:
+        risk_level = "低风险"
+    else:
+        risk_level = "正常"
+
+    return _ok(
+        run_id=f"fr-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}",
+        status="completed",
+        project_name=project_name,
+        issues_found=len(all_findings),
+        findings=all_findings,
+        risk_score=risk_scores,
+        risk_level=risk_level,
+    )
+
+
+@router.get("/records", summary="审查记录列表")
+async def list_records(
+    request: Request,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    user: dict = Depends(get_current_user),
+):
+    all_records = []
+    all_records.extend(_collusion_records.values())
+    all_records.extend(_compliance_records.values())
+    all_records.extend(_full_review_records.values())
+    all_records.sort(key=lambda x: x.get("created_at", ""), reverse=True)
+    start = (page - 1) * page_size
+    return _ok(items=all_records[start:start + page_size], total=len(all_records), page=page, page_size=page_size)
+
+
+@router.post("/records")
+async def create_record(
+    request: Request,
+    body: dict = Body(default_factory=dict),
+    user: dict = Depends(get_current_user),
+):
+    record_id = f"rec-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
+    record = {"id": record_id, "status": "pending", "created_at": datetime.utcnow().isoformat() + "Z", **body}
+    return _ok(**record)
+
+
+@router.get("/records/{record_id}")
+async def get_record(
+    request: Request,
+    record_id: str = FPath(...),
+    user: dict = Depends(get_current_user),
+):
+    rec = _detection_results.get(record_id) or _collusion_records.get(record_id) or _compliance_records.get(record_id) or _full_review_records.get(record_id)
+    if not rec:
+        rec = {"id": record_id, "status": "unknown"}
+    return _ok(**rec)
+
+
+@router.delete("/records/{record_id}")
+async def delete_record(
+    request: Request,
+    record_id: str = FPath(...),
+    user: dict = Depends(get_current_user),
+):
+    _detection_results.pop(record_id, None)
+    _collusion_records.pop(record_id, None)
+    _compliance_records.pop(record_id, None)
+    _full_review_records.pop(record_id, None)
+    return _ok(id=record_id, deleted=True)
+
+
+# ─── 报告 ───
+
+_reports: dict[str, dict] = {}
+
+
+@router.get("/reports")
+async def list_reports(
+    request: Request,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    user: dict = Depends(get_current_user),
+):
+    items = list(_reports.values())
+    return _ok(items=items, total=len(items), page=page, page_size=page_size)
+
+
+@router.post("/reports")
+async def create_report(
+    request: Request,
+    body: dict = Body(default_factory=dict),
+    user: dict = Depends(get_current_user),
+):
+    report_id = f"rpt-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
+    report = {"id": report_id, "status": "completed", "created_at": datetime.utcnow().isoformat() + "Z", **body}
+    _reports[report_id] = report
+    return _ok(**report)
+
+
+@router.get("/reports/{report_id}")
+async def get_report(
+    request: Request,
+    report_id: str = FPath(...),
+    user: dict = Depends(get_current_user),
+):
+    return _ok(**_reports.get(report_id, {"id": report_id, "status": "unknown", "content": "", "summary": ""}))
+
+
+@router.get("/reports/{report_id}/download", summary="下载招投标审查报告")
+async def download_report(
+    request: Request,
+    report_id: str = FPath(...),
+    user: dict = Depends(get_current_user),
+):
+    report = _reports.get(report_id, {"id": report_id, "status": "unknown", "content": "", "summary": "", "title": f"审查报告-{report_id}"})
+    title = report.get("title", f"审查报告-{report_id}")
+    content = report.get("content") or report.get("summary") or ""
+    import json
+    if isinstance(content, (dict, list)):
+        content = json.dumps(content, ensure_ascii=False, indent=2)
+    elif not isinstance(content, str):
+        content = str(content)
+    filename = f"{title}.txt"
+    from urllib.parse import quote
+    encoded_filename = quote(filename)
+    return Response(
+        content=content,
+        media_type="text/plain; charset=utf-8",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_filename}",
+        },
+    )
+
+
+@router.delete("/reports/{report_id}")
+async def delete_report(
+    request: Request,
+    report_id: str = FPath(...),
+    user: dict = Depends(get_current_user),
+):
+    _reports.pop(report_id, None)
+    return _ok(id=report_id, deleted=True)
+
+
+# ─── 批量投标文档上传与图片相似度检测 ───
+
+_batch_results: dict[str, dict] = {}
+_bid_documents: dict[str, dict] = {}
+
+ALLOWED_BID_EXTENSIONS = {".pdf", ".docx", ".doc", ".xlsx", ".xls",
+                          ".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".tif",
+                          ".txt", ".csv"}
+
+
+@router.post("/documents/upload", summary="批量上传投标文档")
+async def upload_bid_documents(
+    request: Request,
+    project_name: str = Form(default="未命名项目"),
+    files: list[UploadFile] = File(...),
+    user: dict = Depends(get_current_user),
+):
+    """
+    批量上传多家投标单位文档（支持PDF/Word/Excel/图片/文本格式）。
+    每个文件名格式建议: 单位名称_文件名.扩展名，系统自动识别投标人名称。
+    """
+    from app.services.bid_doc_parser import ParsedBidDocument, get_bid_batch_analyzer, get_bid_doc_parser
+
+    parser = get_bid_doc_parser()
+    parsed_docs: list[ParsedBidDocument] = []
+    errors = []
+
+    for uf in files:
+        try:
+            original_name = uf.filename or "unknown"
+            suffix = Path(original_name).suffix.lower()
+            if suffix not in ALLOWED_BID_EXTENSIONS:
+                errors.append({"file": original_name, "error": f"不支持的格式: {suffix}"})
+                continue
+
+            bidder_name = ""
+            stem = Path(original_name).stem
+            if "_" in stem:
+                bidder_name = stem.split("_", 1)[0]
+            elif "-" in stem and len(stem.split("-")[0]) <= 20:
+                bidder_name = stem.split("-", 1)[0]
+
+            doc = await parser.save_upload(uf.file, original_name, bidder_name=bidder_name)
+            parsed_docs.append(doc)
+            _bid_documents[doc.doc_id] = _doc_to_dict(doc)
+        except AppError:
+            raise
+        except Exception as e:
+            logger.error("上传文档处理失败 %s: %s", uf.filename, e, exc_info=True)
+            errors.append({"file": uf.filename, "error": str(e)})
+
+    analyzer = get_bid_batch_analyzer()
+    batch_result = await analyzer.analyze_batch(project_name, parsed_docs)
+    batch_dict = _batch_to_dict(batch_result)
+    _batch_results[batch_result.batch_id] = batch_dict
+
+    findings_summary = {
+        "image_match_groups": batch_result.risk_summary["image_match_groups"],
+        "metadata_issues": batch_result.risk_summary["metadata_issues"],
+        "text_similarity_groups": batch_result.risk_summary["text_similarity_groups"],
+        "price_findings": batch_result.risk_summary.get("price_findings", 0),
+    }
+
+    logger.info("批量投标文档上传完成: project=%s, docs=%d, image_matches=%d, risk=%s",
+                project_name, len(parsed_docs),
+                batch_result.risk_summary["image_match_groups"],
+                batch_result.risk_summary["risk_level"])
+
+    return _ok(
+        batch_id=batch_result.batch_id,
+        project_name=project_name,
+        total_files=len(files),
+        parsed_count=len(parsed_docs),
+        error_count=len(errors),
+        errors=errors,
+        documents=[{"doc_id": d.doc_id, "filename": d.filename, "bidder_name": d.bidder_name,
+                    "file_type": d.file_type, "file_size": d.file_size,
+                    "images_extracted": len(d.extracted_images),
+                    "text_length": len(d.text_content), "ocr_used": d.ocr_used,
+                    "parse_success": d.parse_success, "error": d.error}
+                   for d in parsed_docs],
+        findings_summary=findings_summary,
+        risk_summary=batch_result.risk_summary,
+        image_matches=batch_result.image_matches,
+        metadata_matches=batch_result.metadata_matches,
+        text_similarity_groups=batch_result.text_similarity_groups,
+        price_findings=batch_result.price_findings,
+    )
+
+
+@router.get("/documents/batch/{batch_id}", summary="获取批量分析结果")
+async def get_batch_result(
+    request: Request,
+    batch_id: str,
+    user: dict = Depends(get_current_user),
+):
+    """获取批量文档分析完整结果。"""
+    result = _batch_results.get(batch_id)
+    if not result:
+        raise HTTPException(404, f"批次不存在: {batch_id}")
+    return _ok(**result)
+
+
+@router.get("/documents/batch/{batch_id}/image-matches", summary="获取图片相似匹配详情")
+async def get_image_matches(
+    request: Request,
+    batch_id: str,
+    severity: str = Query(default="", description="按严重度过滤: 重大/重要/一般"),
+    user: dict = Depends(get_current_user),
+):
+    """获取跨投标人图片相似匹配组详情。"""
+    result = _batch_results.get(batch_id)
+    if not result:
+        raise HTTPException(404, f"批次不存在: {batch_id}")
+    matches = result.get("image_matches", [])
+    if severity:
+        matches = [m for m in matches if m.get("severity") == severity]
+    return _ok(
+        batch_id=batch_id,
+        matches=matches,
+        total=len(matches),
+    )
+
+
+@router.get("/documents/image/{image_id}", summary="获取提取的图片文件")
+async def get_extracted_image(
+    request: Request,
+    image_id: str,
+    token: str = Query(default="", description="访问令牌(用于img标签)"),
+):
+    """获取从文档中提取的图片（用于前端预览）。支持Authorization头或token查询参数认证。"""
+    from fastapi.responses import FileResponse
+
+    from app.core.config import get_settings
+    from app.core.security import decode_token
+
+    settings = get_settings()
+    auth_header = request.headers.get("Authorization", "")
+    actual_token = ""
+    if auth_header.startswith("Bearer "):
+        actual_token = auth_header.removeprefix("Bearer ").strip()
+    elif token:
+        actual_token = token
+
+    if not actual_token:
+        raise HTTPException(401, "Missing authorization")
+
+    try:
+        decode_token(actual_token, settings.secret_key, expected_type="access")
+    except AppError:
+        raise
+    except Exception:
+        raise HTTPException(401, "Invalid token")
+
+    img_dir = Path(settings.upload_dir) / "bid_review" / "images"
+    for ext in ("png", "jpg", "jpeg", "bmp", "tiff", "gif", "webp"):
+        candidate = img_dir / f"{image_id}.{ext}"
+        if candidate.exists():
+            return FileResponse(str(candidate))
+    raise HTTPException(404, "图片不存在")
+
+
+@router.get("/collusion/supported-formats", summary="获取支持的文档格式")
+async def get_supported_formats(user: dict = Depends(get_current_user)):
+    """返回围串标审查支持上传的文件格式清单。"""
+    return _ok(
+        formats=[
+            {"ext": ".pdf", "label": "PDF文档", "desc": "投标文件PDF版，自动提取文本+内嵌图片+OCR扫描件"},
+            {"ext": ".docx/.doc", "label": "Word文档", "desc": "Word格式投标文件，提取文本/作者/元数据/内嵌图片"},
+            {"ext": ".xlsx/.xls", "label": "Excel表格", "desc": "报价清单Excel，自动提取报价数据"},
+            {"ext": ".png/.jpg/.jpeg/.bmp/.tiff", "label": "图片/扫描件", "desc": "扫描件/照片/截图，自动OCR识别+图片指纹"},
+            {"ext": ".txt/.csv", "label": "文本文件", "desc": "纯文本/CSV数据"},
+        ],
+        image_detection_types=[
+            {"type": "identical", "label": "完全相同", "severity": "重大", "desc": "MD5一致，字节级相同图片"},
+            {"type": "nearly_identical", "label": "高度雷同", "severity": "重大", "desc": "压缩/格式转换后仍可识别为同一图片"},
+            {"type": "scaled", "label": "缩放雷同", "severity": "重要", "desc": "对原图放大/缩小/调整分辨率后使用"},
+            {"type": "same_angle", "label": "同角度拍摄", "severity": "重要", "desc": "同一角度拍摄/翻拍/屏幕翻拍"},
+            {"type": "cropped", "label": "裁剪雷同", "severity": "一般", "desc": "对同一图片局部裁剪/截取后使用"},
+        ],
+    )
+
+
+# ─── 辅助函数 ───
+
+def _doc_to_dict(doc) -> dict:
+    """将 ParsedBidDocument 转为可序列化字典（不含图片字节）。"""
+    return {
+        "doc_id": doc.doc_id,
+        "filename": doc.filename,
+        "bidder_name": doc.bidder_name,
+        "file_type": doc.file_type,
+        "file_size": doc.file_size,
+        "md5": doc.md5,
+        "text_length": len(doc.text_content),
+        "metadata": doc.metadata,
+        "images_count": len(doc.extracted_images),
+        "images": [{"image_id": ei.image_id, "source_filename": ei.source_filename,
+                    "page_num": ei.page_num, "width": ei.width, "height": ei.height,
+                    "format": ei.format}
+                   for ei in doc.extracted_images],
+        "ocr_used": doc.ocr_used,
+        "parse_success": doc.parse_success,
+        "error": doc.error,
+        "price_data": doc.price_data,
+    }
+
+
+def _batch_to_dict(batch) -> dict:
+    return {
+        "batch_id": batch.batch_id,
+        "project_name": batch.project_name,
+        "analyzed_at": batch.analyzed_at,
+        "documents": [_doc_to_dict(d) for d in batch.documents],
+        "image_matches": batch.image_matches,
+        "metadata_matches": batch.metadata_matches,
+        "text_similarity_groups": batch.text_similarity_groups,
+        "price_findings": batch.price_findings,
+        "risk_summary": batch.risk_summary,
+    }

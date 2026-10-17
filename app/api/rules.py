@@ -11,7 +11,6 @@ import threading
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import Field
 
 from app.api.deps import get_current_user
 from app.api.response import api_success
@@ -25,10 +24,10 @@ from app.api.schemas import (
 )
 from app.core.logging import get_logger
 from app.services.domain_rules import (
+    RULES,
     AuditRule,
     Domain,
     RuleEngine,
-    RULES,
     Severity,
 )
 

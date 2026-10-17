@@ -6,11 +6,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 
-class ApprovalMode(str, Enum):
+class ApprovalMode(StrEnum):
     """审批模式。"""
 
     SEQUENTIAL = "sequential"   # 顺序:每个审批人都需通过
@@ -18,7 +18,7 @@ class ApprovalMode(str, Enum):
     ANY = "any"                 # 或签:任一审批人通过即可
 
 
-class ApprovalDecision(str, Enum):
+class ApprovalDecision(StrEnum):
     """审批决定。"""
 
     PENDING = "pending"

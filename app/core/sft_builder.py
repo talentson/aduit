@@ -11,11 +11,11 @@ from __future__ import annotations
 import json
 import random
 import re
-import time
 from collections import Counter
-from dataclasses import asdict, dataclass, field
+from collections.abc import Iterable
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 
 @dataclass(slots=True)
@@ -107,75 +107,84 @@ class SFTDatasetBuilder:
                     count += 1
         return count
 
+    def _extract_case_basic_fields(self, case: dict) -> tuple[str, str, str]:
+        name = (
+            case.get("name")
+            or case.get("title")
+            or case.get("case_name")
+            or ""
+        ).strip()
+        desc = (
+            case.get("description")
+            or case.get("content")
+            or case.get("lessons")
+            or case.get("summary")
+            or ""
+        ).strip()
+        category = (
+            case.get("category")
+            or case.get("case_type")
+            or case.get("audit_target")
+            or ""
+        ).strip()
+        return name, desc, category
+
+    def _build_case_description(self, case: dict, name: str) -> str:
+        parts: list[str] = []
+        issues = case.get("issues") or []
+        if issues:
+            parts.append("问题:" + "; ".join(
+                i.get("description", str(i)) if isinstance(i, dict) else str(i)
+                for i in issues[:5]
+            ))
+        regs = case.get("regulations") or []
+        if regs:
+            parts.append("适用法规:" + ", ".join(regs[:5]))
+        methods = case.get("methods") or []
+        if methods:
+            parts.append("审计方法:" + ", ".join(methods[:5]))
+        lessons = case.get("lessons")
+        if lessons:
+            parts.append("经验:" + lessons)
+        return "\n".join(parts) or name
+
+    def _create_analysis_entry(self, name: str, desc: str, category: str) -> SFTEntry:
+        return SFTEntry(
+            instruction=f"请分析以下审计案例:\n\n{desc[:500]}",
+            output=self._analyze_case(name, desc, category),
+            system=self.system_prompt,
+            metadata={"source": "case", "type": "analysis", "name": name},
+        )
+
+    def _create_issues_entry(self, name: str, issues: list) -> SFTEntry:
+        issue_lines = [
+            f"- {i.get('description', str(i)) if isinstance(i, dict) else str(i)}"
+            + (f" (严重程度: {i.get('severity')})" if isinstance(i, dict) and i.get('severity') else "")
+            for i in issues[:8]
+        ]
+        return SFTEntry(
+            instruction=f"案例「{name}」中存在哪些主要问题?",
+            output="主要问题:\n" + "\n".join(issue_lines),
+            system=self.system_prompt,
+            metadata={"source": "case", "type": "issues", "name": name},
+        )
+
     def add_from_cases(self, cases: Iterable[dict]) -> int:
         """从案例库生成训练样本。"""
         count = 0
         for case in cases:
-            # 兼容多种字段名
-            name = (
-                case.get("name")
-                or case.get("title")
-                or case.get("case_name")
-                or ""
-            ).strip()
-            desc = (
-                case.get("description")
-                or case.get("content")
-                or case.get("lessons")
-                or case.get("summary")
-                or ""
-            ).strip()
-            category = (
-                case.get("category")
-                or case.get("case_type")
-                or case.get("audit_target")
-                or ""
-            ).strip()
+            name, desc, category = self._extract_case_basic_fields(case)
             if not name and not desc:
                 continue
-            # 若 description 缺失,从 issues/regulations/methods 拼装
             if not desc:
-                parts: list[str] = []
-                issues = case.get("issues") or []
-                if issues:
-                    parts.append("问题:" + "; ".join(
-                        i.get("description", str(i)) if isinstance(i, dict) else str(i)
-                        for i in issues[:5]
-                    ))
-                regs = case.get("regulations") or []
-                if regs:
-                    parts.append("适用法规:" + ", ".join(regs[:5]))
-                methods = case.get("methods") or []
-                if methods:
-                    parts.append("审计方法:" + ", ".join(methods[:5]))
-                lessons = case.get("lessons")
-                if lessons:
-                    parts.append("经验:" + lessons)
-                desc = "\n".join(parts) or name
+                desc = self._build_case_description(case, name)
             if not name:
                 name = category or "未知案例"
-            # 案例分析
-            self.entries.append(SFTEntry(
-                instruction=f"请分析以下审计案例:\n\n{desc[:500]}",
-                output=self._analyze_case(name, desc, category),
-                system=self.system_prompt,
-                metadata={"source": "case", "type": "analysis", "name": name},
-            ))
+            self.entries.append(self._create_analysis_entry(name, desc, category))
             count += 1
-            # 提取问题清单
             issues = case.get("issues") or []
             if issues:
-                issue_lines = [
-                    f"- {i.get('description', str(i)) if isinstance(i, dict) else str(i)}"
-                    + (f" (严重程度: {i.get('severity')})" if isinstance(i, dict) and i.get('severity') else "")
-                    for i in issues[:8]
-                ]
-                self.entries.append(SFTEntry(
-                    instruction=f"案例「{name}」中存在哪些主要问题?",
-                    output="主要问题:\n" + "\n".join(issue_lines),
-                    system=self.system_prompt,
-                    metadata={"source": "case", "type": "issues", "name": name},
-                ))
+                self.entries.append(self._create_issues_entry(name, issues))
                 count += 1
         return count
 

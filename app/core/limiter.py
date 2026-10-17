@@ -10,6 +10,10 @@
   - slowapi 初始化失败时记录详细日志(原因、降级提示)
   - NoOpLimiter 增加更多兼容属性(enabled, _limiter 等)
   - 添加模块级日志
+
+R2 修复 (2026-06-23):
+  - Windows GBK 控制台兼容: 日志消息移除 emoji,改用 ASCII 标记
+  - 防止日志本身因编码错误导致初始化失败
 """
 from __future__ import annotations
 
@@ -28,12 +32,12 @@ try:
         headers_enabled=True,
     )
     _SLOWAPI_AVAILABLE = True
-    _limiter_logger.info("slowapi 限流器初始化成功")
+    _limiter_logger.info("slowapi limiter initialized")
 except Exception as _init_exc:  # pragma: no cover - 降级路径
     _SLOWAPI_AVAILABLE = False
-    # 安全加固: 记录初始化失败的详细原因
+    # R2: 安全加固 - 记录初始化失败的详细原因,使用 ASCII 避免编码问题
     _limiter_logger.warning(
-        "⚠️ slowapi 初始化失败,降级为 NoOpLimiter(仅保留兜底限流中间件): %s",
+        "slowapi init failed, fallback to NoOpLimiter (only baseline middleware active): %s",
         _init_exc,
     )
 

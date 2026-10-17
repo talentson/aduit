@@ -4,8 +4,7 @@ OWASP 推荐的安全响应头设置。
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass
 
 
 @dataclass
@@ -21,9 +20,11 @@ class SecurityHeaders:
     strict_transport_security: str = "max-age=31536000; includeSubDomains"
 
     # CSP - 内容安全策略
+    # R51-R60: Remove 'unsafe-eval' from script-src - not needed for React production builds
+    # and introduces XSS risk by allowing eval() of attacker-controlled strings.
     content_security_policy: str = (
         "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+        "script-src 'self'; "
         "style-src 'self' 'unsafe-inline'; "
         "img-src 'self' data: https:; "
         "font-src 'self' data:; "

@@ -1,12 +1,12 @@
 """DB 连接管理 API"""
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
-from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 
-from app.infrastructure.dbconn.models import DBConnection, DBType
+from app.api.deps import get_current_user
 from app.infrastructure.dbconn.manager import get_db_manager
+from app.infrastructure.dbconn.models import DBConnection, DBType
 
-router = APIRouter(prefix="/dbconn", tags=["dbconn"])
+router = APIRouter(tags=["dbconn"])
 
 
 class DBConnectionRequest(BaseModel):
@@ -18,7 +18,8 @@ class DBConnectionRequest(BaseModel):
     username: str
     password: str
     database: str
-    schema: Optional[str] = None
+    # R4: 重命名 schema → schema_name,避免 shadow BaseModel.schema()
+    schema_name: str | None = Field(default=None, alias="schema")
 
 
 class DBConnectionResponse(BaseModel):
@@ -36,7 +37,7 @@ class TestConnectionRequest(BaseModel):
 
 
 @router.get("/", response_model=list[DBConnectionResponse])
-async def list_connections():
+async def list_connections(user: dict = Depends(get_current_user)):
     """列出所有数据库连接"""
     manager = get_db_manager()
     connections = manager.list_connections()
@@ -53,7 +54,7 @@ async def list_connections():
 
 
 @router.post("/test")
-async def test_connection(req: TestConnectionRequest):
+async def test_connection(user: dict = Depends(get_current_user), req: TestConnectionRequest = ...):
     """测试数据库连接"""
     conn = DBConnection(
         name=req.connection.name,
@@ -63,7 +64,7 @@ async def test_connection(req: TestConnectionRequest):
         username=req.connection.username,
         password=req.connection.password,
         database=req.connection.database,
-        schema=req.connection.schema,
+        schema=req.connection.schema_name,
     )
     manager = get_db_manager()
     success = await manager.test_connection(conn)
@@ -71,7 +72,7 @@ async def test_connection(req: TestConnectionRequest):
 
 
 @router.post("/add")
-async def add_connection(req: DBConnectionRequest):
+async def add_connection(user: dict = Depends(get_current_user), req: DBConnectionRequest = ...):
     """添加数据库连接"""
     conn = DBConnection(
         name=req.name,
@@ -81,15 +82,15 @@ async def add_connection(req: DBConnectionRequest):
         username=req.username,
         password=req.password,
         database=req.database,
-        schema=req.schema,
+        schema=req.schema_name,
     )
     manager = get_db_manager()
-    driver = await manager.add_connection(conn)
+    await manager.add_connection(conn)
     return {"message": f"Connection {req.name} added", "type": req.type.value}
 
 
 @router.delete("/{name}")
-async def remove_connection(name: str):
+async def remove_connection(user: dict = Depends(get_current_user), name: str = ...):
     """移除数据库连接"""
     manager = get_db_manager()
     if manager.get_connection(name) is None:

@@ -4,7 +4,6 @@
 """
 from __future__ import annotations
 
-import asyncio
 import functools
 import hashlib
 import json
@@ -13,7 +12,6 @@ import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from typing import Any, Generic, TypeVar
-
 
 K = TypeVar("K")
 V = TypeVar("V")
@@ -30,7 +28,7 @@ def make_key(*parts: Any, prefix: str = "") -> str:
         raw = json.dumps(parts, sort_keys=True, default=str, ensure_ascii=False)
     except TypeError:
         raw = repr(parts)
-    digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()
+    digest = hashlib.sha1(raw.encode("utf-8"), usedforsecurity=False).hexdigest()
     return f"{prefix}:" * bool(prefix) + digest
 
 
@@ -55,7 +53,7 @@ class LRUCache(CacheBackend[K, V]):
         if max_size <= 0:
             raise ValueError("max_size 必须为正数")
         self._max = max_size
-        self._data: "OrderedDict[K, V]" = OrderedDict()
+        self._data: OrderedDict[K, V] = OrderedDict()
         self._lock = threading.RLock()
         self._hits = 0
         self._misses = 0

@@ -6,6 +6,7 @@
 """
 from fastapi import APIRouter
 
+from app.core.exceptions import AppError
 from app.core.logging import get_logger
 
 logger = get_logger("audit.router")
@@ -55,6 +56,19 @@ _route_modules: list[tuple[str, str, str | None, str | None]] = [
     ("app.api.sampling", "router", "/sampling", "审计抽样"),
     # MT-4 数据脱敏
     ("app.api.masking", "router", "/masking", "数据脱敏"),
+    # 用户满意度调查
+    ("app.api.survey", "router", "/survey", "用户满意度调查"),
+    # 用户设置(通知偏好/界面偏好)
+    ("app.api.settings", "router", "/settings", "用户设置"),
+    # 审计技能智能融合Agent API
+    ("app.api.skills", "router", "/skills", "审计技能Agent"),
+    # Stub 模块 — 前端有调用但后端尚未完整实现,返回 501 避免前端 404
+    ("app.api.sync_tasks", "router", "/sync", "同步任务"),
+    ("app.api.bank_flow", "router", "/bank-flow", "银行流水分析"),
+    ("app.api.bid_review", "router", "/bid-review", "招投标审查"),
+    ("app.api.data_collection", "router", "/data-collection", "数据采集"),
+    # 跨年科目余额穿透分析（"九把穿透刀·跨年轨迹穿透"对外服务）
+    ("app.api.ledger_penetration", "router", "/ledger-penetration", "科目余额穿透"),
 ]
 
 for module_path, attr_name, prefix, tag in _route_modules:
@@ -73,5 +87,7 @@ for module_path, attr_name, prefix, tag in _route_modules:
         router.include_router(sub_router, **include_kwargs)
     except ImportError as e:
         logger.warning("路由模块 %s 导入失败,跳过注册: %s", module_path, e)
+    except AppError:
+        raise
     except Exception as e:
         logger.warning("路由模块 %s 注册异常,跳过: %s", module_path, e)

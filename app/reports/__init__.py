@@ -21,8 +21,8 @@ from app.reports.findings import FindingsSummary, group_by_category, group_by_se
 from app.reports.renderers import render, render_html, render_json, render_markdown, render_text
 from app.reports.risk import RiskScore, assess
 from app.reports.templates import (
-    INTERNAL_TEMPLATE,
     FOLLOW_UP_TEMPLATE,
+    INTERNAL_TEMPLATE,
     SPECIAL_TEMPLATE,
     STANDARD_TEMPLATE,
     TEMPLATES,

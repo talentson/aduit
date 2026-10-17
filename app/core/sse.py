@@ -14,8 +14,9 @@ import json
 import time
 import uuid
 from collections import defaultdict
-from dataclasses import dataclass, field
-from typing import Any, AsyncIterator
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from typing import Any
 
 from fastapi import Request
 from fastapi.responses import StreamingResponse
@@ -159,7 +160,7 @@ class SSEBroker:
                 try:
                     msg = await asyncio.wait_for(q.get(), timeout=1.0)
                     yield msg.encode()
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     # 心跳
                     if time.time() - last_heartbeat > self.heartbeat_sec:
                         yield SSEMessage(

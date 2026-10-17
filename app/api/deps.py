@@ -15,6 +15,9 @@ from starlette.requests import Request
 # Round 3: 显式 re-export,让旧代码 `from app.api.deps import get_settings` 仍然工作
 from app.core.config import Settings, get_settings
 from app.core.container import get_container
+from app.core.logging import get_logger
+
+logger = get_logger("audit.deps")
 
 
 # ─── 配置 ───
@@ -95,17 +98,30 @@ async def get_current_user(request: Request):
     except Exception as e:
         raise HTTPException(401, "Invalid credentials") from e
 
-    # R92: 检查 token 是否被吊销(与 auth.py check_token_revoked 逻辑一致)
-    try:
-        from app.core.token_blacklist import get_blacklist
-        jti = payload.get("jti")
-        if jti and get_blacklist().is_revoked(jti):
+    # R92: 检查 token 是否被吊销
+    # P1 修复: 原实现把整个黑名单检查包在 `except Exception: pass` 里
+    # ("黑名单不可用不阻塞主流程") —— 这是典型的 fail-open：黑名单后端一旦
+    # 故障(Restart/内存损坏/序列化异常)，**所有已登出的 token 会立即恢复有效**，
+    # 而用户完全无感。吊销能力存在却在故障时静默失效，等于没有。
+    #
+    # 现改为 fail-closed：查询失败即拒绝请求。
+    # 影响面：黑名单后端不可用时用户需重新登录 —— 这是可接受且正确的代价。
+    from app.core.token_blacklist import get_blacklist
+    jti = payload.get("jti")
+    if jti:
+        try:
+            revoked = get_blacklist().is_revoked(jti)
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.error(
+                "token 黑名单查询失败，按吊销处理 (jti=%s): %s", jti, e, exc_info=True
+            )
+            raise HTTPException(
+                503, "会话校验服务暂时不可用，请稍后重试"
+            ) from e
+        if revoked:
             raise HTTPException(401, "Token has been revoked")
-    except HTTPException:
-        raise
-    except Exception:
-        # 黑名单不可用不阻塞主流程
-        pass
 
     user_id = payload.get("sub")
     role = payload.get("role", "user")
@@ -123,6 +139,7 @@ async def get_active_user(
 ):
     """验证 token 并从数据库获取完整用户对象。"""
     from sqlalchemy import select
+
     from app.infrastructure.models import User
 
     user_info = await get_current_user(request)

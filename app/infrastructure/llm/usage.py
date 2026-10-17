@@ -11,9 +11,8 @@ from __future__ import annotations
 import threading
 import time
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
-
 
 # 估算价格(USD per 1K tokens, 2024-Q4 公开价格,实际以厂商为准)
 PRICING_USD_PER_1K: dict[str, dict[str, float]] = {

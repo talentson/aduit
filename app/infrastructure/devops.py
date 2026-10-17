@@ -15,15 +15,14 @@ import os
 import subprocess
 import time
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
 
-class DeploymentStatus(str, Enum):
+class DeploymentStatus(StrEnum):
     """部署状态。"""
     PENDING = "pending"
     IN_PROGRESS = "in_progress"
@@ -226,7 +225,7 @@ class RollbackManager:
             f"2. 备份 {current_version} 数据库 schema 与数据",
             f"3. 切换到 {target} 配置/镜像",
             f"4. 启动 {target} 服务",
-            f"5. 等待健康检查通过(超时 60s)",
+            "5. 等待健康检查通过(超时 60s)",
             "6. 验证关键接口",
             "7. 恢复流量",
             "8. 通知运维群",
@@ -288,7 +287,7 @@ class FeatureFlag:
         if self.rollout_pct <= 0:
             return False
         # 用 hash 取模
-        h = int(hashlib.sha1(f"{self.name}:{user_id}".encode("utf-8")).hexdigest()[:8], 16)
+        h = int(hashlib.sha1(f"{self.name}:{user_id}".encode(), usedforsecurity=False).hexdigest()[:8], 16)
         bucket = h % 100
         return bucket < self.rollout_pct
 

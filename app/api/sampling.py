@@ -126,7 +126,7 @@ async def systematic_sampling(request: Request, body: SystematicSamplingRequest)
 async def list_methods(request: Request):
     """MT-2: 获取可用抽样方法列表。"""
     from app.api.schemas import SamplingMethodInfo
-    
+
     methods = [SamplingMethodInfo(**m) for m in AVAILABLE_METHODS]
     payload = SamplingMethodsResponse(
         methods=methods,

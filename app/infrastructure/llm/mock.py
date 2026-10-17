@@ -11,23 +11,20 @@ from __future__ import annotations
 import asyncio
 import random
 import re
-from typing import Any, Awaitable, Callable
-
-from app.infrastructure.llm.types import LLMResponse, Message, Usage
-
+from typing import Any
 
 # 审计问题模式 - 与 rule_engine 协同
 _AUDIT_PATTERNS: list[tuple[re.Pattern[str], dict[str, str]]] = [
-    (re.compile(r"化整为零|拆分标段|肢解"), {"type": "化整为零规避招标", "severity": "high", "regulation": "《招标投标法》第三条"}),
-    (re.compile(r"白条入账|无票支出"), {"type": "白条入账", "severity": "high", "regulation": "《会计法》第十四条"}),
-    (re.compile(r"小金库|账外账"), {"type": "小金库", "severity": "high", "regulation": "《审计法》第十八条"}),
-    (re.compile(r"虚报|虚列"), {"type": "虚列支出", "severity": "high", "regulation": "《财政违法行为处罚处分条例》"}),
-    (re.compile(r"围标|串标|陪标"), {"type": "围标串标", "severity": "high", "regulation": "《招标投标法》第三十二条"}),
-    (re.compile(r"阴阳合同"), {"type": "阴阳合同", "severity": "high", "regulation": "《合同法》/《民法典》"}),
-    (re.compile(r"截留|挪用"), {"type": "截留挪用专项资金", "severity": "high", "regulation": "《审计法》第十七条"}),
-    (re.compile(r"违规分包|违法分包"), {"type": "违规分包", "severity": "medium", "regulation": "《建筑法》"}),
-    (re.compile(r"重复计费|重复报销"), {"type": "重复计费", "severity": "high", "regulation": "《会计法》第十四条"}),
-    (re.compile(r"三公经费|公款吃喝"), {"type": "三公经费违规", "severity": "medium", "regulation": "《党政机关厉行节约反对浪费条例》"}),
+    (re.compile(r"化整为零|拆分标段|肢解"), {"type": "化整为零规避招标", "category": "招投标审计", "severity": "high", "regulation": "《招标投标法》第三条"}),
+    (re.compile(r"白条入账|无票支出"), {"type": "白条入账", "category": "财务审计", "severity": "high", "regulation": "《会计法》第十四条"}),
+    (re.compile(r"小金库|账外账"), {"type": "小金库", "category": "财务审计", "severity": "high", "regulation": "《审计法》第十八条"}),
+    (re.compile(r"虚报|虚列"), {"type": "虚列支出", "category": "财务审计", "severity": "high", "regulation": "《财政违法行为处罚处分条例》"}),
+    (re.compile(r"围标|串标|陪标"), {"type": "围标串标", "category": "招投标审计", "severity": "high", "regulation": "《招标投标法》第三十二条"}),
+    (re.compile(r"阴阳合同"), {"type": "阴阳合同", "category": "合同审计", "severity": "high", "regulation": "《合同法》/《民法典》"}),
+    (re.compile(r"截留|挪用"), {"type": "截留挪用专项资金", "category": "资金审计", "severity": "high", "regulation": "《审计法》第十七条"}),
+    (re.compile(r"违规分包|违法分包"), {"type": "违规分包", "category": "工程审计", "severity": "medium", "regulation": "《建筑法》"}),
+    (re.compile(r"重复计费|重复报销"), {"type": "重复计费", "category": "财务审计", "severity": "high", "regulation": "《会计法》第十四条"}),
+    (re.compile(r"三公经费|公款吃喝"), {"type": "三公经费违规", "category": "经费审计", "severity": "medium", "regulation": "《党政机关厉行节约反对浪费条例》"}),
 ]
 
 
@@ -38,10 +35,12 @@ def _analyze_audit_text(text: str) -> str:
     for pat, info in _AUDIT_PATTERNS:
         if pat.search(text):
             issues.append({
-                "type": info["type"],
+                "issue": info["type"],
+                "category": info.get("category", "其他"),
                 "severity": info["severity"],
-                "regulation": info["regulation"],
+                "regulation_basis": info["regulation"],
                 "description": f"检测到关键词匹配: {pat.pattern}",
+                "source": "llm",
             })
     if not issues:
         # 通用回应
@@ -90,7 +89,7 @@ class MockProvider:
     def _maybe_error(self) -> None:
         if self._error_rate > 0 and random.random() < self._error_rate:
             from app.core.exceptions import LLMConnectionError
-            raise LLMConnectionError(f"mock_provider_simulated_error")
+            raise LLMConnectionError("mock_provider_simulated_error")
 
     async def chat(self, messages: list[dict[str, Any]], temperature: float = 0.1) -> str:
         await self._maybe_simulate()

@@ -6,13 +6,14 @@ from __future__ import annotations
 
 import threading
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from enum import Enum
-from typing import Any, Callable
+from enum import StrEnum
+from typing import Any
 
 
-class NotificationLevel(str, Enum):
+class NotificationLevel(StrEnum):
     """通知级别。"""
 
     INFO = "info"

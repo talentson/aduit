@@ -7,18 +7,18 @@
 """
 from __future__ import annotations
 
-import asyncio
 import functools
 import time
 import uuid
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Callable
+from typing import Any
 
 from app.core.sse import get_sse_broker
 from app.core.websocket import (
-    WSMessage, WebSocketBroker, get_ws_broker, TaskProgressBroadcaster,
+    TaskProgressBroadcaster,
+    get_ws_broker,
 )
-
 
 # 全局 broadcaster
 _broadcaster: TaskProgressBroadcaster | None = None

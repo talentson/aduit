@@ -22,15 +22,14 @@ R8 增强 (2026-06-06):
 """
 from __future__ import annotations
 
-import os
+import asyncio
 import socket
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.exceptions import HTTPException as FastAPIHTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from slowapi.errors import RateLimitExceeded
 
 from app.api.v1.router import router as v1_router
@@ -41,8 +40,135 @@ from app.core.logging import get_logger, setup_logging
 from app.core.middleware_setup import register_middlewares
 from app.core.startup import run_startup_checks
 
-
 logger = get_logger("audit")
+
+
+async def _init_database(settings, db):
+    try:
+        await db.init()
+        logger.info("数据库初始化完成 (%s)", "sqlite" if settings.is_sqlite else "postgresql")
+    except Exception as e:
+        logger.critical("数据库初始化失败，服务无法启动: %s", e, exc_info=True)
+        raise
+
+
+async def _init_default_admin(settings, db):
+    try:
+        from app.scripts.bootstrap import ensure_default_admin, ensure_demo_data
+        await ensure_default_admin(settings, db)
+        try:
+            await ensure_demo_data(settings, db)
+        except Exception as e:
+            logger.warning("演示数据初始化失败 (非致命): %s", e)
+    except Exception as e:
+        logger.error("管理员初始化失败 — 认证功能可能不可用: %s", e, exc_info=True)
+
+
+async def _init_vector_store(container, settings):
+    if container.has("vector_store"):
+        try:
+            vs = container.vector_store()
+            if vs is not None:
+                await vs.initialize(env=settings.env, debug=settings.debug)
+                if vs.is_available():
+                    logger.info("Vector store initialized at startup")
+                else:
+                    logger.warning("Vector store unavailable at startup (degraded mode)")
+        except Exception as e:
+            logger.warning("Vector store startup init failed (non-fatal): %s", e)
+
+
+def _init_llm_manager(container, settings):
+    if container.has("llm_manager"):
+        try:
+            mgr = container.llm_manager()
+            if mgr is not None:
+                mgr.ensure_provider()
+                logger.info("LLM provider initialized at startup: %s", settings.llm_provider)
+        except Exception as e:
+            logger.warning("LLM provider startup init failed (non-fatal): %s", e)
+
+
+def _load_knowledge_graph():
+    try:
+        from app.core.knowledge_graph import get_global_graph
+        g = get_global_graph()
+        if g.load("./data/knowledge_graph.json"):
+            logger.info("知识图谱已加载: %s", g.stats())
+        else:
+            logger.info("知识图谱无已保存数据，待构建")
+    except Exception as e:
+        logger.warning("知识图谱加载失败 (非致命): %s", e)
+
+
+async def _init_knowledge_base(container):
+    try:
+        from app.core.knowledge_init import get_global_initializer
+        ks = container.knowledge_service() if container.is_initialized("knowledge_service") else None
+        initializer = get_global_initializer(ks)
+        stats = await initializer.initialize()
+        if stats.get("errors"):
+            logger.warning("知识库初始化部分失败: %s", stats.get("errors"))
+        else:
+            logger.info(
+                "知识库初始化完成: seed=%d vectors=%d graph_entities=%d semantic=%s",
+                stats.get("seed_loaded", 0),
+                stats.get("vectors_built", 0),
+                stats.get("graph_entities", 0),
+                stats.get("semantic_embedding", False),
+            )
+    except Exception as e:
+        logger.warning("知识库自动初始化失败 (非致命,将使用空库): %s", e, exc_info=True)
+
+
+def _init_case_library():
+    try:
+        from app.api.cases import init_case_library
+        total = init_case_library()
+        logger.info("审计案例库已就绪: %d 条案例", total)
+    except Exception as e:
+        logger.warning("审计案例库初始化失败 (非致命): %s", e, exc_info=True)
+
+
+async def _shutdown_llm_manager(container):
+    if container.is_initialized("llm_manager"):
+        try:
+            mgr = container.llm_manager()
+            if mgr is not None and not getattr(mgr, "_closed", True):
+                await mgr.aclose()
+                logger.info("LLM manager closed")
+        except Exception as e:
+            logger.warning("关闭 LLM 管理器时出错: %s", e)
+
+
+async def _shutdown_vector_store(container):
+    if container.is_initialized("vector_store"):
+        try:
+            vs = container.vector_store()
+            if vs is not None and getattr(vs, "_initialized", False):
+                await vs.aclose()
+                logger.info("Vector store closed")
+        except Exception as e:
+            logger.warning("关闭向量存储时出错: %s", e)
+
+
+async def _shutdown_cache(container):
+    if container.is_initialized("cache"):
+        try:
+            cache = container.cache()
+            if cache is not None and hasattr(cache, "aclose"):
+                await cache.aclose()
+                logger.info("Cache closed")
+        except Exception as e:
+            logger.warning("关闭缓存时出错: %s", e)
+
+
+async def _shutdown_database(db):
+    try:
+        await db.close()
+        logger.info("数据库连接已关闭")
+    except Exception as e:
+        logger.warning("关闭数据库时出错: %s", e)
 
 
 @asynccontextmanager
@@ -58,26 +184,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     settings = container.settings()
     db = container.database()
 
-    # 1. 数据库初始化 — 快速失败，不降级
-    try:
-        await db.init()
-        logger.info("数据库初始化完成 (%s)", "sqlite" if settings.is_sqlite else "postgresql")
-    except Exception as e:
-        logger.critical("数据库初始化失败，服务无法启动: %s", e, exc_info=True)
-        raise
+    await _init_database(settings, db)
+    await _init_default_admin(settings, db)
+    await _init_vector_store(container, settings)
+    await asyncio.to_thread(_init_llm_manager, container, settings)
+    await asyncio.to_thread(_load_knowledge_graph)
+    await _init_knowledge_base(container)
+    await asyncio.to_thread(_init_case_library)
 
-    # 2. 默认管理员
     try:
-        from app.scripts.bootstrap import ensure_default_admin, ensure_demo_data
-        await ensure_default_admin(settings, db)
-        # 演示数据非关键
-        try:
-            await ensure_demo_data(settings, db)
-        except Exception as e:
-            logger.warning("演示数据初始化失败 (非致命): %s", e)
+        from app.workflow.engine import get_workflow_engine
+        engine = get_workflow_engine()
+        await engine._load_from_db()
     except Exception as e:
-        logger.error("管理员初始化失败 — 认证功能可能不可用: %s", e, exc_info=True)
-        # 管理员初始化失败不阻断启动（可能是首次启动数据库连接问题）
+        logger.warning("工作流引擎恢复失败 (非致命): %s", e)
 
     logger.info(
         "服务就绪 - 端口: %s | 环境: %s | 调试: %s",
@@ -86,13 +206,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     yield
 
-    # 关闭
     logger.info("正在关闭服务...")
     try:
-        await db.close()
-        logger.info("数据库连接已关闭")
-    except Exception as e:
-        logger.warning("关闭数据库时出错: %s", e)
+        await asyncio.sleep(1.0)
+    except asyncio.CancelledError:
+        pass
+
+    await _shutdown_llm_manager(container)
+    await _shutdown_vector_store(container)
+    await _shutdown_cache(container)
+    await _shutdown_database(db)
 
 
 def create_app() -> FastAPI:
@@ -144,26 +267,129 @@ def create_app() -> FastAPI:
         """Liveness 探针 - 进程是否还活着。永远返回 200。"""
         return JSONResponse({"status": "ok", "version": settings.version})
 
-    @app.get("/readyz", include_in_schema=False)
-    async def _readyz():
-        """Readiness 探针 - 服务是否已就绪接收流量。"""
+    # R71-R80: readiness probe timeout — each dependency check capped at <1s
+    # so a hung DB/LLM/vector call cannot stall k8s rollout.
+    _READY_CHECK_TIMEOUT_S = 0.9
+
+    async def _check_dependency_with_timeout(name: str, coro) -> dict:
+        """Run a single dependency health check with a hard timeout.
+
+        Returns a dict: {"name": name, "status": "ok"|"down", ...detail}.
+        Never raises — timeouts/failures are captured as "down".
+        """
         try:
+            result = await asyncio.wait_for(coro, timeout=_READY_CHECK_TIMEOUT_S)
+            return {"name": name, "status": "ok", **(result or {})}
+        except TimeoutError:
+            return {"name": name, "status": "down", "reason": "timeout"}
+        except Exception as e:  # noqa: BLE001
+            return {"name": name, "status": "down", "reason": str(e)}
+
+    async def _collect_dependency_statuses() -> dict:
+        """Collect status of all critical dependencies in parallel.
+
+        Checks: database, cache, vector_store, llm.
+        Each check is independently timeout-protected.
+        """
+        async def _check_db() -> dict:
             db = container.database()
             health = await db.health()
-            if health.get("status") != "connected":
-                return JSONResponse(
-                    status_code=503,
-                    content={"status": "not_ready", "reason": "database", "detail": health},
-                )
-            return JSONResponse({"status": "ready"})
-        except Exception as e:
+            return {"detail": health}
+
+        async def _check_cache() -> dict:
+            cache = container.cache()
+            health = await cache.health()
+            return {"detail": health}
+
+        async def _check_vector() -> dict:
+            try:
+                from app.infrastructure.vector.store import chromadb_pool
+                return {"healthy": chromadb_pool.is_healthy()}
+            except Exception as e:  # noqa: BLE001
+                return {"healthy": False, "reason": str(e)}
+
+        async def _check_llm() -> dict:
+            if not container.has("llm_manager"):
+                return {"available": False, "reason": "llm_manager not registered"}
+            mgr = container.llm_manager()
+            primary = getattr(mgr, "primary", None)
+            provider = getattr(primary, "provider_name", None) if primary else None
+            return {"available": mgr is not None, "provider": provider}
+
+        db_status, cache_status, vector_status, llm_status = await asyncio.gather(
+            _check_dependency_with_timeout("database", _check_db()),
+            _check_dependency_with_timeout("cache", _check_cache()),
+            _check_dependency_with_timeout("vector_store", _check_vector()),
+            _check_dependency_with_timeout("llm", _check_llm()),
+        )
+        return {
+            "database": db_status,
+            "cache": cache_status,
+            "vector_store": vector_status,
+            "llm": llm_status,
+        }
+
+    @app.get("/readyz", include_in_schema=False)
+    async def _readyz():
+        """Readiness 探针 - 服务是否已就绪接收流量。
+
+        R71-R80: checks all critical dependencies (DB, cache, vector, LLM)
+        in parallel with a <1s per-check timeout. DB/cache are required for
+        readiness; vector/LLM degraded states do not block traffic.
+        """
+        try:
+            deps = await _collect_dependency_statuses()
+        except Exception as e:  # noqa: BLE001
             return JSONResponse(
                 status_code=503,
                 content={"status": "not_ready", "reason": str(e)},
             )
 
+        db_ok = deps["database"]["status"] == "ok"
+        cache_ok = deps["cache"]["status"] == "ok"
+        if not (db_ok and cache_ok):
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "status": "not_ready",
+                    "reason": "critical dependency down",
+                    "dependencies": deps,
+                },
+            )
+        return JSONResponse({"status": "ready", "dependencies": deps})
+
+    @app.get("/healthz/dependencies", include_in_schema=False)
+    async def _healthz_dependencies():
+        """R71-R80: per-dependency status breakdown.
+
+        Returns the status of each dependency (database, cache, vector_store,
+        llm) with a top-level 'status' of 'ok'/'degraded'/'down'. Always 200
+        so it can be used for diagnostics without triggering alerts.
+        """
+        deps = await _collect_dependency_statuses()
+        statuses = [d["status"] for d in deps.values()]
+        if all(s == "ok" for s in statuses):
+            overall = "ok"
+        elif any(s == "down" for s in statuses):
+            overall = "degraded"
+        else:
+            overall = "degraded"
+        return JSONResponse({"status": overall, "dependencies": deps})
+
+
+    # 9. Prometheus /metrics 端点
+    @app.get("/metrics", include_in_schema=False)
+    async def _prometheus_metrics():
+        """Prometheus 指标端点 - 暴露所有收集的指标。"""
+        from app.observability.prometheus_metrics import generate_metrics, get_content_type
+        return PlainTextResponse(
+            content=generate_metrics(),
+            media_type=get_content_type(),
+        )
 
     # 8. 异常处理 — 单一权威 handler,无死代码
+    from fastapi.exceptions import RequestValidationError
+
     from app.api.error_handler import (
         app_error_handler,
         http_exception_handler,
@@ -171,7 +397,6 @@ def create_app() -> FastAPI:
         unhandled_exception_handler,
         validation_exception_handler,
     )
-    from fastapi.exceptions import RequestValidationError
 
     app.add_exception_handler(FastAPIHTTPException, http_exception_handler)
     app.add_exception_handler(AppError, app_error_handler)
@@ -220,6 +445,10 @@ def run() -> None:
       - 移除模块级 app 实例化,在 run() 内部创建
       - 端口检测内联,消除 scripts/port_check 依赖
       - 使用 uvicorn.run(app, ...) 传入 app 对象,避免二次 import
+
+    R1 修复 (2026-06-23):
+      - 恢复模块级 app 单例,使 `uvicorn app.main:app` 可用
+      - 懒加载: 仅在 import 时创建一次,后续 run() 复用
     """
     import uvicorn
     settings = get_settings()
@@ -237,8 +466,12 @@ def run() -> None:
         port = new_port
         print(f"[INFO] 自动切换到端口 {port}")
 
-    # R3: 在 run() 内部创建 app,避免模块级导入时立即初始化
-    app = create_app()
+    # R12: Reuse module-level app singleton (already created at import time).
+    # Avoids double initialization (container, settings, startup checks).
+    global app
+    if app is None:
+        # Fallback: module-level init failed, retry now for a clear error
+        app = create_app()
 
     uvicorn.run(
         app,
@@ -247,6 +480,18 @@ def run() -> None:
         reload=False,  # R0: 禁用 reload 避免双重进程 SQLite 锁
         workers=1,  # 单 worker 避免 SQLite 锁
     )
+
+
+# ─── R1: 模块级 app 单例 ───
+# 使 `uvicorn app.main:app` 能直接启动。
+# 使用 try-except 保护: 配置错误时不污染模块导入,让 uvicorn 报清晰错误。
+try:
+    app = create_app()
+except Exception as _app_init_exc:  # pragma: no cover - 启动失败路径
+    # 不抛出,让 uvicorn 加载时给出明确错误,而非 ImportError
+    app = None  # type: ignore[assignment]
+    import sys
+    print(f"[FATAL] 应用初始化失败: {_app_init_exc}", file=sys.stderr)
 
 
 if __name__ == "__main__":

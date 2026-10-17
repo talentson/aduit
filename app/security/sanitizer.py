@@ -4,13 +4,9 @@
 """
 from __future__ import annotations
 
-import html
 import os
 import re
 import unicodedata
-from pathlib import Path
-from typing import Any
-
 
 # 危险 HTML 标签与属性黑名单
 _DANGEROUS_TAGS = {

@@ -16,6 +16,10 @@ from typing import Any
 from app.core.config import Settings
 from app.core.logging import get_logger
 
+# R31: imported lazily-safe (types.py and cache.py have no dependency back to manager)
+from app.infrastructure.llm.cache import LLMCache
+from app.infrastructure.llm.types import LLMResponse
+
 logger = get_logger("audit.llm")
 
 
@@ -39,6 +43,8 @@ class LLMManager:
         # 失败计数(用于降级决策)
         self._primary_failures: int = 0
         self._last_failure: float = 0.0
+        # R31: LLM response cache (lazily created, configurable via settings)
+        self._cache: Any = None
 
     @property
     def primary(self):
@@ -101,47 +107,92 @@ class LLMManager:
                 self._fallback = None
             return self._fallback
 
+    def _get_cache(self) -> Any:
+        """R31: lazily create the LLM response cache (singleton per manager).
+
+        Returns None when caching is disabled via settings. Uses getattr with
+        defaults so managers constructed with partial/mock settings still work.
+        """
+        if not getattr(self._settings, "llm_cache_enabled", True):
+            return None
+        if self._cache is None:
+            ttl = float(getattr(self._settings, "llm_cache_ttl", 300))
+            max_size = int(getattr(self._settings, "llm_cache_max_size", 256))
+            self._cache = LLMCache(max_size=max_size, default_ttl=ttl, enabled=True)
+        return self._cache
+
     async def _chat_with_fallback(
         self, call: str, messages: list[dict], **kwargs: Any
     ) -> str:
         """主调用 → 失败 → fallback。
 
-        认证错误时,主 provider 立即降级到 mock(不再等 fallback)
+        R48: 错误分类驱动 fallback 决策:
+          - 认证错误 (401/403): 立即降级到 mock (fallback provider 大概率同问题)
+          - 永久错误 (400/404): 立即 fallback 到下一个 provider
+          - 瞬时错误 (timeout/429/503): provider 层已重试耗尽, fallback 到下一个 provider
         """
         provider = self.ensure_provider()
         try:
             method = getattr(provider, call)
             result = await method(messages, **kwargs)
             # 成功:重置失败计数
-            if self._primary_failures > 0:
-                logger.info("primary LLM 恢复,重置失败计数")
-                self._primary_failures = 0
+            with self._lock:
+                if self._primary_failures > 0:
+                    logger.info("primary LLM 恢复,重置失败计数")
+                    self._primary_failures = 0
             return result
         except Exception as e:
-            self._primary_failures += 1
+            with self._lock:
+                self._primary_failures += 1
             try:
                 self._last_failure = asyncio.get_event_loop().time()
             except RuntimeError:
                 import time
                 self._last_failure = time.time()
+            # R41/R48: classify error to drive fallback decision
+            error_type = self._classify_error(e)
             # 检测认证错误(401/403),基于异常类型而非字符串匹配
             is_auth_error = self._is_auth_error(e)
             if is_auth_error and self._should_fallback_to_mock_on_auth_error():
                 logger.warning(
-                    "primary LLM 认证错误 (%s),自动降级到 mock: %s",
+                    "R48: primary LLM auth error (permanent), falling back to mock (failures=%d): %s",
                     self._primary_failures, e,
                 )
                 from app.infrastructure.llm.mock import MockProvider
-                mock = MockProvider(self._settings)
+                mock = MockProvider()
                 method = getattr(mock, call)
                 return await method(messages, **kwargs)
-            logger.warning("primary LLM 失败 (%s): %s;尝试 fallback", self._primary_failures, e)
+            # R48: permanent errors fall back immediately (no retry - provider already tried)
+            # R48: transient errors also fall back (retries exhausted in provider layer)
+            logger.warning(
+                "R48: primary LLM failed (type=%s, failures=%d): %s; trying fallback",
+                error_type, self._primary_failures, e,
+            )
             fb = self.ensure_fallback()
             if fb is None:
                 logger.error("无 fallback 可用,抛出原异常")
                 raise
             method = getattr(fb, call)
             return await method(messages, **kwargs)
+
+    @staticmethod
+    def _classify_error(exc: Exception) -> str:
+        """R41: Classify an LLM error as 'transient', 'permanent', or 'unknown'.
+
+        Delegates to the provider-level classifier when available so the
+        manager and provider stay consistent.
+        """
+        try:
+            from app.infrastructure.llm.provider import _classify_llm_error
+            return _classify_llm_error(exc)
+        except Exception:
+            # Fallback: simple heuristic based on exception type/message
+            msg = str(exc).lower()
+            if "timeout" in msg or "超时" in msg:
+                return "transient"
+            if "auth" in msg or "认证" in msg or "401" in msg or "403" in msg:
+                return "permanent"
+            return "unknown"
 
     @staticmethod
     def _is_auth_error(exc: Exception) -> bool:
@@ -195,22 +246,45 @@ class LLMManager:
     async def _stream_with_fallback(
         self, call: str, messages: list[dict], **kwargs: Any
     ):
-        """流式主调用 → 失败 → fallback。"""
+        """流式主调用 → 失败 → fallback。
+
+        R45: 流式错误恢复策略:
+          - 若主 provider 已输出过 chunk 后才失败,不再 fallback,避免重复/冲突输出
+          - 仅在主 provider 首次输出前失败时才降级到 fallback
+          - 瞬时错误在 provider 层已重试,到达此处说明重试已耗尽
+        """
         provider = self.ensure_provider()
+        yielded_any = False
         try:
             method = getattr(provider, call)
             async for chunk in method(messages, **kwargs):
+                yielded_any = True
                 yield chunk
-            if self._primary_failures > 0:
-                self._primary_failures = 0
+            with self._lock:
+                if self._primary_failures > 0:
+                    logger.info("primary LLM 流式恢复,重置失败计数")
+                    self._primary_failures = 0
         except Exception as e:
-            self._primary_failures += 1
+            with self._lock:
+                self._primary_failures += 1
             try:
                 self._last_failure = asyncio.get_event_loop().time()
             except RuntimeError:
                 import time
                 self._last_failure = time.time()
-            logger.warning("primary LLM 流式失败: %s;尝试 fallback", e)
+            # R41: classify error for observability
+            error_type = self._classify_error(e)
+            # R45: 主流已输出过 chunk,不再 fallback,避免重复/冲突输出
+            if yielded_any:
+                logger.warning(
+                    "R45: primary LLM stream failed mid-stream (type=%s, already yielded), not falling back: %s",
+                    error_type, e,
+                )
+                raise
+            logger.warning(
+                "R45: primary LLM stream failed (type=%s, no output yet), trying fallback: %s",
+                error_type, e,
+            )
             fb = self.ensure_fallback()
             if fb is None:
                 raise
@@ -221,12 +295,39 @@ class LLMManager:
     async def chat(
         self, messages: list[dict], temperature: float = 0.1, **kwargs: Any
     ) -> str:
-        """调用 LLM 生成回复 — 自动 fallback。"""
+        """调用 LLM 生成回复 — 自动 fallback。
+
+        R31: 检查响应缓存 BEFORE 发起 API 调用,命中则直接返回缓存内容,
+        避免重复请求相同 prompt(审计场景中同一法规/问题会被反复分析)。
+        流式 chat_stream 不走缓存(逐 chunk 输出无法整体复用)。
+        """
         if self._closed:
             raise RuntimeError("LLMManager 已关闭")
-        return await self._chat_with_fallback(
+        # R31: cache lookup before any network call
+        cache = self._get_cache()
+        model = getattr(self._settings, "chat_model", "")
+        max_tokens = getattr(self._settings, "llm_max_tokens", None)
+        if cache is not None:
+            cached = cache.get(messages, temperature, model, max_tokens)
+            if cached is not None:
+                logger.debug("LLM cache hit, skip API call (model=%s)", model)
+                return cached.content
+        # cache miss -> call provider (with fallback)
+        result = await self._chat_with_fallback(
             "chat", messages, temperature=temperature, **kwargs
         )
+        # R31: store successful response for future hits (only cache str results)
+        if cache is not None and isinstance(result, str):
+            try:
+                response = LLMResponse(
+                    content=result,
+                    model=model,
+                    provider=getattr(self._settings, "llm_provider", ""),
+                )
+                cache.set(messages, temperature, model, response, max_tokens=max_tokens)
+            except Exception as e:
+                logger.debug("LLM cache store skipped: %s", e)
+        return result
 
     async def chat_stream(
         self, messages: list[dict], temperature: float = 0.1, **kwargs: Any
@@ -239,6 +340,47 @@ class LLMManager:
         ):
             yield chunk
 
+    def warm_cache(self, entries: list[dict]) -> int:
+        """R32: 预热 LLM 缓存 — 用已知的 (messages, temperature, response) 填充缓存。
+
+        每个 entry 是 dict,支持字段:messages(list[dict])、temperature(float,
+        默认 0.1)、response(str)、max_tokens(int, 默认 settings.llm_max_tokens)。
+        返回成功写入的条目数。用于启动时预热常见审计查询,使首次请求也命中缓存。
+        """
+        cache = self._get_cache()
+        if cache is None:
+            return 0
+        model = getattr(self._settings, "chat_model", "")
+        default_max_tokens = getattr(self._settings, "llm_max_tokens", None)
+        count = 0
+        for e in entries:
+            try:
+                msgs = e.get("messages")
+                resp_text = e.get("response")
+                if not msgs or resp_text is None:
+                    continue
+                temp = float(e.get("temperature", 0.1))
+                mt = e.get("max_tokens", default_max_tokens)
+                response = LLMResponse(
+                    content=resp_text,
+                    model=model,
+                    provider=getattr(self._settings, "llm_provider", ""),
+                )
+                cache.set(msgs, temp, model, response, max_tokens=mt)
+                count += 1
+            except Exception as ex:
+                logger.debug("warm_cache skip entry: %s", ex)
+        if count:
+            logger.info("LLM cache warmed with %d entries", count)
+        return count
+
+    def cache_stats(self) -> dict:
+        """R31: 返回 LLM 缓存统计(缓存禁用时返回 enabled=False)。"""
+        cache = self._get_cache()
+        if cache is None:
+            return {"enabled": False}
+        return cache.snapshot()
+
     async def embed(self, text: str) -> list[float]:
         """生成文本嵌入向量。"""
         if self._closed:
@@ -247,18 +389,25 @@ class LLMManager:
         return await provider.embed(text)
 
     async def aclose(self) -> None:
-        """关闭底层 provider(释放 httpx 连接池等)。"""
+        """关闭底层 provider(释放 httpx 连接池等)。
+
+        先在锁内收集待关闭的 provider 并清空引用,释放锁后再 await close,
+        避免在 await 时持有同步锁(threading.Lock)导致死锁风险。
+        """
+        to_close: list[tuple[str, Any]] = []
         with self._lock:
             for name, attr in (("primary", "_primary"), ("fallback", "_fallback")):
                 p = getattr(self, attr)
                 if p is not None and hasattr(p, "aclose"):
-                    try:
-                        await p.aclose()
-                    except Exception as e:
-                        logger.warning("关闭 LLM %s 失败: %s", name, e)
+                    to_close.append((name, p))
                 setattr(self, attr, None)
             self._closed = True
-            logger.info("LLMManager 已关闭")
+        for name, p in to_close:
+            try:
+                await p.aclose()
+            except Exception as e:
+                logger.warning("关闭 LLM %s 失败: %s", name, e)
+        logger.info("LLMManager 已关闭")
 
 
 def _create_provider(settings: Settings):
@@ -301,7 +450,7 @@ def _create_provider_with_name(name: str, settings: Settings):
         from app.infrastructure.llm.mock import MockProvider
         logger.warning("LLM 使用 Mock Provider — AI 功能返回模拟数据,非真实分析。"
                        "生产环境请配置 DEEPSEEK_API_KEY 并设置 LLM_PROVIDER=openai")
-        return MockProvider(settings)
+        return MockProvider()
 
     # OpenAI 兼容模式 (DeepSeek 等)
     if not settings.deepseek_api_key:
@@ -318,4 +467,10 @@ def _create_provider_with_name(name: str, settings: Settings):
         timeout=settings.llm_request_timeout,
         max_tokens=settings.llm_max_tokens,
         circuit_timeout=settings.llm_circuit_timeout,
+        # R41-R50: pass new reliability settings (getattr defaults for partial settings)
+        stream_timeout=getattr(settings, "llm_stream_timeout", None),
+        max_retries=getattr(settings, "llm_retry_max_attempts", 3),
+        retry_base_delay=getattr(settings, "llm_retry_base_delay", 1.0),
+        retry_max_delay=getattr(settings, "llm_retry_max_delay", 8.0),
+        circuit_failure_threshold=getattr(settings, "llm_circuit_failure_threshold", 5),
     )

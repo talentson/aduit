@@ -28,12 +28,53 @@ except ImportError:
 logger = get_logger("audit.error")
 
 
+# R71-R80: error classification — group exceptions into stable categories so
+# logs/metrics can aggregate by class rather than by raw exception message.
+def _classify_error(exc: BaseException) -> str:
+    """Map an exception to a stable category string for grouping.
+
+    Categories: validation, auth, not_found, rate_limited, timeout,
+    connection, internal. Falls back to the exception type name.
+    """
+    exc_type = type(exc).__name__
+    name_lower = exc_type.lower()
+    if "validation" in name_lower or "valueerror" in name_lower:
+        return "validation"
+    if "auth" in name_lower or "permission" in name_lower or "forbidden" in name_lower:
+        return "auth"
+    if "notfound" in name_lower or "notfounderror" in name_lower:
+        return "not_found"
+    if "ratelimit" in name_lower or "throttle" in name_lower:
+        return "rate_limited"
+    if "timeout" in name_lower or "cancelled" in name_lower:
+        return "timeout"
+    if "connection" in name_lower or "operational" in name_lower:
+        return "connection"
+    return "internal"
+
+
 def _get_request_id() -> str:
     """安全获取 request_id,中间件不可用时返回 '-'。"""
     try:
         return request_id_var.get("-")
     except Exception:
         return "-"
+
+
+def _get_user_id(request: Request) -> str:
+    """R71-R80: best-effort extraction of user_id from request state.
+
+    Reads request.state.current_user if it was populated by auth middleware.
+    Never raises and never performs auth (the original error must not be
+    masked by an auth failure).
+    """
+    try:
+        user = getattr(request.state, "current_user", None)
+        if user and isinstance(user, dict):
+            return str(user.get("id", "") or "")
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
 
 
 def _format_response(
@@ -60,6 +101,7 @@ async def http_exception_handler(
 ) -> JSONResponse:
     """FastAPI HTTPException 专用 handler(替代死代码)。"""
     rid = _get_request_id()
+    uid = _get_user_id(request)
     detail = exc.detail
     if isinstance(detail, dict):
         message = detail.get("message", str(detail))
@@ -69,13 +111,15 @@ async def http_exception_handler(
         data = None
     if exc.status_code >= 500:
         logger.error(
-            "request_id=%s | HTTP %s | path=%s | message=%s",
-            rid, exc.status_code, request.url.path, message,
+            "request_id=%s | HTTP %s | method=%s | path=%s | user_id=%s | category=%s | message=%s",
+            rid, exc.status_code, request.method, request.url.path, uid,
+            _classify_error(exc), message,
         )
     elif exc.status_code >= 400:
         logger.warning(
-            "request_id=%s | HTTP %s | path=%s | message=%s",
-            rid, exc.status_code, request.url.path, message,
+            "request_id=%s | HTTP %s | method=%s | path=%s | user_id=%s | category=%s | message=%s",
+            rid, exc.status_code, request.method, request.url.path, uid,
+            _classify_error(exc), message,
         )
     return _format_response(
         code=exc.status_code, message=message, request=request,
@@ -89,17 +133,23 @@ async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
     R15 增强:
       - 包含 exc.details 字段(若有),便于前端获取业务级上下文
       - status_code >= 500 时升级到 error 级别
+    R71-R80 增强:
+      - 日志包含 method / user_id / category 上下文
     """
     rid = _get_request_id()
+    uid = _get_user_id(request)
+    category = _classify_error(exc)
     if exc.status_code >= 500:
         logger.error(
-            "request_id=%s | AppError code=%s status=%s path=%s | %s | details=%s",
-            rid, exc.code, exc.status_code, request.url.path, exc.message, exc.details,
+            "request_id=%s | AppError code=%s status=%s method=%s path=%s user_id=%s category=%s | %s | details=%s",
+            rid, exc.code, exc.status_code, request.method, request.url.path,
+            uid, category, exc.message, exc.details,
         )
     else:
         logger.warning(
-            "request_id=%s | AppError code=%s status=%s path=%s | %s | details=%s",
-            rid, exc.code, exc.status_code, request.url.path, exc.message, exc.details,
+            "request_id=%s | AppError code=%s status=%s method=%s path=%s user_id=%s category=%s | %s | details=%s",
+            rid, exc.code, exc.status_code, request.method, request.url.path,
+            uid, category, exc.message, exc.details,
         )
     return _format_response(
         code=exc.code, message=exc.message, request=request,
@@ -111,11 +161,18 @@ async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
 async def unhandled_exception_handler(
     request: Request, exc: Exception
 ) -> JSONResponse:
-    """真正未匹配的异常 — 500 兜底。"""
+    """真正未匹配的异常 — 500 兜底。
+
+    R71-R80: logs include method, user_id, and error category for grouping.
+    Stack trace is logged (exc_info=True) but never returned to the client.
+    """
     rid = _get_request_id()
+    uid = _get_user_id(request)
+    category = _classify_error(exc)
     logger.error(
-        "request_id=%s | unhandled exception path=%s | %s",
-        rid, request.url.path, exc, exc_info=True,
+        "request_id=%s | unhandled exception method=%s path=%s user_id=%s category=%s type=%s | %s",
+        rid, request.method, request.url.path, uid, category,
+        type(exc).__name__, exc, exc_info=True,
     )
     return _format_response(
         code="internal_error", message="服务器内部错误",
@@ -126,10 +183,11 @@ async def unhandled_exception_handler(
 async def rate_limit_exception_handler(request: Request, exc) -> JSONResponse:
     """slowapi 限流异常。"""
     rid = _get_request_id()
+    uid = _get_user_id(request)
     client_host = request.client.host if request.client else "unknown"
     logger.warning(
-        "request_id=%s | rate limit exceeded: %s %s from %s",
-        rid, request.method, request.url.path, client_host,
+        "request_id=%s | rate limit exceeded: method=%s path=%s user_id=%s from %s category=rate_limited",
+        rid, request.method, request.url.path, uid, client_host,
     )
     response = _format_response(
         code=429, message="请求过于频繁,请稍后再试",
@@ -144,6 +202,7 @@ async def validation_exception_handler(
 ) -> JSONResponse:
     """Pydantic 422 验证错误 — 友好格式化。"""
     rid = _get_request_id()
+    uid = _get_user_id(request)
     errors = exc.errors()
     # 简化错误格式:每个错误只保留 field + msg
     friendly = [
@@ -155,8 +214,8 @@ async def validation_exception_handler(
         for e in errors
     ]
     logger.warning(
-        "request_id=%s | validation error: %d field(s) | path=%s",
-        rid, len(friendly), request.url.path,
+        "request_id=%s | validation error: %d field(s) | method=%s path=%s user_id=%s category=validation",
+        rid, len(friendly), request.method, request.url.path, uid,
     )
     return _format_response(
         code=422, message="请求参数验证失败",

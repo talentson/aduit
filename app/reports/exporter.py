@@ -1,4 +1,4 @@
-"""报告导出与文件管理 - Round 49/50 增强。
+﻿"""报告导出与文件管理 - Round 49/50 增强。
 
 支持:
   - 多格式导出(MD/HTML/JSON/Text)
@@ -11,13 +11,12 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from app.reports.renderers import render
 from app.reports.types import Report
-
 
 SUPPORTED_FORMATS = ("md", "markdown", "html", "json", "txt", "text", "docx")
 
@@ -56,7 +55,6 @@ def _export_docx(report: Report, path: Path) -> None:
     """导出为 DOCX(使用 python-docx,缺失时降级为 HTML 包装提示)。"""
     try:
         from docx import Document
-        from docx.shared import Pt, RGBColor
     except ImportError:
         # 优雅降级 - 写入 HTML 占位
         path.write_text(
@@ -68,7 +66,7 @@ def _export_docx(report: Report, path: Path) -> None:
 
     doc = Document()
     # 标题
-    h = doc.add_heading(report.title, level=0)
+    doc.add_heading(report.title, level=0)
 
     # 元信息
     p = doc.add_paragraph()

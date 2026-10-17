@@ -16,10 +16,10 @@ import math
 import threading
 from collections import defaultdict, deque
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 
 
-class AnomalyLevel(str, Enum):
+class AnomalyLevel(StrEnum):
     INFO = "info"
     WARNING = "warning"
     CRITICAL = "critical"

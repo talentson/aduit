@@ -12,14 +12,15 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from enum import Enum
-from typing import Any, Callable
+from enum import StrEnum
+from typing import Any
 
 logger = logging.getLogger("audit.alerting")
 
 
-class AlertLevel(str, Enum):
+class AlertLevel(StrEnum):
     """告警级别。"""
 
     INFO = "info"

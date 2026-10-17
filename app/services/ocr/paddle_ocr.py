@@ -96,8 +96,9 @@ class PaddleOcrBackend(OcrBackendAdapter):
         if isinstance(source, bytes):
             # bytes → numpy array
             try:
-                import numpy as np
                 from io import BytesIO
+
+                import numpy as np
                 from PIL import Image
                 img = Image.open(BytesIO(source))
                 return np.array(img)

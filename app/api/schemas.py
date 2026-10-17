@@ -24,10 +24,14 @@ class PaginatedResponse(BaseModel, Generic[T]):
     total: int = 0
     page: int = 1
     page_size: int = 20
+    total_pages: int = 0  # R150: 添加缺失字段，与前端 PaginatedResponse.totalPages 对应
+
+    model_config = {"populate_by_name": True}
 
     @classmethod
-    def of(cls, items: list[T], total: int, page: int, page_size: int) -> "PaginatedResponse[T]":
-        return cls(items=items, total=total, page=page, page_size=page_size)
+    def of(cls, items: list[T], total: int, page: int, page_size: int) -> PaginatedResponse[T]:
+        total_pages = (total + page_size - 1) // page_size if page_size > 0 else 0
+        return cls(items=items, total=total, page=page, page_size=page_size, total_pages=total_pages)
 
 
 # ──────────────────────────────────────────────────────────
@@ -589,6 +593,70 @@ class MaskingTestResponse(BaseModel):
     summary: str = ""
 
 
+# ──────────────────────────────────────────────────────────
+# MT-2 审计抽样 schemas
+# ──────────────────────────────────────────────────────────
+
+class RandomSamplingRequest(BaseModel):
+    """随机抽样请求。"""
+
+    population: list[Any] = Field(..., min_length=1, description="总体数据列表")
+    sample_size: int = Field(..., ge=1, description="样本量")
+    confidence_level: float = Field(default=0.95, gt=0, le=1, description="置信水平")
+
+
+class StratifiedSamplingRequest(BaseModel):
+    """分层抽样请求。"""
+
+    population: list[dict[str, Any]] = Field(..., min_length=1, description="总体数据(字典列表)")
+    strata_field: str = Field(..., min_length=1, description="分层字段名")
+    sample_size: int = Field(..., ge=1, description="样本量")
+    confidence_level: float = Field(default=0.95, gt=0, le=1, description="置信水平")
+
+
+class MonetarySamplingRequest(BaseModel):
+    """货币单元抽样请求。"""
+
+    items: list[Any] = Field(..., min_length=1, description="条目列表")
+    values: list[float] = Field(..., min_length=1, description="金额列表(与 items 等长)")
+    sample_size: int = Field(..., ge=1, description="样本量")
+    confidence_level: float = Field(default=0.95, gt=0, le=1, description="置信水平")
+
+
+class SystematicSamplingRequest(BaseModel):
+    """系统抽样请求。"""
+
+    population: list[Any] = Field(..., min_length=1, description="总体数据列表")
+    interval: int = Field(..., ge=1, description="抽样间隔")
+    confidence_level: float = Field(default=0.95, gt=0, le=1, description="置信水平")
+
+
+class SamplingResponse(BaseModel):
+    """抽样结果响应。"""
+
+    method: str
+    sample_size: int
+    population_size: int
+    confidence_level: float
+    items: list[Any] = Field(default_factory=list)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class SamplingMethodInfo(BaseModel):
+    """抽样方法信息。"""
+
+    id: str
+    name: str
+    description: str
+
+
+class SamplingMethodsResponse(BaseModel):
+    """抽样方法列表响应。"""
+
+    methods: list[SamplingMethodInfo]
+    total: int
+
+
 # 类型别名:分页知识库条目响应
 KnowledgeItemPageResponse = PaginatedResponse[KnowledgeItemResponse]
 
@@ -651,4 +719,11 @@ __all__ = [
     "MaskingRulesResponse",
     "MaskingTestRequest",
     "MaskingTestResponse",
+    "RandomSamplingRequest",
+    "StratifiedSamplingRequest",
+    "MonetarySamplingRequest",
+    "SystematicSamplingRequest",
+    "SamplingResponse",
+    "SamplingMethodInfo",
+    "SamplingMethodsResponse",
 ]

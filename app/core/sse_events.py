@@ -3,12 +3,13 @@
 定义 v1 契约的事件类型枚举和编码器。与 docs/SSE_PROTOCOL.md 同步。
 """
 from __future__ import annotations
+
 import json
-from enum import Enum
-from typing import Any, Optional
+from enum import StrEnum
+from typing import Any
 
 
-class SseEventType(str, Enum):
+class SseEventType(StrEnum):
     TOKEN = "token"
     PROGRESS = "progress"
     FINDING = "finding"
@@ -22,7 +23,7 @@ class SseEventType(str, Enum):
 def encode_sse_event(
     event_type: SseEventType,
     payload: dict[str, Any],
-    event_id: Optional[str] = None,
+    event_id: str | None = None,
 ) -> str:
     """编码为 SSE wire 格式（双换行结尾）。"""
     lines = [f"event: {event_type.value}"]

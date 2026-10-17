@@ -13,12 +13,14 @@ import asyncio
 import time
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
-from app.infrastructure.cache import get_cache
-from app.api.deps import get_current_user_optional
+from app.api.deps import get_current_user, get_current_user_optional
+from app.api.response import api_success
+from app.core.exceptions import AppError
 from app.core.logging import get_logger
+from app.infrastructure.cache import get_cache
 
 logger = get_logger("audit.aggregate")
 
@@ -46,6 +48,8 @@ async def _safe_call(coro, default=None):
     """安全调用,失败返回默认值。"""
     try:
         return await coro
+    except AppError:
+        raise
     except Exception as e:
         logger.warning(f"聚合子调用失败: {e}")
         return default
@@ -61,55 +65,113 @@ async def get_dashboard(
     """仪表盘数据聚合(并发获取多源数据)。"""
     from app.core.container import get_container
     container = get_container()
-    # 并发获取
+    db = container.database()
+
     async def fetch_metrics():
+        """获取核心指标统计（共享缓存 + 并行计数）。"""
         try:
-            db = container.database()
-            from sqlalchemy import func, select
-            from app.infrastructure.models import AuditProject, KnowledgeItem
-            async with db.session() as session:
-                p_count = (await session.execute(
-                    select(func.count(AuditProject.id))
-                )).scalar() or 0
-                k_count = (await session.execute(
-                    select(func.count(KnowledgeItem.id))
-                )).scalar() or 0
-            return {
-                "projects_total": p_count,
-                "knowledge_total": k_count,
-            }
+            from app.core.core_counts import get_core_counts
+
+            return await get_core_counts(db)
+        except AppError:
+            raise
         except Exception as e:
             logger.warning(f"metrics fetch failed: {e}")
-            return {"projects_total": 0, "knowledge_total": 0}
+            return {
+                "projects_total": 0,
+                "knowledge_total": 0,
+                "evidences_total": 0,
+                "reports_total": 0,
+            }
 
     async def fetch_recent_projects():
+        """获取最近的审计项目。"""
         try:
-            from app.api.audit import list_projects
-            # 简单实现:返回空数组(避免依赖)
-            return []
-        except Exception:
+            from sqlalchemy import desc, select
+
+            from app.infrastructure.models import Project
+            async with db.session() as session:
+                result = await session.execute(
+                    select(Project)
+                    .order_by(desc(Project.created_at))
+                    .limit(5)
+                )
+                projects = result.scalars().all()
+            return [
+                {
+                    "id": str(p.id),
+                    "name": p.name,
+                    "status": p.status,
+                    "description": p.description,
+                    "created_at": p.created_at.isoformat() if p.created_at else None,
+                }
+                for p in projects
+            ]
+        except AppError:
+            raise
+        except Exception as e:
+            logger.warning(f"recent projects fetch failed: {e}")
             return []
 
     async def fetch_recent_knowledge():
+        """获取最近的知识库条目。"""
         try:
-            from app.api.knowledge import list_knowledge
-            return []
-        except Exception:
+            from sqlalchemy import desc, select
+
+            from app.infrastructure.models import KnowledgeItem
+            async with db.session() as session:
+                result = await session.execute(
+                    select(KnowledgeItem)
+                    .order_by(desc(KnowledgeItem.created_at))
+                    .limit(5)
+                )
+                items = result.scalars().all()
+            return [
+                {
+                    "id": str(item.id),
+                    "title": item.title,
+                    "category": item.category,
+                    "created_at": item.created_at.isoformat() if item.created_at else None,
+                }
+                for item in items
+            ]
+        except AppError:
+            raise
+        except Exception as e:
+            logger.warning(f"recent knowledge fetch failed: {e}")
             return []
 
     async def fetch_ai_stats():
-        return {
-            "total_calls": 0,
-            "avg_latency_ms": 0,
-            "cache_hits": 0,
-        }
+        """获取 AI 使用统计。"""
+        try:
+            llm = container.llm_manager()
+            stats = getattr(llm, "get_stats", lambda: {})()
+            return {
+                "total_calls": stats.get("total_calls", 0),
+                "avg_latency_ms": stats.get("avg_latency_ms", 0),
+                "cache_hits": stats.get("cache_hits", 0),
+            }
+        except AppError:
+            raise
+        except Exception as e:
+            logger.warning(f"ai stats fetch failed: {e}")
+            return {
+                "total_calls": 0,
+                "avg_latency_ms": 0,
+                "cache_hits": 0,
+            }
 
     async def fetch_health():
+        """获取系统健康状态。"""
         try:
             from app.core.health import HealthChecker
             checker = HealthChecker()
-            return await checker.check_all()
-        except Exception:
+            report = await checker.collect_full()
+            return report.to_dict()
+        except AppError:
+            raise
+        except Exception as e:
+            logger.warning(f"health check failed: {e}")
             return {"status": "unknown"}
 
     # 并发执行
@@ -121,7 +183,7 @@ async def get_dashboard(
         fetch_health(),
         return_exceptions=False,
     )
-    return DashboardData(
+    data = DashboardData(
         metrics=metrics or {},
         recent_projects=projects or [],
         recent_knowledge=knowledge or [],
@@ -129,10 +191,11 @@ async def get_dashboard(
         system_health=health or {},
         generated_at=time.time(),
     )
+    return api_success(data=data.model_dump())
 
 
 @router.get("/health-summary")
-async def health_summary() -> dict[str, Any]:
+async def health_summary(user: dict = Depends(get_current_user)) -> dict[str, Any]:
     """系统健康摘要(轻量版,适合前端轮询)。"""
     return {
         "status": "ok",
@@ -143,12 +206,12 @@ async def health_summary() -> dict[str, Any]:
 
 @router.post("/warm-cache")
 async def warm_cache(
-    keys: list[str] = Query(default_factory=list),
+    user: dict = Depends(get_current_user), keys: list[str] = Query(default_factory=list),
 ) -> dict[str, Any]:
     """预热缓存。"""
-    cache = get_cache()
+    get_cache()
     warmed = 0
-    for k in keys:
+    for _k in keys:
         # 占位:实际应由调用方提供 loader
         warmed += 1
     return {"warmed": warmed, "total": len(keys)}

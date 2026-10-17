@@ -221,6 +221,7 @@ class WorkPaperService:
         evidences = []
         if evidence_ids:
             from sqlalchemy import select
+
             from app.infrastructure.models import Evidence
             rows = (await session.execute(
                 select(Evidence).where(Evidence.id.in_(evidence_ids))

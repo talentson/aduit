@@ -5,11 +5,16 @@
   - 连接池指标采集(可被 /metrics 端点消费)
   - 累积统计:总查询数、总耗时、慢查询数
   - 线程/协程安全(单进程内存级,无锁;若多进程则由上层聚合)
+
+R71-R80 增强:
+  - 每请求查询计数(contextvar,供中间件日志输出)
+  - 自动推送 Prometheus 直方图/仪表盘(record_db_query + 池 gauge)
 """
 from __future__ import annotations
 
 import time
 from collections import defaultdict
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -19,6 +24,21 @@ from sqlalchemy.engine import Engine
 from app.core.logging import get_logger
 
 logger = get_logger("audit.db.metrics")
+
+# R71-R80: per-request query counter (contextvar).
+# Middleware resets this at request start and reads it at request end to log
+# the number of DB queries issued by a single request.
+_request_query_count: ContextVar[int] = ContextVar("request_query_count", default=0)
+
+
+def reset_request_query_count() -> None:
+    """R71-R80: reset the per-request DB query counter (call at request start)."""
+    _request_query_count.set(0)
+
+
+def get_request_query_count() -> int:
+    """R71-R80: read the per-request DB query counter (call at request end)."""
+    return _request_query_count.get()
 
 
 @dataclass
@@ -74,6 +94,17 @@ class DBMetrics:
         self._total_time_ms += duration_ms
         if duration_ms > self._max_query_ms:
             self._max_query_ms = duration_ms
+        # R71-R80: increment per-request counter
+        try:
+            _request_query_count.set(_request_query_count.get(0) + 1)
+        except Exception:  # noqa: BLE001
+            pass
+        # R71-R80: push to Prometheus histogram (best-effort, never fatal)
+        try:
+            from app.observability.prometheus_metrics import record_db_query
+            record_db_query(query_type="execute", duration_seconds=duration_ms / 1000.0)
+        except Exception:  # noqa: BLE001
+            pass
         # 表名粗略提取
         try:
             stmt = statement.lstrip().split()
@@ -90,7 +121,7 @@ class DBMetrics:
             self._slow_queries += 1
             preview = (statement[:200] + "…") if len(statement) > 200 else statement
             logger.warning(
-                "🐢 慢查询 %.1fms: %s",
+                "[SLOW] 慢查询 %.1fms: %s",
                 duration_ms,
                 preview.replace("\n", " "),
             )
@@ -128,6 +159,14 @@ class DBMetrics:
         if len(self._pool_snapshots) > 100:
             self._pool_snapshots = self._pool_snapshots[-100:]
         self._last_pool = snap
+        # R71-R80: push pool stats to Prometheus gauges (best-effort)
+        try:
+            from app.observability.prometheus_metrics import DB_POOL_CHECKED_OUT, DB_POOL_SIZE
+            db_label = "default"
+            DB_POOL_SIZE.labels(db=db_label).set(snap.pool_size)
+            DB_POOL_CHECKED_OUT.labels(db=db_label).set(snap.checkedout)
+        except Exception:  # noqa: BLE001
+            pass
         return snap
 
     # ─── 指标读取 ───

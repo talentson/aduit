@@ -8,13 +8,11 @@
 from __future__ import annotations
 
 import threading
-import time
 from typing import Any
 
 from app.core.inference_engine import (
     InferenceEngine,
     InferenceRequest,
-    InferenceResult,
 )
 from app.core.logging import get_logger
 from app.core.model_router import ModelRouter, TaskComplexity

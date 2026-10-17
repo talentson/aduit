@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import traceback
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -22,7 +22,6 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.core.logging import get_logger
 from app.middleware.request_id import request_id_var
-
 
 logger = get_logger("audit.error_boundary")
 
@@ -68,12 +67,12 @@ class ErrorBoundaryMiddleware(BaseHTTPMiddleware):
             exc_type_name = type(e).__name__
             if exc_type_name in self._KNOWN_EXCEPTION_TYPES:
                 logger.warning(
-                    "⚠️ [ErrorBoundary] 已知异常: rid=%s path=%s type=%s err=%s\n%s",
+                    "[WARN] [ErrorBoundary] 已知异常: rid=%s path=%s type=%s err=%s\n%s",
                     rid, request.url.path, exc_type_name, e, tb,
                 )
             else:
                 logger.error(
-                    "❌ [ErrorBoundary] 未捕获异常: rid=%s path=%s type=%s err=%s\n%s",
+                    "[ERROR] [ErrorBoundary] 未捕获异常: rid=%s path=%s type=%s err=%s\n%s",
                     rid, request.url.path, exc_type_name, e, tb,
                 )
 
@@ -96,7 +95,7 @@ class ErrorBoundaryMiddleware(BaseHTTPMiddleware):
                 "request_id": rid,
                 # 安全加固: 包含异常类型名称(不暴露堆栈但暴露类型有助于调试)
                 "error_type": exc_type_name,
-                "timestamp": datetime.now(tz=timezone.utc).isoformat(),
+                "timestamp": datetime.now(tz=UTC).isoformat(),
             }
             if self.expose_traceback:
                 payload["debug_traceback"] = tb

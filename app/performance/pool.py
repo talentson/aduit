@@ -1,13 +1,16 @@
-"""资源池与并发原语 - Round 96。"""
+"""资源池与并发原语 - Round 96。
+
+R152 (2026-07-15): AsyncPool 优化
+  - 使用 asyncio.Condition 替代 busy-wait sleep 循环
+  - 避免高并发下 CPU 空转，降低延迟波动
+"""
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import threading
 import time
 from collections.abc import AsyncIterator, Callable
-from typing import Generic, TypeVar
-
+from typing import Any, Generic, TypeVar
 
 T = TypeVar("T")
 
@@ -54,6 +57,7 @@ class AsyncPool(Generic[T]):
     - 维护最多 max_size 个资源
     - 获取时若池空则创建
     - 超过 idle_timeout 的资源在归还时关闭
+    - R152: 使用 asyncio.Condition 通知机制，等待者不再 busy-wait
     """
 
     def __init__(
@@ -71,6 +75,7 @@ class AsyncPool(Generic[T]):
         self._close_fn = close_fn
         self._resources: list[PooledResource[T]] = []
         self._lock = asyncio.Lock()
+        self._condition = asyncio.Condition(self._lock)
         self._waiters: int = 0
         self._closed = False
         self._stats = {
@@ -95,21 +100,31 @@ class AsyncPool(Generic[T]):
         s["in_use"] = self.in_use
         return s
 
+    def _find_idle_resource(self) -> PooledResource[T] | None:
+        """在持有锁的情况下查找空闲资源（内部方法）。"""
+        for r in self._resources:
+            if not r.in_use:
+                return r
+        return None
+
     async def acquire(self) -> T:
         if self._closed:
             raise RuntimeError("AsyncPool 已关闭")
-        async with self._lock:
+
+        async with self._condition:
             self._waiters += 1
             self._stats["waiters"] = self._waiters
-        try:
-            # 等待空闲资源
-            while True:
-                async with self._lock:
-                    for r in self._resources:
-                        if not r.in_use:
-                            r.mark_used()
-                            self._stats["borrowed"] += 1
-                            return r.value
+
+            try:
+                while True:
+                    # 查找空闲资源
+                    idle = self._find_idle_resource()
+                    if idle is not None:
+                        idle.mark_used()
+                        self._stats["borrowed"] += 1
+                        return idle.value
+
+                    # 池未满则创建新资源
                     if self.size < self._max_size:
                         resource = PooledResource(self._factory())
                         self._resources.append(resource)
@@ -117,14 +132,15 @@ class AsyncPool(Generic[T]):
                         self._stats["created"] += 1
                         self._stats["borrowed"] += 1
                         return resource.value
-                await asyncio.sleep(0.01)
-        finally:
-            async with self._lock:
+
+                    # 池已满且无空闲，等待条件通知
+                    await self._condition.wait()
+            finally:
                 self._waiters -= 1
                 self._stats["waiters"] = self._waiters
 
     async def release(self, value: T) -> None:
-        async with self._lock:
+        async with self._condition:
             for r in self._resources:
                 if r.value is value:
                     r.mark_idle()
@@ -136,6 +152,8 @@ class AsyncPool(Generic[T]):
                             pass
                         self._resources.remove(r)
                         self._stats["closed"] += 1
+                    # R152: 通知等待者有空闲资源可用
+                    self._condition.notify(n=1)
                     return
             # 未找到(可能已被外部释放)
 
@@ -149,7 +167,7 @@ class AsyncPool(Generic[T]):
 
     async def close(self) -> None:
         self._closed = True
-        async with self._lock:
+        async with self._condition:
             if self._close_fn:
                 for r in self._resources:
                     try:
@@ -158,6 +176,8 @@ class AsyncPool(Generic[T]):
                         pass
                     self._stats["closed"] += 1
             self._resources.clear()
+            # 通知所有等待者池已关闭，让它们收到 RuntimeError
+            self._condition.notify_all()
 
 
 class SemaphorePool:
@@ -183,7 +203,7 @@ class SemaphorePool:
         finally:
             self._sem.release()
 
-    async def __aenter__(self) -> "SemaphorePool":
+    async def __aenter__(self) -> SemaphorePool:
         await self._sem.acquire()
         return self
 

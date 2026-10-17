@@ -1,10 +1,9 @@
 """DB 连接数据模型"""
 from dataclasses import dataclass
-from enum import Enum
-from typing import Optional
+from enum import StrEnum
 
 
-class DBType(str, Enum):
+class DBType(StrEnum):
     """数据库类型"""
     MYSQL = "mysql"
     POSTGRES = "postgres"
@@ -22,8 +21,8 @@ class DBConnection:
     username: str
     password: str
     database: str
-    schema: Optional[str] = None
-    
+    schema: str | None = None
+
     # 默认端口映射
     DEFAULT_PORTS = {
         DBType.MYSQL: 3306,
@@ -31,7 +30,7 @@ class DBConnection:
         DBType.SQLSERVER: 1433,
         DBType.ORACLE: 1521,
     }
-    
+
     def with_default_port(self) -> "DBConnection":
         """如果端口为 0，使用默认端口"""
         if self.port == 0:

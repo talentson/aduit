@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator
+from typing import Any
 
 from app.core.exceptions import LLMConnectionError
 from app.core.logging import get_logger
@@ -167,7 +168,6 @@ class LLMRouter:
         """Embedding 调用 - 同 chat 的降级策略。"""
         if not self._entries:
             raise LLMConnectionError("router:no_provider_registered")
-        last_exc: BaseException | None = None
         for entry in self._entries:
             if not entry.enabled or not entry.breaker.allow_request():
                 continue
@@ -175,7 +175,6 @@ class LLMRouter:
                 return await entry.provider.embed(text)
             except Exception as e:
                 await entry.breaker.record_failure(e)
-                last_exc = e
                 continue
         raise LLMConnectionError("router:all_providers_embed_failed")
 

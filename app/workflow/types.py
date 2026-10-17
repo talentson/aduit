@@ -6,11 +6,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 
-class AuditStage(str, Enum):
+class AuditStage(StrEnum):
     """审计项目阶段。
 
     完整生命周期:立案 → 准备 → 实施 → 报告 → 归档
@@ -29,7 +29,7 @@ class AuditStage(str, Enum):
     CANCELLED = "cancelled"        # 取消
 
 
-class StageStatus(str, Enum):
+class StageStatus(StrEnum):
     """阶段执行状态。"""
 
     PENDING = "pending"            # 未开始
@@ -39,7 +39,7 @@ class StageStatus(str, Enum):
     SKIPPED = "skipped"            # 已跳过
 
 
-class AuditState(str, Enum):
+class AuditState(StrEnum):
     """工作流实例状态(粗粒度)。"""
 
     ACTIVE = "active"              # 进行中

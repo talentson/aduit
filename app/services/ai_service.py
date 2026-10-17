@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 from typing import Any
@@ -320,16 +321,24 @@ def _rule_based_analyze(text: str) -> list[dict]:
                 "confidence": "high" if pat["severity"] == "high" else "medium",
             })
 
-    # 检查大额数字(> 100万)
-    amounts = re.findall(r"(\d+(?:\.\d+)?)\s*[万千]?[元圆]", text)
+    # 检查大额数字(>= 100万元)
+    # 捕获数值与单位,统一换算为万元后判断,避免 元/千元/万元 混淆
+    amounts = re.findall(r"(\d+(?:\.\d+)?)\s*(万元|千元|元|圆)", text)
     large_amounts: list[float] = []
-    for a in amounts:
+    for a, unit in amounts:
         try:
             n = float(a)
-            if n >= 100:
-                large_amounts.append(n)
         except (ValueError, TypeError):
             continue
+        # 统一换算为万元: 万元=*1, 千元=/10, 元/圆=/10000
+        if unit == "万元":
+            value_wan = n
+        elif unit == "千元":
+            value_wan = n / 10
+        else:  # 元 / 圆
+            value_wan = n / 10000
+        if value_wan >= 100:
+            large_amounts.append(value_wan)
     if large_amounts and "存在大额资金(≥100万元)事项" not in seen:
         issues.append({
             "issue": "存在大额资金(≥100万元)事项,需重点核查",
@@ -396,13 +405,18 @@ class AIService:
       - 保留 llm property 懒加载(向后兼容容器注入场景)
       - analyze_document 中 LLM 解析失败时使用规则引擎结果
       - 合并逻辑改为:LLM 结果 + 规则引擎结果去重合并
+      - 集成Skills技能库，支持智能技能选择和编排
     """
 
-    def __init__(self, llm=None, vector_store=None, cache=None, container=None):
+    def __init__(self, llm=None, vector_store=None, cache=None, container=None, skill_manager=None):
         self._llm = llm
         self._vector_store = vector_store
         self._cache = cache
         self._container = container
+        self._skill_manager = skill_manager
+        self._skill_orchestrator = None
+        self._skill_agent = None
+        self._trigger_manager = None
 
     @property
     def llm(self):
@@ -433,6 +447,46 @@ class AIService:
             except Exception:  # noqa: BLE001
                 pass
         return self._cache
+
+    @property
+    def skill_manager(self):
+        """惰性访问Skills技能管理器。"""
+        if self._skill_manager is None and self._container is not None:
+            try:
+                self._skill_manager = self._container.skill_manager()
+            except Exception:
+                pass
+        return self._skill_manager
+
+    @property
+    def skill_orchestrator(self):
+        """惰性访问Skills技能编排器。"""
+        if self._skill_orchestrator is None and self._container is not None:
+            try:
+                self._skill_orchestrator = self._container.skill_orchestrator()
+            except Exception:
+                pass
+        return self._skill_orchestrator
+
+    @property
+    def skill_agent(self):
+        """惰性访问审计技能智能融合Agent。"""
+        if self._skill_agent is None and self._container is not None:
+            try:
+                self._skill_agent = self._container.skill_agent()
+            except Exception:
+                pass
+        return self._skill_agent
+
+    @property
+    def trigger_manager(self):
+        """惰性访问触发器管理器。"""
+        if self._trigger_manager is None and self._container is not None:
+            try:
+                self._trigger_manager = self._container.trigger_manager()
+            except Exception:
+                pass
+        return self._trigger_manager
 
     async def chat(self, messages: list[dict], temperature: float = 0.1) -> str:
         llm = self.llm
@@ -523,10 +577,14 @@ class AIService:
                     "2. summary: 分析总结\n"
                     "3. risk_level: 整体风险等级(high/medium/low)"
                 )
-                content = await self.llm.chat([
+                llm_messages = [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": f"请分析以下文档内容:\n\n{truncated}"}
-                ], temperature=0.1)
+                ]
+                content = await asyncio.wait_for(
+                    self.llm.chat(llm_messages, temperature=0.1),
+                    timeout=30.0
+                )
 
                 import json
                 try:
@@ -536,11 +594,12 @@ class AIService:
                     llm_risk_level = parsed.get("risk_level", "medium")
                     llm_succeeded = True
                 except json.JSONDecodeError:
-                    # LLM 返回非 JSON — 使用规则引擎结果而非空结果
                     logger.warning("LLM 返回非 JSON 格式,使用规则引擎结果")
                     llm_summary = content.strip() if content and content.strip() else ""
                     llm_succeeded = False
 
+            except TimeoutError:
+                logger.warning("LLM analyze 超时(30s),降级到规则引擎")
             except Exception as e:
                 logger.warning("LLM analyze 失败,使用规则引擎: %s", e)
 
@@ -550,7 +609,6 @@ class AIService:
             result["issues"] = _merge_issues(llm_issues, rule_issues)
             result["summary"] = llm_summary
             result["source"] = "hybrid" if rule_issues else "llm"
-            result["risk_level"] = llm_risk_level
         elif llm_succeeded and not llm_issues:
             # LLM 成功但返回空 issues:使用规则引擎结果补充
             result["issues"] = rule_issues
@@ -569,13 +627,15 @@ class AIService:
         result["high_severity_count"] = high_count
         result["medium_severity_count"] = medium_count
 
-        # 综合风险等级
+        # 综合风险等级(优先使用 LLM 判断,规则引擎兜底)
+        if llm_succeeded and llm_risk_level:
+            result["risk_level"] = llm_risk_level
         if high_count > 0:
             result["risk_level"] = "high"
         elif medium_count > 0:
             result["risk_level"] = "medium"
-        else:
-            result["risk_level"] = result.get("risk_level", "low") or "low"
+        elif not result.get("risk_level"):
+            result["risk_level"] = "low"
 
         # 自动生成 summary(若 LLM 未给)
         if not result["summary"]:
@@ -602,11 +662,189 @@ class AIService:
 
         try:
             system_prompt = "你是一位法规合规专家。请验证以下审计问题是否与相关法规一致,并给出合规建议。"
-            content = await self.llm.chat([
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": f"请验证以下审计问题:\n{issues}"}
-            ], temperature=0.1)
+            content = await asyncio.wait_for(
+                self.llm.chat([
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": "请验证以下审计问题:\n" + "\n".join(f"- {i}" for i in issues)}
+                ], temperature=0.1),
+                timeout=15.0
+            )
             return [{"original": i, "verification": content} for i in issues]
+        except TimeoutError:
+            logger.warning("法规验证 LLM 超时(15s),使用内置法规依据")
+            results = []
+            for issue_text in issues:
+                matched_reg = None
+                if isinstance(issue_text, dict):
+                    issue_text = issue_text.get("issue", str(issue_text))
+                if isinstance(issue_text, str):
+                    for pat in _AUDIT_PATTERNS:
+                        try:
+                            if re.search(pat["pattern"], issue_text, re.IGNORECASE):
+                                matched_reg = pat
+                                break
+                        except re.error:
+                            pass
+                        if pat["name"].split("/")[0] in issue_text:
+                            matched_reg = pat
+                            break
+                if matched_reg:
+                    results.append({"original": issue_text, "verification": f"法规依据: {matched_reg['regulation']}"})
+                else:
+                    results.append({"original": issue_text, "verification": "(验证超时,使用内置规则匹配)"})
+            return results
         except Exception as e:
             logger.error("法规验证失败: %s", e)
             return [{"original": i, "verification": f"(验证失败: {e})"} for i in issues]
+
+    async def skill_chat(
+        self,
+        query: str,
+        documents: list[dict] | None = None,
+        metadata: dict | None = None,
+        user_id: str | None = None,
+        project_id: str | None = None,
+    ) -> dict:
+        """使用Skills技能库进行智能对话和审计分析。
+
+        自动选择最合适的技能处理用户请求，支持：
+        - 文档审计分析
+        - 法规查询
+        - 风险评估
+        - 审计问答
+        """
+        from app.skills import SkillContext
+
+        context = SkillContext(
+            query=query,
+            documents=documents or [],
+            metadata=metadata or {},
+            user_id=user_id,
+            project_id=project_id,
+            container=self._container,
+        )
+
+        if self.skill_agent:
+            try:
+                result = await self.skill_agent.run(
+                    query=query,
+                    context=context,
+                    scene="chat",
+                    auto_trigger=True,
+                    documents=documents,
+                    project_id=project_id,
+                    user_id=user_id,
+                    metadata=metadata,
+                )
+                response = {
+                    "success": result.success,
+                    "response": result.response,
+                    "data": result.data,
+                    "actions": result.actions,
+                    "suggestions": result.suggestions,
+                    "skills_used": result.skills_used,
+                    "confidence": result.confidence,
+                    "duration_ms": result.duration_ms,
+                    "source": "skill_agent",
+                    "expert_perspective": result.data.get("expert_perspective"),
+                    "execution_trace": result.data.get("execution_trace", []),
+                    "issues": result.data.get("issues", []),
+                }
+                if result.error:
+                    response["error"] = result.error
+                return response
+            except Exception as e:
+                logger.warning("SkillAgent执行失败，回退到execute_best_skill: %s", e)
+
+        if self.skill_manager:
+            try:
+                result = await self.skill_manager.execute_best_skill(query, context)
+                response = {
+                    "success": result.success,
+                    "response": result.response,
+                    "data": result.data,
+                    "actions": result.actions,
+                    "suggestions": result.suggestions,
+                    "skills_used": result.skills_used,
+                    "confidence": result.confidence,
+                    "duration_ms": result.duration_ms,
+                    "source": "skills",
+                }
+                if result.error:
+                    response["error"] = result.error
+                return response
+            except Exception as e:
+                logger.warning("Skills执行失败，回退到普通chat: %s", e)
+
+        llm_response = await self.chat([{"role": "user", "content": query}])
+        return {
+            "success": True,
+            "response": llm_response,
+            "data": {},
+            "skills_used": [],
+            "source": "llm" if self.llm else "fallback",
+        }
+
+    async def skill_analyze_document(
+        self,
+        text: str,
+        pipeline: str = "quick_analysis",
+        project_id: str | None = None,
+        metadata: dict | None = None,
+    ) -> dict:
+        """使用Skills编排器进行完整文档审计分析。
+
+        Args:
+            text: 待分析文档内容
+            pipeline: 使用的流水线 (quick_analysis/full_audit_analysis/issue_verification)
+            project_id: 项目ID
+            metadata: 附加元数据
+        """
+        from app.skills import SkillContext
+
+        context = SkillContext(
+            query="请分析这份审计文档",
+            documents=[{"content": text}],
+            metadata=metadata or {},
+            project_id=project_id,
+            container=self._container,
+        )
+
+        if self.skill_orchestrator:
+            try:
+                result = await self.skill_orchestrator.execute_pipeline(pipeline, context)
+                return {
+                    "success": result.success,
+                    "response": result.response,
+                    "data": result.data,
+                    "actions": result.actions,
+                    "skills_used": result.skills_used,
+                    "confidence": result.confidence,
+                    "duration_ms": result.duration_ms,
+                    "source": f"skills_pipeline:{pipeline}",
+                    "issues": result.data.get("issues", []),
+                    "risk_level": result.data.get("risk_level", "unknown"),
+                    "summary": result.data.get("summary", ""),
+                }
+            except Exception as e:
+                logger.warning("Skills流水线执行失败，回退到普通分析: %s", e)
+
+        return await self.analyze_document(text)
+
+    def list_available_skills(self) -> list[dict]:
+        """列出所有可用的审计技能。"""
+        if self.skill_manager:
+            return self.skill_manager.list_skills()
+        return []
+
+    def list_available_pipelines(self) -> list[dict]:
+        """列出所有可用的审计工作流流水线。"""
+        if self.skill_orchestrator:
+            return self.skill_orchestrator.list_pipelines()
+        return []
+
+    def get_skills_metrics(self) -> dict:
+        """获取技能系统运行指标。"""
+        if self.skill_manager:
+            return self.skill_manager.get_global_metrics()
+        return {"error": "Skills系统未初始化"}

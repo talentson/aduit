@@ -11,14 +11,15 @@ import threading
 import time
 import uuid
 from collections import deque
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
-from enum import Enum
+from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator
+from typing import Any
 
 
-class AuditEventType(str, Enum):
+class AuditEventType(StrEnum):
     """安全审计事件类型。"""
     LOGIN_SUCCESS = "login_success"
     LOGIN_FAILED = "login_failed"
@@ -43,7 +44,7 @@ class AuditEventType(str, Enum):
     SYSTEM_EVENT = "system_event"
 
 
-class AuditSeverity(str, Enum):
+class AuditSeverity(StrEnum):
     """事件严重级别。"""
     DEBUG = "debug"
     INFO = "info"
@@ -94,7 +95,7 @@ class AuditEvent:
         # ISO 8601 UTC
         if not self.metadata.get("iso_time"):
             self.metadata["iso_time"] = datetime.fromtimestamp(
-                self.timestamp, tz=timezone.utc
+                self.timestamp, tz=UTC
             ).isoformat()
 
     def compute_hash(self, secret: str = "") -> str:
@@ -174,7 +175,7 @@ class JsonFileSink(AuditSink):
 
     def _maybe_rotate(self) -> None:
         if self._path.exists() and self._path.stat().st_size >= self._rotate_bytes:
-            ts = datetime.now(tz=timezone.utc).strftime("%Y%m%d%H%M%S")
+            ts = datetime.now(tz=UTC).strftime("%Y%m%d%H%M%S")
             rotated = self._path.with_suffix(f".{ts}.jsonl")
             try:
                 self._fh.close()
@@ -226,7 +227,7 @@ class AuditLogger:
         logger.log(AuditEventType.LOGIN_SUCCESS, actor_id="u1", outcome="success")
     """
 
-    _DEFAULT_INSTANCE: "AuditLogger | None" = None
+    _DEFAULT_INSTANCE: AuditLogger | None = None
     _DEFAULT_LOCK = threading.Lock()
 
     def __init__(
@@ -245,7 +246,7 @@ class AuditLogger:
         self._total = 0
 
     @classmethod
-    def default(cls) -> "AuditLogger":
+    def default(cls) -> AuditLogger:
         if cls._DEFAULT_INSTANCE is None:
             with cls._DEFAULT_LOCK:
                 if cls._DEFAULT_INSTANCE is None:

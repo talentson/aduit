@@ -10,13 +10,11 @@ from __future__ import annotations
 
 import gzip
 import hashlib
-import json
 import time
-from typing import Iterable
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import Response, StreamingResponse
+from starlette.responses import Response
 
 from app.core.logging import get_logger
 
@@ -49,7 +47,7 @@ def _should_compress(content_type: str, body: bytes) -> bool:
 
 def _make_etag(body: bytes) -> str:
     """基于内容生成 ETag(弱校验,W/ 前缀)。"""
-    digest = hashlib.md5(body).hexdigest()[:16]  # 16 字符足够
+    digest = hashlib.md5(body, usedforsecurity=False).hexdigest()[:16]  # 16 字符足够
     return f'W/"{digest}"'
 
 
@@ -71,11 +69,15 @@ class CompressionETagMiddleware(BaseHTTPMiddleware):
         # 仅对 GET/HEAD 启用 ETag
         method = request.method.upper()
         path = request.url.path
-        is_static = any(path.startswith(p) for p in _STATIC_LIKE)
+        any(path.startswith(p) for p in _STATIC_LIKE)
 
         response = await call_next(request)
-        # 不处理流式响应 / 已设置 Content-Encoding / 204/304
-        if isinstance(response, StreamingResponse):
+        # 不处理 SSE 流式响应 / 已设置 Content-Encoding / 204/304
+        # 注意: BaseHTTPMiddleware 链中所有响应都会被包装为 _StreamingResponse,
+        #       不能用 isinstance(StreamingResponse) 短路(会让压缩永远不触发)。
+        #       改用 Content-Type 判断真正的流式端点(SSE)。
+        content_type_head = response.headers.get("Content-Type", "")
+        if content_type_head.lower().startswith("text/event-stream"):
             return response
         if response.status_code in (204, 304):
             return response

@@ -10,7 +10,6 @@ from typing import Any
 from app.reports.findings import FindingsSummary
 from app.reports.types import RiskLevel, Severity
 
-
 # 风险权重
 _SEVERITY_WEIGHTS: dict[str, int] = {
     Severity.HIGH.value: 10,

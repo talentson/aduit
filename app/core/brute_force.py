@@ -39,7 +39,7 @@ class BruteForceGuard:
         self.max_keys = max_keys
         self._lock = threading.Lock()
         # key -> (failures, locked_until, last_failure)
-        self._buckets: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
+        self._buckets: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self._last_gc = 0.0
         self._gc_interval = 30.0
         # 统计
@@ -213,7 +213,7 @@ class BruteForceGuard:
 
 
 # ─── 全局单例 ───
-_DEFAULT: "BruteForceGuard | None" = None
+_DEFAULT: BruteForceGuard | None = None
 _DEFAULT_LOCK = threading.Lock()
 
 

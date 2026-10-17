@@ -24,7 +24,6 @@ from app.core.security import hash_password, verify_password
 from app.infrastructure.database import Database
 from app.infrastructure.models import User
 
-
 logger = get_logger("audit.bootstrap")
 
 
@@ -61,12 +60,12 @@ async def ensure_default_admin(settings: Settings, db: Database) -> None:
                     existing.updated_at = datetime.now(UTC)
                     # transaction 上下文管理器会在退出时自动 commit
                     logger.warning(
-                        "🔧 管理员密码已重置 (开发模式): username=%s",
+                        "[FIX] 管理员密码已重置 (开发模式): username=%s",
                         existing.username,
                     )
                 else:
                     logger.warning(
-                        "⚠️ 管理员存在但密码与默认值不匹配,生产模式不重置: username=%s",
+                        "[WARN] 管理员存在但密码与默认值不匹配,生产模式不重置: username=%s",
                         existing.username,
                     )
                 return
@@ -83,9 +82,8 @@ async def ensure_default_admin(settings: Settings, db: Database) -> None:
             session.add(admin)
             # transaction 上下文管理器会在退出时自动 commit
             logger.warning(
-                "🔐 默认管理员已创建 - 用户名: %s | 密码: %s | (请首次登录后立即修改!)",
+                "[OK] 默认管理员已创建 - 用户名: %s | (请首次登录后立即修改密码!)",
                 settings.default_admin_username,
-                settings.default_admin_password,
             )
     except Exception as e:
         logger.error("ensure_default_admin 失败: %s", e, exc_info=True)
@@ -118,8 +116,7 @@ async def ensure_demo_data(settings: Settings, db: Database) -> None:
                 session.add(auditor)
                 # transaction 上下文管理器会在退出时自动 commit
                 logger.warning(
-                    "🧪 演示 auditor 账户已创建 - 用户名: auditor | 密码: %s",
-                    demo_password,
+                    "[DEMO] 演示 auditor 账户已创建 - 用户名: auditor | (请在配置中设置密码)",
                 )
     except Exception as e:
         logger.warning("ensure_demo_data 失败 (非致命): %s", e)
@@ -144,7 +141,7 @@ async def run_full_bootstrap() -> None:
         await db.init()
         await ensure_default_admin(settings, db)
         await ensure_demo_data(settings, db)
-        logger.info("✅ Bootstrap 完成.")
+        logger.info("[OK] Bootstrap 完成.")
     finally:
         await db.close()
 

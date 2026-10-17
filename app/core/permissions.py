@@ -8,11 +8,12 @@
 """
 from __future__ import annotations
 
-from enum import Enum
-from typing import Any, Callable
+from collections.abc import Callable
+from enum import StrEnum
+from typing import Any
 
 
-class Resource(str, Enum):
+class Resource(StrEnum):
     """受保护的资源类型。"""
 
     PROJECT = "project"
@@ -25,7 +26,7 @@ class Resource(str, Enum):
     SYSTEM = "system"
 
 
-class Action(str, Enum):
+class Action(StrEnum):
     """资源操作。"""
 
     READ = "read"
@@ -119,7 +120,7 @@ def has_permission(role: str, resource: Resource, action: Action) -> bool:
     """
     if not role:
         return False
-    if role == ROLE_SUPERADMIN:
+    if role in (ROLE_SUPERADMIN, ROLE_ADMIN):
         return True
     allowed = _PERMISSION_MATRIX.get((resource, action), set())
     return role in allowed
@@ -162,9 +163,10 @@ def require_action(resource: Resource, action: Action) -> Callable:
     用法:
         @router.post("/projects", dependencies=[Depends(require_action(Resource.PROJECT, Action.CREATE))])
     """
-    from app.core.errors import forbidden
     from fastapi import Depends
+
     from app.api.deps import get_current_user
+    from app.core.errors import forbidden
 
     async def _dep(user: dict = Depends(get_current_user)) -> dict:
         if not has_permission(user.get("role", ""), resource, action):

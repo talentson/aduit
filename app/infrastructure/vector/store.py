@@ -1,16 +1,29 @@
 """Vector store - consolidated.
 
-重构要点:
-  - 移除 numpy monkey-patch,改为在 requirements 中锁定兼容版本
-  - 简化 add_documents,移除复杂的 embedding 懒加载逻辑
-  - initialize() 中确保 ChromaDB 使用默认 embedding 函数(all-MiniLM-L6-v2)
-  - 添加 is_ready 属性
-  - 保留懒初始化、自动修复、降级等核心功能
+R9 重构 (2026-06-23):
+  - 新增 delete_documents / update_documents,修复陈旧嵌入(P0)
+  - search 时使用自定义 embedding_fn(若存在),修复向量空间不一致(P1)
+  - asyncio.Lock 保护 initialize,防止并发重复初始化(P1)
+  - 新增 aclose(),修复资源泄漏(P1)
+  - add_documents 改用 upsert,避免 ID 冲突
 """
 from __future__ import annotations
 
+import asyncio
 import os
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any
+
+# R1: NumPy 2.0 compatibility - chromadb 0.4.x uses np.float_ which was removed.
+# Add alias before importing chromadb so it can import successfully.
+try:
+    import numpy as _np
+    if not hasattr(_np, "float_"):
+        _np.float_ = _np.float64
+    if not hasattr(_np, "int_"):
+        _np.int_ = _np.int64
+except ImportError:
+    pass
 
 from app.core.logging import get_logger
 
@@ -38,17 +51,19 @@ chromadb_pool = ChromaDBPool()
 class ChromaVectorStore:
     """Minimal ChromaDB wrapper.
 
-    重构要点:
+    R9 重构要点:
       - 构造:仅记录路径、container,不发任何网络/IO
-      - initialize(): 第一次调用时才尝试连接 chroma
+      - initialize(): 第一次调用时才尝试连接 chroma,asyncio.Lock 保护
       - 任何步骤失败 → self._available=False,后续操作透明降级
       - is_ready 属性供健康检查使用
+      - 新增 delete_documents / update_documents / aclose
+      - search 时使用自定义 embedding_fn(若存在)
     """
 
     def __init__(
         self,
         persist_dir: str,
-        embedding_fn: Optional[Callable[[str], Any]] = None,
+        embedding_fn: Callable[[str], Any] | None = None,
         container: Any = None,
     ):
         self._persist_dir = persist_dir
@@ -57,6 +72,8 @@ class ChromaVectorStore:
         self._collection = None
         self._initialized = False
         self._available = False  # 真实可用性(initialize 成功才 True)
+        self._init_lock = asyncio.Lock()  # R9: 保护 initialize
+        self._client = None  # R9: 持有 client 引用,供 aclose 使用
 
     @property
     def is_ready(self) -> bool:
@@ -70,74 +87,81 @@ class ChromaVectorStore:
     async def initialize(self, *, env: str | None = None, debug: bool | None = None, auto_repair: bool = True):
         """延迟初始化:失败不抛,标记 _available=False。
 
-        重构要点:
-          - 移除 numpy monkey-patch(应在 requirements 中锁定兼容版本)
-          - 确保 ChromaDB 使用默认 embedding 函数(all-MiniLM-L6-v2)
+        R9: asyncio.Lock 保护,防止并发重复初始化。
         """
         if self._initialized:
             return
-        try:
-            # 注意:已移除 numpy monkey-patch。
-            # numpy 2.0+ 兼容性应通过 requirements.txt 锁定 numpy<2.0 或
-            # 安装 chromadb>=0.4.22(已适配 numpy 2.0)来解决。
-
-            # chroma schema 自检 + 自动修复 (开发模式)
-            if auto_repair:
-                try:
-                    from app.core.chroma_health import auto_repair_if_needed
-                    if env is None:
-                        env = os.environ.get("ENV", "development")
-                    if debug is None:
-                        debug = os.environ.get("DEBUG", "false").lower() in ("1", "true", "yes")
-                    auto_repair_if_needed(self._persist_dir, env=env, debug=debug)
-                except ImportError as e:
-                    # chroma_health 模块缺失 — 非致命,跳过自检
-                    logger.warning("chroma_health 模块不可用,跳过自检(非致命): %s", e)
-                except Exception as e:
-                    logger.warning("chroma 自检跳过 (非致命): %s", e)
-
-            import chromadb
-            # 使用默认 embedding 函数(all-MiniLM-L6-v2)
-            # ChromaDB 默认使用 sentence-transformers 的 all-MiniLM-L6-v2 模型
-            # 如果未安装 sentence-transformers,ChromaDB 会使用自身的默认实现
+        async with self._init_lock:
+            # double-check after acquiring lock
+            if self._initialized:
+                return
             try:
-                from chromadb.utils import embedding_functions
-                default_ef = embedding_functions.DefaultEmbeddingFunction()
+                # chroma schema 自检 + 自动修复 (开发模式)
+                if auto_repair:
+                    try:
+                        from app.core.chroma_health import auto_repair_if_needed
+                        if env is None:
+                            env = os.environ.get("ENV", "development")
+                        if debug is None:
+                            debug = os.environ.get("DEBUG", "false").lower() in ("1", "true", "yes")
+                        auto_repair_if_needed(self._persist_dir, env=env, debug=debug)
+                    except ImportError as e:
+                        logger.warning("chroma_health module unavailable, skip self-check (non-fatal): %s", e)
+                    except Exception as e:
+                        logger.warning("chroma self-check skipped (non-fatal): %s", e)
+
+                import chromadb
+                self._client = chromadb.PersistentClient(path=self._persist_dir)
+
+                collection_kwargs: dict[str, Any] = {"name": "audit_knowledge"}
+                if self._embedding_fn is not None:
+                    try:
+                        ef = _CustomEmbeddingWrapper(self._embedding_fn)
+                        collection_kwargs["embedding_function"] = ef
+                    except Exception as e:
+                        logger.warning("Custom embedding function setup failed, using default: %s", e)
+
+                self._collection = self._client.get_or_create_collection(**collection_kwargs)
+
+                self._initialized = True
+                self._available = True
+                chromadb_pool.mark_healthy()
+                logger.info("Vector store initialized at %s", self._persist_dir)
             except Exception as e:
-                logger.debug("加载默认 embedding 函数失败,使用 ChromaDB 内置: %s", e)
-                default_ef = None
-
-            client = chromadb.PersistentClient(path=self._persist_dir)
-            if default_ef is not None:
-                self._collection = client.get_or_create_collection(
-                    "audit_knowledge",
-                    embedding_function=default_ef,
+                # 永不抛 — 失败即不可用,记录日志让外部走降级
+                self._initialized = True  # 标记已尝试,避免反复重试
+                self._available = False
+                chromadb_pool.mark_unhealthy()
+                logger.warning(
+                    "Vector store init failed (degraded): %s | persist_dir=%s",
+                    e, self._persist_dir,
                 )
-            else:
-                self._collection = client.get_or_create_collection("audit_knowledge")
-
-            self._initialized = True
-            self._available = True
-            chromadb_pool.mark_healthy()
-            logger.info("Vector store initialized at %s", self._persist_dir)
-        except Exception as e:
-            # 永不抛 — 失败即不可用,记录日志让外部走降级
-            self._initialized = True  # 标记已尝试,避免反复重试
-            self._available = False
-            chromadb_pool.mark_unhealthy()
-            logger.warning(
-                "Vector store 初始化失败 (已降级): %s | persist_dir=%s",
-                e, self._persist_dir,
-            )
 
     async def search(self, query: str, top_k: int = 10) -> list[dict]:
-        """检索 — 不可用时返回空列表,不抛异常。"""
+        """检索 — 不可用时返回空列表,不抛异常。
+
+        R9: 若注入了自定义 embedding_fn,使用它对 query 做 embedding,
+            确保查询向量与写入向量在同一空间。
+        """
         if not self._initialized:
             await self.initialize()
         if not self._available or not self._collection:
             return []
         try:
-            results = self._collection.query(query_texts=[query], n_results=top_k)
+            # R9: 若有自定义 embedding_fn,手动生成 query embedding
+            if self._embedding_fn is not None:
+                try:
+                    query_emb = await self._embedding_fn.embed(query)
+                    results = self._collection.query(
+                        query_embeddings=[query_emb],
+                        n_results=top_k,
+                    )
+                except Exception as e:
+                    logger.warning("custom query embedding failed, fallback to text: %s", e)
+                    results = self._collection.query(query_texts=[query], n_results=top_k)
+            else:
+                results = self._collection.query(query_texts=[query], n_results=top_k)
+
             items = []
             if results and results.get("ids"):
                 for i, doc_id in enumerate(results["ids"][0]):
@@ -155,35 +179,143 @@ class ChromaVectorStore:
     async def add_documents(self, documents: list[dict]) -> None:
         """添加文档 — 不可用时静默跳过。
 
-        重构要点:
-          - 简化 embedding 逻辑:如果初始化时已配置默认 embedding 函数,
-            ChromaDB 会自动处理 embedding,无需手动生成
-          - 仅在显式注入了自定义 embedding_fn 时才手动生成 embedding
+        R9: 改用 upsert,避免 ID 冲突导致重复或报错。
         """
         if not self._initialized:
             await self.initialize()
         if not self._available or not self._collection:
             return
         try:
-            ids = [d["id"] for d in documents]
+            ids = [str(d["id"]) for d in documents]
             docs = [d["content"] for d in documents]
             metadatas = [d.get("metadata", {}) for d in documents]
 
-            # 仅在显式注入了自定义 embedding 函数时手动生成 embedding
-            # 否则依赖 ChromaDB 初始化时配置的默认 embedding 函数自动处理
-            if self._embedding_fn is not None:
-                try:
-                    embeddings = []
-                    for doc in documents:
-                        emb = await self._embedding_fn.embed(doc["content"])
-                        embeddings.append(emb)
-                    self._collection.add(ids=ids, documents=docs, metadatas=metadatas, embeddings=embeddings)
-                    return
-                except Exception as e:
-                    logger.warning("自定义 Embedding 生成失败,回退到默认: %s", e)
-                    # 回退到默认 embedding(不传 embeddings,让 ChromaDB 用默认函数)
-
-            # 使用 ChromaDB 默认 embedding 函数
-            self._collection.add(ids=ids, documents=docs, metadatas=metadatas)
+            # R9: 使用 upsert 替代 add,避免 ID 冲突
+            # 若有自定义 embedding_fn,ChromaDB collection 已配置 wrapper,会自动调用
+            self._collection.upsert(ids=ids, documents=docs, metadatas=metadatas)
         except Exception as e:
             logger.error("Vector add failed: %s", e)
+
+    async def delete_documents(self, ids: list[str]) -> None:
+        """R9: 删除文档 — 同步删除向量库中的对应记录,防止陈旧嵌入。
+
+        不可用时静默跳过。
+        """
+        if not self._initialized:
+            await self.initialize()
+        if not self._available or not self._collection:
+            return
+        try:
+            str_ids = [str(i) for i in ids]
+            self._collection.delete(ids=str_ids)
+            logger.debug("Deleted %d documents from vector store", len(str_ids))
+        except Exception as e:
+            logger.error("Vector delete failed: %s", e)
+
+    async def update_documents(self, documents: list[dict]) -> None:
+        """R9: 更新文档 — upsert 语义(删除旧 + 写入新)。
+
+        不可用时静默跳过。
+        """
+        if not self._initialized:
+            await self.initialize()
+        if not self._available or not self._collection:
+            return
+        # upsert 已在 add_documents 中实现,直接复用
+        await self.add_documents(documents)
+
+    async def aclose(self) -> None:
+        """R9: 关闭资源 — 释放 ChromaDB client。
+
+        在应用关闭时由 lifespan 调用。
+        """
+        try:
+            # ChromaDB PersistentClient 无显式 close,但释放引用让 GC 回收
+            self._collection = None
+            self._client = None
+            self._initialized = False
+            self._available = False
+            logger.info("Vector store closed")
+        except Exception as e:
+            logger.warning("Vector store close failed (non-fatal): %s", e)
+
+
+class _HashEmbeddingFunction:
+    """R1: 无下载的哈希嵌入函数 — 替代 DefaultEmbeddingFunction。
+
+    DefaultEmbeddingFunction 会下载 79MB ONNX 模型,在网络慢时阻塞事件循环。
+    本类用 hashlib 生成确定性向量,无需任何下载,立即可用。
+
+    注意: 哈希嵌入的语义质量不如真实嵌入模型,仅用于开发/降级模式。
+    生产环境应配置真实 LLM embedding (通过 container 注入)。
+    """
+
+    def __init__(self, dim: int = 384):
+        self._dim = dim
+        self.name = "hash-embedding-function"
+
+    def __call__(self, input: list[str]) -> list[list[float]]:
+        import hashlib
+        import struct
+        results = []
+        for text in input:
+            h = hashlib.sha256(text.encode("utf-8")).digest()
+            while len(h) < self._dim * 4:
+                h += hashlib.sha256(h).digest()
+            vec = []
+            for i in range(self._dim):
+                val = struct.unpack_from("<I", h, i * 4)[0]
+                vec.append((val / 0xFFFFFFFF) * 2.0 - 1.0)
+            results.append(vec)
+        return results
+
+
+class _CustomEmbeddingWrapper:
+    """R9: 将自定义 embedding_fn 包装为 ChromaDB 兼容的 EmbeddingFunction。
+
+    ChromaDB 的 collection 在 add/query 时会调用 embedding_function(input)。
+    我们把自定义 fn 包装为同步调用接口(ChromaDB 内部会处理 async)。
+    """
+
+    def __init__(self, embedding_fn: Callable[[str], Any], dim: int = 384):
+        self._fn = embedding_fn
+        self._dim = dim
+        self._inferred_dim: int | None = None
+        self.name = "custom-embedding-wrapper"
+
+    def _zero_vec(self) -> list[float]:
+        dim = self._inferred_dim or self._dim
+        return [0.0] * dim
+
+    def __call__(self, input: list[str]) -> list[list[float]]:
+        """ChromaDB 调用接口 — 同步批量 embedding。
+
+        注意:自定义 fn 可能是 async 的,但 ChromaDB 要求同步。
+        这里用 asyncio.run 转换;若已在事件循环内,降级为同步调用。
+        """
+        import asyncio as _asyncio
+        results = []
+        for text in input:
+            try:
+                emb = self._fn(text)
+                # 若返回 coroutine,尝试同步获取结果
+                if _asyncio.iscoroutine(emb):
+                    try:
+                        _asyncio.get_running_loop()
+                        # 已在事件循环内 — 无法 run,降级为空向量
+                        logger.warning("Cannot await async embedding in running loop, return zero vector")
+                        results.append(self._zero_vec())
+                    except RuntimeError:
+                        # 无运行循环,可以 run
+                        vec = _asyncio.run(emb)
+                        if self._inferred_dim is None and vec:
+                            self._inferred_dim = len(vec)
+                        results.append(vec)
+                else:
+                    if self._inferred_dim is None and emb:
+                        self._inferred_dim = len(emb)
+                    results.append(emb)
+            except Exception as e:
+                logger.warning("Custom embedding failed for one doc: %s", e)
+                results.append(self._zero_vec())
+        return results

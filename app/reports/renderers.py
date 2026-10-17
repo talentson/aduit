@@ -5,10 +5,8 @@
 from __future__ import annotations
 
 import json
-import re
-from typing import Any
 
-from app.reports.types import Finding, Report, ReportSection
+from app.reports.types import Report
 
 
 # ─── Markdown ───
@@ -96,7 +94,7 @@ def render_html(report: Report) -> str:
         "minimal": "#6b7280",
     }
 
-    html = [f"<!DOCTYPE html><html><head><meta charset='utf-8'>"]
+    html = ["<!DOCTYPE html><html><head><meta charset='utf-8'>"]
     html.append(f"<title>{_esc(report.title)}</title>")
     html.append("<style>")
     html.append("body{font-family:system-ui,sans-serif;max-width:900px;margin:2em auto;padding:0 1em;line-height:1.6;color:#1f2937}")
@@ -120,7 +118,7 @@ def render_html(report: Report) -> str:
     html.append(f"生成时间:{_esc(report.generated_at)}</p>")
     html.append("</div>")
 
-    risk_cls = severity_color.get(report.risk_level.value, "#6b7280")
+    severity_color.get(report.risk_level.value, "#6b7280")
     risk_bg = risk_color.get(report.risk_level.value, "#6b7280")
     html.append(
         f"<p><span class='risk' style='background:{risk_bg}'>风险等级:{report.risk_level.value}</span> "

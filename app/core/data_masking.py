@@ -11,9 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.security.masking import MaskingEngine, mask_dict
-from app.security.pii import PIIDetector, PIICategory
-
+from app.security.masking import MaskingEngine
+from app.security.pii import PIIDetector
 
 # 已知敏感 key 集合(直接 [REDACTED])
 _SECRET_KEYS = {

@@ -10,7 +10,6 @@ from __future__ import annotations
 import hashlib
 import re
 import unicodedata
-from collections import defaultdict
 
 # 中英文停用词(简化版,实际可扩展)
 _STOPWORDS = set(
@@ -49,7 +48,7 @@ def simhash64(text: str) -> int:
     tokens = _tokenize(text)
     weights = [0] * 64
     for token in tokens:
-        h = int.from_bytes(hashlib.md5(token.encode("utf-8")).digest()[:8], "big")
+        h = int.from_bytes(hashlib.md5(token.encode("utf-8"), usedforsecurity=False).digest()[:8], "big")
         for i in range(64):
             bit = (h >> i) & 1
             weights[i] += 1 if bit else -1

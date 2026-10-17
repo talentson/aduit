@@ -15,17 +15,18 @@ import time
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
     get_ai_service,
     get_current_user,
-    get_db_transaction,
+    get_db,
     get_evidence_service,
     get_knowledge_service,
 )
 from app.api.response import api_success
 from app.api.schemas import ChatRequest as MultiChatRequest, ChatResponse
-from app.core.exceptions import LLMError, LLMTimeoutError
+from app.core.exceptions import AppError, LLMError, LLMTimeoutError
 from app.core.logging import get_logger
 from app.services.ai_service import AIService
 from app.services.evidence_service import EvidenceService
@@ -39,6 +40,7 @@ logger = get_logger("audit")
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=50000, description="用户消息")
     system_prompt: str | None = Field(default=None, max_length=5000, description="系统提示词")
+    context: list[str] = Field(default_factory=list, max_items=50, description="附加上下文(知识条目标识等)")
     temperature: float = Field(default=0.1, ge=0.0, le=2.0)
 
 
@@ -51,6 +53,7 @@ class ForensicsRequest(BaseModel):
     document_text: str = Field(..., min_length=10, max_length=100000)
     evidence_issues: list[str] = Field(default_factory=list, max_items=100)
     project_context: str | None = Field(default=None, max_length=5000)
+    verify_regulations: bool = Field(default=False, description="是否对识别出的issues验证法规合规性")
 
 
 @router.post("/chat")
@@ -68,6 +71,8 @@ async def chat(
         content = await ai_svc.chat(messages, temperature=body.temperature)
     except (LLMError, LLMTimeoutError) as e:
         raise e
+    except AppError:
+        raise
     except Exception as e:
         logger.error("Chat failed: %s", e, exc_info=True)
         raise LLMError("unknown", str(e))
@@ -96,7 +101,7 @@ async def chat_stream(
                 yield f"data: {json.dumps({'type': 'chunk', 'content': chunk}, ensure_ascii=False)}\n\n"
         except Exception as e:
             logger.error("Chat stream failed: %s", e, exc_info=True)
-            yield f"data: {json.dumps({'type': 'error', 'message': '连接中断，请重试'}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'message': str(e) or '连接中断，请重试'}, ensure_ascii=False)}\n\n"
         finally:
             yield "data: [DONE]\n\n"
 
@@ -130,6 +135,8 @@ async def chat_messages(
         )
     except (LLMError, LLMTimeoutError) as e:
         raise e
+    except AppError:
+        raise
     except Exception as e:
         logger.error("R14 chat_messages failed: %s", e, exc_info=True)
         raise LLMError("unknown", str(e))
@@ -160,7 +167,7 @@ async def chat_messages_stream(
                 yield f"data: {json.dumps({'type': 'chunk', 'content': chunk}, ensure_ascii=False)}\n\n"
         except Exception as e:
             logger.error("R14 chat_messages_stream failed: %s", e, exc_info=True)
-            yield f"data: {json.dumps({'type': 'error', 'message': '连接中断,请重试'}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'message': str(e) or '连接中断,请重试'}, ensure_ascii=False)}\n\n"
         finally:
             yield "data: [DONE]\n\n"
 
@@ -181,8 +188,17 @@ async def forensics_analysis(
         "chunks_analyzed": result.get("chunks_analyzed", 0),
         "duration_ms": result.get("duration_ms", 0),
     }
-    if body.evidence_issues:
-        verified = await ai_svc.verify_with_regulations(body.evidence_issues)
+    issues_to_verify = list(body.evidence_issues)
+    if body.verify_regulations:
+        for iss in result.get("issues", []):
+            if isinstance(iss, dict):
+                issue_text = iss.get("issue", "")
+                if issue_text:
+                    issues_to_verify.append(issue_text)
+            elif isinstance(iss, str) and iss.strip():
+                issues_to_verify.append(iss.strip())
+    if issues_to_verify:
+        verified = await ai_svc.verify_with_regulations(issues_to_verify)
         response_data["verified_issues"] = verified
     return api_success(data=response_data)
 
@@ -236,7 +252,7 @@ async def analyze_document_stream(
             yield f"data: {json.dumps({'type': 'result', 'data': result}, ensure_ascii=False)}\n\n"
         except Exception as e:
             logger.error("SSE stream broken: %s", e, exc_info=True)
-            yield f"data: {json.dumps({'type': 'error', 'message': '连接中断，请重试'}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'message': str(e) or '连接中断，请重试'}, ensure_ascii=False)}\n\n"
         finally:
             yield "data: [DONE]\n\n"
 
@@ -261,6 +277,7 @@ async def analysis_workbench(
     request: Request,
     body: WorkbenchRequest,
     user: dict = Depends(get_current_user),
+    db_session: AsyncSession = Depends(get_db),
     ai_svc: AIService = Depends(get_ai_service),
     kb_svc: KnowledgeService = Depends(get_knowledge_service),
     ev_svc: EvidenceService = Depends(get_evidence_service),
@@ -289,21 +306,21 @@ async def analysis_workbench(
             try:
                 regs = await kb_svc.search(
                     query=query, top_k=body.knowledge_top_k,
-                    category="法规", mode="hybrid", session=None,
+                    category="法规", mode="hybrid", session=db_session,
                 )
             except Exception as e:
                 logger.debug("知识库-法规检索失败: %s", e)
             try:
                 cases = await kb_svc.search(
                     query=query, top_k=body.knowledge_top_k,
-                    category="审计案例", mode="hybrid", session=None,
+                    category="审计案例", mode="hybrid", session=db_session,
                 )
             except Exception as e:
                 logger.debug("知识库-案例检索失败: %s", e)
             try:
                 methods = await kb_svc.search(
                     query=query, top_k=body.knowledge_top_k,
-                    category="方法", mode="hybrid", session=None,
+                    category="方法", mode="hybrid", session=db_session,
                 )
             except Exception as e:
                 logger.debug("知识库-方法检索失败: %s", e)
@@ -344,9 +361,8 @@ async def analysis_workbench(
         # 3) 自动落证据
         evidences_created: list[dict] = []
         if body.project_id and body.auto_create_evidence:
-            from app.core.utils import to_uuid_str
-            from sqlalchemy.ext.asyncio import AsyncSession
             from app.core.container import get_container
+            from app.core.utils import to_uuid_str
 
             container = get_container()
             db = container.database()
@@ -358,12 +374,17 @@ async def analysis_workbench(
                         sev = iss.get("severity", "medium")
                         reg_basis = iss.get("regulation_basis", "")
                         amount = iss.get("amount", None)
+                        basic_situation = iss.get("description", iss.get("basic_situation", ""))
+                        severity_map = {"high": "重大", "medium": "重要", "low": "一般"}
+                        ev_severity = severity_map.get(sev, "一般")
                         ev = await ev_svc.create(
-                            session, pid, issue_text, reg_basis, amount,
+                            session, pid,
+                            issue=issue_text,
+                            basic_situation=basic_situation,
+                            regulation_basis=reg_basis,
+                            amount=amount,
+                            severity=ev_severity,
                         )
-                        # 严重度映射到 status
-                        if sev == "high":
-                            ev.status = "high_priority"
                         await session.flush()
                         evidences_created.append({
                             "id": str(ev.id),
@@ -371,6 +392,8 @@ async def analysis_workbench(
                             "severity": sev,
                             "status": ev.status,
                         })
+            except AppError:
+                raise
             except Exception as e:
                 logger.error("R26 自动落证据失败: %s", e, exc_info=True)
 
@@ -394,6 +417,8 @@ async def analysis_workbench(
         })
     except (LLMError, LLMTimeoutError) as e:
         raise e
+    except AppError:
+        raise
     except Exception as e:
         logger.error("R26 analysis_workbench 失败: %s", e, exc_info=True)
         raise LLMError("workbench", str(e))
@@ -448,7 +473,15 @@ async def batch_analyze(
                 return {"name": name, "ok": False, "error": str(e)}
 
     tasks = [_analyze_one(d) for d in body.documents]
-    results = await asyncio.gather(*tasks, return_exceptions=False)
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+    final_results = []
+    for r in results:
+        if isinstance(r, Exception):
+            logger.warning("R31 任务异常: %s", r)
+            final_results.append({"name": "unknown", "ok": False, "error": str(r)})
+        else:
+            final_results.append(r)
+    results = final_results
 
     total_issues = sum(r.get("issues_count", 0) for r in results if r.get("ok"))
     high_total = sum(r.get("high", 0) for r in results if r.get("ok"))
@@ -519,6 +552,8 @@ async def workpaper_draft(
                     [{"role": "user", "content": prompt}],
                     temperature=0.2,
                 )
+            except AppError:
+                raise
             except Exception as e:
                 logger.warning("R32 LLM 结论生成失败: %s", e)
                 conclusion = ""
@@ -567,7 +602,16 @@ async def workpaper_draft(
                 desc = iss.get("description", "")
                 lines.append(f"### {i}. [{sev}] {title}")
                 if amount is not None:
-                    lines.append(f"- **涉及金额**:{amount:,.2f} 元")
+                    amount_unit = iss.get("amount_unit")
+                    if amount_unit == "万元":
+                        display_amount = amount * 10000
+                    elif amount_unit == "千元":
+                        display_amount = amount * 1000
+                    elif amount_unit == "元":
+                        display_amount = amount
+                    else:
+                        display_amount = amount * 10000
+                    lines.append(f"- **涉及金额**:{display_amount:,.2f} 元")
                 if reg:
                     lines.append(f"- **法规依据**:{reg}")
                 if desc:
@@ -600,6 +644,143 @@ async def workpaper_draft(
             "llm_conclusion_used": bool(conclusion),
             "duration_ms": duration,
         })
+    except AppError:
+        raise
     except Exception as e:
         logger.error("R32 workpaper_draft 失败: %s", e, exc_info=True)
         raise LLMError("workpaper_draft", str(e))
+
+
+# ──────────────────────────────────────────────────────────
+# Skills 技能库 API
+# ──────────────────────────────────────────────────────────
+
+class SkillChatRequest(BaseModel):
+    query: str = Field(..., min_length=1, max_length=50000, description="用户查询/问题")
+    documents: list[dict] = Field(default_factory=list, description="附带文档列表")
+    metadata: dict = Field(default_factory=dict, description="附加元数据")
+    project_id: str | None = Field(default=None, description="项目ID")
+
+
+class SkillAnalyzeRequest(BaseModel):
+    document_text: str = Field(..., min_length=10, max_length=200000, description="待分析文档")
+    pipeline: str = Field(default="quick_analysis", description="使用的流水线: quick_analysis/full_audit_analysis/issue_verification")
+    project_id: str | None = Field(default=None, description="项目ID")
+    metadata: dict = Field(default_factory=dict, description="附加元数据")
+
+
+class SkillExecuteRequest(BaseModel):
+    skill_id: str = Field(..., description="技能ID")
+    query: str = Field(default="", description="查询内容")
+    documents: list[dict] = Field(default_factory=list, description="文档列表")
+    metadata: dict = Field(default_factory=dict, description="元数据")
+    project_id: str | None = Field(default=None, description="项目ID")
+
+
+@router.get("/skills", summary="获取可用技能列表")
+async def list_skills(
+    user: dict = Depends(get_current_user),
+    ai_svc: AIService = Depends(get_ai_service),
+):
+    """列出所有可用的AI审计技能。"""
+    skills = ai_svc.list_available_skills()
+    pipelines = ai_svc.list_available_pipelines()
+    return api_success(data={
+        "skills": skills,
+        "pipelines": pipelines,
+        "metrics": ai_svc.get_skills_metrics(),
+    })
+
+
+@router.get("/skills/metrics", summary="获取技能系统指标")
+async def get_skills_metrics(
+    user: dict = Depends(get_current_user),
+    ai_svc: AIService = Depends(get_ai_service),
+):
+    """获取技能系统运行指标。"""
+    return api_success(data=ai_svc.get_skills_metrics())
+
+
+@router.post("/skills/chat", summary="Skills智能对话")
+async def skill_chat(
+    body: SkillChatRequest,
+    user: dict = Depends(get_current_user),
+    ai_svc: AIService = Depends(get_ai_service),
+):
+    """使用Skills技能库进行智能对话。
+
+    自动匹配最合适的审计技能处理用户请求：
+    - 文档分析：分析审计文档，识别问题
+    - 法规查询：查询审计法规依据
+    - 风险评估：评估风险等级
+    - 审计问答：解答审计实务问题
+    """
+    try:
+        result = await ai_svc.skill_chat(
+            query=body.query,
+            documents=body.documents,
+            metadata=body.metadata,
+            user_id=user.get("id"),
+            project_id=body.project_id,
+        )
+        return api_success(data=result)
+    except AppError:
+        raise
+    except Exception as e:
+        logger.error("Skills chat failed: %s", e, exc_info=True)
+        raise LLMError("skill_chat", str(e))
+
+
+@router.post("/skills/analyze", summary="Skills流水线审计分析")
+async def skill_analyze(
+    body: SkillAnalyzeRequest,
+    user: dict = Depends(get_current_user),
+    ai_svc: AIService = Depends(get_ai_service),
+):
+    """使用Skills编排流水线进行完整文档审计分析。
+
+    支持流水线:
+    - quick_analysis: 快速分析（并行执行文档分析+法规查询）
+    - full_audit_analysis: 完整审计分析（文档分析→风险评估→报告草拟）
+    - issue_verification: 问题核验流程（问题识别→法规查询→交叉验证）
+    """
+    try:
+        result = await ai_svc.skill_analyze_document(
+            text=body.document_text,
+            pipeline=body.pipeline,
+            project_id=body.project_id,
+            metadata=body.metadata,
+        )
+        return api_success(data=result)
+    except AppError:
+        raise
+    except Exception as e:
+        logger.error("Skills analyze failed: %s", e, exc_info=True)
+        raise LLMError("skill_analyze", str(e))
+
+
+@router.post("/skills/execute", summary="执行指定技能")
+async def execute_skill(
+    body: SkillExecuteRequest,
+    user: dict = Depends(get_current_user),
+    ai_svc: AIService = Depends(get_ai_service),
+):
+    """直接执行指定的审计技能。"""
+    from app.skills import SkillContext
+    context = SkillContext(
+        query=body.query,
+        documents=body.documents,
+        metadata=body.metadata,
+        user_id=user.get("id"),
+        project_id=body.project_id,
+    )
+    if not ai_svc.skill_manager:
+        raise LLMError("skill_execute", "Skills系统未初始化")
+    try:
+        result = await ai_svc.skill_manager.execute_skill(body.skill_id, context)
+        return api_success(data=result.to_dict())
+    except AppError:
+        raise
+    except Exception as e:
+        logger.error("Skill execute failed (%s): %s", body.skill_id, e, exc_info=True)
+        raise LLMError("skill_execute", str(e))

@@ -4,22 +4,18 @@
 """
 from __future__ import annotations
 
-from typing import Any
-
 from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.api.deps import get_current_user
 from app.api.response import api_success
 from app.core.api_keys import (
-    APIKey,
     generate_api_key,
     get_api_key_store,
-    verify_api_key,
 )
 from app.core.audit_log import get_audit_logger
 from app.core.logging import get_logger
-from app.core.notifications import get_notification_center, notify
+from app.core.notifications import get_notification_center
 from app.core.tenants import (
     Tenant,
     TenantLimits,
@@ -27,7 +23,6 @@ from app.core.tenants import (
 )
 from app.core.webhooks import (
     Webhook,
-    get_webhook_dispatcher,
     get_webhook_registry,
 )
 
@@ -162,7 +157,7 @@ async def webhook_logs(
     _require_admin(user)
     logs = get_webhook_registry().get_logs(webhook_id=webhook_id, limit=100)
     return api_success(data={
-        "items": [l.to_dict() for l in logs],
+        "items": [log.to_dict() for log in logs],
         "total": len(logs),
     })
 

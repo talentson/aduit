@@ -17,11 +17,12 @@ Round 20 增强:
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 
 from app.api.deps import require_admin
 from app.api.response import api_success
+from app.core.exceptions import AppError
 from app.core.logging import get_logger
 
 logger = get_logger("audit.health_api")
@@ -39,7 +40,7 @@ except ImportError:
 
 
 try:
-    from app.core.secrets import masked_settings_dict, SENSITIVE_FIELDS
+    from app.core.secrets import SENSITIVE_FIELDS, masked_settings_dict
 except ImportError:
     logger.warning("app.core.secrets 导入失败,/config 端点将使用降级模式")
 
@@ -93,6 +94,8 @@ async def root_health(request: Request):
     try:
         checker = get_health_checker()
         return api_success(data=checker.basic())
+    except AppError:
+        raise
     except Exception as e:
         logger.warning("基础健康检查异常,返回降级响应: %s", e)
         return api_success(data={
@@ -103,8 +106,11 @@ async def root_health(request: Request):
 
 
 @router.get("/live", summary="Liveness probe")
-async def liveness(request: Request):
+async def liveness(request: Request, response: Response):
     """存活探针 — 永远返回 ok(只要进程在运行)。"""
+    # R39: probes must never be cached by intermediaries, else a stale "ok"
+    # could mask a dead process. no-store keeps probe results fresh.
+    response.headers["Cache-Control"] = "no-store"
     return api_success(data={"status": "ok"})
 
 
@@ -119,6 +125,8 @@ async def readiness(request: Request):
     try:
         checker = get_health_checker()
         report = await checker.collect_readiness()
+    except AppError:
+        raise
     except Exception as e:
         logger.warning("就绪检查异常: %s", e)
         return JSONResponse(
@@ -161,6 +169,8 @@ async def detailed_health(request: Request):
         # 兼容旧字段名(checks vs services)
         data["checks"] = report.checks_summary()
         return api_success(data=data)
+    except AppError:
+        raise
     except Exception as e:
         logger.warning("详细健康检查异常,返回降级响应: %s", e)
         return api_success(data={
@@ -171,8 +181,10 @@ async def detailed_health(request: Request):
 
 
 @router.get("/ping", summary="Ping")
-async def ping(request: Request):
+async def ping(request: Request, response: Response):
     """Ping 端点 — 永远返回 pong(最轻量探针)。"""
+    # R39: probes must never be cached by intermediaries.
+    response.headers["Cache-Control"] = "no-store"
     return api_success(data={"ping": "pong"})
 
 
@@ -193,6 +205,8 @@ async def show_config(_admin: dict = Depends(require_admin)):
             "values": masked,
             "all_sensitive": list(SENSITIVE_FIELDS),
         })
+    except AppError:
+        raise
     except Exception as e:
         logger.warning("配置展示异常: %s", e)
         return api_success(data={
@@ -208,6 +222,7 @@ def _legacy_startup_time() -> float:
     try:
         from app.core.health import get_uptime_seconds
         return get_uptime_seconds()
+    except AppError:
+        raise
     except Exception:
-        import time
         return 0.0

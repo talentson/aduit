@@ -12,9 +12,9 @@ from __future__ import annotations
 import os
 import sys
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
 
 from app.core.logging import get_logger
 
@@ -46,7 +46,6 @@ def _is_process_alive(pid: int) -> bool:
             finally:
                 kernel32.CloseHandle(handle)
         else:
-            import signal
             try:
                 os.kill(pid, 0)
                 return True
@@ -198,7 +197,7 @@ class FileLock:
             logger.debug("释放锁失败: %s", e)
         logger.info("文件锁已释放: %s", self.path)
 
-    def __enter__(self) -> "FileLock":
+    def __enter__(self) -> FileLock:
         if not self.acquire(timeout=5.0):
             raise LockedError(f"无法获取文件锁: {self.path}")
         return self

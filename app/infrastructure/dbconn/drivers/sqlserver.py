@@ -1,15 +1,15 @@
 """SQL Server 驱动实现"""
-from typing import Any, Optional
+from typing import Any
 
-from app.infrastructure.dbconn.drivers.base import DBDriver
-from app.infrastructure.dbconn.models import DBConnection
 from app.core.logging import get_logger
+from app.infrastructure.dbconn.drivers.base import DBDriver
+
 logger = get_logger(__name__)
 
 
 class SQLServerDriver(DBDriver):
     """SQL Server 数据库驱动"""
-    
+
     def connection_string(self) -> str:
         """生成 SQL Server 连接字符串"""
         return (
@@ -17,7 +17,7 @@ class SQLServerDriver(DBDriver):
             f"@{self.conn.host}:{self.conn.port}/{self.conn.database}"
             f"?driver=ODBC+Driver+17+for+SQL+Server"
         )
-    
+
     async def connect(self) -> Any:
         """建立 SQL Server 连接"""
         try:
@@ -35,12 +35,12 @@ class SQLServerDriver(DBDriver):
         except Exception as e:
             logger.error(f"Failed to connect to SQL Server: {e}")
             raise
-    
+
     async def _close(self) -> None:
         """关闭 SQL Server 连接"""
         if self._connection is not None:
             await self._connection.close()
-    
+
     async def test_connection(self) -> bool:
         """测试 SQL Server 连接"""
         try:

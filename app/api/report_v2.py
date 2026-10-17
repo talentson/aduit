@@ -29,14 +29,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, get_db, get_db_transaction, get_report_service
 from app.api.response import api_success
 from app.core.errors import bad_request, not_found
+from app.core.exceptions import AppError
 from app.core.logging import get_logger
 from app.core.resilience import (
     get_idempotency_store,
     make_idempotency_key,
 )
 from app.core.task_progress import (
-    TaskProgressTracker, track_task, publish_task_progress,
-    publish_task_completion,
+    TaskProgressTracker,
 )
 from app.core.utils import to_uuid_str
 from app.infrastructure.models import Project, Report
@@ -141,6 +141,8 @@ def _to_template_response(t) -> TemplateResponse:
     if t.variables:
         try:
             variables = json.loads(t.variables)
+        except AppError:
+            raise
         except Exception:
             variables = []
     return TemplateResponse(
@@ -304,139 +306,13 @@ async def generate_from_project(
             data=resp,
             meta={"idempotent": False, "idempotency_key": idempotency_key, "task_id": task_id} if idempotency_key else {"task_id": task_id},
         )
+    except AppError:
+        raise
     except Exception as e:
         if cache_key:
             idem_store.abort(cache_key)
         await tracker.fail(str(e))
         raise
-
-
-# ──────────────────────────────────────────────────────────
-# 报告 CRUD
-# ──────────────────────────────────────────────────────────
-
-@router.get("/", summary="列出报告")
-async def list_reports(
-    request: Request,
-    project_id: str | None = Query(None),
-    page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
-    user: dict = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db),
-    svc: ReportGenerationService = Depends(get_report_service),
-):
-    """列出报告(可按项目过滤)。"""
-    items, total = await svc.list_reports(
-        session,
-        project_id=to_uuid_str(project_id) if project_id else None,
-        limit=page_size,
-        offset=(page - 1) * page_size,
-    )
-    return api_success(data={
-        "items": [_to_report_response(r).model_dump() for r in items],
-        "total": total,
-        "page": page,
-        "page_size": page_size,
-    })
-
-
-@router.get("/{report_id}", summary="获取报告")
-async def get_report(
-    request: Request,
-    report_id: str,
-    user: dict = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db),
-    svc: ReportGenerationService = Depends(get_report_service),
-):
-    """获取报告详情(包含 content)。"""
-    r = await svc.get_report(session, report_id)
-    if not r:
-        raise not_found("报告", report_id)
-    data = _to_report_response(r).model_dump()
-    data["content"] = r.content or ""
-    return api_success(data=data)
-
-
-@router.get("/{report_id}/download", summary="R50 下载报告")
-async def download_report(
-    request: Request,
-    report_id: str,
-    user: dict = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db),
-    svc: ReportGenerationService = Depends(get_report_service),
-):
-    """下载报告(原始内容,Content-Disposition 触发浏览器下载)。"""
-    r = await svc.get_report(session, report_id)
-    if not r:
-        raise not_found("报告", report_id)
-    fmt = (r.format or "markdown").lower()
-    media_types = {
-        "markdown": "text/markdown; charset=utf-8",
-        "html": "text/html; charset=utf-8",
-        "json": "application/json; charset=utf-8",
-    }
-    extensions = {"markdown": "md", "html": "html", "json": "json"}
-    safe_title = re.sub(r"[^\w\-\u4e00-\u9fff]+", "_", r.title)[:80]
-    filename = f"{safe_title}.{extensions.get(fmt, 'md')}"
-    # R56 修复: 中文文件名用 RFC 5987 编码(latin-1 header 不支持中文)
-    from urllib.parse import quote
-    quoted = quote(filename, safe="")
-    return Response(
-        content=r.content or "",
-        media_type=media_types.get(fmt, "text/plain; charset=utf-8"),
-        headers={
-            "Content-Disposition": (
-                f"attachment; filename=report.{extensions.get(fmt, 'md')}; "
-                f"filename*=UTF-8''{quoted}"
-            ),
-            "Content-Length": str(len((r.content or "").encode("utf-8"))),
-        },
-    )
-
-
-@router.post("/{report_id}/finalize", summary="R48 定稿")
-async def finalize_report(
-    request: Request,
-    report_id: str,
-    user: dict = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db_transaction),
-    svc: ReportGenerationService = Depends(get_report_service),
-):
-    """报告定稿(draft → final)。"""
-    r = await svc.finalize_report(session, report_id)
-    if not r:
-        raise not_found("报告", report_id)
-    return api_success(data=_to_report_response(r).model_dump())
-
-
-@router.post("/{report_id}/archive", summary="R49 归档")
-async def archive_report(
-    request: Request,
-    report_id: str,
-    user: dict = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db_transaction),
-    svc: ReportGenerationService = Depends(get_report_service),
-):
-    """报告归档(final → archived)。"""
-    r = await svc.archive_report(session, report_id)
-    if not r:
-        raise not_found("报告", report_id)
-    return api_success(data=_to_report_response(r).model_dump())
-
-
-@router.delete("/{report_id}", summary="删除报告")
-async def delete_report(
-    request: Request,
-    report_id: str,
-    user: dict = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db_transaction),
-    svc: ReportGenerationService = Depends(get_report_service),
-):
-    """删除报告。"""
-    ok = await svc.delete_report(session, report_id)
-    if not ok:
-        raise not_found("报告", report_id)
-    return api_success(data={"deleted": True, "id": report_id})
 
 
 # ──────────────────────────────────────────────────────────
@@ -483,8 +359,7 @@ async def create_template(
         is_builtin=False,
     )
     session.add(tpl)
-    await session.commit()
-    await session.refresh(tpl)
+    await session.flush()
     return api_success(data=_to_template_response(tpl).model_dump())
 
 
@@ -536,3 +411,131 @@ async def preview_template(
         "content": rendered,
         "byte_size": len(rendered.encode("utf-8")),
     })
+
+
+# ──────────────────────────────────────────────────────────
+# 报告 CRUD
+# ──────────────────────────────────────────────────────────
+
+@router.get("/", summary="列出报告")
+async def list_reports(
+    request: Request,
+    project_id: str | None = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+    svc: ReportGenerationService = Depends(get_report_service),
+):
+    """列出报告(可按项目过滤)。"""
+    items, total = await svc.list_reports(
+        session,
+        project_id=to_uuid_str(project_id) if project_id else None,
+        limit=page_size,
+        offset=(page - 1) * page_size,
+    )
+    return api_success(data={
+        "items": [_to_report_response(r).model_dump() for r in items],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    })
+
+
+@router.get("/{report_id}", summary="获取报告")
+async def get_report(
+    request: Request,
+    report_id: uuid.UUID,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+    svc: ReportGenerationService = Depends(get_report_service),
+):
+    """获取报告详情(包含 content)。"""
+    r = await svc.get_report(session, report_id)
+    if not r:
+        raise not_found("报告", report_id)
+    data = _to_report_response(r).model_dump()
+    data["content"] = r.content or ""
+    return api_success(data=data)
+
+
+@router.get("/{report_id}/download", summary="R50 下载报告")
+async def download_report(
+    request: Request,
+    report_id: uuid.UUID,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+    svc: ReportGenerationService = Depends(get_report_service),
+):
+    """下载报告(原始内容,Content-Disposition 触发浏览器下载)。"""
+    r = await svc.get_report(session, report_id)
+    if not r:
+        raise not_found("报告", report_id)
+    fmt = (r.format or "markdown").lower()
+    media_types = {
+        "markdown": "text/markdown; charset=utf-8",
+        "html": "text/html; charset=utf-8",
+        "json": "application/json; charset=utf-8",
+    }
+    extensions = {"markdown": "md", "html": "html", "json": "json"}
+    safe_title = re.sub(r"[^\w\-\u4e00-\u9fff]+", "_", r.title)[:80]
+    filename = f"{safe_title}.{extensions.get(fmt, 'md')}"
+    # R56 修复: 中文文件名用 RFC 5987 编码(latin-1 header 不支持中文)
+    from urllib.parse import quote
+    quoted = quote(filename, safe="")
+    return Response(
+        content=r.content or "",
+        media_type=media_types.get(fmt, "text/plain; charset=utf-8"),
+        headers={
+            "Content-Disposition": (
+                f"attachment; filename=report.{extensions.get(fmt, 'md')}; "
+                f"filename*=UTF-8''{quoted}"
+            ),
+            "Content-Length": str(len((r.content or "").encode("utf-8"))),
+        },
+    )
+
+
+@router.post("/{report_id}/finalize", summary="R48 定稿")
+async def finalize_report(
+    request: Request,
+    report_id: uuid.UUID,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
+    svc: ReportGenerationService = Depends(get_report_service),
+):
+    """报告定稿(draft → final)。"""
+    r = await svc.finalize_report(session, report_id)
+    if not r:
+        raise not_found("报告", report_id)
+    return api_success(data=_to_report_response(r).model_dump())
+
+
+@router.post("/{report_id}/archive", summary="R49 归档")
+async def archive_report(
+    request: Request,
+    report_id: uuid.UUID,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
+    svc: ReportGenerationService = Depends(get_report_service),
+):
+    """报告归档(final → archived)。"""
+    r = await svc.archive_report(session, report_id)
+    if not r:
+        raise not_found("报告", report_id)
+    return api_success(data=_to_report_response(r).model_dump())
+
+
+@router.delete("/{report_id}", summary="删除报告")
+async def delete_report(
+    request: Request,
+    report_id: uuid.UUID,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
+    svc: ReportGenerationService = Depends(get_report_service),
+):
+    """删除报告。"""
+    ok = await svc.delete_report(session, report_id)
+    if not ok:
+        raise not_found("报告", report_id)
+    return api_success(data={"deleted": True, "id": report_id})

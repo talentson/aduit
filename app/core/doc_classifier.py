@@ -12,7 +12,6 @@
 """
 from __future__ import annotations
 
-
 # 关键词权重(值越高越倾向)
 _CATEGORY_KEYWORDS: dict[str, dict[str, int]] = {
     "工程": {"工程": 5, "造价": 4, "施工": 4, "建设": 3, "招标": 4, "结算": 4, "监理": 3, "设计": 2},

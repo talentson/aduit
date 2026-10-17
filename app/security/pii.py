@@ -6,11 +6,11 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 
-class PIICategory(str, Enum):
+class PIICategory(StrEnum):
     """PII 类别。"""
 
     PHONE = "phone"
@@ -132,7 +132,7 @@ class PIIDetector:
             else:
                 masked_local = local[0] + mask_char * (len(local) - 2) + local[-1]
             return f"{masked_local}@{domain}"
-        if category in (PIICategory.IP, PIICategory.IPV4):
+        if category == PIICategory.IP:
             parts = value.split(".")
             if len(parts) == 4:
                 return f"{parts[0]}.{mask_char * len(parts[1])}.{mask_char * len(parts[2])}.{parts[3]}"

@@ -6,12 +6,13 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
-from enum import Enum
-from typing import Any, Pattern
+from dataclasses import dataclass
+from enum import StrEnum
+from re import Pattern
+from typing import Any
 
 
-class Domain(str, Enum):
+class Domain(StrEnum):
     """审计领域。"""
     ENGINEERING = "工程审计"
     PROCUREMENT = "政府采购"
@@ -22,7 +23,7 @@ class Domain(str, Enum):
     COMPLIANCE = "合规审计"
 
 
-class Severity(str, Enum):
+class Severity(StrEnum):
     """规则严重度。"""
     HIGH = "high"
     MEDIUM = "medium"

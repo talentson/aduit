@@ -10,13 +10,10 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import time
-from collections import defaultdict
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from app.core.sft_builder import SFTEntry
 
@@ -158,7 +155,7 @@ class LoRATrainer:
         # 加载 tokenizer
         tokenizer = AutoTokenizer.from_pretrained(
             self.config.base_model, trust_remote_code=True,
-        )
+        )  # nosec B615 - 本地或受控的模型路径
         if tokenizer.pad_token is None:
             tokenizer.pad_token = tokenizer.eos_token
         # 加载模型
@@ -176,7 +173,7 @@ class LoRATrainer:
             model_kwargs["quantization_config"] = bnb_config
         model = AutoModelForCausalLM.from_pretrained(
             self.config.base_model, **model_kwargs,
-        )
+        )  # nosec B615 - 本地或受控的模型路径
         if self.config.use_4bit:
             model = prepare_model_for_kbit_training(model)
         # LoRA 配置

@@ -10,11 +10,11 @@ import time
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 
-class EntityType(str, Enum):
+class EntityType(StrEnum):
     """审计实体类型。"""
 
     PROJECT = "project"
@@ -24,7 +24,7 @@ class EntityType(str, Enum):
     WORKPAPER = "workpaper"
 
 
-class RelationshipType(str, Enum):
+class RelationshipType(StrEnum):
     """关系类型。"""
 
     REFERENCES = "references"

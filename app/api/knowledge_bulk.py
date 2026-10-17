@@ -16,8 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, get_db_transaction
 from app.api.response import api_success
 from app.core.audit_log import get_audit_logger
-from app.infrastructure.repositories.repository import KnowledgeRepository
 from app.core.logging import get_logger
+from app.infrastructure.repositories.repository import KnowledgeRepository
 
 logger = get_logger("audit.bulk")
 router = APIRouter(tags=["knowledge-bulk"])

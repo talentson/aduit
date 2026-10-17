@@ -13,15 +13,11 @@ import json
 import time
 from collections import Counter
 from pathlib import Path
-from typing import Any
 
 from app.core.knowledge_graph import (
-    Entity,
     EntityType,
     KnowledgeGraph,
-    RelationType,
 )
-
 
 # 节点颜色(按类型)
 _TYPE_COLORS: dict[EntityType, str] = {
@@ -35,6 +31,8 @@ _TYPE_COLORS: dict[EntityType, str] = {
     EntityType.TERM: "#C9C9C9",
     EntityType.ORGANIZATION: "#BB8FCE",
     EntityType.PERSON: "#85C1E2",
+    EntityType.SUBJECT: "#2ECC71",
+    EntityType.BEHAVIOR: "#E67E22",
 }
 
 
@@ -108,7 +106,7 @@ def export_dot(graph: KnowledgeGraph) -> str:
         lines.append(f'  subgraph cluster_{etype.value} {{')
         lines.append(f'    label="{etype.value}";')
         lines.append(f'    color="{color}";')
-        lines.append(f'    style=filled;')
+        lines.append('    style=filled;')
         lines.append(f'    fillcolor="{color}22";')
         for e in members:
             safe = e.id.replace("-", "_")

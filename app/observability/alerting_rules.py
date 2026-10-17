@@ -4,7 +4,7 @@
 """
 from __future__ import annotations
 
-from app.observability.alerting import AlertLevel, AlertRule, AlertingEngine
+from app.observability.alerting import AlertingEngine, AlertLevel, AlertRule
 
 
 def register_builtin_rules(engine: AlertingEngine) -> None:

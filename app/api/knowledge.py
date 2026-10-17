@@ -9,10 +9,10 @@ from __future__ import annotations
 
 import time
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, get_db, get_db_transaction, get_knowledge_service
+from app.api.deps import get_current_user, get_db, get_db_transaction, get_knowledge_service, require_admin
 from app.api.response import api_success
 from app.api.schemas import (
     IssueMatchRequest,
@@ -34,9 +34,9 @@ from app.api.schemas import (
     KnowledgeListCursorResponse,
     KnowledgeSearchHit,
     KnowledgeSearchResponse,
-    PaginatedResponse,
 )
-from app.core.errors import not_found, service_error, bad_request
+from app.core.errors import bad_request, not_found, service_error
+from app.core.exceptions import AppError
 from app.core.logging import get_logger
 from app.services.knowledge_service import KnowledgeService
 
@@ -50,15 +50,19 @@ router = APIRouter(dependencies=[Depends(get_current_user)])
 # ──────────────────────────────────────────────────────────
 
 def _to_hit(item: dict | object) -> KnowledgeSearchHit:
-    """统一把 ORM/dict 转成 KnowledgeSearchHit。"""
+    """统一把 ORM/dict/向量搜索结果 转成 KnowledgeSearchHit。"""
     if isinstance(item, dict):
+        metadata = item.get("metadata", {}) or {}
+        title = item.get("title") or metadata.get("title", "")
+        content = item.get("content", "")
+        category = item.get("category") or metadata.get("category", "general")
         return KnowledgeSearchHit(
             id=str(item.get("id", "")),
-            title=item.get("title", ""),
-            content=item.get("content", ""),
-            category=item.get("category", "general"),
+            title=title,
+            content=content,
+            category=category,
             score=float(item.get("score", 0.0)),
-            snippet=item.get("snippet"),
+            snippet=item.get("snippet") or content[:200] if content else None,
             source=item.get("source", "db"),
         )
     return KnowledgeSearchHit(
@@ -67,7 +71,7 @@ def _to_hit(item: dict | object) -> KnowledgeSearchHit:
         content=getattr(item, "content", ""),
         category=getattr(item, "category", "general"),
         score=0.0,
-        snippet=None,
+        snippet=getattr(item, "content", "")[:200] if getattr(item, "content", "") else None,
         source="db",
     )
 
@@ -96,12 +100,12 @@ def _to_response(item: object) -> KnowledgeItemResponse:
         category=getattr(item, "category", "general"),
         version=int(version) if version is not None else 1,
         created_at=(
-            getattr(item, "created_at").isoformat()
+            item.created_at.isoformat()
             if getattr(item, "created_at", None) is not None
             else None
         ),
         updated_at=(
-            getattr(item, "updated_at").isoformat()
+            item.updated_at.isoformat()
             if getattr(item, "updated_at", None) is not None
             else None
         ),
@@ -132,12 +136,12 @@ def _to_export_item(item: object) -> KnowledgeExportItem:
         category=getattr(item, "category", "general"),
         version=int(version) if version is not None else 1,
         created_at=(
-            getattr(item, "created_at").isoformat()
+            item.created_at.isoformat()
             if getattr(item, "created_at", None) is not None
             else None
         ),
         updated_at=(
-            getattr(item, "updated_at").isoformat()
+            item.updated_at.isoformat()
             if getattr(item, "updated_at", None) is not None
             else None
         ),
@@ -193,6 +197,8 @@ def _search_endpoint(route_path: str, summary: str, default_category: str | None
             cat = category or default_category or None
             data = await _do_search(svc, session, keyword, cat, highlight, top_k)
             return api_success(data=data.model_dump())
+        except AppError:
+            raise
         except Exception as e:
             logger.error("搜索失败: %s", e, exc_info=True)
             raise service_error("knowledge.search", "搜索失败", {"error": str(e)})
@@ -205,14 +211,38 @@ _search_endpoint("/issues", "搜索问题", "审计问题")
 _search_endpoint("/cases", "搜索案例", "审计案例")
 
 
+@router.get("/search", summary="搜索知识库")
+async def search_knowledge(
+    request: Request,
+    query: str = Query(""),
+    category: str = Query(""),
+    top_k: int = Query(10, ge=1, le=100),
+    session: AsyncSession = Depends(get_db),
+    svc: KnowledgeService = Depends(get_knowledge_service),
+):
+    """通用知识库搜索 — 跨分类全文检索。"""
+    try:
+        data = await _do_search(svc, session, query, category or None, False, top_k)
+        return api_success(data=data.model_dump())
+    except AppError:
+        raise
+    except Exception as e:
+        logger.error("搜索失败: %s", e, exc_info=True)
+        raise service_error("knowledge.search", "搜索失败", {"error": str(e)})
+
+
 @router.get("/categories", summary="获取知识库分类")
 async def get_categories(
     request: Request,
+    response: Response,
     session: AsyncSession = Depends(get_db),
     svc: KnowledgeService = Depends(get_knowledge_service),
 ):
     """获取知识库分类"""
     try:
+        # R38: aggregated category stats change infrequently; allow short client-side
+        # caching to cut repeated DB aggregation queries on dashboard refreshes.
+        response.headers["Cache-Control"] = "max-age=60, must-revalidate"
         stats = await svc.get_stats(session)
         # 兼容旧字段: stats 可能是 dict 也可能是 ORM
         if hasattr(stats, "get"):
@@ -232,9 +262,62 @@ async def get_categories(
         else:
             data = KnowledgeCategoryStats(total=0, by_category={})
         return api_success(data=data.model_dump())
+    except AppError:
+        raise
     except Exception as e:
         logger.error("获取分类失败: %s", e)
         raise service_error("knowledge.categories", "获取分类失败", {"error": str(e)})
+
+
+@router.get("/stats", summary="获取知识库统计信息")
+async def get_knowledge_stats(
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(get_db),
+    svc: KnowledgeService = Depends(get_knowledge_service),
+):
+    """获取知识库统计信息 — 包含总数、分类统计、向量状态等"""
+    try:
+        response.headers["Cache-Control"] = "max-age=60, must-revalidate"
+        stats = await svc.get_stats(session)
+
+        g = None
+        graph_stats = {"entities": 0, "relations": 0}
+        try:
+            from app.core.knowledge_graph import get_global_graph
+            g = get_global_graph()
+            graph_stats = g.stats()
+        except AppError:
+            raise
+        except Exception:
+            pass
+
+        total = int(stats.get("total", 0) or stats.get("total_items", 0) or 0)
+        categories = []
+        by_category = {}
+        if stats.get("categories"):
+            categories = stats["categories"]
+            by_category = {
+                c.get("name", ""): c.get("count", 0)
+                for c in categories if isinstance(c, dict)
+            }
+
+        data = {
+            "total": total,
+            "total_items": total,
+            "categories": categories,
+            "by_category": by_category,
+            "vector_status": stats.get("vector_status", "unknown"),
+            "semantic_embedding": getattr(svc, "_is_semantic", False),
+            "bm25_ready": svc._bm25_index.get("initialized", False),
+            "graph_stats": graph_stats,
+        }
+        return api_success(data=data)
+    except AppError:
+        raise
+    except Exception as e:
+        logger.error("获取知识库统计失败: %s", e, exc_info=True)
+        raise service_error("knowledge.stats", "获取统计失败", {"error": str(e)})
 
 
 @router.post("/match", summary="关键词匹配问题")
@@ -251,6 +334,8 @@ async def match_issues(
             svc, session, query, body.category, top_k=body.top_k,
         )
         return api_success(data=data.model_dump())
+    except AppError:
+        raise
     except Exception as e:
         logger.error("匹配问题失败: %s", e, exc_info=True)
         raise service_error("knowledge.match", "匹配失败", {"error": str(e)})
@@ -267,6 +352,8 @@ async def get_regulation(
     try:
         data = await _do_search(svc, session, issue_category, top_k=10)
         return api_success(data=data.model_dump())
+    except AppError:
+        raise
     except Exception as e:
         logger.error("查找法规失败: %s", e, exc_info=True)
         raise service_error("knowledge.regulation", "查找失败", {"error": str(e)})
@@ -289,6 +376,8 @@ async def export_knowledge(
             category=category or None,
         )
         return api_success(data=payload.model_dump())
+    except AppError:
+        raise
     except Exception as e:
         logger.error("导出知识库失败: %s", e)
         raise service_error("knowledge.export", "导出失败", {"error": str(e)})
@@ -314,6 +403,8 @@ async def get_issue_detail(
         return api_success(data=payload.model_dump())
     except ValueError as e:
         raise bad_request("无效的 ID 格式", {"id": str(issue_id), "error": str(e)})
+    except AppError:
+        raise
     except Exception as e:
         logger.error("获取问题详情失败: %s", e, exc_info=True)
         raise service_error("knowledge.issue_detail", "获取详情失败", {"error": str(e)})
@@ -335,6 +426,8 @@ async def get_case_detail(
         return api_success(data=payload.model_dump())
     except ValueError as e:
         raise bad_request("无效的 ID 格式", {"id": str(case_id), "error": str(e)})
+    except AppError:
+        raise
     except Exception as e:
         logger.error("获取案例详情失败: %s", e)
         raise service_error("knowledge.case_detail", "获取详情失败", {"error": str(e)})
@@ -361,6 +454,8 @@ async def list_items_cursor(
             total=int(result.get("total", 0)),
         )
         return api_success(data=payload.model_dump())
+    except AppError:
+        raise
     except Exception as e:
         logger.error("获取知识列表失败: %s", e)
         raise service_error("knowledge.list_cursor", "获取列表失败", {"error": str(e)})
@@ -381,6 +476,8 @@ async def create_knowledge_item(
     try:
         item = await svc.create_item(session, body.title, body.content, body.category)
         return api_success(data=_to_response(item).model_dump())
+    except AppError:
+        raise
     except Exception as e:
         logger.error("创建知识条目失败: %s", e)
         raise service_error("knowledge.create", "创建失败", {"error": str(e)})
@@ -401,6 +498,11 @@ async def get_knowledge_item(
         return api_success(data=_to_response(item).model_dump())
     except ValueError as e:
         raise bad_request("无效的 ID 格式", {"id": str(item_id), "error": str(e)})
+    except AppError:
+        # R81-R90: re-raise AppError (NotFound, Validation, etc.) so the
+        # global error handler maps them to the correct status code instead
+        # of being swallowed by the generic handler below.
+        raise
     except Exception as e:
         logger.error("获取知识条目失败: %s", e)
         raise service_error("knowledge.get", "获取失败", {"error": str(e)})
@@ -428,6 +530,9 @@ async def update_knowledge_item(
         return api_success(data=_to_response(updated).model_dump())
     except ValueError as e:
         raise bad_request("无效的 ID 格式", {"id": str(item_id), "error": str(e)})
+    except AppError:
+        # R81-R90: re-raise AppError so correct status code is preserved.
+        raise
     except Exception as e:
         logger.error("更新知识条目失败: %s", e)
         raise service_error("knowledge.update", "更新失败", {"error": str(e)})
@@ -449,6 +554,9 @@ async def delete_knowledge_item(
         return api_success(data=payload.model_dump())
     except ValueError as e:
         raise bad_request("无效的 ID 格式", {"id": str(item_id), "error": str(e)})
+    except AppError:
+        # R81-R90: re-raise AppError so correct status code is preserved.
+        raise
     except Exception as e:
         logger.error("删除知识条目失败: %s", e)
         raise service_error("knowledge.delete", "删除失败", {"error": str(e)})
@@ -475,6 +583,8 @@ async def list_knowledge_items(
             page_size=page_size,
         )
         return api_success(data=payload.model_dump())
+    except AppError:
+        raise
     except Exception as e:
         logger.error("获取知识列表失败: %s", e)
         raise service_error("knowledge.list", "获取列表失败", {"error": str(e)})
@@ -493,6 +603,7 @@ async def bulk_create_items(
 ):
     """批量创建知识库条目,事务化保证一致性。"""
     from sqlalchemy import select
+
     from app.infrastructure.models import KnowledgeItem
 
     try:
@@ -522,6 +633,8 @@ async def bulk_create_items(
                 ))
                 created += 1
                 existing_titles.add(it.title)  # 同一批次内去重
+            except AppError:
+                raise
             except Exception as e:
                 logger.warning("R9 bulk create '%s' failed: %s", it.title, e)
                 results.append(KnowledgeBulkCreateItem(
@@ -537,6 +650,8 @@ async def bulk_create_items(
             items=results,
         )
         return api_success(data=payload.model_dump())
+    except AppError:
+        raise
     except Exception as e:
         logger.error("R9 bulk create 异常: %s", e, exc_info=True)
         raise service_error("knowledge.bulk_create", f"批量创建失败: {e}", {"error": str(e)})
@@ -559,6 +674,8 @@ async def bulk_delete_items(
                 deleted += 1
             else:
                 failed_ids.append(item_id)
+        except AppError:
+            raise
         except Exception as e:
             logger.warning("R9 bulk delete '%s' failed: %s", item_id, e)
             failed_ids.append(item_id)
@@ -569,3 +686,368 @@ async def bulk_delete_items(
         failed_ids=failed_ids,
     )
     return api_success(data=payload.model_dump())
+
+
+# ──────────────────────────────────────────────────────────
+# 知识库升级新增端点 (2026-07-02)
+# ──────────────────────────────────────────────────────────
+
+from pydantic import BaseModel
+
+
+class QARequest(BaseModel):
+    question: str
+    category: str | None = None
+    top_k: int = 5
+    use_web: bool = False
+    auto_web: bool = True
+
+
+class QASourceItem(BaseModel):
+    id: str
+    title: str
+    snippet: str
+    score: float
+    category: str = ""
+    url: str = ""
+    source_type: str = "local"
+
+
+class QAResponseModel(BaseModel):
+    answer: str
+    sources: list[QASourceItem]
+    intent: str = ""
+    entity: str = ""
+    confidence: float = 0.0
+    graph_answer: str = ""
+    took_ms: int = 0
+    used_llm: bool = False
+    web_used: bool = False
+    web_sources: list[QASourceItem] = []
+
+
+class WebSearchRequest(BaseModel):
+    query: str
+    top_k: int = 5
+
+
+class WebSearchResultItem(BaseModel):
+    title: str
+    url: str
+    snippet: str
+
+
+class WebSearchResponseModel(BaseModel):
+    query: str
+    results: list[WebSearchResultItem]
+    total: int = 0
+    message: str = ""
+    took_ms: int = 0
+    from_cache: bool = False
+    error: str = ""
+
+
+class InitStatusResponse(BaseModel):
+    initialized: bool
+    total_items: int
+    categories: dict[str, int]
+    vector_status: str
+    semantic_embedding: bool
+    bm25_ready: bool
+    graph_stats: dict
+    errors: list[str]
+
+
+@router.post("/qa", summary="知识库智能问答")
+async def knowledge_qa(
+    body: QARequest,
+    session: AsyncSession = Depends(get_db),
+    svc: KnowledgeService = Depends(get_knowledge_service),
+):
+    """RAG智能问答 — 融合混合检索+图谱推理+可选网络搜索。"""
+    try:
+        from app.services.knowledge_qa import KnowledgeQAService
+        qa_svc = KnowledgeQAService(knowledge_service=svc)
+        result = await qa_svc.answer(
+            body.question,
+            category=body.category,
+            top_k=body.top_k,
+            use_web=body.use_web,
+            auto_web=body.auto_web,
+        )
+
+        def _to_source(s):
+            return QASourceItem(
+                id=s.item_id, title=s.title, snippet=s.snippet,
+                score=round(s.score, 4), category=s.category,
+                url=getattr(s, "url", ""), source_type=getattr(s, "source_type", "local"),
+            )
+
+        sources = [_to_source(s) for s in result.sources]
+        web_sources = [_to_source(s) for s in result.web_sources]
+        payload = QAResponseModel(
+            answer=result.answer,
+            sources=sources,
+            web_sources=web_sources,
+            intent=result.intent,
+            entity=result.entity,
+            confidence=round(result.confidence, 3),
+            graph_answer=result.graph_answer,
+            took_ms=result.took_ms,
+            used_llm=result.used_llm,
+            web_used=result.web_used,
+        )
+        return api_success(data=payload.model_dump())
+    except AppError:
+        raise
+    except Exception as e:
+        logger.error("智能问答失败: %s", e, exc_info=True)
+        raise service_error("knowledge.qa", "问答失败", {"error": str(e)})
+
+
+@router.post("/web-search", summary="网络搜索")
+async def web_search(
+    body: WebSearchRequest,
+):
+    """独立网络搜索端点(DuckDuckGo)。"""
+    try:
+        from app.services.web_search import get_web_search_service
+        ws = get_web_search_service()
+        if ws is None:
+            return api_success(data=WebSearchResponseModel(
+                query=body.query, results=[], total=0, message="网络搜索服务不可用",
+            ))
+        resp = await ws.search(body.query, top_k=body.top_k)
+        results = [
+            WebSearchResultItem(title=r.title, url=r.url, snippet=r.snippet)
+            for r in resp.results
+        ]
+        payload = WebSearchResponseModel(
+            query=resp.query,
+            results=results,
+            total=len(results),
+            message="",
+            took_ms=resp.took_ms,
+            from_cache=resp.from_cache,
+            error=resp.error,
+        )
+        return api_success(data=payload.model_dump())
+    except AppError:
+        raise
+    except Exception as e:
+        logger.error("网络搜索失败: %s", e, exc_info=True)
+        raise service_error("knowledge.web_search", "网络搜索失败", {"error": str(e)})
+
+
+@router.post("/upload", summary="上传知识文件（支持多文件/文件夹）")
+async def upload_knowledge_files(
+    request: Request,
+    session: AsyncSession = Depends(get_db_transaction),
+    svc: KnowledgeService = Depends(get_knowledge_service),
+):
+    """批量上传知识文件并导入，支持文件夹结构。
+
+    支持文本类(TXT/MD/JSON/CSV/XML)、Office(DOCX/XLSX/PPTX)、
+    网页(HTML/RTF)、OpenDocument(ODS/ODT/ODP)、电子书(EPUB)、PDF 等格式。
+
+    文件夹上传时，前端通过 webkitRelativePath 传递相对路径，
+    后端自动从文件名中提取文件夹路径作为分类标签。
+    """
+    from pathlib import Path
+
+    from app.services.document_service import DocumentService
+    from app.services.knowledge_parser import KnowledgeParser
+
+    try:
+        form = await request.form()
+        files = form.getlist("files")
+        category = form.get("category", "general")
+        if isinstance(category, str):
+            cat = category or "general"
+        else:
+            cat = "general"
+        # 文件夹上传：前端传递的文件夹相对路径
+        folder_path = form.get("folder_path", "")
+        if not isinstance(folder_path, str):
+            folder_path = ""
+
+        parser = KnowledgeParser()
+        doc_svc = DocumentService()
+        # 文本类扩展名: 可直接用 KnowledgeParser 解析
+        text_extensions = {".txt", ".md", ".json", ".csv", ".xml"}
+        created = 0
+        skipped = 0
+        errors: list[str] = []
+        results: list[dict] = []
+
+        for file in files:
+            if not hasattr(file, "filename") or not file.filename:
+                continue
+            filename = file.filename
+
+            # 从文件名中提取文件夹路径（浏览器通过 webkitRelativePath 传入）
+            # 例如: "法规文件/税法/增值税法.pdf" → 文件夹路径="法规文件/税法", 文件名="增值税法.pdf"
+            file_category = cat
+            actual_filename = filename
+            if "/" in filename or "\\" in filename:
+                parts = filename.replace("\\", "/").split("/")
+                if len(parts) > 1:
+                    # 提取文件夹路径作为分类
+                    file_category = "/".join(parts[:-1])
+                    actual_filename = parts[-1]
+
+            # 如果显式传了 folder_path 且文件名无路径，则用 folder_path 作为分类
+            if folder_path and file_category == cat:
+                file_category = folder_path
+
+            ext = Path(actual_filename).suffix.lower()
+            if ext not in parser.SUPPORTED_EXTENSIONS:
+                errors.append(f"不支持的格式: {filename}")
+                skipped += 1
+                results.append({
+                    "filename": filename,
+                    "status": "skipped",
+                    "reason": f"不支持的格式: {ext}",
+                    "category": file_category,
+                })
+                continue
+            try:
+                if ext in text_extensions:
+                    # 文本类: 直接用 KnowledgeParser 解析
+                    content = await file.read()
+                    text = content.decode("utf-8", errors="ignore")
+                    items = parser.parse_text(actual_filename, text, file_category)
+                else:
+                    # 二进制类: 先落盘再用 DocumentService 提取文本
+                    content = await file.read()
+                    import uuid as _uuid
+                    upload_dir = Path(doc_svc._upload_dir)
+                    upload_dir.mkdir(parents=True, exist_ok=True)
+                    tmp_path = upload_dir / f"kb_upload_{_uuid.uuid4().hex}{ext}"
+                    tmp_path.write_bytes(content)
+                    try:
+                        text = await doc_svc.extract_text(str(tmp_path))
+                    finally:
+                        try:
+                            tmp_path.unlink()
+                        except OSError:
+                            pass
+                    if not text.strip():
+                        errors.append(f"{filename}: 无法提取文本内容")
+                        skipped += 1
+                        results.append({
+                            "filename": filename,
+                            "status": "skipped",
+                            "reason": "无法提取文本内容",
+                            "category": file_category,
+                        })
+                        continue
+                    items = parser.parse_text(actual_filename, text, file_category)
+
+                for item in items:
+                    title = item.get("title", "").strip()
+                    text_content = item.get("content", "").strip()
+                    if not title or not text_content:
+                        skipped += 1
+                        continue
+                    if len(title) > 500:
+                        title = title[:500]
+                    await svc.create_item(session, title, text_content, item.get("category", file_category))
+                    created += 1
+
+                results.append({
+                    "filename": filename,
+                    "status": "created",
+                    "category": file_category,
+                })
+            except AppError:
+                raise
+            except Exception as e:
+                errors.append(f"{filename}: {e}")
+                logger.warning("上传文件解析失败 %s: %s", filename, e)
+                results.append({
+                    "filename": filename,
+                    "status": "error",
+                    "reason": str(e),
+                    "category": file_category,
+                })
+
+        svc._invalidate_bm25_index()
+        payload = {
+            "created": created,
+            "skipped": skipped,
+            "errors": errors,
+            "total": len(files) if files else 0,
+            "items": results,
+        }
+        return api_success(data=payload)
+    except AppError:
+        raise
+    except Exception as e:
+        logger.error("文件上传失败: %s", e, exc_info=True)
+        raise service_error("knowledge.upload", "上传失败", {"error": str(e)})
+
+
+@router.post("/reindex", summary="重建向量索引")
+async def reindex_vectors(
+    session: AsyncSession = Depends(get_db),
+    svc: KnowledgeService = Depends(get_knowledge_service),
+    admin: dict = Depends(require_admin),
+):
+    """重建所有向量索引(管理员操作)。"""
+    try:
+        count = await svc.sync_all_vectors()
+        svc._invalidate_bm25_index()
+        return api_success(data={"indexed": count, "status": "ok"})
+    except AppError:
+        raise
+    except Exception as e:
+        logger.error("重建索引失败: %s", e, exc_info=True)
+        raise service_error("knowledge.reindex", "重建索引失败", {"error": str(e)})
+
+
+@router.get("/init-status", summary="初始化状态检查")
+async def init_status(
+    session: AsyncSession = Depends(get_db),
+    svc: KnowledgeService = Depends(get_knowledge_service),
+):
+    """检查知识库初始化状态。"""
+    try:
+        stats = await svc.get_stats(session)
+        g = None
+        graph_stats = {"entities": 0, "relations": 0}
+        try:
+            from app.core.knowledge_graph import get_global_graph
+            g = get_global_graph()
+            graph_stats = g.stats()
+        except AppError:
+            raise
+        except Exception:
+            pass
+
+        is_init = False
+        try:
+            initializer = getattr(svc, "_initializer", None)
+            if initializer:
+                is_init = initializer.is_initialized
+        except AppError:
+            raise
+        except Exception:
+            pass
+
+        payload = InitStatusResponse(
+            initialized=is_init,
+            total_items=int(stats.get("total_items", stats.get("total", 0)) or 0),
+            categories={c.get("name", ""): c.get("count", 0) for c in stats.get("categories", []) if isinstance(c, dict)},
+            vector_status=stats.get("vector_status", "unknown"),
+            semantic_embedding=getattr(svc, "_is_semantic", False),
+            bm25_ready=svc._bm25_index.get("initialized", False),
+            graph_stats=graph_stats,
+            errors=[],
+        )
+        return api_success(data=payload.model_dump())
+    except AppError:
+        raise
+    except Exception as e:
+        logger.error("获取初始化状态失败: %s", e, exc_info=True)
+        raise service_error("knowledge.init_status", "获取状态失败", {"error": str(e)})

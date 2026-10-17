@@ -1,16 +1,14 @@
 """性能剖析 - Round 97。"""
 from __future__ import annotations
 
-import contextlib
 import functools
 import statistics
 import threading
 import time
 from collections import defaultdict, deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
-
 
 F = TypeVar("F", bound=Callable[..., Any])
 
@@ -145,7 +143,7 @@ class TimingContext:
         self._metadata = metadata or {}
         self._start: float = 0.0
 
-    def __enter__(self) -> "TimingContext":
+    def __enter__(self) -> TimingContext:
         self._start = time.perf_counter()
         return self
 

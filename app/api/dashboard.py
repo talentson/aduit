@@ -8,8 +8,6 @@
 from __future__ import annotations
 
 import threading
-import time
-from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -29,10 +27,10 @@ from app.api.schemas import (
     DashboardTrendResponse,
 )
 from app.core.container import get_container
+from app.core.exceptions import AppError
 from app.core.health import get_uptime_seconds
 from app.core.logging import get_logger
 from app.infrastructure.models import Evidence, KnowledgeItem, Project
-from app.services.audit_service import AuditService
 from app.workflow.audit_log import AuditLogEntry, WorkflowAuditLog
 
 logger = get_logger("audit.dashboard_api")
@@ -89,24 +87,38 @@ async def dashboard_summary(
     session: AsyncSession = Depends(get_db),
 ):
     """R20: Dashboard 总览数据,跨业务域聚合 KPI。"""
+    from app.core.core_counts import get_core_counts
+
     summary: dict[str, Any] = {}
+    # 近静态核心计数走共享缓存(与 aggregate 共用, 减少重复打库)
+    try:
+        core = await get_core_counts(get_container().database())
+    except Exception:
+        core = None
     # 1. 项目统计
     try:
-        project_count = (await session.execute(select(func.count(Project.id)))).scalar_one()
+        project_count = (core or {}).get("projects_total")
+        if project_count is None:
+            project_count = (await session.execute(select(func.count(Project.id)))).scalar_one()
+        project_count = int(project_count or 0)
         active_count = (await session.execute(
             select(func.count(Project.id)).where(Project.status == "in_progress")
         )).scalar_one()
         summary["projects"] = {
-            "total": int(project_count or 0),
+            "total": project_count,
             "active": int(active_count or 0),
-            "draft": int(project_count or 0) - int(active_count or 0),
+            "draft": project_count - int(active_count or 0),
         }
+    except AppError:
+        raise
     except Exception as e:
         logger.warning("Dashboard 项目统计失败: %s", e)
         summary["projects"] = {"total": 0, "active": 0, "draft": 0}
     # 2. 证据统计
     try:
-        evidence_count = (await session.execute(select(func.count(Evidence.id)))).scalar_one()
+        evidence_count = (core or {}).get("evidences_total")
+        if evidence_count is None:
+            evidence_count = (await session.execute(select(func.count(Evidence.id)))).scalar_one()
         pending_count = (await session.execute(
             select(func.count(Evidence.id)).where(Evidence.status == "pending")
         )).scalar_one()
@@ -118,6 +130,8 @@ async def dashboard_summary(
             "pending": int(pending_count or 0),
             "total_amount": round(float(total_amount or 0.0), 2),
         }
+    except AppError:
+        raise
     except Exception as e:
         logger.warning("Dashboard 证据统计失败: %s", e)
         summary["evidences"] = {"total": 0, "pending": 0, "total_amount": 0.0}
@@ -125,6 +139,8 @@ async def dashboard_summary(
     try:
         knowledge_count = (await session.execute(select(func.count(KnowledgeItem.id)))).scalar_one()
         summary["knowledge"] = {"total": int(knowledge_count or 0)}
+    except AppError:
+        raise
     except Exception as e:
         logger.warning("Dashboard 知识库统计失败: %s", e)
         summary["knowledge"] = {"total": 0}
@@ -136,6 +152,8 @@ async def dashboard_summary(
         for r in eng._rules:  # noqa: SLF001
             by_sev[r.severity.value] = by_sev.get(r.severity.value, 0) + 1
         summary["rules"] = {"total": eng.rule_count, "by_severity": by_sev}
+    except AppError:
+        raise
     except Exception as e:
         logger.warning("Dashboard 规则统计失败: %s", e)
         summary["rules"] = {"total": 0, "by_severity": {}}
@@ -147,6 +165,8 @@ async def dashboard_summary(
             "total": int(s.get("total", 0)),
             "by_domain": {k: int(v) for k, v in (s.get("by_domain") or {}).items()},
         }
+    except AppError:
+        raise
     except Exception as e:
         logger.warning("Dashboard 案例统计失败: %s", e)
         summary["cases"] = {"total": 0, "by_domain": {}}
@@ -164,6 +184,8 @@ async def dashboard_summary(
             }
         else:
             summary["llm"] = {"provider": None, "model": None, "primary_failures": 0, "has_fallback": False}
+    except AppError:
+        raise
     except Exception as e:
         logger.warning("Dashboard LLM 状态失败: %s", e)
         summary["llm"] = {"provider": None, "model": None, "primary_failures": 0, "has_fallback": False}
@@ -172,7 +194,7 @@ async def dashboard_summary(
         container = get_container()
         if container.has("cache"):
             cache = container.get("cache")
-            stats = cache.stats() if hasattr(cache, "stats") else {}
+            cache.stats() if hasattr(cache, "stats") else {}
             summary["cache"] = {
                 "size": len(getattr(cache, "_store", {}) or {}),
                 "max_size": getattr(cache, "_max_size", 0),
@@ -183,6 +205,8 @@ async def dashboard_summary(
             }
         else:
             summary["cache"] = {"size": 0, "max_size": 0, "hits": 0, "misses": 0}
+    except AppError:
+        raise
     except Exception as e:
         logger.warning("Dashboard 缓存统计失败: %s", e)
         summary["cache"] = {"size": 0, "max_size": 0, "hits": 0, "misses": 0}

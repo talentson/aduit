@@ -50,12 +50,14 @@ def decode_cursor(cursor: str) -> dict | None:
 
 def paginate_offset(items: list, total: int, page: int, page_size: int) -> dict:
     """R52: 构建 offset 分页响应。"""
+    total_pages = (total + page_size - 1) // page_size if page_size > 0 else 0
     return {
         "items": items,
         "total": total,
         "page": page,
         "page_size": page_size,
         "has_more": page * page_size < total,
+        "total_pages": total_pages,  # R150: 与前端 PaginatedResponse.totalPages 对齐
     }
 
 

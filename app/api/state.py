@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, Request
 
 from app.api.deps import get_current_user
 from app.api.response import api_success
+from app.core.exceptions import AppError
 from app.core.logging import get_logger
 
 logger = get_logger("audit.state_api")
@@ -41,6 +42,8 @@ def _load_snapshot() -> dict | None:
     if _SNAPSHOT_FILE.exists():
         try:
             return json.loads(_SNAPSHOT_FILE.read_text(encoding="utf-8"))
+        except AppError:
+            raise
         except Exception as e:
             logger.warning("加载状态快照失败: %s", e)
     return None

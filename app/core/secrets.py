@@ -8,7 +8,8 @@
 """
 from __future__ import annotations
 
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 from app.core.config import Settings, get_settings
 from app.core.logging import get_logger
@@ -59,9 +60,9 @@ def validate_secrets(settings: Settings | None = None) -> list[str]:
 
     if errors:
         for e in errors:
-            logger.error("❌ Secrets 校验失败: %s", e)
+            logger.error("[ERROR] Secrets 校验失败: %s", e)
     else:
-        logger.info("✅ Secrets 校验通过")
+        logger.info("[OK] Secrets 校验通过")
 
     return errors
 

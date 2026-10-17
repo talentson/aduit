@@ -14,15 +14,15 @@ import math
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
-from enum import Enum
-from typing import Any, Callable
+from enum import StrEnum
+from typing import Any
 
 from app.core.logging import get_logger
 
 logger = get_logger("audit.ab_test")
 
 
-class ExperimentStatus(str, Enum):
+class ExperimentStatus(StrEnum):
     DRAFT = "draft"
     RUNNING = "running"
     PAUSED = "paused"

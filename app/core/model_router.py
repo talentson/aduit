@@ -9,9 +9,8 @@
 from __future__ import annotations
 
 import threading
-import time
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from app.core.inference_engine import (
@@ -21,7 +20,7 @@ from app.core.inference_engine import (
 )
 
 
-class TaskComplexity(str, Enum):
+class TaskComplexity(StrEnum):
     """任务复杂度。"""
 
     SIMPLE = "simple"           # 简单分类/抽取
@@ -126,7 +125,6 @@ class ModelRouter:
         # 降级链
         tried: set[str] = set()
         chain = self._build_fallback_chain(model_name, complexity)
-        last_error: str = ""
         for name in chain:
             if name in tried:
                 continue
@@ -142,7 +140,7 @@ class ModelRouter:
             except Exception as e:
                 with self._lock:
                     self._error_count[name] = self._error_count.get(name, 0) + 1
-                last_error = str(e)
+                str(e)
                 continue
         # 全部失败 → 返回 mock
         mock_engine = self._engines.get("mock")

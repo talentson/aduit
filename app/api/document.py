@@ -5,13 +5,17 @@
   - parse 端点不再写临时文件,直接传 BytesIO 给 service
   - R11: OCR /recognize 端点统一返回 OcrRecognizeResponse
   - R12: /process 端点提供端到端文档处理管道(上传→解析→OCR→文本)
+  - 文档列表/预览/下载/删除:基于文件系统扫描 upload_dir
 """
 from __future__ import annotations
 
 import time
+import uuid as _uuid
+from datetime import datetime
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse
 
 from app.api.deps import get_current_user, get_document_service
 from app.api.response import api_success
@@ -21,11 +25,63 @@ from app.api.schemas import (
     OcrRecognizeResponse,
 )
 from app.core.config import get_settings
+from app.core.exceptions import AppError
 from app.core.logging import get_logger
 from app.services.document_service import DocumentService
 
 logger = get_logger("audit.document")
 router = APIRouter(dependencies=[Depends(get_current_user)])
+
+# R51-R60: Allowed file extensions for upload endpoints (whitelist approach).
+# Prevents upload of executable/script files that could be served or executed.
+ALLOWED_DOCUMENT_EXTENSIONS: frozenset[str] = frozenset({
+    # 文本类
+    ".txt", ".csv", ".md", ".json", ".xml", ".yaml", ".yml", ".log",
+    # PDF
+    ".pdf",
+    # Office Word
+    ".docx", ".doc",
+    # Office Excel
+    ".xlsx", ".xls",
+    # Office PowerPoint
+    ".pptx", ".ppt",
+    # WPS Office
+    ".wps", ".et", ".dps",
+    # 网页/富文本
+    ".html", ".htm", ".rtf",
+    # LibreOffice/OpenDocument
+    ".ods", ".odt", ".odp",
+    # 电子书
+    ".epub", ".mobi",
+    # 图片
+    ".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".tif", ".webp", ".svg", ".gif",
+    # 压缩包
+    ".zip", ".rar", ".7z", ".tar", ".gz",
+    # CAD/工程文件
+    ".dwg", ".dxf",
+})
+
+ALLOWED_IMAGE_EXTENSIONS: frozenset[str] = frozenset({
+    ".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".tif", ".webp", ".svg",
+})
+
+
+def _validate_file_extension(filename: str, allowed: frozenset[str]) -> str:
+    """R51-R60: Validate file extension against whitelist. Returns lowercase suffix.
+
+    Raises HTTPException(400) if extension is missing or not in whitelist.
+    """
+    if not filename:
+        raise HTTPException(400, "文件名不能为空")
+    suffix = Path(filename).suffix.lower()
+    if not suffix:
+        raise HTTPException(400, "文件缺少扩展名")
+    if suffix not in allowed:
+        raise HTTPException(
+            400,
+            f"不支持的文件类型: {suffix} (允许: {', '.join(sorted(allowed))})",
+        )
+    return suffix
 
 
 @router.post("/upload")
@@ -35,14 +91,16 @@ async def upload_document(
     svc: DocumentService = Depends(get_document_service),
 ):
     """上传文档文件(流式大小校验)。"""
-    if not file.filename:
-        raise HTTPException(400, "文件名不能为空")
+    # R51-R60: Validate file extension against whitelist before processing.
+    _validate_file_extension(file.filename or "", ALLOWED_DOCUMENT_EXTENSIONS)
 
     try:
         file_info = await svc.save_upload(file.file, file.filename)
         return api_success(data=file_info)
     except ValueError as e:
         raise HTTPException(400, str(e))
+    except AppError:
+        raise
     except Exception as e:
         logger.error("Upload failed: %s", e, exc_info=True)
         raise HTTPException(500, "文件上传失败")
@@ -55,8 +113,8 @@ async def extract_document_text(
     svc: DocumentService = Depends(get_document_service),
 ):
     """上传文档并提取文本内容(不写临时文件)。"""
-    if not file.filename:
-        raise HTTPException(400, "文件名不能为空")
+    # R51-R60: Validate file extension against whitelist before processing.
+    _validate_file_extension(file.filename or "", ALLOWED_DOCUMENT_EXTENSIONS)
 
     settings = get_settings()
     limit_bytes = settings.max_upload_bytes
@@ -82,6 +140,8 @@ async def extract_document_text(
 
     try:
         text = await svc.extract_text(file_info["file_path"])
+    except AppError:
+        raise
     except Exception as e:
         logger.error("Extract failed: %s", e, exc_info=True)
         text = ""
@@ -103,8 +163,8 @@ async def parse_document(
     svc: DocumentService = Depends(get_document_service),
 ):
     """解析上传文档(接受任意文件类型,流式读入内存后调用 service)。"""
-    if not file.filename:
-        raise HTTPException(400, "文件名不能为空")
+    # R51-R60: Validate file extension against whitelist before processing.
+    _validate_file_extension(file.filename or "", ALLOWED_DOCUMENT_EXTENSIONS)
 
     settings = get_settings()
     limit_bytes = settings.max_upload_bytes
@@ -135,6 +195,8 @@ async def parse_document(
         })
     except ValueError as e:
         raise HTTPException(400, str(e))
+    except AppError:
+        raise
     except Exception as e:
         logger.error("Parse failed: %s", e, exc_info=True)
         raise HTTPException(500, "文档解析失败")
@@ -169,8 +231,8 @@ async def ocr_recognize(
     支持图片格式: png/jpg/jpeg/bmp/tiff。
     多后端自动降级: paddle → easy → tesseract。
     """
-    if not file.filename:
-        raise HTTPException(400, "文件名不能为空")
+    # R51-R60: Validate file extension - only image files allowed for OCR.
+    _validate_file_extension(file.filename or "", ALLOWED_IMAGE_EXTENSIONS)
 
     settings = get_settings()
     limit_bytes = settings.ocr_max_image_mb * 1024 * 1024
@@ -190,10 +252,12 @@ async def ocr_recognize(
 
     # 调用统一 OCR 门面
     from app.services.ocr import get_ocr_registry
-    t0 = time.perf_counter()
+    time.perf_counter()
     try:
         registry = await get_ocr_registry()
         result = await registry.recognize(content)
+    except AppError:
+        raise
     except Exception as e:
         logger.error("OCR 调用失败: %s", e, exc_info=True)
         raise HTTPException(500, f"OCR 识别失败: {e}")
@@ -236,8 +300,8 @@ async def process_document(
         auto_ocr: PDF/图片无文本时是否启用 OCR 兜底
         max_pages: PDF 最大处理页数(超过截断)
     """
-    if not file.filename:
-        raise HTTPException(400, "文件名不能为空")
+    # R51-R60: Validate file extension against whitelist before processing.
+    _validate_file_extension(file.filename or "", ALLOWED_DOCUMENT_EXTENSIONS)
 
     settings = get_settings()
     limit_bytes = settings.max_upload_bytes
@@ -271,12 +335,14 @@ async def process_document(
     error: str | None = None
     try:
         text = await svc.extract_text(file_info["file_path"])
+    except AppError:
+        raise
     except Exception as e:
         logger.error("R12 extract failed: %s", e, exc_info=True)
         error = f"extract_error: {e}"
 
     # 4. OCR 兜底(图片/扫描PDF)
-    if auto_ocr and (suffix in (".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".tif") or
+    if auto_ocr and (suffix in (".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".tif", ".webp", ".svg") or
                      (suffix == ".pdf" and not text.strip())):
         try:
             from app.services.ocr import get_ocr_registry
@@ -299,6 +365,8 @@ async def process_document(
                     if page_texts:
                         text = "\n--- Page Break ---\n".join(page_texts)
                         used_ocr = True
+                except AppError:
+                    raise
                 except Exception as e:
                     logger.warning("R12 PDF→OCR 失败: %s", e)
                     error = f"pdf_ocr_error: {e}"
@@ -311,6 +379,8 @@ async def process_document(
                     used_ocr = True
                 elif r.error:
                     error = f"ocr_error: {r.error}"
+        except AppError:
+            raise
         except Exception as e:
             logger.error("R12 OCR 兜底失败: %s", e, exc_info=True)
             error = f"ocr_exception: {e}"
@@ -349,6 +419,8 @@ async def ocr_stats(
             "by_backend": dict(s.by_backend),
             "active_backend": registry.active_backend.value if registry.active_backend else None,
         })
+    except AppError:
+        raise
     except Exception as e:
         logger.warning("ocr_stats 失败: %s", e)
         return api_success(data={
@@ -374,3 +446,629 @@ class _BytesAsFile:
         chunk = self._data[self._pos : self._pos + size]
         self._pos += len(chunk)
         return chunk
+
+
+# ──────────────────────────────────────────────────────────
+# 文档管理端点(列表/预览/下载/删除)
+# ──────────────────────────────────────────────────────────
+
+@router.get("/", summary="列出已上传文档")
+async def list_documents(
+    request: Request,
+    user: dict = Depends(get_current_user),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+):
+    """列出 upload_dir 中的文档(基于文件系统扫描,分页)。"""
+    settings = get_settings()
+    upload_dir = Path(settings.upload_dir)
+    if not upload_dir.exists():
+        return api_success(data={"items": [], "total": 0, "page": page, "page_size": page_size})
+
+    DOC_TYPE_MAP = {
+        "audit_report": "审计报告",
+        "audit_summary": "审计摘要",
+        "audit_notice": "审计通知书",
+        "audit_decision": "审计决定书",
+        "audit_evidence": "审计取证单",
+        "audit_worksheet": "审计工作底稿",
+        "audit_implementation_plan": "审计实施方案",
+    }
+
+    FILE_TYPE_MAP = {
+        "doc": "Word文档",
+        "docx": "Word文档",
+        "xls": "Excel表格",
+        "xlsx": "Excel表格",
+        "pdf": "PDF文档",
+        "txt": "文本文档",
+        "png": "图片",
+        "jpg": "图片",
+        "jpeg": "图片",
+        "bmp": "图片",
+        "tiff": "图片",
+        "tif": "图片",
+        "webp": "图片",
+        "svg": "图片",
+        "md": "Markdown",
+        "csv": "CSV文件",
+        "json": "JSON文件",
+        "xml": "XML文件",
+        "pptx": "PPT演示",
+        "ppt": "PPT演示",
+        "html": "网页",
+        "htm": "网页",
+        "rtf": "富文本",
+        "ods": "OpenDocument表格",
+        "odt": "OpenDocument文档",
+        "odp": "OpenDocument演示",
+        "epub": "电子书",
+    }
+
+    files: list[dict] = []
+    for f in upload_dir.iterdir():
+        if f.is_file() and not f.name.startswith("."):
+            stat = f.stat()
+            name_part = f.stem
+            file_id = f.stem
+            doc_status = "approved"
+
+            if "_" in f.stem:
+                parts = f.stem.split("_", 1)
+                if len(parts[0]) == 36:
+                    file_id = parts[0]
+                    name_part = parts[1] if len(parts) > 1 else f.stem
+
+            suffix = f.suffix.lstrip(".").lower()
+            doc_type_key = suffix
+            type_label = FILE_TYPE_MAP.get(suffix, suffix.upper() if suffix else "未知")
+            display_name = name_part
+
+            template_keys = ["audit_notice", "audit_report", "audit_decision", "audit_summary", "audit_evidence", "audit_worksheet", "audit_implementation_plan"]
+            matched_template = False
+            for tk in template_keys:
+                if name_part.startswith(tk + "_") or name_part == tk:
+                    doc_type_key = tk
+                    type_label = DOC_TYPE_MAP.get(tk, tk)
+                    ts_part = name_part[len(tk) + 1:] if name_part.startswith(tk + "_") else ""
+                    try:
+                        dt = datetime.strptime(ts_part, "%Y%m%d%H%M%S")
+                        display_name = f"{type_label}-{dt.strftime('%Y%m%d')}"
+                    except (ValueError, TypeError):
+                        display_name = type_label
+                    matched_template = True
+                    break
+
+            if not matched_template and not name_part:
+                display_name = f.name
+
+            files.append({
+                "id": file_id,
+                "filename": display_name,
+                "name": display_name,
+                "file_type": suffix,
+                "type": doc_type_key,
+                "content_type": suffix,
+                "size": stat.st_size,
+                "file_size": stat.st_size,
+                "size_bytes": stat.st_size,
+                "size_mb": round(stat.st_size / (1024 * 1024), 2),
+                "status": doc_status,
+                "created_at": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(stat.st_ctime)),
+                "uploaded_at": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(stat.st_ctime)),
+                "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(stat.st_mtime)),
+                "project_id": "",
+                "extracted_text": None,
+            })
+
+    files.sort(key=lambda x: x["created_at"], reverse=True)
+    total = len(files)
+    start = (page - 1) * page_size
+    end = start + page_size
+    items = files[start:end]
+
+    return api_success(data={
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    })
+
+
+@router.get("/{document_id}/preview", summary="预览文档内容")
+async def preview_document(
+    request: Request,
+    document_id: str,
+    user: dict = Depends(get_current_user),
+    svc: DocumentService = Depends(get_document_service),
+):
+    """预览文档内容(提取文本,最多返回前 10000 字符)。"""
+    settings = get_settings()
+    upload_dir = Path(settings.upload_dir)
+    candidates = list(upload_dir.glob(f"{document_id}*"))
+    if not candidates:
+        raise HTTPException(404, f"文档不存在: {document_id}")
+    file_path = candidates[0]
+
+    try:
+        text = await svc.extract_text(str(file_path))
+        stat = file_path.stat()
+
+        DOC_TYPE_MAP_PREVIEW = {
+            "audit_report": "审计报告",
+            "audit_summary": "审计摘要",
+            "audit_notice": "审计通知书",
+            "audit_decision": "审计决定书",
+            "audit_evidence": "审计取证单",
+            "audit_worksheet": "审计工作底稿",
+            "audit_implementation_plan": "审计实施方案",
+        }
+        FILE_TYPE_MAP_PREVIEW = {
+            "doc": "Word文档", "docx": "Word文档",
+            "xls": "Excel表格", "xlsx": "Excel表格",
+            "pdf": "PDF文档", "txt": "文本文档",
+            "png": "图片", "jpg": "图片", "jpeg": "图片",
+            "bmp": "图片", "tiff": "图片", "tif": "图片",
+            "webp": "图片", "svg": "图片",
+            "md": "Markdown", "csv": "CSV文件",
+            "json": "JSON文件", "xml": "XML文件",
+            "pptx": "PPT演示", "ppt": "PPT演示",
+            "html": "网页", "htm": "网页", "rtf": "富文本",
+            "ods": "OpenDocument表格", "odt": "OpenDocument文档",
+            "odp": "OpenDocument演示", "epub": "电子书",
+        }
+
+        name_part = file_path.stem
+        if "_" in file_path.stem:
+            parts = file_path.stem.split("_", 1)
+            if len(parts[0]) == 36:
+                name_part = parts[1] if len(parts) > 1 else file_path.stem
+
+        suffix = file_path.suffix.lstrip(".").lower()
+        IMAGE_EXTS = {"png", "jpg", "jpeg", "bmp", "tiff", "tif", "webp", "svg", "gif"}
+        is_image = suffix in IMAGE_EXTS
+        is_pdf = suffix == "pdf"
+        is_text = suffix in {"txt", "md", "csv", "json", "xml", "html", "htm"}
+        preview_url = f"/api/v1/documents/{document_id}/download?inline=1" if is_image or is_pdf else None
+        download_url = f"/api/v1/documents/{document_id}/download"
+
+        display_name = name_part
+        display_type = FILE_TYPE_MAP_PREVIEW.get(suffix, suffix.upper() if suffix else "未知")
+        template_keys = ["audit_notice", "audit_report", "audit_decision", "audit_summary", "audit_evidence", "audit_worksheet"]
+        for tk in template_keys:
+            if name_part.startswith(tk + "_") or name_part == tk:
+                type_label = DOC_TYPE_MAP_PREVIEW.get(tk, tk)
+                ts_part = name_part[len(tk) + 1:] if name_part.startswith(tk + "_") else ""
+                try:
+                    dt = datetime.strptime(ts_part, "%Y%m%d%H%M%S")
+                    display_name = f"{type_label}-{dt.strftime('%Y%m%d')}"
+                except (ValueError, TypeError):
+                    display_name = type_label
+                display_type = type_label
+                break
+
+        return api_success(data={
+            "document_id": document_id,
+            "id": document_id,
+            "filename": display_name,
+            "name": display_name,
+            "original_filename": file_path.name,
+            "extension": suffix,
+            "file_type": display_type,
+            "file_size": stat.st_size,
+            "size": stat.st_size,
+            "is_image": is_image,
+            "is_pdf": is_pdf,
+            "is_text": is_text,
+            "preview_url": preview_url,
+            "download_url": download_url,
+            "content": text[:10000],
+            "text": text[:10000],
+            "text_length": len(text),
+            "truncated": len(text) > 10000,
+            "created_at": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(stat.st_ctime)),
+        })
+    except AppError:
+        raise
+    except Exception as e:
+        logger.error("Preview failed: %s", e, exc_info=True)
+        raise HTTPException(500, f"文档预览失败: {e}")
+
+
+@router.get("/{document_id}/download", summary="下载文档")
+async def download_document(
+    request: Request,
+    document_id: str,
+    inline: bool = Query(False, description="是否内联显示(用于预览)"),
+    user: dict = Depends(get_current_user),
+):
+    """下载或内联预览原始文档文件。"""
+    settings = get_settings()
+    upload_dir = Path(settings.upload_dir)
+    candidates = list(upload_dir.glob(f"{document_id}*"))
+    if not candidates:
+        raise HTTPException(404, f"文档不存在: {document_id}")
+    file_path = candidates[0]
+
+    if not file_path.is_file():
+        raise HTTPException(404, f"文件不存在: {document_id}")
+
+    download_name = file_path.name
+    if "_" in file_path.stem:
+        parts = file_path.stem.split("_", 1)
+        if len(parts[0]) == 36 and len(parts) > 1:
+            download_name = parts[1] + file_path.suffix
+
+    from urllib.parse import quote
+    quoted_name = quote(download_name, safe="")
+    ascii_name = download_name.encode("ascii", "replace").decode()
+
+    media_types = {
+        ".pdf": "application/pdf",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".doc": "application/msword",
+        ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ".xls": "application/vnd.ms-excel",
+        ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ".txt": "text/plain; charset=utf-8",
+        ".csv": "text/csv; charset=utf-8",
+        ".json": "application/json",
+        ".xml": "application/xml",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".bmp": "image/bmp",
+        ".webp": "image/webp",
+        ".svg": "image/svg+xml",
+        ".html": "text/html",
+        ".md": "text/markdown",
+    }
+    media_type = media_types.get(file_path.suffix.lower(), "application/octet-stream")
+
+    disposition_type = "inline" if inline else "attachment"
+    return FileResponse(
+        path=str(file_path),
+        filename=download_name if not inline else None,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": (
+                f"{disposition_type}; filename=\"{ascii_name}\"; "
+                f"filename*=UTF-8''{quoted_name}"
+            ),
+        },
+    )
+
+
+@router.delete("/{document_id}", summary="删除文档")
+async def delete_document(
+    request: Request,
+    document_id: str,
+    user: dict = Depends(get_current_user),
+):
+    """删除已上传的文档文件。"""
+    settings = get_settings()
+    upload_dir = Path(settings.upload_dir)
+    candidates = list(upload_dir.glob(f"{document_id}*"))
+    if not candidates:
+        raise HTTPException(404, f"文档不存在: {document_id}")
+    file_path = candidates[0]
+
+    try:
+        file_path.unlink()
+        logger.info("文档已删除: %s by user=%s", file_path.name, user.get("id"))
+        return api_success(data={"deleted": True, "id": document_id, "filename": file_path.name})
+    except AppError:
+        raise
+    except Exception as e:
+        logger.error("Delete failed: %s", e, exc_info=True)
+        raise HTTPException(500, f"文档删除失败: {e}")
+
+
+@router.post("/generate", summary="生成文档(从模板)")
+async def generate_document(
+    request: Request,
+    body: dict = None,
+    user: dict = Depends(get_current_user),
+):
+    """根据模板类型生成规范排版的审计文书(DOCX格式)。"""
+    if body is None:
+        body = {}
+
+    template = body.get("template", body.get("template_name", "audit_notice"))
+    project_id = body.get("project_id", body.get("variables", {}).get("project_id", ""))
+    variables = body.get("variables", {})
+
+    settings = get_settings()
+    upload_dir = Path(settings.upload_dir)
+    upload_dir.mkdir(parents=True, exist_ok=True)
+
+    TEMPLATE_TITLES = {
+        "audit_notice": "审计通知书",
+        "audit_report": "审计报告",
+        "audit_decision": "审计决定书",
+        "audit_summary": "审计摘要",
+        "audit_evidence": "审计取证单",
+        "audit_worksheet": "审计工作底稿",
+        "audit_implementation_plan": "审计实施方案",
+    }
+    title = TEMPLATE_TITLES.get(template, "审计文书")
+    ext = "docx"
+    filename = f"{template}_{datetime.now().strftime('%Y%m%d%H%M%S')}.{ext}"
+    display_name = f"{title}-{datetime.now().strftime('%Y%m%d')}"
+
+    file_id = str(_uuid.uuid4())
+    safe_name = f"{file_id}_{filename}"
+    file_path = upload_dir / safe_name
+
+    try:
+        from app.services.document_generator import generate_docx
+        generate_docx(template, variables, file_path)
+    except ImportError:
+        logger.warning("python-docx 未安装，降级生成纯文本")
+        fallback = f"{title}\n\n生成时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n项目ID: {project_id}"
+        file_path.write_bytes(fallback.encode("utf-8"))
+    except AppError:
+        raise
+    except Exception as e:
+        logger.error("DOCX 生成失败: %s，降级纯文本", e, exc_info=True)
+        fallback = f"{title}\n\n生成时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n项目ID: {project_id}"
+        file_path.write_bytes(fallback.encode("utf-8"))
+
+    stat = file_path.stat()
+
+    document_info = {
+        "id": file_id,
+        "filename": display_name,
+        "name": display_name,
+        "file_type": ext,
+        "type": template,
+        "content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "size": stat.st_size,
+        "file_size": stat.st_size,
+        "size_bytes": stat.st_size,
+        "size_mb": round(stat.st_size / (1024 * 1024), 2),
+        "status": "draft",
+        "created_at": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
+        "uploaded_at": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
+        "project_id": project_id,
+        "message": f"{title}生成成功(DOCX格式)",
+    }
+
+    logger.info("文档生成成功: %s by user=%s", filename, user.get("id"))
+    return api_success(data=document_info)
+
+
+@router.post("/{document_id}/analyze", summary="智能分析文档")
+async def analyze_document(
+    request: Request,
+    document_id: str,
+    user: dict = Depends(get_current_user),
+    svc: DocumentService = Depends(get_document_service),
+):
+    """智能分析文档：提取关键数据、附件、识别潜在审计问题。"""
+    settings = get_settings()
+    upload_dir = Path(settings.upload_dir)
+    candidates = list(upload_dir.glob(f"{document_id}*"))
+    if not candidates:
+        raise HTTPException(404, f"文档不存在: {document_id}")
+    file_path = candidates[0]
+    if not file_path.is_file():
+        raise HTTPException(404, f"文件不存在: {document_id}")
+
+    try:
+        result = await svc.analyze_document(str(file_path))
+        if "error" in result:
+            raise HTTPException(400, result["error"])
+        return api_success(data=result)
+    except HTTPException:
+        raise
+    except AppError:
+        raise
+    except Exception as e:
+        logger.error("文档分析失败: %s", e, exc_info=True)
+        raise HTTPException(500, f"文档分析失败: {e}")
+
+
+@router.post("/upload-batch", summary="批量上传文档(支持多文件夹+压缩包)")
+async def upload_batch_documents(
+    request: Request,
+    files: list[UploadFile] = File(...),
+    project_id: str = Form(default="", description="关联项目ID"),
+    auto_extract_zip: bool = Form(default=True, description="是否自动解压压缩包"),
+    svc: DocumentService = Depends(get_document_service),
+    user: dict = Depends(get_current_user),
+):
+    """批量上传多个文档/文件夹,支持zip压缩包自动解压"""
+    settings = get_settings()
+    upload_dir = Path(settings.upload_dir)
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    project_dir = upload_dir / f"project_{project_id}" if project_id else upload_dir / "general"
+    project_dir.mkdir(parents=True, exist_ok=True)
+
+    results = []
+    total_success = 0
+    total_failed = 0
+
+    for file in files:
+        try:
+            suffix = Path(file.filename or "").suffix.lower()
+            if suffix not in ALLOWED_DOCUMENT_EXTENSIONS:
+                results.append({"filename": file.filename, "status": "failed", "error": f"不支持的格式: {suffix}"})
+                total_failed += 1
+                continue
+
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = await file.read(64 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > settings.max_upload_bytes:
+                    raise ValueError(f"文件超过 {settings.max_upload_size_mb}MB 限制")
+                chunks.append(chunk)
+            content = b"".join(chunks)
+
+            if auto_extract_zip and suffix in (".zip",):
+                try:
+                    import io
+                    import zipfile
+                    extracted_count = 0
+                    with zipfile.ZipFile(io.BytesIO(content)) as zf:
+                        for member in zf.namelist():
+                            if member.endswith('/'):
+                                continue
+                            member_suffix = Path(member).suffix.lower()
+                            if member_suffix not in ALLOWED_DOCUMENT_EXTENSIONS:
+                                continue
+                            member_data = zf.read(member)
+                            member_name = Path(member).name
+                            file_id = str(_uuid.uuid4())
+                            safe_name = f"{file_id}_{member_name}"
+                            target_path = (project_dir / safe_name).resolve()
+                            if not str(target_path).startswith(str(project_dir.resolve())):
+                                continue
+                            target_path.write_bytes(member_data)
+                            stat = target_path.stat()
+                            results.append({
+                                "id": file_id,
+                                "filename": member_name,
+                                "relative_path": member,
+                                "status": "success",
+                                "size": stat.st_size,
+                                "project_id": project_id,
+                                "source": "zip_extracted",
+                            })
+                            extracted_count += 1
+                            total_success += 1
+                    if extracted_count > 0:
+                        results.append({
+                            "filename": file.filename,
+                            "status": "success",
+                            "message": f"解压成功，提取了 {extracted_count} 个文件",
+                            "extracted_count": extracted_count,
+                        })
+                        continue
+                except AppError:
+                    raise
+                except Exception as ze:
+                    logger.warning("ZIP解压失败，直接保存原文件: %s", ze)
+
+            file_id = str(_uuid.uuid4())
+            clean_name = Path(file.filename).name
+            safe_name = f"{file_id}_{clean_name}"
+            target_path = (project_dir / safe_name).resolve()
+            if not str(target_path).startswith(str(project_dir.resolve())):
+                raise HTTPException(400, "非法文件名")
+            target_path.write_bytes(content)
+            stat = target_path.stat()
+            results.append({
+                "id": file_id,
+                "filename": file.filename,
+                "status": "success",
+                "size": stat.st_size,
+                "file_path": str(target_path),
+                "project_id": project_id,
+            })
+            total_success += 1
+        except AppError:
+            raise
+        except Exception as e:
+            logger.error("批量上传文件失败 %s: %s", file.filename, e)
+            results.append({"filename": file.filename, "status": "failed", "error": str(e)})
+            total_failed += 1
+
+    return api_success(data={
+        "total": len(files),
+        "success": total_success,
+        "failed": total_failed,
+        "items": results,
+        "project_id": project_id,
+    })
+
+
+@router.get("/project/{project_id}", summary="获取项目关联的所有文档")
+async def list_project_documents(
+    request: Request,
+    project_id: str,
+    user: dict = Depends(get_current_user),
+    svc: DocumentService = Depends(get_document_service),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+    include_text: bool = Query(default=False, description="是否包含提取的文本内容"),
+):
+    """获取指定项目关联的所有文档及其文本内容(用于取证单/方案自动生成)"""
+    settings = get_settings()
+    upload_dir = Path(settings.upload_dir)
+    project_dirs = [
+        upload_dir / f"project_{project_id}",
+        upload_dir,
+    ]
+
+    FILE_TYPE_MAP = {
+        "doc": "Word文档", "docx": "Word文档", "wps": "WPS文档",
+        "xls": "Excel表格", "xlsx": "Excel表格", "et": "WPS表格",
+        "pdf": "PDF文档", "txt": "文本文档", "md": "Markdown",
+        "csv": "CSV文件", "json": "JSON文件", "xml": "XML文件",
+        "pptx": "PPT演示", "ppt": "PPT演示", "dps": "WPS演示",
+        "html": "网页", "htm": "网页", "rtf": "富文本",
+        "png": "图片", "jpg": "图片", "jpeg": "图片", "bmp": "图片",
+        "tiff": "图片", "tif": "图片", "webp": "图片", "gif": "图片",
+    }
+
+    docs = []
+    for search_dir in project_dirs:
+        if not search_dir.exists():
+            continue
+        for f in search_dir.rglob("*"):
+            if not f.is_file() or f.name.startswith("."):
+                continue
+            suffix = f.suffix.lower().lstrip(".")
+            if suffix not in FILE_TYPE_MAP and f.suffix.lower() not in ALLOWED_DOCUMENT_EXTENSIONS:
+                continue
+            try:
+                stat = f.stat()
+                doc_info = {
+                    "id": f.stem.split("_")[0] if "_" in f.stem and len(f.stem.split("_")[0]) == 36 else f.stem,
+                    "filename": f.name,
+                    "file_type": suffix,
+                    "type_label": FILE_TYPE_MAP.get(suffix, suffix.upper()),
+                    "file_path": str(f),
+                    "size": stat.st_size,
+                    "size_mb": round(stat.st_size / (1024 * 1024), 2),
+                    "created_at": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(stat.st_ctime)),
+                    "project_id": project_id,
+                }
+
+                if include_text and suffix not in ("zip", "rar", "7z", "tar", "gz", "dwg", "dxf"):
+                    try:
+                        text = await svc.extract_text(str(f))
+                        doc_info["text"] = text[:50000]
+                        doc_info["text_length"] = len(text)
+                    except AppError:
+                        raise
+                    except Exception as te:
+                        logger.debug("提取文本失败 %s: %s", f.name, te)
+                        doc_info["text"] = ""
+                        doc_info["text_length"] = 0
+
+                docs.append(doc_info)
+            except AppError:
+                raise
+            except Exception as e:
+                logger.debug("读取文件信息失败 %s: %s", f, e)
+
+    docs.sort(key=lambda x: x["created_at"], reverse=True)
+    total = len(docs)
+    start = (page - 1) * page_size
+    end = start + page_size
+    items = docs[start:end]
+
+    return api_success(data={
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "project_id": project_id,
+    })
+

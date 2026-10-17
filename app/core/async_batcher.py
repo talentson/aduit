@@ -8,9 +8,9 @@ import asyncio
 import hashlib
 import json
 import time
-from collections import defaultdict
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 
 @dataclass
@@ -100,7 +100,7 @@ class AsyncBatcher:
                 await asyncio.wait_for(
                     self._flush_event.wait(), timeout=self.max_wait_sec,
                 )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
             self._flush_event.clear()
             await self._flush()

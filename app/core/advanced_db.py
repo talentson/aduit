@@ -9,16 +9,20 @@
 """
 from __future__ import annotations
 
-import asyncio
+import re
 import threading
 import time
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
-    AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine,
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
 )
 
 
@@ -177,7 +181,8 @@ class AdvancedDatabase:
         """执行 SQL。"""
         async with self.session(read_only=read_only) as session:
             result = await session.execute(text(sql), params or {})
-            await session.commit()
+            if not read_only:
+                await session.commit()
             return result
 
     async def health_check(self) -> dict[str, Any]:
@@ -205,8 +210,10 @@ class AdvancedDatabase:
         """执行 VACUUM ANALYZE(仅主库,需要 autocommit 模式)。"""
         if not self._primary:
             return
+        if table:
+            if not re.match(r'^[a-zA-Z_][a-zA-Z0-9_]*$', table):
+                raise ValueError(f"Invalid table name: {table}")
         sql = f"VACUUM ANALYZE {table}".strip()
-        # VACUUM 不能在事务中执行
         async with self._primary.connect() as conn:
             await conn.execution_options(isolation_level="AUTOCOMMIT")
             await conn.execute(text(sql))

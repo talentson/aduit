@@ -15,7 +15,6 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-
 # 常见外键/关联字段关键词 → 建议建索引
 _INDEX_HINTS = {
     "id": "unique",
@@ -168,7 +167,7 @@ class QueryTimer:
         self._params = params or {}
         self._start: float = 0.0
 
-    def __enter__(self) -> "QueryTimer":
+    def __enter__(self) -> QueryTimer:
         self._start = time.perf_counter()
         return self
 

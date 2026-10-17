@@ -8,9 +8,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db, get_db_transaction, require_admin
+from app.api.deps import get_current_user, get_db, get_db_transaction, require_admin
 from app.api.response import api_success
 from app.api.schemas import PaginatedResponse
+from app.core.config import get_settings
+from app.core.exceptions import AppError
 from app.core.utils import safe_uuid
 from app.infrastructure.models import SystemSetting
 
@@ -102,7 +104,7 @@ async def upsert_setting(
     )
     setting = result.scalar_one_or_none()
 
-    updated_by = safe_uuid(user.get("id"))
+    updated_by = str(safe_uuid(user.get("id"))) if safe_uuid(user.get("id")) else None
 
     if setting:
         setting.value = payload.value
@@ -153,3 +155,71 @@ async def prometheus_metrics(request: Request):
         content=_metrics.render_prometheus(),
         media_type="text/plain; version=0.0.4; charset=utf-8",
     )
+
+
+@router.get("/config", summary="获取公共系统配置")
+async def get_public_config(
+    request: Request,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+):
+    """获取公共系统配置 — 需登录,供前端初始化使用。
+
+    返回安全的公开配置项,不包含敏感信息。
+    """
+    try:
+        settings = get_settings()
+
+        config = {
+            "default_audit_type": "financial",
+            "max_upload_size": 50 * 1024 * 1024,
+            "session_timeout": 3600,
+            "llm_provider": getattr(settings, "llm_provider", "auto"),
+            "version": _read_app_version(),
+            "env": settings.env,
+            "debug": settings.debug,
+        }
+
+        try:
+            result = await session.execute(
+                select(SystemSetting).where(SystemSetting.key.like("public_config:%"))
+            )
+            for setting in result.scalars().all():
+                key = setting.key.replace("public_config:", "", 1)
+                try:
+                    import json
+                    config[key] = json.loads(setting.value)
+                except AppError:
+                    raise
+                except Exception:
+                    config[key] = setting.value
+        except AppError:
+            raise
+        except Exception:
+            pass
+
+        return api_success(data=config)
+    except AppError:
+        raise
+    except Exception as e:
+        from app.core.logging import get_logger
+        logger = get_logger("audit.system_api")
+        logger.error("获取公共配置失败: %s", e, exc_info=True)
+        raise HTTPException(500, "获取系统配置失败")
+
+
+def _read_app_version() -> str:
+    """读取应用版本号。"""
+    try:
+        import tomllib
+        from pathlib import Path
+        candidate = Path(__file__).resolve().parent.parent.parent / "pyproject.toml"
+        if candidate.exists():
+            with open(candidate, "rb") as f:
+                data = tomllib.load(f)
+            return data.get("project", {}).get("version", "7.0.0")
+    except AppError:
+        raise
+    except Exception:
+        pass
+    return "7.0.0"

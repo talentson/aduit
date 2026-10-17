@@ -5,12 +5,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
-from enum import Enum
+from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Any
 
 
-class AssignmentStatus(str, Enum):
+class AssignmentStatus(StrEnum):
     """任务分配状态。"""
 
     PENDING = "pending"          # 待接受

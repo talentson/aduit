@@ -12,12 +12,10 @@ import os
 import secrets
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
-from typing_extensions import Annotated
-
 
 _SECRET_KEY_FILE = Path("./data/.secret_key")
 
@@ -28,6 +26,16 @@ _PLACEHOLDERS: set[str] = {
     "dev-light-change-me-at-least-32-chars",
     "your-production-secret-key-at-least-32-chars",
     "CHANGE_ME_32_CHAR_RANDOM_STRING",
+    # P1 修复: .env.production 模板里的占位符此前能通过全部校验 ——
+    # 它长 37 字符且不含任何已登记的弱模式，于是被当成正式密钥接受。
+    # 实际危害: 运维从模板复制 .env.production 后若忘记替换，
+    # 生产 JWT 签名密钥就是全仓库公开的常量，任何人可伪造任意用户的
+    # access token(含 role=admin)，完全绕过认证与鉴权。
+    "GENERATED_SECURE_JWT_KEY_WILL_BE_HERE",
+    "GENERATED_SECURE_REDIS_PASSWORD_WILL_BE_HERE",
+    "GENERATED_SECURE_FERNET_KEY_WILL_BE_HERE",
+    "GENERATED_SECURE_AES_KEY_WILL_BE_HERE",
+    "GENERATED_SECURE_MFA_KEY_WILL_BE_HERE",
 }
 
 # Round 2 (R2): 弱密钥模式 — 任何包含这些子串的密钥都视为弱,必须重新生成
@@ -60,6 +68,23 @@ _WEAK_PATTERNS: tuple[str, ...] = (
     "weakkey",
     "default-key",
     "defaultkey",
+    # P1 修复: "待生成/待替换" 类占位符。.env.production 模板用的是
+    # GENERATED_SECURE_*_WILL_BE_HERE 形式，长度达标但语义是"还没生成"，
+    # 必须按弱密钥处理 —— 否则占位符会被当作正式密钥投入生产。
+    "will_be_here",
+    "will-be-here",
+    "willbehere",
+    "generated_secure",
+    "generated-secure",
+    "changethis",
+    "change_this",
+    "changeme",
+    "change-me-",
+    "replace_me",
+    "replaceme",
+    "not_set_yet",
+    "unset_placeholder",
+    "placeholder",
 )
 
 
@@ -160,7 +185,7 @@ class Settings(BaseSettings):
     # ─── 服务配置 ───
     env: str = "development"
     debug: bool = False
-    host: str = "0.0.0.0"
+    host: str = "0.0.0.0"  # nosec B104 - 服务需要绑定所有接口供外部访问
     port: int = 8000  # 统一默认端口 (所有启动脚本必须使用)
     version: str = _read_version()
 
@@ -222,12 +247,54 @@ class Settings(BaseSettings):
     )
     chat_model: str = "gpt-4o-mini"
     ollama_base_url: str = "http://localhost:11434"
+    ollama_embed_model: str = Field(
+        default="nomic-embed-text",
+        description="Ollama嵌入模型名称,独立于聊天模型",
+    )
+    ollama_context_length: int = Field(
+        default=0,
+        description="Ollama上下文窗口(num_ctx),0=使用模型默认值(推荐);CPU人设8192,GPU人设16384+",
+    )
+    ollama_think_enabled: bool = Field(
+        default=False,
+        description="qwen3等模型是否启用思维链(thinking),关闭可加速输出",
+    )
     deepseek_api_key: str = ""
     deepseek_base_url: str = "https://api.deepseek.com/v1"
     llm_request_timeout: int = 60
     llm_max_retries: int = 2
     llm_circuit_timeout: int = 60
     llm_max_tokens: int = 4096
+    # R41-R50: LLM reliability improvements
+    # R46: streaming gets a longer timeout than non-streaming (default 2x)
+    llm_stream_timeout: int = Field(
+        default=120,
+        description="R46: streaming LLM timeout in seconds (longer than non-streaming)",
+    )
+    # R42: retry with exponential backoff for transient errors
+    llm_retry_max_attempts: int = Field(
+        default=3,
+        description="R42: max retry attempts for transient errors (timeout, 429, 503)",
+    )
+    llm_retry_base_delay: float = Field(
+        default=1.0,
+        description="R42: base delay for exponential backoff in seconds (1s, 2s, 4s)",
+    )
+    llm_retry_max_delay: float = Field(
+        default=8.0,
+        description="R42: max delay cap for exponential backoff in seconds",
+    )
+    # R44: circuit breaker failure threshold
+    llm_circuit_failure_threshold: int = Field(
+        default=5,
+        description="R44: consecutive failures before opening circuit breaker",
+    )
+    # R31: LLM response cache - avoid redundant API calls for identical prompts.
+    #   Cache key already includes messages hash + model + temperature + max_tokens,
+    #   so enabling this is safe and saves cost/latency for repeated audit prompts.
+    llm_cache_enabled: bool = Field(default=True, description="R31: cache LLM responses in-process")
+    llm_cache_ttl: int = Field(default=300, ge=0, description="R31: LLM cache TTL in seconds")
+    llm_cache_max_size: int = Field(default=256, ge=1, description="R31: max LLM cache entries")
 
     # ─── 知识库/向量 ───
     chroma_persist_dir: str = "./data/chroma"
@@ -269,7 +336,7 @@ class Settings(BaseSettings):
 
     # ─── 统一默认凭据 (所有脚本必须使用) ───
     default_admin_username: str = "admin"
-    default_admin_password: str = "Audit@2026!"  # 满足强度规则
+    default_admin_password: str = ""  # 必须通过环境变量 DEFAULT_ADMIN_PASSWORD 设置
     default_admin_email: str = "admin@audit.local"
 
     # ─── R14: 各种运行期标志统一收口 ───
@@ -357,6 +424,50 @@ class Settings(BaseSettings):
             if self.is_production:
                 raise ValueError("生产环境禁止使用弱密钥模式")
             self.secret_key = _ensure_secret_key(self.env, self.debug)
+
+        # 1b. 管理员密码必须通过环境变量设置
+        if not self.default_admin_password:
+            if self.is_production:
+                raise ValueError("生产环境必须通过 DEFAULT_ADMIN_PASSWORD 环境变量设置管理员密码")
+            self.default_admin_password = secrets.token_urlsafe(16)
+            import logging
+            pw_file = Path("./data/.generated_admin_password")
+            try:
+                pw_file.parent.mkdir(parents=True, exist_ok=True)
+                pw_file.write_text(self.default_admin_password, encoding="utf-8")
+                pw_file.chmod(0o600)
+            except Exception:
+                pass
+            logging.warning(
+                "DEFAULT_ADMIN_PASSWORD 未设置,已自动生成随机密码并写入 %s (请勿提交该文件;生产环境请改用环境变量)",
+                pw_file,
+            )
+
+        # 1c. 生产环境强制收紧 CORS
+        # P1 修复: cors_allow_origin_regex 的默认值是
+        #   https?://(localhost|127\.0\.0\.1)(:\d+)?
+        # 字段注释写着"生产环境应设为 None 收紧"，但此前没有任何代码执行这条约束 ——
+        # 生产环境照常放行任意 localhost 端口。加上 compose 里 CORS_ORIGINS
+        # 曾经默认 `*` 且 cors_allow_credentials=True，等价于
+        # "任意来源 + 允许携带凭据"，对存放政府/财务审计数据的系统不可接受。
+        #
+        # 现改为: 生产环境若检测到通配来源或宽松正则则直接拒绝启动，
+        # 强制运维显式声明可信来源。
+        if self.is_production:
+            origins = [o.strip() for o in (self.cors_origins or [])]
+            if any(o == "*" for o in origins):
+                raise ValueError(
+                    "生产环境 CORS_ORIGINS 不得为 '*'。请显式列出可信前端来源，"
+                    "例如 CORS_ORIGINS=https://audit.example.com"
+                )
+            if not origins:
+                raise ValueError(
+                    "生产环境必须显式设置 CORS_ORIGINS（逗号分隔的可信前端来源）"
+                )
+            if self.cors_allow_origin_regex:
+                raise ValueError(
+                    "生产环境必须将 CORS_ALLOW_ORIGIN_REGEX 设为空以禁用宽松匹配"
+                )
 
         # 2. 目录自动创建
         if "sqlite" in self.database_url:

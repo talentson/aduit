@@ -9,14 +9,13 @@
 """
 from __future__ import annotations
 
-import asyncio
 import time
 from dataclasses import dataclass, field
 from typing import Any
 
 from app.knowledge.chunker import Chunk
-from app.knowledge.embedder import CachedEmbedder, cosine_similarity
-from app.knowledge.ranker import HybridRanker, RankedResult
+from app.knowledge.embedder import CachedEmbedder
+from app.knowledge.ranker import HybridRanker
 from app.knowledge.tokenizer import default_tokenizer
 
 
@@ -63,12 +62,12 @@ class Corpus:
         else:
             self.vectors.append([])
 
-    def filter(self, **kwargs: Any) -> "Corpus":
+    def filter(self, **kwargs: Any) -> Corpus:
         """按元数据过滤 - 返回新 Corpus。"""
         if not kwargs:
             return self
         filtered = Corpus()
-        for c, v in zip(self.chunks, self.vectors):
+        for c, v in zip(self.chunks, self.vectors, strict=False):
             if all(c.metadata.get(k) == v_ for k, v_ in kwargs.items()):
                 filtered.add(c, v)
         return filtered

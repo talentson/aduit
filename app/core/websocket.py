@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 try:
-    from fastapi import WebSocket
+    from fastapi import WebSocket  # noqa: F401  # 可用性探测
     HAS_FASTAPI_WS = True
 except ImportError:
     HAS_FASTAPI_WS = False
@@ -42,7 +42,7 @@ class WSMessage:
         }, ensure_ascii=False)
 
     @classmethod
-    def decode(cls, raw: str) -> "WSMessage":
+    def decode(cls, raw: str) -> WSMessage:
         d = json.loads(raw)
         return cls(
             type=d.get("type", "unknown"),

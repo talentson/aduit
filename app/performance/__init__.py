@@ -9,6 +9,19 @@
   - index:索引与查询优化
   - scheduler:异步任务调度
 """
+from app.performance.batch import (
+    BatchExecutor,
+    chunked,
+    gather_with_limit,
+    run_in_batches,
+)
+from app.performance.benchmark import (
+    Benchmark,
+    BenchmarkResult,
+    compare_runs,
+    run_async_benchmark,
+    run_benchmark,
+)
 from app.performance.cache import (
     CacheBackend,
     LRUCache,
@@ -18,11 +31,12 @@ from app.performance.cache import (
     make_key,
     memoize,
 )
-from app.performance.batch import (
-    BatchExecutor,
-    chunked,
-    gather_with_limit,
-    run_in_batches,
+from app.performance.index import (
+    IndexAdvice,
+    QueryTimer,
+    SlowQuery,
+    SlowQueryLog,
+    suggest_indexes,
 )
 from app.performance.pool import (
     AsyncPool,
@@ -34,20 +48,6 @@ from app.performance.profiler import (
     TimingContext,
     default_monitor,
     measure_time,
-)
-from app.performance.benchmark import (
-    Benchmark,
-    BenchmarkResult,
-    compare_runs,
-    run_async_benchmark,
-    run_benchmark,
-)
-from app.performance.index import (
-    IndexAdvice,
-    QueryTimer,
-    SlowQuery,
-    SlowQueryLog,
-    suggest_indexes,
 )
 from app.performance.scheduler import (
     AsyncScheduler,

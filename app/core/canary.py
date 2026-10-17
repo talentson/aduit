@@ -1,4 +1,13 @@
-"""R192: 灰度发布 (Canary Release) 框架。
+"""R192: 灰度发布 (Canary Release / 金丝雀部署) 框架。
+
+⚠️ 注意: 本模块实现的是**部署策略中的灰度发布** (Canary Deployment)，而非
+安全领域的 **Canary Token (蜜罐/诱饵凭证)**。它用于：
+  - 将新版本逐步发布给一小部分用户
+  - 监控新版本的健康状况
+  - 在发现问题时自动回滚
+
+安全审计日志 (hash chain) 见 app/security/audit.py。
+入侵检测蜜罐 (honeytoken) 尚未实现，如有需求请参考 OWASP Canary Token 方案。
 
 特性:
   - 流量切分: 按用户/请求特征分配到新/旧版本
@@ -11,16 +20,17 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from enum import Enum
-from typing import Any, Callable
+from enum import StrEnum
+from typing import Any
 
 from app.core.logging import get_logger
 
 logger = get_logger("audit.canary")
 
 
-class CanaryStatus(str, Enum):
+class CanaryStatus(StrEnum):
     PENDING = "pending"          # 等待开始
     RUNNING = "running"          # 进行中
     HEALTHY = "healthy"          # 健康

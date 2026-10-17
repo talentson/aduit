@@ -23,7 +23,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
 from app.infrastructure.models import Report, ReportTemplate
-from app.infrastructure.repositories.repository import WorkPaperRepository
 
 logger = get_logger("audit.report_gen")
 
@@ -180,24 +179,24 @@ def _render_html_report(md_content: str, title: str) -> str:
     """简单的 Markdown → HTML 渲染(基础转换,无外部依赖)。"""
     # 基础转换:h1-h3,粗体,列表,代码块,换行
     html_lines: list[str] = []
-    html_lines.append(f"<!DOCTYPE html>")
-    html_lines.append(f'<html lang="zh-CN">')
-    html_lines.append(f"<head>")
-    html_lines.append(f'  <meta charset="utf-8">')
+    html_lines.append("<!DOCTYPE html>")
+    html_lines.append('<html lang="zh-CN">')
+    html_lines.append("<head>")
+    html_lines.append('  <meta charset="utf-8">')
     html_lines.append(f"  <title>{title}</title>")
-    html_lines.append(f"  <style>")
-    html_lines.append(f"    body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; "
-                     f"max-width: 900px; margin: 2em auto; padding: 0 1em; line-height: 1.7; color: #333; }}")
-    html_lines.append(f"    h1 {{ border-bottom: 2px solid #1f6feb; padding-bottom: 0.3em; color: #1f6feb; }}")
-    html_lines.append(f"    h2 {{ color: #1f6feb; border-bottom: 1px solid #ddd; padding-bottom: 0.2em; margin-top: 2em; }}")
-    html_lines.append(f"    h3 {{ color: #333; margin-top: 1.5em; }}")
-    html_lines.append(f"    blockquote {{ background: #f6f8fa; border-left: 4px solid #1f6feb; padding: 0.5em 1em; margin: 1em 0; }}")
-    html_lines.append(f"    code {{ background: #f6f8fa; padding: 0.2em 0.4em; border-radius: 3px; font-family: monospace; }}")
-    html_lines.append(f"    hr {{ border: none; border-top: 1px solid #ddd; margin: 2em 0; }}")
-    html_lines.append(f"    .high {{ color: #d73a49; font-weight: bold; }}")
-    html_lines.append(f"  </style>")
-    html_lines.append(f"</head>")
-    html_lines.append(f"<body>")
+    html_lines.append("  <style>")
+    html_lines.append("    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; "
+                     "max-width: 900px; margin: 2em auto; padding: 0 1em; line-height: 1.7; color: #333; }")
+    html_lines.append("    h1 { border-bottom: 2px solid #1f6feb; padding-bottom: 0.3em; color: #1f6feb; }")
+    html_lines.append("    h2 { color: #1f6feb; border-bottom: 1px solid #ddd; padding-bottom: 0.2em; margin-top: 2em; }")
+    html_lines.append("    h3 { color: #333; margin-top: 1.5em; }")
+    html_lines.append("    blockquote { background: #f6f8fa; border-left: 4px solid #1f6feb; padding: 0.5em 1em; margin: 1em 0; }")
+    html_lines.append("    code { background: #f6f8fa; padding: 0.2em 0.4em; border-radius: 3px; font-family: monospace; }")
+    html_lines.append("    hr { border: none; border-top: 1px solid #ddd; margin: 2em 0; }")
+    html_lines.append("    .high { color: #d73a49; font-weight: bold; }")
+    html_lines.append("  </style>")
+    html_lines.append("</head>")
+    html_lines.append("<body>")
 
     in_code = False
     in_list = False
@@ -684,8 +683,7 @@ class ReportGenerationService:
             return None
         report.status = "final"
         report.version += 1
-        await session.commit()
-        await session.refresh(report)
+        await session.flush()
         return report
 
     async def archive_report(
@@ -696,8 +694,7 @@ class ReportGenerationService:
             return None
         report.status = "archived"
         report.version += 1
-        await session.commit()
-        await session.refresh(report)
+        await session.flush()
         return report
 
     async def delete_report(
@@ -707,7 +704,7 @@ class ReportGenerationService:
         if not report:
             return False
         await session.delete(report)
-        await session.commit()
+        await session.flush()
         return True
 
 

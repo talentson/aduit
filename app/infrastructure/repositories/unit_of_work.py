@@ -16,7 +16,6 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from typing import Any
 
-from app.core.config import get_settings
 from app.core.container import get_container
 from app.core.logging import get_logger
 from app.infrastructure.database import Database
@@ -49,7 +48,7 @@ class UnitOfWork:
         self.evidence = EvidenceRepository()
         self.knowledge = KnowledgeRepository()
 
-    async def __aenter__(self) -> "UnitOfWork":
+    async def __aenter__(self) -> UnitOfWork:
         # 用 session 上下文(进入即开始,退出即 commit/rollback)
         self._session_ctx = self._db.session()
         self._session = await self._session_ctx.__aenter__()

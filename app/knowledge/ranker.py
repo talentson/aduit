@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Literal
 
 from app.knowledge.embedder import cosine_similarity
 from app.knowledge.tokenizer import default_tokenizer
@@ -32,7 +32,7 @@ class BM25:
         self._doc_lens: list[int] = []
         self._tokenizer = default_tokenizer
 
-    def fit(self, documents: list[str]) -> "BM25":
+    def fit(self, documents: list[str]) -> BM25:
         """建立索引。"""
         self._doc_count = len(documents)
         self._tf = []
@@ -137,7 +137,7 @@ class HybridRanker:
         self._vectors: list[list[float]] = []
         self._doc_count = 0
 
-    def fit(self, documents: list[str], vectors: list[list[float]] | None = None) -> "HybridRanker":
+    def fit(self, documents: list[str], vectors: list[list[float]] | None = None) -> HybridRanker:
         self._bm25.fit(documents)
         self._doc_count = len(documents)
         if vectors is not None:

@@ -3,8 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
-from typing import Any, TypeVar
-
+from typing import TypeVar
 
 T = TypeVar("T")
 R = TypeVar("R")
@@ -142,7 +141,7 @@ class BatchExecutor:
                 if not f.done():
                     f.set_exception(err)
             return
-        for f, r in zip(futures, results):
+        for f, r in zip(futures, results, strict=False):
             if not f.done():
                 f.set_result(r)
 

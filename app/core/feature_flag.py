@@ -11,16 +11,17 @@ from __future__ import annotations
 
 import hashlib
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from enum import Enum
-from typing import Any, Iterable
+from enum import StrEnum
+from typing import Any
 
 from app.core.logging import get_logger
 
 logger = get_logger("audit.feature_flag")
 
 
-class FlagStatus(str, Enum):
+class FlagStatus(StrEnum):
     ENABLED = "enabled"
     DISABLED = "disabled"
     PERCENTAGE = "percentage"

@@ -144,7 +144,7 @@ async def find_related_entities(
     engine = get_crossref_engine()
     # 验证实体类型
     try:
-        et = EntityType(entity_type)
+        EntityType(entity_type)
     except ValueError:
         raise HTTPException(400, f"未知实体类型: {entity_type}")
     # 验证目标类型

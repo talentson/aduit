@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
 from collections import defaultdict
@@ -81,7 +82,7 @@ class NotificationCenter:
             self._deliver_to_user(notif)
         else:
             # 广播 — 推送到所有当前有收件箱的用户
-            for uid in list(self._inbox.keys()):
+            for _uid in list(self._inbox.keys()):
                 cloned = Notification(**{**notif.__dict__, "id": str(uuid.uuid4())})
                 self._deliver_to_user(cloned)
             self._all_metrics["total_broadcast"] += 1
@@ -102,9 +103,8 @@ class NotificationCenter:
             except Exception:
                 pass
 
-    def subscribe(self, user_id: str) -> "asyncio.Queue":
+    def subscribe(self, user_id: str) -> asyncio.Queue:
         """R166: 订阅实时通知(返回 asyncio.Queue,消费者从 queue 接收)。"""
-        import asyncio
         queue: asyncio.Queue = asyncio.Queue(maxsize=100)
         self._subscribers[user_id].add(queue)
         return queue

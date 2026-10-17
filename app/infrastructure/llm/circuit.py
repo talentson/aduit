@@ -10,14 +10,15 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from enum import Enum
-from typing import Any, Awaitable, Callable, TypeVar
+from enum import StrEnum
+from typing import Any, TypeVar
 
 T = TypeVar("T")
 
 
-class CircuitState(str, Enum):
+class CircuitState(StrEnum):
     CLOSED = "closed"  # 正常
     OPEN = "open"  # 断开
     HALF_OPEN = "half_open"  # 半开(探测)

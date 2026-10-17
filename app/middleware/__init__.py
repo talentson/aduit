@@ -1,4 +1,4 @@
-"""中间件集合 - 单一实现入口。
+﻿"""中间件集合 - 单一实现入口。
 
 所有中间件统一从此处导出,main.py 不再单独定义。
 
@@ -17,8 +17,7 @@ from __future__ import annotations
 
 import os
 import time
-from collections import OrderedDict, defaultdict
-from collections.abc import AsyncGenerator
+from collections import OrderedDict
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -30,7 +29,6 @@ from app.middleware.request_id import (
     RequestIDMiddleware,
     request_id_var,
 )
-
 
 logger = get_logger("audit.middleware")
 
@@ -46,6 +44,7 @@ _HEALTH_PATHS = (
     "/api/_startup_error",  # R6 增强:启动错误端点
     "/healthz",  # R37: k8s liveness
     "/readyz",   # R37: k8s readiness
+    "/healthz/dependencies",  # R71-R80: per-dependency status
 )
 
 
@@ -94,6 +93,19 @@ class PerformanceMiddleware(BaseHTTPMiddleware):
             # 指标失败不影响主请求
             pass
 
+        # 同时写入 Prometheus 指标
+        try:
+            from app.observability.prometheus_metrics import record_http_request
+
+            record_http_request(
+                method=request.method,
+                endpoint=request.url.path,
+                status=response.status_code,
+                duration_seconds=duration,
+            )
+        except Exception:  # pragma: no cover
+            pass
+
         return response
 
 
@@ -130,7 +142,7 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
         self.window_seconds = window_seconds
         self.max_ips = max_ips
         # R9: 改用 OrderedDict 支持 LRU 淘汰
-        self._requests: "OrderedDict[str, list[float]]" = OrderedDict()
+        self._requests: OrderedDict[str, list[float]] = OrderedDict()
         self._last_gc = 0.0
         self._gc_interval = 30.0  # 每 30s 触发一次过期清理
 
@@ -278,7 +290,7 @@ class UserRateLimiter:
         self.limit = limit
         self.window = window
         self.max_keys = max_keys
-        self._reqs: "OrderedDict[str, list[float]]" = OrderedDict()
+        self._reqs: OrderedDict[str, list[float]] = OrderedDict()
         self._last_gc = 0.0
 
     def check(self, key: str) -> tuple[bool, int]:

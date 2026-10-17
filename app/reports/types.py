@@ -6,11 +6,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 
-class Severity(str, Enum):
+class Severity(StrEnum):
     """严重等级。"""
 
     HIGH = "high"
@@ -19,7 +19,7 @@ class Severity(str, Enum):
     INFO = "info"
 
 
-class RiskLevel(str, Enum):
+class RiskLevel(StrEnum):
     """项目整体风险等级。"""
 
     CRITICAL = "critical"
@@ -66,10 +66,10 @@ class ReportSection:
     content: str = ""
     level: int = 1  # 1-6 (Markdown heading level)
     findings: list[Finding] = field(default_factory=list)
-    subsections: list["ReportSection"] = field(default_factory=list)
+    subsections: list[ReportSection] = field(default_factory=list)
     metadata: dict = field(default_factory=dict)
 
-    def add_subsection(self, section: "ReportSection") -> None:
+    def add_subsection(self, section: ReportSection) -> None:
         self.subsections.append(section)
 
     def add_finding(self, finding: Finding) -> None:

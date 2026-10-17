@@ -10,10 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import time
-import uuid
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
-from typing import Any, Deque
+from typing import Any
 
 from app.core.logging import get_logger
 
@@ -43,7 +42,7 @@ class BatchBuffer:
     ) -> None:
         self.send_func = send_func
         self.config = config or BatchConfig()
-        self._buffer: Deque[Any] = deque()
+        self._buffer: deque[Any] = deque()
         self._flush_task: asyncio.Task | None = None
         self._closed = False
         self._lock = asyncio.Lock()
@@ -247,7 +246,7 @@ class ConnectionPool:
                 timeout=0.001,  # 非阻塞
             )
             acquired = True
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return False
         if acquired:
             self._active += 1

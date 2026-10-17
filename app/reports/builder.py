@@ -4,11 +4,9 @@
 """
 from __future__ import annotations
 
-from typing import Any
-
 from app.reports.findings import group_by_category, group_by_severity, summarize
 from app.reports.risk import assess
-from app.reports.templates import ReportTemplate, get_template
+from app.reports.templates import get_template
 from app.reports.types import Finding, Report, ReportSection
 
 

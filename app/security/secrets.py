@@ -5,12 +5,12 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
-from enum import Enum
+from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any
 
 
-class SecretType(str, Enum):
+class SecretType(StrEnum):
     """密钥类型。"""
 
     AWS_ACCESS_KEY = "aws_access_key"

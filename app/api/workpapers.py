@@ -5,16 +5,16 @@
 """
 from __future__ import annotations
 
-import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Body, Depends, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_db_transaction
 from app.api.response import api_success
 from app.core.errors import bad_request, not_found
+from app.core.exceptions import AppError
 from app.core.logging import get_logger
 from app.core.utils import to_uuid_str
 from app.services.workpaper_service import WorkPaperService
@@ -89,11 +89,15 @@ def _to_response(wp: Any) -> WorkPaperResponse:
         if isinstance(procedures, str):
             try:
                 procedures = _json.loads(procedures)
+            except AppError:
+                raise
             except Exception:
                 procedures = []
         if isinstance(findings, str):
             try:
                 findings = _json.loads(findings)
+            except AppError:
+                raise
             except Exception:
                 findings = []
         return WorkPaperResponse(
@@ -120,12 +124,16 @@ def _to_response(wp: Any) -> WorkPaperResponse:
     if getattr(wp, "procedures", None):
         try:
             procedures = _json.loads(wp.procedures)
+        except AppError:
+            raise
         except Exception:
             procedures = []
     findings = []
     if getattr(wp, "findings", None):
         try:
             findings = _json.loads(wp.findings)
+        except AppError:
+            raise
         except Exception:
             findings = []
     return WorkPaperResponse(
@@ -174,6 +182,8 @@ async def create_workpaper(
             prepared_by=to_uuid_str(user["id"]) if user.get("id") else None,
         )
         return api_success(data=_to_response(wp).model_dump())
+    except AppError:
+        raise
     except Exception as e:
         logger.error("R36 创建工作底稿失败: %s", e, exc_info=True)
         raise
@@ -234,6 +244,164 @@ async def delete_workpaper(
     if not ok:
         raise not_found("工作底稿", work_paper_id)
     return api_success(data={"deleted": True, "id": work_paper_id})
+
+
+# ──────────────────────────────────────────────────────────
+# R36+: 更新工作底稿内容(PUT)
+# ──────────────────────────────────────────────────────────
+
+class UpdateWorkPaperRequest(BaseModel):
+    """更新工作底稿请求 — 所有字段可选,仅更新提供的字段。"""
+    title: str | None = Field(default=None, min_length=2, max_length=200, description="底稿标题")
+    objective: str | None = Field(default=None, max_length=5000, description="审计目标")
+    procedures: list[str] | None = Field(default=None, description="审计程序列表")
+    findings: list[dict] | None = Field(default=None, description="识别问题列表")
+    conclusion: str | None = Field(default=None, max_length=10000, description="审计结论")
+    content: str | None = Field(default=None, max_length=100000, description="Markdown 内容(直接编辑时使用)")
+
+
+@router.put("/{work_paper_id}", summary="更新工作底稿")
+async def update_workpaper(
+    request: Request,
+    work_paper_id: str,
+    body: UpdateWorkPaperRequest,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
+):
+    """更新工作底稿字段(标题/目标/程序/问题/结论/内容)。
+
+    所有字段可选,仅更新提供的字段。如果提供了 content 字段则直接使用,
+    否则根据结构化字段自动重新渲染 Markdown 内容。
+    """
+    svc = WorkPaperService()
+    wp = await svc.get_workpaper(session, work_paper_id)
+    if not wp:
+        raise not_found("工作底稿", work_paper_id)
+
+    # 仅更新提供的字段
+    if body.title is not None:
+        wp.title = body.title
+    if body.objective is not None:
+        wp.objective = body.objective
+    if body.procedures is not None:
+        # procedures 存储为 JSON
+        import json
+
+        wp.procedures = json.dumps(body.procedures, ensure_ascii=False)
+    if body.findings is not None:
+        import json
+        wp.findings = json.dumps(body.findings, ensure_ascii=False)
+    if body.conclusion is not None:
+        wp.conclusion = body.conclusion
+
+    # 如果提供了 content,直接使用(支持直接编辑 Markdown)
+    if body.content is not None:
+        wp.content = body.content
+    else:
+        # 否则根据结构化字段重新渲染 Markdown 内容
+        import json
+        try:
+            procedures_list = json.loads(wp.procedures) if wp.procedures else []
+        except AppError:
+            raise
+        except Exception:
+            procedures_list = []
+        try:
+            findings_list = json.loads(wp.findings) if wp.findings else []
+        except AppError:
+            raise
+        except Exception:
+            findings_list = []
+
+        from app.services.workpaper_service import _render_markdown
+        wp.content = _render_markdown(
+            wp.title, wp.objective, procedures_list, findings_list, wp.conclusion, wp.prepared_by,
+        )
+
+    wp.byte_size = len(wp.content.encode("utf-8"))
+    wp.version += 1
+    await session.flush()
+
+    return api_success(data=_to_response(wp).model_dump())
+
+
+# ──────────────────────────────────────────────────────────
+# R36+: 从取证单生成工作底稿
+# ──────────────────────────────────────────────────────────
+
+class GenerateFromForensicsRequest(BaseModel):
+    """从取证单生成工作底稿请求。"""
+    forensics_id: str = Field(..., min_length=1, description="取证单 ID")
+    template: str = Field(default="standard", description="模板名称")
+
+
+@router.post("/generate-from-forensics", summary="从取证单生成工作底稿")
+async def generate_from_forensics(
+    request: Request,
+    body: GenerateFromForensicsRequest = Body(...),
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
+):
+    """根据取证单内容自动生成工作底稿草稿。
+
+    流程:
+      1. 查询取证单(Evidence)
+      2. 提取问题描述、法规依据、金额等
+      3. 调用 _render_markdown 生成工作底稿内容
+      4. 返回生成的 Markdown 内容(不自动入库,由前端确认后调用 create)
+    """
+    from sqlalchemy import select
+
+    from app.infrastructure.models import Evidence
+    from app.services.workpaper_service import _render_markdown
+
+    # 查询取证单
+    result = await session.execute(
+        select(Evidence).where(Evidence.id == body.forensics_id)
+    )
+    evidence = result.scalar_one_or_none()
+    if not evidence:
+        raise not_found("取证单", body.forensics_id)
+
+    # 构造工作底稿字段
+    title = f"审计工作底稿 - {evidence.issue[:50]}" if evidence.issue else "审计工作底稿"
+    objective = f"针对以下审计证据进行审计:{evidence.issue or ''}"
+    procedures = [
+        "1. 获取并审阅相关审计证据",
+        "2. 核实证据所反映的问题",
+        "3. 对照相关法规依据",
+        "4. 形成审计结论",
+    ]
+    findings = [{
+        "issue": evidence.issue or "",
+        "regulation_basis": evidence.regulation_basis or "",
+        "amount": evidence.amount,
+        "status": evidence.status or "pending",
+        "severity": "medium",
+    }]
+    conclusion = (
+        f"根据审计证据,发现以下问题:{evidence.issue or '(无问题描述)'}。"
+        f"{'涉及金额 ' + str(evidence.amount) + ' 元。' if evidence.amount is not None else ''}"
+        f"{'法规依据:' + evidence.regulation_basis + '。' if evidence.regulation_basis else ''}"
+        "建议被审计单位对上述问题进行整改。"
+    )
+
+    content = _render_markdown(
+        title, objective, procedures, findings, conclusion, user.get("id"),
+    )
+
+    return api_success(data={
+        "title": title,
+        "objective": objective,
+        "procedures": procedures,
+        "findings": findings,
+        "conclusion": conclusion,
+        "content": content,
+        "byte_size": len(content.encode("utf-8")),
+        "source_evidence_id": str(evidence.id),
+        "project_id": str(evidence.project_id),
+        "template": body.template,
+    })
 
 
 # ──────────────────────────────────────────────────────────
@@ -349,6 +517,7 @@ async def list_evidence_links(
 ):
     """列出工作底稿关联的所有证据。"""
     from sqlalchemy import select
+
     from app.infrastructure.models import Evidence
     svc = WorkPaperService()
     eids = await svc.list_evidence_ids(session, work_paper_id)

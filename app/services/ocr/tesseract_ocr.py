@@ -63,7 +63,6 @@ class TesseractBackend(OcrBackendAdapter):
         start = time.perf_counter()
         try:
             import pytesseract
-            from PIL import Image
 
             img = self._to_pil(source)
             text = pytesseract.image_to_string(img, lang=self.lang)

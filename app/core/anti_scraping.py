@@ -17,9 +17,8 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from enum import Enum
-from typing import Any, Iterable
-
+from enum import StrEnum
+from typing import Any
 
 # 已知 bot UA 列表(部分)
 _BOT_UA_PATTERNS = re.compile(
@@ -29,7 +28,7 @@ _BOT_UA_PATTERNS = re.compile(
 )
 
 
-class ThreatLevel(str, Enum):
+class ThreatLevel(StrEnum):
     """威胁级别。"""
 
     NONE = "none"

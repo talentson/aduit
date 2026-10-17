@@ -111,7 +111,7 @@ class WebhookRegistry:
     def get_logs(self, webhook_id: str | None = None, limit: int = 100) -> list[DeliveryLog]:
         logs = self._delivery_logs
         if webhook_id:
-            logs = [l for l in logs if l.webhook_id == webhook_id]
+            logs = [log for log in logs if log.webhook_id == webhook_id]
         return logs[-limit:]
 
     def stats(self) -> dict:
@@ -119,8 +119,8 @@ class WebhookRegistry:
             "total_webhooks": len(self._webhooks),
             "active_webhooks": sum(1 for w in self._webhooks.values() if w.active),
             "delivery_logs": len(self._delivery_logs),
-            "successful_deliveries": sum(1 for l in self._delivery_logs if l.status == "delivered"),
-            "failed_deliveries": sum(1 for l in self._delivery_logs if l.status == "failed"),
+            "successful_deliveries": sum(1 for log in self._delivery_logs if log.status == "delivered"),
+            "failed_deliveries": sum(1 for log in self._delivery_logs if log.status == "failed"),
         }
 
 

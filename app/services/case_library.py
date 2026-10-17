@@ -203,31 +203,123 @@ class CaseLibrary:
         path = Path(path)
         if not path.exists():
             return 0
-        data = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        # 支持两种格式: 1) 新格式: list of dicts (title/domain/severity)
+        #              2) 旧格式: dict of dicts (case_name/case_type)
+        if isinstance(raw, dict):
+            data = list(raw.values())
+        else:
+            data = raw
         count = 0
+        # 领域映射: 中文类型名 -> Domain枚举值
+        domain_map = {
+            "预算执行审计": Domain.FINANCIAL,
+            "财务收支审计": Domain.FINANCIAL,
+            "建设项目审计": Domain.ENGINEERING,
+            "工程审计": Domain.ENGINEERING,
+            "政府采购审计": Domain.PROCUREMENT,
+            "经济责任审计": Domain.COMPLIANCE,
+            "合规审计": Domain.COMPLIANCE,
+            "绩效审计": Domain.COMPLIANCE,
+            "投资审计": Domain.INVESTMENT,
+            "合同审计": Domain.CONTRACT,
+        }
+        severity_map = {
+            "重大": Severity.HIGH,
+            "重要": Severity.MEDIUM,
+            "一般": Severity.LOW,
+            "high": Severity.HIGH,
+            "medium": Severity.MEDIUM,
+            "low": Severity.LOW,
+        }
         for d in data:
-            case = AuditCase(
-                case_id=d["case_id"],
-                title=d["title"],
-                domain=Domain(d["domain"]),
-                severity=Severity(d["severity"]),
-                summary=d["summary"],
-                description=d["description"],
-                findings=d.get("findings", []),
-                regulations=d.get("regulations", []),
-                amount=d.get("amount", 0.0),
-                year=d.get("year", 0),
-                region=d.get("region", ""),
-                tags=d.get("tags", []),
-                remediation=d.get("remediation", ""),
-                lessons=d.get("lessons", ""),
-                created_at=d.get("created_at", time.time()),
-                updated_at=d.get("updated_at", time.time()),
-                references=d.get("references", []),
-            )
-            self.add(case)
-            count += 1
+            try:
+                # 新格式字段
+                if "title" in d and "domain" in d:
+                    case = AuditCase(
+                        case_id=d.get("case_id", str(uuid.uuid4())),
+                        title=d["title"],
+                        domain=Domain(d["domain"]) if isinstance(d["domain"], str) and d["domain"] in [e.value for e in Domain] else Domain.FINANCIAL,
+                        severity=Severity(d["severity"]) if isinstance(d.get("severity"), str) and d.get("severity") in [e.value for e in Severity] else Severity.MEDIUM,
+                        summary=d.get("summary", ""),
+                        description=d.get("description", ""),
+                        findings=d.get("findings", []),
+                        regulations=d.get("regulations", []),
+                        amount=float(d.get("amount", 0.0)),
+                        year=int(d.get("year", 0)),
+                        region=d.get("region", ""),
+                        tags=d.get("tags", []),
+                        remediation=d.get("remediation", ""),
+                        lessons=d.get("lessons", ""),
+                        created_at=self._parse_time(d.get("created_at")),
+                        updated_at=self._parse_time(d.get("updated_at")),
+                        references=d.get("references", []),
+                    )
+                # 旧格式字段 (case_name/case_type/issues)
+                else:
+                    case_type = d.get("case_type", "财务收支审计")
+                    domain = domain_map.get(case_type, Domain.FINANCIAL)
+                    issues = d.get("issues", [])
+                    findings = []
+                    max_sev = Severity.LOW
+                    for iss in issues:
+                        desc = iss.get("description", "") if isinstance(iss, dict) else str(iss)
+                        sev_name = iss.get("severity", "一般") if isinstance(iss, dict) else "一般"
+                        sev = severity_map.get(sev_name, Severity.LOW)
+                        if sev == Severity.HIGH:
+                            max_sev = Severity.HIGH
+                        elif sev == Severity.MEDIUM and max_sev != Severity.HIGH:
+                            max_sev = Severity.MEDIUM
+                        if desc:
+                            findings.append(desc)
+                    description = f"{d.get('audit_target', '')} {d.get('audit_period', '')}审计发现{len(findings)}个问题。"
+                    summary = findings[0] if findings else ""
+                    # 解析年份
+                    period = d.get("audit_period", "")
+                    year = 0
+                    ym = re.search(r"(20\d{2})", period)
+                    if ym:
+                        year = int(ym.group(1))
+                    case = AuditCase(
+                        case_id=d.get("case_id", str(uuid.uuid4())),
+                        title=d.get("case_name", "未命名案例"),
+                        domain=domain,
+                        severity=max_sev,
+                        summary=summary,
+                        description=description,
+                        findings=findings,
+                        regulations=d.get("regulations", []),
+                        amount=0.0,
+                        year=year,
+                        region="",
+                        tags=d.get("tags", []),
+                        remediation="",
+                        lessons=d.get("lessons", ""),
+                        created_at=self._parse_time(d.get("created_at")),
+                        references=[],
+                    )
+                self.add(case)
+                count += 1
+            except Exception as e:
+                import logging
+                logging.getLogger("audit.case_library").warning("加载案例失败: %s | keys=%s", e, list(d.keys())[:8])
+                continue
         return count
+
+    @staticmethod
+    def _parse_time(val: Any) -> float:
+        if not val:
+            return time.time()
+        if isinstance(val, (int, float)):
+            return float(val)
+        if isinstance(val, str):
+            try:
+                from datetime import datetime
+                dt = datetime.fromisoformat(val.replace("Z", "+00:00"))
+                return dt.timestamp()
+            except Exception:
+                return time.time()
+        return time.time()
 
 
 # 预置案例(便于演示)
