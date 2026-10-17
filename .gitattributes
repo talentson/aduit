@@ -1,0 +1,48 @@
+# 行尾与文本属性统一。
+#
+# 为什么必须有这个文件：仓库 core.autocrlf=true 且此前没有 .gitattributes，
+# 于是 app/ 下 224 个文件是 LF、33 个是 CRLF，而提交时 git 会按 autocrlf 决定
+# 转换 —— 本次恢复性提交里就反复出现 "LF will be replaced by CRLF" 警告。
+# 后果不只是 diff 噪声：docker-entrypoint.sh / nginx conf 等一旦被 checkout 成
+# CRLF，容器里 `#!/bin/sh\r` 会直接让镜像启动失败。
+#
+# 规则：仓库内一律 LF；Windows 专用脚本(.ps1/.bat/.cmd)保留 CRLF；二进制不转换。
+* text=auto eol=lf
+
+*.ps1 text crlf
+*.bat text crlf
+*.cmd text crlf
+
+*.sh text eol=lf
+docker-entrypoint.sh text eol=lf
+Dockerfile text eol=lf
+Dockerfile.prod text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+*.json text eol=lf
+*.py text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.md text eol=lf
+*.conf text eol=lf
+*.sql text eol=lf
+
+# 二进制
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.docx binary
+*.xlsx binary
+*.joblib binary
+*.pt binary
+*.bin binary
+*.gguf binary
+*.whl binary
+*.gz binary
+*.zip binary
+*.db binary
+*.sqlite3 binary
