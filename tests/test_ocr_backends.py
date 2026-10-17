@@ -267,8 +267,14 @@ class TestOcrRegistry:
         from app.services.ocr import easy_ocr, paddle_ocr
         from app.services.ocr.registry import OcrRegistry
 
+        # prepare() = is_available() + initialize()，因此必须同时 patch
+        # initialize：只 patch is_available 时，registry 仍会调用真实的
+        # initialize()，在未安装 paddleocr 的机器上抛 RuntimeError，
+        # 于是这条"优先级选择"用例实际测的是依赖是否装在本机。
         with patch.object(paddle_ocr.PaddleOcrBackend, "is_available", return_value=True), \
-             patch.object(easy_ocr.EasyOcrBackend, "is_available", return_value=True):
+             patch.object(paddle_ocr.PaddleOcrBackend, "initialize", return_value=None), \
+             patch.object(easy_ocr.EasyOcrBackend, "is_available", return_value=True), \
+             patch.object(easy_ocr.EasyOcrBackend, "initialize", return_value=None):
             reg = OcrRegistry()
             await reg.initialize()
             # PaddleOCR 应被选中
