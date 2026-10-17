@@ -178,17 +178,17 @@ services:
     expose:
       - "8000"
     environment:
-      - DATABASE_URL=postgresql+asyncpg://${DB_USER:-audit}:${DB_PASSWORD:-audit}@postgres:5432/${DB_NAME:-audit}
+      - DATABASE_URL=postgresql+asyncpg://${DB_USER:-audit}:${DB_PASSWORD:?DB_PASSWORD 必须设置(禁止弱默认值)}@postgres:5432/${DB_NAME:-audit}
       - REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0
       - OLLAMA_BASE_URL=http://ollama:11434
       - CHROMA_PERSIST_DIR=/app/data/chroma
       - UPLOAD_DIR=/app/output
       - CHROMA_HOST=chroma
       - CHROMA_PORT=8000
-      - MONITORING_LOG_LEVEL=${LOG_LEVEL:-INFO}
-      - SECURITY_SECRET_KEY=${SECRET_KEY:-dev-secret-key-change-in-production}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - SECRET_KEY=${SECRET_KEY:?SECRET_KEY 必须显式设置（>=32 字符且非占位值）}
       - LLM_DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
-      - SECURITY_CORS_ORIGINS=${CORS_ORIGINS:-*}
+      - CORS_ORIGINS=${CORS_ORIGINS:?CORS_ORIGINS 必须显式设置（逗号分隔的具体来源，不要用 *）}
       - ENV=production
       - DEBUG=false
     env_file:
@@ -242,16 +242,16 @@ services:
     expose:
       - "8000"
     environment:
-      - DATABASE_URL=postgresql+asyncpg://${DB_USER:-audit}:${DB_PASSWORD:-audit}@postgres:5432/${DB_NAME:-audit}
+      - DATABASE_URL=postgresql+asyncpg://${DB_USER:-audit}:${DB_PASSWORD:?DB_PASSWORD 必须设置(禁止弱默认值)}@postgres:5432/${DB_NAME:-audit}
       - REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0
       - CELERY_BROKER_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0
       - CELERY_RESULT_BACKEND=redis://:${REDIS_PASSWORD:-}@redis:6379/0
       - OLLAMA_BASE_URL=http://ollama:11434
       - CHROMA_PERSIST_DIR=/app/data/chroma
-      - MONITORING_LOG_LEVEL=${LOG_LEVEL:-INFO}
-      - SECURITY_SECRET_KEY=${SECRET_KEY:-dev-secret-key-change-in-production}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - SECRET_KEY=${SECRET_KEY:?SECRET_KEY 必须显式设置（>=32 字符且非占位值）}
       - LLM_DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
-      - SECURITY_CORS_ORIGINS=${CORS_ORIGINS:-*}
+      - CORS_ORIGINS=${CORS_ORIGINS:?CORS_ORIGINS 必须显式设置（逗号分隔的具体来源，不要用 *）}
       - ENV=production
       - DEBUG=false
     env_file:
@@ -297,15 +297,15 @@ services:
     expose:
       - "8000"
     environment:
-      - DATABASE_URL=postgresql+asyncpg://${DB_USER:-audit}:${DB_PASSWORD:-audit}@postgres:5432/${DB_NAME:-audit}
+      - DATABASE_URL=postgresql+asyncpg://${DB_USER:-audit}:${DB_PASSWORD:?DB_PASSWORD 必须设置(禁止弱默认值)}@postgres:5432/${DB_NAME:-audit}
       - REDIS_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0
       - CELERY_BROKER_URL=redis://:${REDIS_PASSWORD:-}@redis:6379/0
       - CELERY_RESULT_BACKEND=redis://:${REDIS_PASSWORD:-}@redis:6379/0
       - OLLAMA_BASE_URL=http://ollama:11434
-      - MONITORING_LOG_LEVEL=${LOG_LEVEL:-INFO}
-      - SECURITY_SECRET_KEY=${SECRET_KEY:-dev-secret-key-change-in-production}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - SECRET_KEY=${SECRET_KEY:?SECRET_KEY 必须显式设置（>=32 字符且非占位值）}
       - LLM_DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
-      - SECURITY_CORS_ORIGINS=${CORS_ORIGINS:-*}
+      - CORS_ORIGINS=${CORS_ORIGINS:?CORS_ORIGINS 必须显式设置（逗号分隔的具体来源，不要用 *）}
       - ENV=production
       - DEBUG=false
     env_file:
@@ -434,8 +434,8 @@ services:
     ports:
       - "3001:3000"
     environment:
-      - GF_SECURITY_ADMIN_USER=${GRAFANA_USER:-admin}
-      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-admin}
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_USER:?必须设置 Grafana 用户名}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:?必须设置 Grafana 密码(禁止 admin/admin)}
       - GF_USERS_ALLOW_SIGN_UP=false
     volumes:
       - grafana_data:/var/lib/grafana

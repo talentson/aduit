@@ -214,8 +214,10 @@ class Settings(BaseSettings):
         "http://127.0.0.1:5173",
     ]
     cors_allow_origin_regex: str | None = Field(
-        default=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
-        description="开发模式匹配 localhost 任意端口;生产环境应设为 None 收紧",
+        default=None,
+        description="宽松来源匹配。开发/测试模式未显式设置时自动放行 localhost 任意端口；"
+        "生产模式禁止设置（非空即拒绝启动）。默认值必须是 None，否则下面 1c 的生产校验"
+        "会被字段自身的默认值触发，导致 ENV=production 无条件启动失败。",
     )
     cors_allow_methods: Annotated[list[str], NoDecode] = [
         "GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS",
@@ -453,6 +455,10 @@ class Settings(BaseSettings):
         #
         # 现改为: 生产环境若检测到通配来源或宽松正则则直接拒绝启动，
         # 强制运维显式声明可信来源。
+        if not self.is_production and self.cors_allow_origin_regex is None:
+            # 开发/测试沿用原先字段默认值提供的 localhost 宽松匹配
+            self.cors_allow_origin_regex = r"https?://(localhost|127\.0\.0\.1)(:\d+)?"
+
         if self.is_production:
             origins = [o.strip() for o in (self.cors_origins or [])]
             if any(o == "*" for o in origins):
