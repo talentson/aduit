@@ -26,6 +26,11 @@
 #   Dockerfile      — 后端单体镜像(不含前端)，用于本地/compose/CI
 #   Dockerfile.prod — 后端 + 前端多阶段，用于生产 compose(前端构建产物落到 static/dist)
 
+# 必须声明在首个 FROM 之前，FROM 里的 ${VAR} 才能取到值（默认值语法虽可用，
+# 但不声明会让 BuildKit 发出 UndefinedVar 警告并使基线不确定）。
+# 与 .python-version / pyproject requires-python 保持一致。
+ARG PYTHON_VERSION=3.12
+
 # ---------- Stage 1: 依赖构建 ----------
 FROM python:${PYTHON_VERSION:-3.12}-slim AS builder
 

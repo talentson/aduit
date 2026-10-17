@@ -25,7 +25,9 @@ data:
   REDIS_PORT: "6379"
   
   # JWT settings
-  SECURITY_SECRET_KEY: "changeme-in-production"
+  # SECRET_KEY 由下方 secretKeyRef(JWT_SECRET_KEY) 注入；这里不放占位值，
+  # 避免 ConfigMap 里存在一个看似有效、实则会被静默忽略的弱密钥。
+  SECURITY_SECRET_KEY: ""
   SECURITY_ACCESS_TOKEN_EXPIRE_MINUTES: "30"
   REFRESH_TOKEN_EXPIRE_DAYS: "7"
   
@@ -42,18 +44,18 @@ metadata:
   namespace: audit-system
 type: Opaque
 stringData:
-  # Database credentials
+  # 这些值必须由部署方通过外部 Secret 管理（sealed-secrets / SOPS /
+  # 云厂商 Secret Manager）注入。留空而不是写 "changeme"，是为了让
+  # `kubectl apply` 后 app 因缺配置而拒绝启动，而不是用一组看起来
+  # 已经配置过的弱口令静默上线。
   POSTGRES_USER: audit_user
-  POSTGRES_PASSWORD: changeme
+  POSTGRES_PASSWORD: ""
   POSTGRES_DB: audit_system
-  
-  # Redis password
-  REDIS_PASSWORD: "redis_secure_password_change_me"
-  
-  # JWT secret
-  JWT_SECRET_KEY: super-secret-key-change-in-production
-  
-  # API keys
+
+  REDIS_PASSWORD: ""
+
+  JWT_SECRET_KEY: ""
+
   OPENAI_API_KEY: ""
   LLM_DEEPSEEK_API_KEY: ""
 
@@ -261,7 +263,7 @@ spec:
               cpu: "2000m"
           livenessProbe:
             httpGet:
-              path: /health
+              path: /healthz
               port: http
             initialDelaySeconds: 60
             periodSeconds: 10
@@ -269,7 +271,7 @@ spec:
             failureThreshold: 3
           readinessProbe:
             httpGet:
-              path: /health
+              path: /healthz
               port: http
             initialDelaySeconds: 30
             periodSeconds: 5

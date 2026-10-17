@@ -68,20 +68,18 @@ metadata:
   namespace: audit-system
 type: Opaque
 stringData:
-  # PostgreSQL密码（生产环境请修改）
-  POSTGRES_PASSWORD: "audit_secure_password_change_me"
-  
-  # Redis密码（生产环境请修改）
-  REDIS_PASSWORD: "redis_secure_password_change_me"
-  
-  # JWT密钥（生产环境请修改）
-  SECURITY_SECRET_KEY: "change-this-to-a-secure-secret-key-in-production"
-  
-  # 加密密钥（生产环境请修改）
+  # 同 deployment.yaml：值必须由外部 Secret 管理注入。空值会让应用拒绝
+  # 启动（config.py 对 SECRET_KEY 有 fail-close 校验），而不是带着
+  # "看起来已配置" 的弱口令静默上线。
+  POSTGRES_PASSWORD: ""
+
+  REDIS_PASSWORD: ""
+
+  SECURITY_SECRET_KEY: ""
+
   AES_ENCRYPTION_KEY: ""
   FERNET_KEY: ""
-  
-  # API密钥（可选）
+
   OPENAI_API_KEY: ""
   LLM_DEEPSEEK_API_KEY: ""
   MOONSHOT_API_KEY: ""
@@ -608,7 +606,7 @@ spec:
             cpu: "2000m"
         livenessProbe:
           httpGet:
-            path: /health
+            path: /healthz
             port: 8000
           initialDelaySeconds: 60
           periodSeconds: 30
@@ -616,7 +614,7 @@ spec:
           failureThreshold: 3
         readinessProbe:
           httpGet:
-            path: /health
+            path: /healthz
             port: 8000
           initialDelaySeconds: 30
           periodSeconds: 10
@@ -624,7 +622,7 @@ spec:
           failureThreshold: 3
         startupProbe:
           httpGet:
-            path: /health
+            path: /healthz
             port: 8000
           initialDelaySeconds: 10
           periodSeconds: 10
@@ -780,7 +778,7 @@ data:
             }
             
             location /health {
-                proxy_pass http://audit_api/health;
+                proxy_pass http://audit_api/healthz;
                 access_log off;
             }
         }
@@ -825,13 +823,13 @@ spec:
             cpu: "500m"
         livenessProbe:
           httpGet:
-            path: /health
+            path: /healthz
             port: 80
           initialDelaySeconds: 10
           periodSeconds: 10
         readinessProbe:
           httpGet:
-            path: /health
+            path: /healthz
             port: 80
           initialDelaySeconds: 5
           periodSeconds: 5
