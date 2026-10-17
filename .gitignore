@@ -78,6 +78,7 @@ output/
 *.key
 secrets/
 .secrets/
+.token
 
 # OS
 .DS_Store
@@ -172,9 +173,20 @@ archive_docs.sh
 .arts/
 .lingma/
 .codeartsdoer/
+.workbuddy/
+.mimocode/
 
 # Sisyphus planning
 .sisyphus/
+
+# Agent worktrees (linked worktrees must never be committed — the committed
+# gitlinks here pointed at deleted E:/ paths and made `git status` fatal)
+.worktrees/
+
+# Generated indexes / ad-hoc dumps (regenerate with scripts/rebuild_graph.py
+# and scripts/generate_resource_index.py)
+资源收集/resources_index.json
+status_short.txt
 
 # Node (if frontend tooling uses it)
 node_modules/
@@ -208,7 +220,9 @@ security_report.json
 
 # === QW-1 v2: R0+ 运行时产物（2026-06-17 增补）===
 data/.secret_key
+data/.generated_admin_password
 data/.startup_report
+data/knowledge_graph.json
 data/audit.db-shm
 data/audit.db-wal
 data/uvicorn*.err
