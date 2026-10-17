@@ -1,8 +1,0 @@
-{
-  "backup_path": "E:\\audit\\data\\test_backups\\backup_sqlite_20260608_150105.gz",
-  "size_bytes": 1258,
-  "sha256": "8da21296a1780875980a9e57a38d96043ac71876a28dd847597b8dc0398138e9",
-  "duration_sec": 0.013975858688354492,
-  "compressed": true,
-  "created_at": "2026-06-08T15:01:05.267151"
-}

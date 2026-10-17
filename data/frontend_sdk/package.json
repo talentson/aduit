@@ -1,6 +1,0 @@
-{
-  "name": "@audit-system/sdk",
-  "version": "1.0.0",
-  "main": "client.ts",
-  "types": "types.ts"
-}

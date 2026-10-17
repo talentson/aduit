@@ -23,6 +23,7 @@ wheels/
 
 # Virtual environments
 .venv/
+.venv*/
 venv/
 ENV/
 env/
@@ -240,6 +241,9 @@ data/audit.db-wal
 data/uvicorn*.err
 data/uvicorn*.out
 data/uvicorn_r*.out
+data/test_backups/
+frontend/stats.html
+frontend/build-output.txt
 data/perf_report_*.json
 data/r*_*_output*.txt
 data/r*_*_output_v*.txt
