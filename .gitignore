@@ -11,7 +11,7 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
+build/lib/
 lib64/
 parts/
 sdist/
@@ -102,8 +102,8 @@ Thumbs.db
 *.cache
 
 # Models (if large)
-models/
-checkpoints/
+/models/
+/checkpoints/
 
 # Temporary files
 temp/
@@ -143,8 +143,10 @@ data/uploads/
 app/uploads/
 
 # AI/ML artifacts
+# 必须锚定到仓库根：裸写的 models/ 会连 app/models/ 一起忽略，
+# 曾导致 feedbacks / nps_surveys 两个 ORM 模型从未入库。
 audit_models/
-models/
+/models/
 checkpoints/
 *.pt
 *.bin
@@ -164,7 +166,8 @@ test_reports/
 test_data/
 
 # Archive
-archive/
+/archive/
+scripts/archive/
 archive_docs.sh
 
 # Dev containers / IDE tooling
