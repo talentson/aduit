@@ -811,3 +811,191 @@ async def test_missing_previous_row_is_warned_not_silent(caplog: pytest.LogCaptu
         report = await verify_chain(session, secret=SECRET)
     assert report.ok is False, "prev_hash 记了空串的那一段必须验不过"
     assert report.broken_at == 4
+
+
+# ─── FIX-F：应用关闭时必须把缓冲的审计事件冲进链（评审 finding 6）───
+
+
+def _stub_lifespan_startup(main_module, monkeypatch: pytest.MonkeyPatch) -> None:
+    """把 `lifespan` 的**启动**步骤换成空操作：这几条用例要跑的是真实的关闭分支。
+
+    启动步骤（向量库 / LLM / 知识库）与"退出前有没有 flush 缓冲"无关，桩掉它们
+    既让用例跑得动也快；关闭分支（含 `_shutdown_audit_buffer` 与 `_shutdown_database`
+    的先后次序）一行都不桩，钉的就是接线本身。
+    """
+
+    async def _noop_async(*_args, **_kwargs) -> None:
+        return None
+
+    def _noop(*_args, **_kwargs) -> None:
+        return None
+
+    monkeypatch.setattr(main_module, "_init_database", _noop_async)
+    monkeypatch.setattr(main_module, "_init_default_admin", _noop_async)
+    monkeypatch.setattr(main_module, "_init_vector_store", _noop_async)
+    monkeypatch.setattr(main_module, "_init_llm_manager", _noop)
+    monkeypatch.setattr(main_module, "_load_knowledge_graph", _noop)
+    monkeypatch.setattr(main_module, "_init_knowledge_base", _noop_async)
+    monkeypatch.setattr(main_module, "_init_case_library", _noop)
+
+
+@pytest.fixture
+def buffered_audit_singleton(monkeypatch: pytest.MonkeyPatch):
+    """把**进程单例**（`get_audit_logger()`）摆成可控形状：缓冲清空、且不自己触发 flush。
+
+    为什么必须显式压住 `flush_interval`：单例的默认参数是 `buffer_size=50, flush_interval=5.0`，
+    而 `_last_flush` 是构造时刻 —— 只要这条用例开跑时距构造已超过 5 秒（套件里很常见），
+    `log_action()` 自己就会顺手 flush，于是"没接 shutdown"也能测成绿灯。那是假绿，必须堵死。
+    """
+    import time
+
+    from app.core.audit_log import get_audit_logger
+
+    audit = get_audit_logger()
+    monkeypatch.setattr(audit, "_buffer", [])
+    monkeypatch.setattr(audit, "_buffer_size", 999)
+    monkeypatch.setattr(audit, "_flush_interval", 3600.0)
+    monkeypatch.setattr(audit, "_last_flush", time.time())
+    return audit
+
+
+class _MessageRecorder(logging.Handler):
+    """把日志消息连同级别收进内存，供断言用。
+
+    为什么不用现成的 `caplog`：`import app.main` 会在模块底部执行 `create_app()`，
+    而它调的 `setup_logging()`（`app/main.py:269` → `app/core/logging.py:243-246`）把
+    **root 上的 handler 全部摘掉** —— 实测同一用例里 caplog 因此一条都收不到，只有在
+    "恰好别的用例先 import 过 app.main"时才碰巧是绿的。挂到目标 logger 上就不受影响。
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.records: list[tuple[int, str]] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append((record.levelno, record.getMessage()))
+
+    @property
+    def messages(self) -> list[str]:
+        return [msg for _level, msg in self.records]
+
+
+@pytest.fixture
+def audit_log_recorder():
+    """监听 `audit` 这条 logger 树（`app.main` 用的就是它，子 logger 也会冒泡进来）。"""
+    target = logging.getLogger("audit")
+    handler = _MessageRecorder()
+    previous_level = target.level
+    target.addHandler(handler)
+    target.setLevel(logging.INFO)
+    try:
+        yield handler
+    finally:
+        target.removeHandler(handler)
+        target.setLevel(previous_level)
+
+
+async def test_lifespan_shutdown_flushes_the_audit_buffer(
+    isolated_settings,
+    buffered_audit_singleton,
+    audit_log_recorder,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """FIX-F：缓冲里的审计事件不许随进程一起消失。
+
+    `admin.py:64` / `knowledge_bulk.py:59,98` 走的是 `log_action()` → buffer → `flush()`，
+    而 flush 只由**下一条** `log()` 触发。评审实测：lifespan 关闭只关 LLM/向量库/缓存/DB，
+    从不冲审计缓冲，于是最多 500 条已接受（"await 成功"）的审计事件在退出时静默消失。
+    这条用例走真实的 `app.main.lifespan` 关闭分支，断言行落进了 `audit_events`
+    （直接读库文件，不靠身份映射）。
+    """
+    from fastapi import FastAPI
+
+    import app.main as main
+
+    audit = buffered_audit_singleton
+    app_obj = FastAPI()
+    app_obj.state.container = get_container()
+    _stub_lifespan_startup(main, monkeypatch)
+
+    async with main.lifespan(app_obj):
+        for i in range(2):
+            await audit.log_action(action="export", username="t", resource=f"fix-f-{i}")
+        assert audit.stats()["buffer_size"] == 2, "用例前提失效：事件没留在缓冲里"
+        # 链里此刻必须还是空的：证明"落库"是关闭时做的，不是 log_action 自己做的。
+        assert _read_rows(isolated_settings, "SELECT count(*) FROM audit_events", ())[0][0] == 0
+
+    rows = _read_rows(
+        isolated_settings, "SELECT count(*) FROM audit_events WHERE resource LIKE 'fix-f-%'", ()
+    )
+    assert rows[0][0] == 2, (
+        f"关闭时缓冲里的 2 条审计事件随进程消失了（实际落库 {rows[0][0]} 条）"
+    )
+    logged = audit_log_recorder.messages
+    assert any("审计" in m and "2" in m for m in logged), (
+        f"关闭 flush 的条数要写进日志，否则运维不知道到底救回了几条：{logged}"
+    )
+
+
+async def test_lifespan_flushes_the_audit_buffer_before_closing_the_database(
+    isolated_settings,
+    buffered_audit_singleton,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """顺序也是契约：审计 flush 必须排在 `_shutdown_database` **之前**，否则库已经关了。
+
+    只在 lifespan 末尾追加一句调用是不够的 —— 追加到 `_shutdown_database(db)` 之后同样
+    "看起来有 flush"（`Database.session()` 会惰性重建引擎，测试可能照样绿）。
+    这里在关库那一步现场取证：那一刻缓冲必须已经空了。
+    """
+    from fastapi import FastAPI
+
+    import app.main as main
+
+    audit = buffered_audit_singleton
+    seen: list[int] = []
+
+    async def _record_on_db_close(_db) -> None:
+        seen.append(audit.stats()["buffer_size"])
+
+    monkeypatch.setattr(main, "_shutdown_database", _record_on_db_close)
+    app_obj = FastAPI()
+    app_obj.state.container = get_container()
+    _stub_lifespan_startup(main, monkeypatch)
+
+    async with main.lifespan(app_obj):
+        await audit.log_action(action="export", username="t", resource="fix-f-order")
+
+    assert seen == [0], f"关库时缓冲里还剩 {seen} 条 —— 审计 flush 排在了关库之后（或根本没跑）"
+    assert _read_rows(isolated_settings, "SELECT count(*) FROM audit_events", ())[0][0] == 1
+
+
+async def test_shutdown_audit_flush_failure_is_logged_loudly(
+    isolated_settings,
+    buffered_audit_singleton,
+    audit_log_recorder,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """关闭时写不进链：不许抛进关停流程（否则后面的资源全关不上了），但必须大声报丢失。"""
+    from fastapi import FastAPI
+
+    import app.main as main
+
+    async def _boom(self, session, **kwargs):  # noqa: ANN001 - 替身
+        raise RuntimeError("库挂了")
+
+    monkeypatch.setattr(ChainAuditLogger, "log", _boom)
+    audit = buffered_audit_singleton
+    app_obj = FastAPI()
+    app_obj.state.container = get_container()
+    _stub_lifespan_startup(main, monkeypatch)
+
+    async with main.lifespan(app_obj):           # 关停异常不得外抛
+        await audit.log_action(action="export", username="t", resource="fix-f-fail")
+
+    errors = [m for level, m in audit_log_recorder.records if level >= logging.ERROR]
+    assert any("1" in m and "审计" in m for m in errors), (
+        f"关闭 flush 失败必须大声记录丢失条数：{errors}"
+    )
+    assert audit.stats()["buffer_size"] == 1, "写失败的条目应留在缓冲里如实报，而不是被当成已落库"
+    assert _read_rows(isolated_settings, "SELECT count(*) FROM audit_events", ())[0][0] == 0

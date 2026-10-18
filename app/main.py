@@ -171,6 +171,44 @@ async def _shutdown_database(db):
         logger.warning("关闭数据库时出错: %s", e)
 
 
+async def _shutdown_audit_buffer():
+    """FIX-F: 关停前把内存缓冲里的审计事件冲进 `audit_events` 链，并把条数说出来。
+
+    为什么必须有这一步（评审 finding 6，docs/KNOWN_GAPS.md N50）：
+    `log_action()` 只把事件放进**进程缓冲**，真正的落库要等**下一条** `log()` 触发
+    `flush()`（`app/core/audit_log.py:191-199`），仓库里没有定时器。而原先的关停序列只
+    关 LLM / 向量库 / 缓存 / 数据库 —— 于是最多 500 条"await 已经成功返回"的留痕随进程
+    一起消失，**连一行日志都没有**。对合规系统来说，"静默丢证据"比"丢证据"更糟。
+
+    两个约定：
+      - 必须排在 `_shutdown_database()` **之前**：flush 用的就是这条数据库连接
+        （回归用例 `test_lifespan_flushes_the_audit_buffer_before_closing_the_database`）；
+      - 失败绝不静默，但也不许把异常外抛：这里抛出去，后面的缓存/向量库/数据库就关不掉了，
+        等于把"丢几条留痕"升级成"关停流程失败"。所以如实按 error 宣布丢失多少条。
+    """
+    try:
+        from app.core.audit_log import get_audit_logger
+
+        audit = get_audit_logger()
+        pending = int(audit.stats()["buffer_size"])
+        if pending == 0:
+            logger.info("关停检查: 审计缓冲为空，无需 flush")
+            return
+        written = await audit.flush()
+        logger.info("关停前审计缓冲已落链: %d/%d 条", written, pending)
+        if written < pending:
+            # flush() 内部已经把 DB 异常 logger.error(exc_info=True) 并把没写进去的条目
+            # 退回缓冲；关停没有"下一次重试"，所以这里如实宣布有多少条随进程丢失。
+            logger.error(
+                "关停时仍有 %d 条审计事件未能写入链，将随进程丢失"
+                "（累计写入失败次数见 /api/v1/dashboard/v2 的 audit stats；"
+                "残余局限见 docs/KNOWN_GAPS.md N50）",
+                pending - written,
+            )
+    except Exception as e:
+        logger.error("关停时 flush 审计缓冲失败，缓冲内的事件可能随进程丢失: %s", e, exc_info=True)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """应用生命周期 - 启动/关闭统一入口。
@@ -212,6 +250,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     except asyncio.CancelledError:
         pass
 
+    # FIX-F: 审计缓冲必须**最先**冲掉 —— 它还依赖数据库连接，而下面几步会把连接关掉。
+    await _shutdown_audit_buffer()
     await _shutdown_llm_manager(container)
     await _shutdown_vector_store(container)
     await _shutdown_cache(container)
