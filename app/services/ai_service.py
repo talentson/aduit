@@ -15,7 +15,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import re
 import time
 from typing import Any
@@ -555,6 +554,11 @@ class AIService:
             "truncated": bool,          # 输入是否被截到 _MAX_LLM_CHARS 以内
             "provenance": {...},        # Task 1: 真实服务方 + truncated 镜像
           }
+
+        source 描述 issues、summary、risk_level 这组结论的共同来源：只有模型
+        解析成功、真实由非 mock provider 服务、且确实返回了 issues 时才是
+        llm/hybrid（summary/risk_level 采纳模型值）；其余情况一律 rule_engine，
+        summary 与 risk_level 均由规则引擎给出，模型的散文文本不会进入结论。
         """
         start_time = time.time()
         is_truncated = len(text) > _MAX_LLM_CHARS
@@ -603,13 +607,16 @@ class AIService:
 
                 try:
                     parsed = AIAnalysisPayload.model_validate_json(content)
-                    llm_issues = [i.model_dump() for i in parsed.issues]
+                    # exclude_none=True：模型没给的可选字段在 dict 里缺席，
+                    # 下游 .get(key, "未分类") 兜底才能生效（见 schemas_ai）。
+                    llm_issues = [i.model_dump(exclude_none=True) for i in parsed.issues]
                     llm_summary = parsed.summary
                     llm_risk_level = parsed.risk_level
                     llm_succeeded = True
-                except (ValidationError, json.JSONDecodeError) as e:
-                    # 不合契约的模型输出（含非 JSON）整次作废：原始文本不得
-                    # 借 summary 变成审计结论。
+                except ValidationError as e:
+                    # 不合契约的模型输出（含非 JSON，model_validate_json 同样
+                    # 抛 ValidationError）整次作废：原始文本不得借 summary 变成
+                    # 审计结论。
                     logger.warning("LLM 返回不符合契约，退回规则引擎: %s", e)
                     llm_succeeded = False
 
@@ -629,18 +636,18 @@ class AIService:
             "used_mock": provider == "mock",
             "truncated": is_truncated,
         }
+        # 不变式：source 描述的是 issues 与 summary/risk_level 这一组结论的
+        # 共同来源——标成 rule_engine 时，三者都必须出自规则引擎，绝不允许
+        # 模型散文藏在标着 rule_engine 的 summary 里（与 N16 同类缺陷）。
         if llm_succeeded and provider != "mock" and llm_issues:
             # 真模型成功且有结果:去重合并 LLM + 规则引擎
             result["issues"] = _merge_issues(llm_issues, rule_issues)
             result["summary"] = llm_summary
             result["source"] = "hybrid" if rule_issues else "llm"
-        elif llm_succeeded and provider != "mock" and not llm_issues:
-            # 模型成功但返回空 issues:使用规则引擎结果补充
-            result["issues"] = rule_issues
-            result["summary"] = llm_summary
-            result["source"] = "rule_engine"
         else:
-            # 模型失败、解析失败、或实际由 mock 服务:只能是规则引擎结论
+            # 模型失败、解析失败、实际由 mock 服务、或模型成功但没有识别出
+            # 任何问题：结论完全出自规则引擎，模型的 summary 文本也不采纳，
+            # 由后面的规则引擎自动生成路径给出。
             result["issues"] = rule_issues
             result["source"] = "rule_engine"
 
@@ -653,7 +660,11 @@ class AIService:
         result["medium_severity_count"] = medium_count
 
         # 综合风险等级(优先使用 LLM 判断,规则引擎兜底)
-        if llm_succeeded and llm_risk_level:
+        # 采纳条件与 source 不变式同源：只有结论真正出自模型（解析成功、非
+        # mock、且模型确实给出了 issues）时，模型自报的 risk_level 才允许
+        # 进入结果；否则 mock 或空 issues 的模型回答会悄悄改掉规则引擎结论
+        # 的风险等级。
+        if llm_succeeded and provider != "mock" and llm_issues and llm_risk_level:
             result["risk_level"] = llm_risk_level
         if high_count > 0:
             result["risk_level"] = "high"
