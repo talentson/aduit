@@ -33,7 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import conflict
 from app.infrastructure.audit_models import AuditFinding
-from app.services.finding_service import HIGH_SEVERITY_VALUES
+from app.services.finding_service import ENVELOPE_KINDS, HIGH_SEVERITY_VALUES
 
 
 async def assert_reportable(session: AsyncSession, *, project_id: str) -> None:
@@ -46,6 +46,14 @@ async def assert_reportable(session: AsyncSession, *, project_id: str) -> None:
     （重大/重要/一般），只比 `"high"` 会把危险的那批整批放走（评审 Important #3，
     已 [proved]）。写入侧同时也按那张表归一，所以库里新行永远是英文 token；
     这里仍按整组字面量反查，是为了照顾归一化之前就已存在的行。
+
+    数的行**只有结论行**（评审 Important #4 / FIX-4）：`kind in ENVELOPE_KINDS`
+    的那些行是一次检测/筛查的**元数据信封**（`bid_review.py:149-159`，severity 由
+    `summary.risk_level` 折算），Task 3 就判定它们"不是审计结论"，
+    `GET /api/v1/findings` 默认把它们排除在外（`findings.py` 的 ENVELOPE_KINDS 口径）。
+    原先门禁把它们一起算，于是出现最糟的组合：一个项目可以被**零条真实结论**拦住，
+    而被告知"去复核"的那个人在他能看到的结论列表里根本找不到拦住他的东西。
+    信封仍然是信封（读取路径不变），只是不再具有拦文书的权力。
     """
     total, reviewed = (await session.execute(
         select(
@@ -54,10 +62,25 @@ async def assert_reportable(session: AsyncSession, *, project_id: str) -> None:
         ).where(
             AuditFinding.project_id == project_id,
             AuditFinding.severity.in_(tuple(sorted(HIGH_SEVERITY_VALUES))),
+            AuditFinding.kind.not_in(tuple(sorted(ENVELOPE_KINDS))),
         )
     )).one()
     if total and reviewed < total:
         raise conflict(
             f"存在 {total - reviewed} 条高危结论未经复核，不能生成正式报告",
-            details={"high_total": total, "high_reviewed": reviewed},
+            details={
+                "high_total": total,
+                "high_reviewed": reviewed,
+                # 409 必须能自证"我数的是哪些行"：否则被拦的人只会去 `/api/v1/findings`
+                # 找一个默认列表里根本不存在的东西（信封行），把门禁当成 bug 而去删结论
+                # —— 那正是 N43 的无痕删除路径。口径的唯一来源是 finding_service.ENVELOPE_KINDS。
+                "counted_kinds": "除信封行以外的全部结论行",
+                "excluded_kinds": sorted(ENVELOPE_KINDS),
+                "excluded_kinds_note": (
+                    "这些 kind 是一次运行/记录的元数据信封（detection_run 等），"
+                    "按 Task 3 的口径不是审计结论，/api/v1/findings 默认也不返回它们；"
+                    "要让门禁为它们停下必须显式改成结论行"
+                ),
+                "counted_severity_values": sorted(HIGH_SEVERITY_VALUES),
+            },
         )

@@ -27,7 +27,7 @@ from app.core.container import get_container
 from app.core.exceptions import AppError
 from app.infrastructure.audit_models import AuditFinding
 from app.infrastructure.models import Project, Report
-from app.services.finding_service import record_findings
+from app.services.finding_service import record_findings, record_raw_finding
 from app.services.report_gate import assert_reportable
 
 USER = "00000000-0000-0000-0000-000000000001"
@@ -139,6 +139,43 @@ async def _report_status(report_id: str) -> str | None:
         return None if row is None else row.status
 
 
+def _gate_details(high_total: int, high_reviewed: int) -> dict:
+    """门禁 409 的 `data` 应有的形状（FIX-4：被拦的人要能看懂"数的是哪些行"）。
+
+    写成 helper 而不是每条用例各抄一份：payload 的键是门禁的**对外契约**，
+    加键时必须一次性让所有断言表态，不许有用例悄悄放宽成 `>=`。
+    """
+    return {
+        "high_total": high_total,
+        "high_reviewed": high_reviewed,
+        "counted_kinds": "除信封行以外的全部结论行",
+        "excluded_kinds": ["detection_run"],
+        "excluded_kinds_note": (
+            "这些 kind 是一次运行/记录的元数据信封（detection_run 等），"
+            "按 Task 3 的口径不是审计结论，/api/v1/findings 默认也不返回它们；"
+            "要让门禁为它们停下必须显式改成结论行"
+        ),
+        "counted_severity_values": ["high", "严重", "重大", "高"],
+    }
+
+
+async def _seed_envelope_only(project_id: str, *, severity: str = "high", reviewed: bool = False) -> str:
+    """造一条"detection_run 信封 + 零条真实结论"的运行形状（与 bid_review 一致）。"""
+    async with get_container().database().transaction() as session:
+        return await record_raw_finding(
+            session,
+            project_id=project_id,
+            module="bid_review",
+            kind="detection_run",
+            title=f"检测 {project_id}",
+            detail={"detection_id": f"cd-{project_id[:8]}", "status": "completed",
+                    "summary": {"risk_level": "高风险"}},
+            severity=severity,
+            source_meta=RULE_META,
+            user_id=USER,
+        )
+
+
 # ══════════════════════════════════════════════════════════════════
 # 服务级：门禁本身
 # ══════════════════════════════════════════════════════════════════
@@ -156,7 +193,7 @@ async def test_report_blocked_until_findings_reviewed(isolated_settings) -> None
     # R5：消息必须告诉审计员**几条**待复核，而不是只说"不行"
     assert "1 条" in exc.value.message
     assert "未经复核" in exc.value.message
-    assert exc.value.details == {"high_total": 1, "high_reviewed": 0}
+    assert exc.value.details == _gate_details(1, 0)
 
 
 async def test_report_allowed_after_review(client: TestClient, auth_headers) -> None:
@@ -189,7 +226,7 @@ async def test_gate_counts_mixed_reviewed_and_unreviewed_rows(isolated_settings)
         with pytest.raises(AppError) as exc:
             await assert_reportable(session, project_id=project)
     assert exc.value.status_code == 409
-    assert exc.value.details == {"high_total": 3, "high_reviewed": 1}
+    assert exc.value.details == _gate_details(3, 1)
     assert "2 条" in exc.value.message
 
     # 剩下两条也复核 → 同一批数据、同一张表，门禁必须翻成放行
@@ -259,7 +296,7 @@ async def test_from_project_endpoint_blocks_until_reviewed(
     assert body["code"] == "conflict"
     assert "2 条高危结论未经复核" in body["message"], body["message"]
     assert "不能生成正式报告" in body["message"]
-    assert body["data"] == {"high_total": 2, "high_reviewed": 0}
+    assert body["data"] == _gate_details(2, 0)
     # 被拦住的时候一行报告都不该落库
     listing = client.get(f"{REPORTS}/", params={"project_id": project}, headers=auth_headers)
     assert listing.json()["data"]["total"] == 0
@@ -285,7 +322,7 @@ async def test_finalize_endpoint_blocks_until_reviewed(client: TestClient, auth_
     body = blocked.json()
     assert body["code"] == "conflict"
     assert "1 条高危结论未经复核" in body["message"]
-    assert body["data"] == {"high_total": 1, "high_reviewed": 0}
+    assert body["data"] == _gate_details(1, 0)
     # 拒绝必须是"无副作用"的：报告还停在 draft，不能被写成 final
     assert await _report_status(report_id) == "draft"
 
@@ -801,6 +838,83 @@ async def test_gate_counts_the_real_collusion_shape(client: TestClient, auth_hea
     assert blocked.status_code == 409, blocked.text[:300]
     assert blocked.json()["data"]["high_total"] == 1, "只有 重大 那一条算高危"
     assert "1 条高危结论未经复核" in blocked.json()["message"]
+
+
+# ══════════════════════════════════════════════════════════════════
+# FIX-4（评审 Important #4）：门禁不再数 `/api/v1/findings` 刻意隐藏的那些行
+#
+# `detection_run` 信封行是一次运行的**元数据载体**（summary/risk_score 靠它原样还原），
+# Task 3 就判定它"不是审计结论"并默认从结论列表里排除（`findings.py` 的 ENVELOPE_KINDS）。
+# 门禁原先照单全收，于是评审 [proved]：只有 1 条高风险信封的项目被拦住，
+# 而被告知"去复核"的人在 `/api/v1/findings` 里一行都找不到 —— 只能把门禁当 bug，
+# 走向 N43 的无痕删结论。现在两边同一口径（`finding_service.ENVELOPE_KINDS`，
+# 一份真相），409 的 payload 也把自己数了什么写清楚。
+# ══════════════════════════════════════════════════════════════════
+
+
+async def test_envelope_only_project_is_not_blocked(client: TestClient, auth_headers) -> None:
+    """只有信封行的项目 = **零条结论**，门禁必须放行（两个方向的第一边）。"""
+    project = "5c111111-1111-1111-1111-111111111111"
+    await _seed_project(project)
+    await _seed_envelope_only(project)
+
+    # 结论列表里一行都没有：这就是"看不见却拦住你"的那个洞
+    rows = client.get(FINDINGS, params={"project_id": project}, headers=auth_headers).json()["data"]["items"]
+    assert rows == [], rows
+    # 显式把信封请出来，它确实在（说明"没数到"不是因为行不存在）
+    with_runs = client.get(
+        FINDINGS, params={"project_id": project, "include_runs": "true"}, headers=auth_headers
+    ).json()["data"]["items"]
+    assert [r["kind"] for r in with_runs] == ["detection_run"]
+    assert with_runs[0]["severity"] == "high"
+
+    r = client.post(f"{REPORTS}/from-project/{project}", headers=auth_headers)
+    assert r.status_code == 200, r.text[:300]
+
+
+async def test_real_conclusion_alongside_an_envelope_is_blocked(
+    client: TestClient, auth_headers
+) -> None:
+    """另一边的方向：同一项目里既有信封又有真结论，拦人的是**那条结论**，计数也只算它。"""
+    project = "5c222222-2222-2222-2222-222222222222"
+    await _seed_project(project)
+    await _seed_envelope_only(project)
+    ids = await _seed_findings(project, count=1, severity="high")
+
+    blocked = client.post(f"{REPORTS}/from-project/{project}", headers=auth_headers)
+    assert blocked.status_code == 409, blocked.text[:300]
+    data = blocked.json()["data"]
+    assert data["high_total"] == 1, "信封那一条 high 不许混进计数"
+    assert data["excluded_kinds"] == ["detection_run"]
+    # 拦住人的东西现在看得见了对得上：默认列表就是那一条
+    rows = client.get(FINDINGS, params={"project_id": project}, headers=auth_headers).json()["data"]["items"]
+    assert [r["id"] for r in rows] == ids
+
+    await _approve_all(client, auth_headers, ids)
+    assert client.post(f"{REPORTS}/from-project/{project}", headers=auth_headers).status_code == 200
+
+
+async def test_service_gate_excludes_envelopes_too(isolated_settings) -> None:
+    """服务级同一条口径：`assert_reportable` 不看信封，不看 kind 以外的行一律照旧。"""
+    project = "5c333333-3333-3333-3333-333333333333"
+    await _seed_envelope_only(project, severity="high")
+    async with get_container().database().session() as session:
+        await assert_reportable(session, project_id=project)  # 不抛即为放行
+
+
+async def test_gate_payload_states_what_it_counted(client: TestClient, auth_headers) -> None:
+    """409 的 `data` 必须自证口径，否则"被拦却找不到拦我的东西"会重演。"""
+    project = "5c444444-4444-4444-4444-444444444444"
+    await _seed_project(project)
+    await _seed_findings(project, count=1, severity="重大")
+
+    r = client.post(f"{REPORTS}/from-project/{project}", headers=auth_headers)
+    assert r.status_code == 409, r.text[:300]
+    data = r.json()["data"]
+    assert data["excluded_kinds"] == ["detection_run"], data
+    assert "信封" in data["counted_kinds"], data
+    # 词表也一起给：被拦的人要能判断"我这条到底算不算高危"
+    assert set(data["counted_severity_values"]) == {"high", "高", "重大", "严重"}, data
 
 
 # ══════════════════════════════════════════════════════════════════
