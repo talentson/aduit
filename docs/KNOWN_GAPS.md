@@ -156,7 +156,7 @@
 | N23 | 无 `.gitattributes` + `core.autocrlf=true`：实测索引内 blob 全为 LF，CRLF 只在工作区，但一旦 shell 脚本被 checkout 成 CRLF 即导致容器启动失败 | ✅ 已加 `.gitattributes`（`* text=auto eol=lf`，Windows 脚本保留 CRLF）；renormalize 实测 0 文件变更 |
 | N24 | 运行时产物被跟踪：`data/uvicorn*.out`(最大 4.2MB)、`data/frontend_sdk/`(文档本标注为生成产物)、`frontend/stats.html`(2.1MB)、`data/test_backups/` 等；`audit_models/*.joblib` 仍在库 | ✅ 已从索引移除（`data/` 跟踪文件 47 → 14）；`.joblib` 待议 |
 | N25 | 依赖声明双源：`requirements.txt`(49 条，含 paddle 与 pytest) 与 `pyproject [project].dependencies`(44 条) 手工同步，实测重叠部分约束完全一致；无 lockfile | ⏳ 版本区间而非精确锁定，`pip-audit` 的判定因此不稳定 |
-| N26 | `资源收集/` 有 **7,108 个被跟踪文件（占全仓 7,885 的 90%）**，为含真实企业与个人名称的审计报告语料 | ⏳ **推送前置阻断项**：需迁出 git 或转加密存储；本轮按用户决定维持跟踪状态不变 |
+| N26 | `资源收集/` 有 7,109 个真实审计报告语料（含企业与个人名称），占全部跟踪文件的 89% | `git ls-files` 计数 | ✅ 2026-10-18 移出版本库：`git rm -r --cached` + `.gitignore`（跟踪文件 **7,909 → 770**），磁盘目录原样保留（`app/api/audit.py:38`、`data_collection.py:544`、`sync_tasks.py:82,402` 把它当数据源读取，不能删）；第二副本 `C:\Users\admin\backups\audit-corpus-2026-10-18\资源收集`（7,109 文件 / 126.1MB，文件集与字节数校验一致，另一块物理盘），NAS 第三副本待接入；并用 `git filter-repo` 把语料 blob 从全部历史清除（历史对象中匹配数 = 0） |
 | N32 | 迁移机制有**三套并存**：`alembic/`（唯一被 entrypoint/deploy.sh 使用，但 baseline 是空的）、`migrations/versions/*.py`（2 个孤儿文件，`script_location=alembic` 根本不会加载它）、`scripts/migrations/*.sql` + `scripts/run_migrations.py`（自造 runner，读 `scripts/migrations/*.sql`），外加第 4 条 ad-hoc 建表路径 `scripts/create_workpaper_tables.py` | 均为 0 处引用（`scripts/deploy.sh` 里的同名函数是 shell 里直接调 alembic） | ✅ 已归一到 alembic 一套：上述四项全部从版本库移除（内容仍在 git 历史，需要时可取回） |
 | N33 | 被移除的 `scripts/migrations/001_initial_postgres_schema.sql` 描述的是 **26 张表**的 v6 设计（roles / permissions / audit_logs / bank_transactions / ocr_tasks / regulations / document_versions …），而当前 ORM 只有 **13 张**。二者只差 `users/projects/evidences` 等少数交集 —— 说明这批表从未被迁进现行 schema，任何依赖它们的代码都不可能工作 | 对比脚本：`CREATE TABLE` 提取 vs `__tablename__` | ⏳ 记录备查。若将来要恢复 roles/permissions 等能力，必须重新建模并写迁移，而不是"找回那个 SQL 文件" |
 | N34 | `alembic check` 报 7 处"应删除索引"（`ix_users_email`、`ix_knowledge_title_trgm` 等）：它们由后两个迁移直接建在库上、模型里没声明，导致漂移门禁永远非零 | `alembic/env.py` | ✅ 已在 env.py 用 `include_object` + 显式清单登记为"由迁移管理"，`alembic check` 现 exit 0。清单是可维护性负债：新增此类索引要么进清单，要么在模型里声明 |
@@ -176,7 +176,20 @@
 `tests/test_security_authorization.py`（38 条）覆盖：非 admin 对 N3 端点必须 403；反向确认 admin 未被误伤（不存在的备份返回 404）；`auditor` 可用分析工作台但碰不到备份恢复与外部连接配置；6 种写入型 SQL 即使 admin 也被拒而 `SELECT 1` 可执行；限流逃生口三态（未设 / 仅 env / 生产）；metrics 的 loopback 与 Bearer 两条路径；非生产环境文档可用；权限矩阵分级本身；P1-2 的三条核心回归（降权后旧 token 立刻 403、禁用账号 401、虚构 sub 不再被当合法用户）；以及 N31 那个恒 500 的聚合端点。
 ---
 
-## 实测基线（2026-10-17，`.venv` 重建后首次可运行）
+## 历史重写记录（commit hash 会变）
+
+本仓库在 2026-10-18 做过 3 次 `git filter-repo` 全量重写，**重写前的提交号全部失效**：
+
+1. 清除 `data/.secret_key` 路径 + 替换 `.env.example` 中的两个真值（N7/N27）。
+2. 清除 `资源收集/` 语料（N26）。
+3. 清除 `venv/` 与 `frontend/node_modules/`（N35）。
+
+含义：任何引用过旧 hash 的地方（PR 链接、笔记、外部工单）都会失效；本地之外若已有克隆需重新获取。改写前的快照仍保留为 `C:\Users\admin\backups\audit-2026-10-17\pre-scrub-full.bundle` 与 `all-refs.bundle`（其中含已作废的旧密钥与语料，属离线归档，不要随仓库一起上传）。
+
+| N35 | 历史中 `venv/` 占 43,622 个对象（68%）、`frontend/node_modules/` 占 16,511 个，来自 3-4 月把虚拟环境提交进仓库的时代；4 月那次 `remove 40706 garbage files` 只把它们从跟踪中删除，blob 一直可达 | `git rev-list --all --objects` | ✅ 已 filter-repo 清除，`.git` 608MB → 193MB |
+| N36 | 历史剩余死重量约 270MB：`data/vector_index*/faiss.index`(160MB)、`python-3.12.0-amd64.exe`(25MB)、`data/ait_dataset/*`(88MB)、`data/uvicorn_r101.out`(4.2MB) | 同上 | ⏳ 可选清理。抽样确认 `ait_dataset` 是公开法条文本、日志与备份无真实主体名/密钥，因此属于体积问题而非泄露 |
+
+## 实测基线（2026-10-17 起，重建 .venv 后逐项实测）
 
 | 命令 | 结果 |
 |---|---|
@@ -196,7 +209,7 @@
 
 ## 修复顺序建议
 
-1. ~~推送前置~~ ✅ 2026-10-18 已完成：历史重写（`git filter-repo`，91 个提交全部改写、`data/.secret_key` 整条路径与两个泄漏值已从历史清除）+ JWT 签名密钥轮换（旧 token 全部失效）。剩 `资源收集/` 语料的处置仍待决定 —— 它决定这个仓库能不能推到任何外部服务。
+1. ~~推送前置~~ ✅ 已完成：密钥（历史清除 + 签名密钥轮换，旧 token 全失效）、`资源收集/` 语料（移出 git + 历史清除 + 双设备副本）。另已把 `venv/`(43,622 对象) 与 `frontend/node_modules/`(16,511) 从历史清除：`.git` **608MB → 193MB**，历史对象 **64,386 → 4,149**，101 个提交完整。推送前的暴露面复扫结论：历史里**没有** `.db`；剩余 17 个可疑 blob（uvicorn/server 日志、`data/test_backups/*.gz`、`app/uploads/*_test.txt`、`logs/*.log`）扫描真实主体名与密钥模式**全部 0 命中**（那两个 .gz 只是 1.2KB 的空测试库）。剩下的 193MB 主要是死重量：`data/vector_index*/faiss.index` 约 160MB、`python-3.12.0-amd64.exe` 25MB、`data/ait_dataset/*` 88MB（抽样内容为公开法条文本，非隐私）；如需再瘦身，可再做一次 filter-repo（代价：又改写全部 hash）。
 2. ~~安全 N1–N4~~ ✅ 2026-10-17 已完成（含 38 条回归测试）。下一步做 **P1 剩余**：审计哈希链真正接入写入路径并落库、`get_current_user` 改查库校验 `is_active`/role（否则降权后 token 在窗口内仍保权）、把 `require_admin` 覆盖率从约 13% 按风险分级提升。
 3. **N12/N13 生产 schema**：生成真实 alembic baseline（现 4 个迁移 `create_table` 数为 0，而 production 禁 `create_all` → 新库无表），entrypoint 去掉 `|| echo` 并加迁移锁。
 4. **N15/N16 业务可信度**：重建向量索引、embedding/检索失败改为显式报错、禁止生产降级 mock、输出标注真实 provenance。
