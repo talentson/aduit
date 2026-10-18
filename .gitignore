@@ -184,6 +184,12 @@ archive_docs.sh
 # Sisyphus planning
 .sisyphus/
 
+# 真实审计语料（含企业与个人名称）。2026-10-18 决定移出版本库：
+# 磁盘副本留在 ./资源收集（应用会作为数据源读取），第二副本在
+# C:\Users\admin\backups\audit-corpus-2026-10-18\资源收集，NAS 副本待接入后补。
+# 历史中的这些 blob 由 git filter-repo 一并清除，因此本仓库在推送前不再含真实数据。
+资源收集/
+
 # Agent worktrees (linked worktrees must never be committed — the committed
 # gitlinks here pointed at deleted E:/ paths and made `git status` fatal)
 .worktrees/
