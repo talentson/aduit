@@ -1,6 +1,18 @@
 """审计AI大模型专业文书技能库
 
 包含专业审计文书撰写、法规引用、审计方法论、陈奕蔚视角等高级技能。
+
+批 2 G5（终审 §(F) "T5" / KNOWN_GAPS N55 c-d）：本文件那三个**正式文书产出方**
+（`government_investment_report` 出"审计报告"、`economy_responsibility_report` 出
+"经济责任审计报告"、`audit_notice_and_referral` 出"审计通知书/决定书/移送处理书"）
+此前一次都没有出现过 `project_id`，于是它们从调用方自报文本套模板就给出
+一份看起来完全正式的、还带 `download_docx` 的文书，Task 5 的门禁看不见这条路。
+现在按裁定做**可见失败（fail-visible），不是静默失败关闭**：
+有项目上下文就与其余五条产出方同一口径过 `assert_reportable`；
+没有项目上下文时文书正文里必须印出 `未经项目归属与人工复核门禁校验` 的横幅。
+横幅只是**加在批 2 G1 那份依据块前面的大字标记**：字段本身仍由
+`report_generation_service.compose_assurance` + `render_assurance_section` 拼与渲染，
+本文件不另起第二套"在纸上标注一份文书"的办法。
 """
 from __future__ import annotations
 
@@ -13,6 +25,180 @@ from app.skills.base import (
     SkillPriority,
     SkillResult,
 )
+
+
+def _logger():
+    from app.core.logging import get_logger
+
+    return get_logger("audit.skills")
+
+
+# 印进文书正文的那句话。为什么必须是**正文**而不是 API 字段：审计师手里那份
+# 纸（download_docx 出来的东西）才是会被归档的东西。
+#
+# 正文只陈述一条**任何一支都成立**的事实：这道门禁没有运行过。至于"为什么没运行"
+# （没给项目句柄 / 没有数据库句柄 / 这一支按绑定约束不拦），由 `_banner_for` 附的
+# 原因行逐支说实话 —— 过去这里写死过一句"没有可校验的项目归属"，那句话在
+# "带了 project_id 但没有连接"和"审计通知书"两支上是假的，而纸上的一句假话
+# 就是这个阶段要消灭的东西本身。
+GATE_UNCHECKED_BANNER = (
+    "\n\n---\n\n"
+    "**【未经项目归属与人工复核门禁校验】**\n\n"
+    "本文书由审计技能按调用方提供的文本套模板生成，生成时**没有运行过** "
+    "`app/services/report_gate.assert_reportable` 那道「高危结论必须已人工复核」的"
+    "门禁，所以它不是一份已过门的正式报告。\n"
+    "请勿在未标注本横幅的情况下对外使用；需要出具已过门禁的文书，"
+    "请带真实存在的 `project_id` 重新生成。\n"
+)
+
+
+def _banner_for(reason: str) -> str:
+    """把"为什么没能校验"一起印出来，不留一句没来由的免责声明。"""
+    return GATE_UNCHECKED_BANNER + f"\n> 本次未校验的原因：{reason}\n"
+
+
+# 与 `app/api/report_v2.py::_GATE_STATE_PASSED` 同一句话：走到这里说明门禁真的跑过
+# 并通过，而它通过的判据只有结论表，不覆盖正文引用的那些表（N52）。
+_GATE_STATE_PASSED = (
+    "本次生成前已运行 assert_reportable 并通过："
+    "本项目 audit_findings 里没有未复核的高危结论行。"
+    "注意这条判定**只覆盖结论表**，不覆盖本文件正文引用的 evidences/work_papers"
+)
+
+
+async def _assurance_block(
+    session,
+    *,
+    project_id: str | None,
+    doc_label: str,
+    gate_state: str,
+) -> str:
+    """批 2 G1 的那台机器：`compose_assurance` 拼字段 + `render_assurance_section` 渲染。
+
+    G5 不另起第二套"在纸上标注一份文书"的办法 —— 横幅只是**加在这块之前**的大字标记，
+    字段本身（结论行计数、复核人、来源分布、门禁状态、严重度口径）与 `report_v2` 的
+    三条正式路径出自同一个函数。查不到的字段照 G1 的硬规则印 `未知`，
+    包括"这张表根本没被读过"与"0 条"的分别。
+    """
+    from app.services.report_generation_service import (
+        compose_assurance,
+        render_assurance_section,
+    )
+
+    assurance = await compose_assurance(
+        session,
+        project_id=project_id,
+        item_origin=(
+            f"调用方自报文本套模板生成的{doc_label}：正文没有读任何数据库表，"
+            "也不是从一次可追溯的分析生成的"
+        ),
+        gate_state=gate_state,
+    )
+    return "\n\n---\n\n" + render_assurance_section(assurance)
+
+
+async def _banner_or_note(
+    container,
+    *,
+    project_id: str | None,
+    doc_label: str,
+    reason: str,
+) -> str:
+    """**没有过门禁**时要印进正文的那一段：大字横幅 + 批 2 G1 的依据块。
+
+    过了门禁的那一支不走这里（它没有"未校验的原因"可说），直接调 `_assurance_block`。
+    """
+    head = _banner_for(reason)
+    if container is None or not project_id:
+        # 没有连接、或没有归档键：不假装读过结论表，把 None 交给 compose_assurance
+        return head + await _assurance_block(
+            None, project_id=project_id, doc_label=doc_label, gate_state=f"没有运行：{reason}"
+        )
+    async with container.database().session() as session:
+        return head + await _assurance_block(
+            session,
+            project_id=project_id,
+            doc_label=doc_label,
+            gate_state=f"没有运行：{reason}",
+        )
+
+
+async def _gate_or_banner(context: SkillContext, *, doc_label: str, gate_it: bool = True) -> tuple[str | None, str]:
+    """返回 `(拒绝理由, 要印进文书的一段话)`；拒绝理由为 None 表示可以继续出文书。
+
+    `gate_it=False` 用于**审计过程文书**（审计通知书在审计实施前发出，那时
+    结论还不存在，拦它等于把审计本身拦住）：绑定约束里"底稿/过程文书不得新增阻断"
+    就是这一支，它只带横幅，不被门禁拦。裁定写在 docs/KNOWN_GAPS.md N55。
+
+    三条"判断不了所以不拦"的路与 `ReportDraftSkill._gate_refusal`
+    （`app/skills/audit_skills.py`）完全同口径，逐条如实：
+    1. 调用方没给项目句柄 → 没有归档键就无从判断，拦住属于猜测；
+    2. 拿不到数据库句柄（`context.container` 为 None）→ 没有连接就没有可判的事实；
+    3. 过程文书（`gate_it=False`）。
+    这三种情况都**必须**在文书里留下看得见的话，并 `logger.warning` 记账，
+    不再是 `grep -n project_id` 零命中的那种静默。
+    """
+    from sqlalchemy import select
+
+    from app.core.exceptions import AppError
+    from app.infrastructure.models import Project
+    from app.services.report_gate import assert_reportable
+
+    project_id = str(getattr(context, "project_id", None) or "").strip()
+    container = getattr(context, "container", None)
+
+    if not gate_it:
+        return None, await _banner_or_note(
+            container,
+            project_id=project_id or None,
+            doc_label=doc_label,
+            reason=f"{doc_label}属审计过程文书，按绑定约束不设阻断；门禁没有对它运行过",
+        )
+    if not project_id:
+        _logger().warning(
+            "%s 在没有项目句柄的情况下出具文书，门禁无从判断（N55 c/d 的可见失败分支）: "
+            "doc_label=%s project_name=%r",
+            doc_label, doc_label, context.metadata.get("project_name"),
+        )
+        return None, await _banner_or_note(
+            container,
+            project_id=None,
+            doc_label=doc_label,
+            reason="调用方没有提供 project_id，结论按项目归档，没有键就无从判断",
+        )
+    if container is None:
+        _logger().warning(
+            "%s 带项目句柄 %s 但没有数据库句柄，门禁无法运行（N55 c/d 的可见失败分支）",
+            doc_label, project_id,
+        )
+        return None, await _banner_or_note(
+            None,
+            project_id=project_id,
+            doc_label=doc_label,
+            reason=(
+                f"技能上下文里没有数据库句柄，项目 {project_id} 的高危结论是否已复核无从判断"
+            ),
+        )
+    async with container.database().session() as session:
+        project_row = (await session.execute(
+            select(Project).where(Project.id == project_id)
+        )).scalar_one_or_none()
+        if project_row is None:
+            # 与 report_v2 的 FIX2-1 同一条：凭空写一个项目句柄不能是免门禁通行证
+            return (
+                f"项目 {project_id} 不存在，无法确认其高危结论是否已被人工复核，"
+                f"因此不能出具{doc_label}",
+                "",
+            )
+        try:
+            await assert_reportable(session, project_id=project_id)
+        except AppError as exc:
+            _logger().warning("%s 被正式报告门禁拒绝: %s", doc_label, exc.message)
+            return exc.message, ""
+        # 过了门禁：不挂横幅，但同样要把 G1 那份依据块印进正文（含"这条判定只覆盖结论表"）
+        return None, await _assurance_block(
+            session, project_id=project_id, doc_label=doc_label, gate_state=_GATE_STATE_PASSED,
+        )
 
 # ──────────────────────────────────────────────────────────
 # 缺失字段校验辅助（消除审计文书 "XXX" 谎言式占位）
@@ -534,6 +720,14 @@ class GovernmentInvestmentReportSkill(BaseSkill):
     patterns = [r"政府投资.*报告", r"工程.*审计报告", r"项目.*审计报告", r"撰写.*投资审计", r"竣工.*报告"]
 
     async def _execute(self, context: SkillContext) -> SkillResult:
+        # G5（N55 c）：本技能产出"政府投资项目审计报告"并给出 download_docx，
+        # 所以它要么是**过了门禁的**文书，要么正文里必须带着"没校验过"的横幅。
+        refusal, gate_note = await _gate_or_banner(context, doc_label="政府投资项目审计报告")
+        if refusal is not None:
+            return SkillResult.fail(
+                refusal,
+                {"template_type": "government_investment_audit_report"},
+            )
         metadata = context.metadata
         issues = metadata.get("issues", []) or context.get("issues", [])
         project_name = metadata.get("project_name", "某政府投资项目")
@@ -567,6 +761,8 @@ class GovernmentInvestmentReportSkill(BaseSkill):
             audit_suggestions=suggestions,
             report_date=report_date,
         )
+        # 横幅/通过说明必须进**文书正文**（data["content"] 才是 download_docx 的内容）
+        report = report + gate_note
 
         _missing = _scan_missing(metadata, {
             "start_date": "审计开始日期",
@@ -634,6 +830,10 @@ class EconomyResponsibilityReportSkill(BaseSkill):
     patterns = [r"经济责任.*报告", r"离任.*审计", r"任期.*审计", r"责任认定", r"领导干部.*审计", r"经责.*报告", r"怎么写.*经济责任", r"经济责任.*怎么"]
 
     async def _execute(self, context: SkillContext) -> SkillResult:
+        # G5（N55 d）：经济责任审计报告同样是一份对外文书，同一套规矩。
+        refusal, gate_note = await _gate_or_banner(context, doc_label="经济责任审计报告")
+        if refusal is not None:
+            return SkillResult.fail(refusal, {"template_type": "economic_responsibility_audit_report"})
         metadata = context.metadata
         issues = metadata.get("issues", []) or context.get("issues", [])
         leader_name = metadata.get("leader_name", _ph("领导干部姓名"))
@@ -680,6 +880,7 @@ class EconomyResponsibilityReportSkill(BaseSkill):
             audit_suggestions=metadata.get("suggestions", "1. 强化法治意识，严格执行财经法规；\n2. 完善'三重一大'决策程序，规范权力运行；\n3. 加强内部控制，防范廉政风险。"),
             report_date=metadata.get("report_date", "XXXX年XX月XX日"),
         )
+        report = report + gate_note  # G5：横幅或"已过门禁"的说明进正文
 
         _missing = _scan_missing(metadata, {
             "leader_name": "领导干部姓名",
@@ -730,6 +931,19 @@ class AuditNoticeAndReferralSkill(BaseSkill):
     async def _execute(self, context: SkillContext) -> SkillResult:
         metadata = context.metadata
         doc_type = metadata.get("doc_type", "audit_notice")
+        # G5（N55 d）：决定书与移送处理书都是**对外发出**的法定文书，与其余五条
+        # 产出方同一口径过门禁；审计通知书在审计实施前就要送达，那时结论还不存在，
+        # 拦它等于把审计本身拦住 —— 绑定约束里"过程文书不得新增阻断"覆盖这一支，
+        # 所以它只带横幅、不被门禁拦（裁定同时记在 docs/KNOWN_GAPS.md N55）。
+        if doc_type in {"audit_decision", "audit_transfer"}:
+            refusal, gate_note = await _gate_or_banner(context, doc_label={"audit_decision": "审计决定书", "audit_transfer": "审计移送处理书"}[doc_type])
+            if refusal is not None:
+                return SkillResult.fail(refusal, {"doc_type": doc_type})
+        else:
+            # 过程文书：`gate_it=False` ⇒ 永不拒绝，只在正文里留一句可见的说明
+            _refusal, gate_note = await _gate_or_banner(
+                context, doc_label="审计通知书", gate_it=False,
+            )
         audit_office = metadata.get("audit_office", "XX审计局")
         audited_unit = metadata.get("audited_unit", "XX单位")
         doc_number = metadata.get("doc_number", "")
@@ -788,6 +1002,7 @@ class AuditNoticeAndReferralSkill(BaseSkill):
             **extra_params,
         }
         content = template.format(**params)
+        content = content + gate_note  # G5：横幅/通过说明进文书正文（download_docx 用的就是它）
 
         _specs = {
             "audit_notice": {"audit_subject": "审计事项", "audit_period": "审计期间", "start_date": "审计开始日期", "team_leader": "审计组组长", "team_members": "审计组成员"},

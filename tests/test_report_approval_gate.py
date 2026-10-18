@@ -1722,3 +1722,195 @@ async def test_document_analysis_skill_risk_level_sees_chinese_severity(isolated
     assert (risk_level, high_count, medium_count) == ("high", 1, 1)
     rendered = skill._format_issues_response("摘要", issues)
     assert "🔴" in rendered, "中文高危条目必须显示成高危标记"
+
+
+# ══════════════════════════════════════════════════════════════════
+# 批 2 G5（终审 §(F) "T5" / KNOWN_GAPS N55 c-d）：三个正式文书产出技能
+#
+# `GovernmentInvestmentReportSkill` / `EconomyResponsibilityReportSkill` /
+# `AuditNoticeAndReferralSkill` 过去整个文件里一次 `project_id` 都没有，却给出
+# `download_docx` 的"审计报告/经济责任审计报告/审计决定书/移送处理书"。
+# 裁定是 **fail-visible，不是 fail-closed**（这些技能挂在没人审计过的 UI 流程上，
+# 一律 403 是拿一种缺陷换一次停机）：
+#   * 有项目上下文 → 与其余五条产出方同一口径过 `assert_reportable`；
+#   * 没有项目上下文（或没有数据库句柄）→ 不拦，但**正文里必须印出**
+#     `未经项目归属与人工复核门禁校验`，并留一条 warning；
+#   * 审计通知书属审计过程文书 → 按绑定约束永不拦，只带横幅。
+# 断言都落在 `data["content"]` 上，因为那才是 download_docx 打出来的那份纸。
+# ══════════════════════════════════════════════════════════════════
+
+WRITING_BANNER = "未经项目归属与人工复核门禁校验"
+
+# (技能类, metadata, 文书名) —— 四类对外文书走同一条门禁
+_WRITING_GATE_CASES = [
+    ("GovernmentInvestmentReportSkill", {}, "政府投资项目审计报告"),
+    ("EconomyResponsibilityReportSkill", {}, "经济责任审计报告"),
+    ("AuditNoticeAndReferralSkill", {"doc_type": "audit_decision"}, "审计决定书"),
+    ("AuditNoticeAndReferralSkill", {"doc_type": "audit_transfer"}, "审计移送处理书"),
+]
+
+
+def _writing_skill(class_name: str):
+    import app.skills.audit_writing_skills as writing
+
+    return getattr(writing, class_name)()
+
+
+def _writing_metadata(extra: dict | None = None) -> dict:
+    """一份足以让这三个技能真的产出文书的调用方自报文本。"""
+    base = {
+        "project_name": "城中村改造项目审计",
+        "audited_unit": "某建设单位",
+        "issues": [{"issue": "未批先建", "severity": "重大", "amount": 5000}],
+        "decision_content": "    一、关于未批先建问题，决定予以纠正。",
+        "transfer_facts": "    审计发现，XXX 涉嫌存在以下违纪违法事实。",
+    }
+    base.update(extra or {})
+    return base
+
+
+@pytest.mark.parametrize("class_name,extra,doc_label", _WRITING_GATE_CASES)
+async def test_writing_skill_is_gated_when_it_names_a_project(
+    isolated_settings, class_name: str, extra: dict, doc_label: str
+) -> None:
+    """G5 分支一：带 project_id 的正式文书与 `report_v2` 同口径被拒，理由就是门禁那句。"""
+    from app.skills.base import SkillContext
+
+    project = str(uuid.uuid4())
+    await _seed_project(project)
+    await _seed_findings(project, count=1, severity="重大")
+
+    result = await _writing_skill(class_name).execute(SkillContext(
+        query=f"生成{doc_label}",
+        project_id=project,
+        container=get_container(),
+        metadata=_writing_metadata(extra),
+    ))
+    assert not result.success, f"项目里有未复核高危结论时这份文书必须被拒：{result.data}"
+    assert "未经复核" in (result.error or ""), (result.error, doc_label)
+    assert "content" not in result.data, "被拒不得把文书正文交出去（否则拒绝只是提示音）"
+
+
+@pytest.mark.parametrize("class_name,extra,doc_label", _WRITING_GATE_CASES)
+async def test_writing_skill_prints_the_unchecked_banner_without_a_project(
+    isolated_settings, class_name: str, extra: dict, doc_label: str
+) -> None:
+    """G5 分支二：没有项目归属时**不拦**，但纸上必须看得见"没校验过"。"""
+    from app.skills.base import SkillContext
+
+    result = await _writing_skill(class_name).execute(SkillContext(
+        query=f"生成{doc_label}",
+        container=get_container(),
+        metadata=_writing_metadata(extra | {"project_name": "没有项目归属的一份文书"}),
+    ))
+    assert result.success, f"fail-visible 不是 fail-closed：{result.error}"
+    content = result.data["content"]
+    assert WRITING_BANNER in content, f"{doc_label} 的正文里没有横幅：{content[-300:]}"
+    assert "调用方没有提供 project_id" in content, "横幅要说清为什么没校验，不许留一句没来由的免责声明"
+    # 横幅不是第二种标记机制：它后面接的就是批 2 G1 那份依据块（同一个 compose_assurance）
+    assert "文书依据与局限（系统自动生成）" in content, f"G5 必须复用 G1 的依据块，不能自己另拼一段：{content[-400:]}"
+    assert "报告门禁**：没有运行" in content, content[-600:]
+
+
+async def test_writing_skill_banner_is_recorded_as_a_warning(
+    isolated_settings, caplog
+) -> None:
+    """拒绝门禁这件事要记账，不能只在纸上印一句就当作尽了责（N55 c/d）。"""
+    import logging
+
+    from app.skills.base import SkillContext
+
+    with caplog.at_level(logging.WARNING, logger="audit.skills"):
+        result = await _writing_skill("GovernmentInvestmentReportSkill").execute(SkillContext(
+            query="生成政府投资项目审计报告",
+            container=get_container(),
+            metadata=_writing_metadata({"project_name": "没有项目归属的一份文书"}),
+        ))
+    assert result.success, result.error
+    assert any(
+        "没有项目句柄" in rec.getMessage() for rec in caplog.records
+    ), [rec.getMessage() for rec in caplog.records][:5]
+
+
+async def test_writing_skill_refuses_a_project_handle_that_does_not_exist(
+    isolated_settings,
+) -> None:
+    """凭空写一个项目句柄不能是免门禁通行证（与 `report_v2` 的 FIX2-1 同一条）。"""
+    from app.skills.base import SkillContext
+
+    fake = str(uuid.uuid4())
+    result = await _writing_skill("EconomyResponsibilityReportSkill").execute(SkillContext(
+        query="生成经济责任审计报告",
+        project_id=fake,
+        container=get_container(),
+        metadata=_writing_metadata(),
+    ))
+    assert not result.success, result.data
+    assert "不存在" in (result.error or ""), result.error
+    assert "content" not in result.data
+
+
+async def test_writing_skill_passes_the_gate_and_says_so(isolated_settings) -> None:
+    """过了门禁的那份纸印的是"已校验并通过"，不是横幅 —— 两种状态在纸上必须分得开。"""
+    from app.skills.base import SkillContext
+
+    project = str(uuid.uuid4())
+    await _seed_project(project)
+    ids = await _seed_findings(project, count=1, severity="重大")
+    await _mark_reviewed(ids)
+
+    result = await _writing_skill("GovernmentInvestmentReportSkill").execute(SkillContext(
+        query="生成政府投资项目审计报告",
+        project_id=project,
+        container=get_container(),
+        metadata=_writing_metadata(),
+    ))
+    assert result.success, result.error
+    content = result.data["content"]
+    assert WRITING_BANNER not in content, "过了门禁还挂横幅 = 把校验过的文书说成没校验过"
+    assert "并通过" in content, content[-300:]
+    # 与 report_v2 三条正式路径同一份依据块，且如实说这条判定只覆盖结论表
+    assert "文书依据与局限（系统自动生成）" in content
+    assert "只覆盖结论表" in content, content[-600:]
+
+
+async def test_audit_notice_stays_unblocked_but_carries_the_banner(isolated_settings) -> None:
+    """审计通知书在审计实施前就要送达，那时结论还不存在：拦它等于拦住审计本身。
+    绑定约束"过程文书不得新增阻断"覆盖这一支 —— 它**永不**被门禁拒绝，只带横幅。"""
+    from app.skills.base import SkillContext
+
+    project = str(uuid.uuid4())
+    await _seed_project(project)
+    await _seed_findings(project, count=1, severity="重大")
+
+    for ctx_kwargs in (
+        {"project_id": project, "container": get_container()},   # 有项目 + 未复核高危
+        {"container": get_container()},                          # 没项目
+        {},                                                      # 连数据库句柄都没有
+    ):
+        result = await _writing_skill("AuditNoticeAndReferralSkill").execute(SkillContext(
+            query="生成审计通知书",
+            metadata=_writing_metadata({"doc_type": "audit_notice"}),
+            **ctx_kwargs,
+        ))
+        assert result.success, f"审计通知书不得被门禁拦住：{result.error}"
+        assert WRITING_BANNER in result.data["content"], result.data["content"][-300:]
+
+
+async def test_writing_skill_without_a_db_handle_says_it_could_not_check(
+    isolated_settings,
+) -> None:
+    """带项目句柄但拿不到数据库：没有连接就没有可判的事实，不许假装判过（N55 b 同一条）。"""
+    from app.skills.base import SkillContext
+
+    result = await _writing_skill("GovernmentInvestmentReportSkill").execute(SkillContext(
+        query="生成政府投资项目审计报告",
+        project_id=str(uuid.uuid4()),
+        metadata=_writing_metadata(),
+    ))
+    assert result.success, result.error
+    content = result.data["content"]
+    assert WRITING_BANNER in content
+    assert "没有数据库句柄" in content, content[-300:]
+    # 查不了 ≠ 干净：依据块必须把"这张表没被读过"与"读到 0 条"分开印
+    assert "根本没被读过" in content, content[-600:]
