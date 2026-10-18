@@ -1073,6 +1073,155 @@ async def test_unknown_report_is_still_404_for_an_authorized_user_fix22(
 
 
 # ══════════════════════════════════════════════════════════════════
+# 修复轮 2 / FIX2-3（评审 Important #7）：两个文书产出方根本不在门禁的视野里
+#
+# 评审 [proved]：一条 `重大` 证据 + **零条结论**的项目，能从门禁看不见的路上出正式
+# 文书。两个产出方：
+#   * `POST /api/v1/bid-review/reports`（`app/api/bid_review.py:957-966`，配套
+#     `GET /bid-review/reports/{id}/download` :978-1001 给出可下载的"审查报告"）；
+#   * `ReportDraftSkill`（`app/skills/audit_skills.py:660-722`，注册在
+#     `app/skills/manager.py:111`，可达路径 `POST /api/v1/skills/agent/execute`，
+#     actions 里给 download_docx / export_pdf）。
+# 裁定：请求里**带**项目句柄的，就在同一个 session 上过 `assert_reportable`；
+# **不带**项目上下文的**不许臆造门禁** —— 让它照常工作，把绕过写进 KNOWN_GAPS N55
+# （按证据/底稿门禁才是真正的解，属 Phase 2）。
+# ══════════════════════════════════════════════════════════════════
+
+BR_BASE = "/api/v1/bid-review"
+
+
+async def test_bid_review_report_production_is_gated_for_a_known_project(
+    client: TestClient, auth_headers
+) -> None:
+    """带真实 project_id 的审查报告产出必须过门禁，且被拒不许存进 `_reports`。"""
+    project = "9b111111-1111-1111-1111-111111111111"
+    await _seed_project(project)
+    ids = await _seed_findings(project, count=1, severity="重大")
+
+    body = {"title": "某工程招投标审查报告", "project_id": project, "type": "summary",
+            "content": "三家投标人 IP 相同"}
+    # `_reports` 是**进程内存**（本模块未迁库的那一类），所以断言用"前后差"而不是绝对值
+    before = client.get(f"{BR_BASE}/reports", headers=auth_headers).json()["data"]["total"]
+    r = client.post(f"{BR_BASE}/reports", json=body, headers=auth_headers)
+    assert r.status_code == 409, f"未复核高危结论的项目不能出审查报告：{r.status_code} {r.text[:300]}"
+    assert r.json()["code"] == "conflict", r.text[:300]
+    assert "未经复核" in r.json()["message"]
+    after = client.get(f"{BR_BASE}/reports", headers=auth_headers).json()["data"]["total"]
+    assert after == before, f"被拒不该多出一份报告：before={before} after={after}"
+
+    # 复核之后同一条请求放行
+    await _approve_all(client, auth_headers, ids)
+    ok = client.post(f"{BR_BASE}/reports", json=body, headers=auth_headers)
+    assert ok.status_code == 200, ok.text[:300]
+    rid = ok.json()["data"]["id"]
+    downloaded = client.get(f"{BR_BASE}/reports/{rid}/download", headers=auth_headers)
+    assert downloaded.status_code == 200
+    assert "IP 相同" in downloaded.text
+
+
+async def test_bid_review_report_refuses_a_handle_that_is_not_a_project(
+    client: TestClient, auth_headers
+) -> None:
+    """凭空的 project_id 不能当"免门禁通行证"用（FIX2-1 同一口径，不能刚补完就自己绕开）。"""
+    bogus = f"PROJ-{uuid.uuid4().hex[:6]}"
+    before = client.get(f"{BR_BASE}/reports", headers=auth_headers).json()["data"]["total"]
+    r = client.post(
+        f"{BR_BASE}/reports",
+        json={"title": "换个句柄就出报告", "project_id": bogus, "content": "x"},
+        headers=auth_headers,
+    )
+    assert r.status_code == 404, r.text[:300]
+    assert r.json()["code"] == "not_found", r.text[:300]
+    after = client.get(f"{BR_BASE}/reports", headers=auth_headers).json()["data"]["total"]
+    assert after == before, "句柄不存在同样不许留下一份报告"
+
+
+async def test_bid_review_report_without_project_context_still_works(
+    client: TestClient, auth_headers
+) -> None:
+    """如实钉住**本轮没有拦**的那一半：请求里根本没有项目上下文，不臆造门禁。
+
+    这一条不是"通过"，是 N55 记录的绕过本身：body 不带 project_id 时文书照出。
+    """
+    r = client.post(
+        f"{BR_BASE}/reports",
+        json={"title": "没有项目归属的说明材料", "content": "自由文本"},
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text[:300]
+    assert r.json()["data"]["status"] == "completed"
+
+
+async def test_report_draft_skill_is_gated_when_it_names_a_project(isolated_settings) -> None:
+    """`ReportDraftSkill` 拿到 project_id 时必须过门禁：正式报告草稿不再走侧门。"""
+    from app.skills.audit_skills import ReportDraftSkill
+    from app.skills.base import SkillContext
+
+    project = "9b222222-2222-2222-2222-222222222222"
+    await _seed_project(project)
+    await _seed_findings(project, count=1, severity="重大")
+
+    skill = ReportDraftSkill()
+    context = SkillContext(
+        query="生成审计报告",
+        project_id=project,
+        container=get_container(),
+        metadata={
+            "doc_type": "audit_report",
+            "project_name": "城中村改造审计",
+            "issues": [{"issue": "未批先建", "severity": "high", "amount": 5000}],
+        },
+    )
+    result = await skill.execute(context)
+    assert not result.success, f"门禁必须拦住这条出文书的路：{result.data} {result.response[:200]}"
+    assert "未经复核" in (result.error or "") + result.response, (result.error, result.response[:200])
+    assert "content" not in result.data, "被拒不返回文书正文"
+
+
+async def test_report_draft_skill_keeps_draft_and_workpaper_documents_open(isolated_settings) -> None:
+    """底稿/取证单不拦（绑定约束 + 完成定义 #6 的口径）：同一批未复核结论下照常出。"""
+    from app.skills.audit_skills import ReportDraftSkill
+    from app.skills.base import SkillContext
+
+    project = "9b333333-3333-3333-3333-333333333333"
+    await _seed_project(project)
+    await _seed_findings(project, count=1, severity="重大")
+    skill = ReportDraftSkill()
+
+    for doc_type in ("workpaper", "evidence"):
+        result = await skill.execute(SkillContext(
+            query="生成底稿",
+            project_id=project,
+            container=get_container(),
+            metadata={
+                "doc_type": doc_type,
+                "project_name": "城中村改造审计",
+                "issues": [{"issue": "未批先建", "severity": "high"}],
+            },
+        ))
+        assert result.success, f"{doc_type} 属于审计过程文书，不该被门禁拦住：{result.error}"
+        assert result.data.get("content")
+
+
+async def test_report_draft_skill_without_project_context_still_works(isolated_settings) -> None:
+    """另一半如实的账：调用方没给项目句柄（也没有可判断的归档键）时不臆造门禁 → N55。"""
+    from app.skills.audit_skills import ReportDraftSkill
+    from app.skills.base import SkillContext
+
+    result = await ReportDraftSkill().execute(SkillContext(
+        query="生成审计报告",
+        container=get_container(),
+        metadata={
+            "doc_type": "audit_report",
+            "project_name": "没有项目归属的一次草拟",
+            "issues": [{"issue": "未批先建", "severity": "high"}],
+        },
+    ))
+    assert result.success, result.error
+    assert result.data.get("content")
+
+
+# ══════════════════════════════════════════════════════════════════
 # R7（完成定义 #5：生产环境缺 LLM key 必须拒绝启动）的用例不在本文件：
 # 它守的是 `Settings` 的构造规则，与报告门禁无关，同类的生产校验用例
 # （弱密钥 / 管理员密码 / CORS）都在 tests/test_core.py::TestSettings，

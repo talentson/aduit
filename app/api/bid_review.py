@@ -32,6 +32,17 @@
     "从调用方给的数据里算结论"的端点仍按原样只要求登录（裁定明确：它们是计算，不是
     人工登记的结论；有用例 `test_detect_endpoints_keep_their_current_gate_fix2` 钉住
     今天的行为，免得后来人以为已全覆盖）。其余读路由同样维持原状，扩面属 Phase 3。
+
+文书产出与门禁（Phase 1 Task 5 修复轮 2 / FIX2-3，评审 Important #7）:
+  - `POST /bid-review/reports`（:961-1005）是一个**文书产出方**：它登记的东西会被
+    `GET /bid-review/reports/{id}/download`（:1018-1041）当作"审查报告.txt"发给使用者，
+    带 `status="completed"` 的对外形状，而 Task 5 的门禁过去完全看不见它。
+    现在请求体带 `project_id` 时先认项目（不存在即 404）、再过
+    `app/services/report_gate.py::assert_reportable`（未复核高危结论即 409），
+    被拒不写进 `_reports`。
+  - 仍**没有**被门禁覆盖的两件事，记在 docs/KNOWN_GAPS.md N55，不臆造门禁：
+    请求体不带 `project_id` 时（没有可判断的归档键）与这份"报告"整体是调用方自报
+    文本、进程内存态、重启即丢（本模块 docstring 的"未迁移"清单）。
 """
 from __future__ import annotations
 
@@ -51,13 +62,16 @@ from fastapi import (
     Response,
     UploadFile,
 )
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_db_transaction
 from app.api.response import api_success
+from app.core.errors import not_found
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
 from app.core.permissions import Action, Resource, require_action
+from app.infrastructure.models import Project
 from app.services.bid_collusion import (
     get_collusion_detector,
     get_evidence_chain_assessor,
@@ -73,6 +87,7 @@ from app.services.finding_service import (
     record_findings,
     record_raw_finding,
 )
+from app.services.report_gate import assert_reportable
 
 logger = get_logger("audit.api.bid_review")
 
@@ -959,7 +974,42 @@ async def create_report(
     request: Request,
     body: dict = Body(default_factory=dict),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
 ):
+    """登记一份招投标审查报告（**内存态**，见下面的说明）。
+
+    FIX2-3（评审 Important #7）：这是一个**文书产出方** —— 它给出的东西会被
+    `GET /bid-review/reports/{id}/download`（本文件 :978-1001）当作
+    "审查报告.txt" 发给使用者，标题与 `status="completed"` 都是对外文书的形状，
+    而 Task 5 的门禁从来看不见这条路（评审 [proved]）。现在：请求体里带了
+    `project_id` 就**先认项目、再过门禁**，与 `app/api/report_v2.py` 的
+    `POST /` 同一口径（凭空的句柄不能当免门禁通行证用，见 FIX2-1 / N54）；
+    被拒不写 `_reports`，所以既列不出来也下载不到。
+
+    两件如实的局限（都记在 docs/KNOWN_GAPS.md N55，本轮**不**臆造门禁）：
+    * 请求体里**没有** `project_id` 时这份文书照旧产出 —— 这一列今天承载项目句柄
+      的方式只有这一处（前端表单 `frontend/src/modules/bid-review/pages/Reports.tsx`
+      的 `project_id` 项是必填，但 API 本身不强制），无句柄就无从判断，
+      拦住它属于猜测而不是审计（与门禁"空白句柄放行"同一条口径）。
+    * 这一份"报告"整体是**调用方自报的文本**（`{**body}` 原样入库到进程内存），
+      服务端不汇总任何数据；重启即丢失，也没有 `reports` 表那样的落库行
+      （模块 docstring：本步未迁移的内存态存储）。真正的解是按证据/底稿建门禁
+      —— 文书正文读的是 `evidences`/`work_papers`（N52），属 Phase 2。
+    """
+    declared_project_id = str(body.get("project_id") or "").strip()
+    if declared_project_id:
+        project_row = (await session.execute(
+            select(Project).where(Project.id == declared_project_id)
+        )).scalar_one_or_none()
+        if project_row is None:
+            raise not_found("项目", declared_project_id)
+        await assert_reportable(session, project_id=declared_project_id)
+    else:
+        logger.warning(
+            "bid-review 审查报告在没有项目句柄的情况下产出（门禁无法判断，已知绕过 N55）: title=%r user=%s",
+            body.get("title"),
+            user.get("id"),
+        )
     report_id = f"rpt-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
     report = {"id": report_id, "status": "completed", "created_at": datetime.utcnow().isoformat() + "Z", **body}
     _reports[report_id] = report

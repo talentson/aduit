@@ -16,6 +16,17 @@ from app.skills.base import (
     SkillResult,
 )
 
+
+def _logger():
+    """技能层的 logger：与本文件其它处同一口径（`app/skills` 这条 logger 名）。
+
+    放在函数里取而不是模块级 import，是为了跟 `audit_skills.py` 既有的两处
+    `get_logger("audit.skills")` 用法保持一致（:422、:763），不新增第三种。
+    """
+    from app.core.logging import get_logger
+
+    return get_logger("audit.skills")
+
 AUDIT_PATTERNS: list[dict[str, str]] = [
     # ─── 工程审计 ───
     {
@@ -667,12 +678,25 @@ class ReportDraftSkill(BaseSkill):
     keywords = ["报告", "生成", "取证单", "底稿", "草拟", "撰写"]
     patterns = [r"生成.*报告", r"草拟.*报告", r"撰写.*底稿", r"制作.*取证单"]
 
+    # 审计**过程**文书：底稿与取证单是被审计事项还在推进时的产物，出这些不等于对外
+    # 发出正式报告，所以门禁只管 `audit_report`（以及未点名时的默认取值）。
+    # 绑定约束里"draft/workpaper documents stay unblocked"就是这一组。
+    _PROCESS_DOC_TYPES = frozenset({"evidence", "workpaper"})
+
     async def _execute(self, context: SkillContext) -> SkillResult:
         issues = context.metadata.get("issues", []) or context.shared_data.get("issues", [])
         doc_type = context.metadata.get("doc_type", "audit_report")
         project_name = context.metadata.get("project_name", "未命名审计项目")
         if not issues:
             return SkillResult.fail("未提供审计问题，无法生成报告")
+        # FIX2-3（评审 Important #7）：本技能是**文书产出方**（注册在
+        # `app/skills/manager.py`，可达路径 `POST /api/v1/skills/agent/execute`，
+        # 下面还给出 download_docx / export_pdf 两个动作），而 Task 5 的门禁从来
+        # 看不见这条路。带项目句柄时先认项目、再过门禁；**判断不了就不拦**（见
+        # `_gate_refusal` 的三条 return None），因为"臆造的门禁"比没有门禁更糟。
+        refusal = await self._gate_refusal(context, doc_type=doc_type)
+        if refusal is not None:
+            return SkillResult.fail(refusal, {"doc_type": doc_type, "project_name": project_name})
         report_content = self._generate_report(issues, project_name, doc_type)
         response = f"已生成{doc_type}草稿:\n\n"
         response += report_content[:1000]
@@ -690,6 +714,65 @@ class ReportDraftSkill(BaseSkill):
             suggestions=["请人工复核报告内容", "建议补充具体审计证据描述"],
             confidence=0.75,
         )
+
+    @staticmethod
+    async def _gate_refusal(context: SkillContext, *, doc_type: str) -> str | None:
+        """返回拒绝理由；`None` 表示"本技能可以继续出这份文书"。
+
+        三条 `return None` 就是 docs/KNOWN_GAPS.md N55 记的那三处绕过，逐条如实：
+
+        1. `doc_type` 属于取证单/底稿 —— 过程文书，按绑定约束不拦；
+        2. 调用方没给项目句柄（`SkillContext.project_id` 为空）。结论按项目归档，
+           没有归档键就无从判断，拦住属于猜测（与 `report_gate` 的"空白句柄放行"
+           同一条口径）；
+        3. 拿不到数据库句柄（`context.container` 为 None，例如
+           `app/skills/manager.py:285`、`app/skills/agent.py:44` 那种
+           `SkillContext(query=...)` 的内部构造路径）。没有连接就没有可判的事实，
+           这里不假装判过。
+
+        有句柄时与 `app/api/report_v2.py` 的 `POST /` 完全同口径：**先**确认项目存在，
+        **再**过 `assert_reportable` —— 否则"随便写一个不存在的 project_id"就是
+        免门禁通行证（评审 Important #5 刚补过的那个洞，不能在这里重开）。
+        """
+        from sqlalchemy import select
+
+        from app.core.exceptions import AppError
+        from app.infrastructure.models import Project
+        from app.services.report_gate import assert_reportable
+
+        if doc_type in ReportDraftSkill._PROCESS_DOC_TYPES:
+            return None
+        project_id = str(getattr(context, "project_id", None) or "").strip()
+        if not project_id:
+            _logger().warning(
+                "report_draft 在没有项目句柄的情况下草拟正式报告（门禁无从判断，已知绕过 N55）: "
+                "doc_type=%s project_name=%r",
+                doc_type,
+                context.metadata.get("project_name"),
+            )
+            return None
+        container = getattr(context, "container", None)
+        if container is None:
+            _logger().warning(
+                "report_draft 没有数据库句柄，无法判断项目 %s 的高危结论是否已复核（已知绕过 N55）",
+                project_id,
+            )
+            return None
+        async with container.database().session() as session:
+            project_row = (await session.execute(
+                select(Project).where(Project.id == project_id)
+            )).scalar_one_or_none()
+            if project_row is None:
+                return (
+                    f"项目 {project_id} 不存在，无法确认其高危结论是否已被人工复核，"
+                    "因此不能出具审计报告（与 docs/KNOWN_GAPS.md N54 的"
+                    "\"外键在 SQLite 上不被强制\"是同一件事）"
+                )
+            try:
+                await assert_reportable(session, project_id=project_id)
+            except AppError as exc:
+                return exc.message
+        return None
 
     def _generate_report(self, issues: list[dict], project_name: str, doc_type: str) -> str:
         high_count = sum(1 for i in issues if (i.get("severity") or "").lower() == "high")
