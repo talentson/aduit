@@ -13,10 +13,17 @@
   - POST /templates              创建自定义模板
   - POST /templates/{id}/preview 预览模板
 
-门禁（Phase 1 Task 5 / 完成定义 #6）：`POST /`、`POST /from-project/{project_id}`、
-`POST /{report_id}/finalize` 三条正式报告路径都要求本项目的高危结论已被人工复核
-（判据在 `app/services/report_gate.py`，凭据是 `audit_findings.reviewed`），
-未复核即 409。底稿类文书（`/api/v1/workpapers`）与报告的读取/下载/列表/删除不拦。
+门禁（Phase 1 Task 5 / 完成定义 #6，修复轮 1 补齐钥匙）：`POST /`、
+`POST /from-project/{project_id}`、`POST /{report_id}/finalize` 三条正式报告路径都要求
+本项目的高危结论已被人工复核，未复核即 409。判据在 `app/services/report_gate.py`，
+凭据是 `audit_findings.reviewed`（+ `reviewed_by`/`reviewed_at`），而**唯一**能置真它的
+产品内动作是 `POST /api/v1/findings/{finding_id}/review`，授权矩阵行
+`(Resource.DATA, Action.APPROVE)` = {reviewer, admin, superadmin}（不含 auditor）。
+底稿类文书（`/api/v1/workpapers`）与报告的读取/下载/列表/归档/删除不拦。
+两条必须一起读的局限：门禁判的是 `audit_findings`，而**文书正文**汇总的是
+`evidences`/`work_papers`，今天一行结论都不会被印出来（docs/KNOWN_GAPS.md N52）；
+`定稿` 这道动作本身今天仍只要求登录（`(REPORT, APPROVE)` 在矩阵里但没接上，
+属下一轮，见 task-5-fix-1.md 的"不在本轮"清单）。
 """
 from __future__ import annotations
 
