@@ -16,14 +16,22 @@ R1：全部用例走 `isolated_settings`（临时 sqlite + reset_container），
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
+import time
+import uuid
 from dataclasses import FrozenInstanceError
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import delete, select, update
 
 # `AuditEvent` 那一行不能删：只有被 import 过的表才会被非生产环境的
 # create_all(checkfirst=True) 建出来（R1）。
+from app.core.audit_log import AuditLogger
+from app.core.config import get_settings
 from app.core.container import get_container
+from app.core.security import create_access_token, hash_password
 from app.infrastructure.audit_models import AuditEvent
 from app.services.chain_audit import ChainAuditLogger, verify_chain
 
@@ -40,6 +48,32 @@ async def _isolated_db_and_clean_events(isolated_settings):  # noqa: B008 - pyte
     async with get_container().database().transaction() as session:
         await session.execute(delete(AuditEvent))
     yield
+
+
+@pytest.fixture
+async def user_headers(client: TestClient) -> dict[str, str]:
+    """非 admin 角色的请求头。
+
+    照 tests/test_security_authorization.py 的做法直接在库里建用户再签 token：
+    /auth/register 带 5/minute 限流，套件里多测几次就会随机 429。
+    """
+    from app.infrastructure.models import User
+
+    settings = get_settings()
+    uid = str(uuid.uuid4())
+    async with get_container().database().transaction() as session:
+        session.add(
+            User(
+                id=uid,
+                username=f"user_{uid[:8]}",
+                email=f"{uid[:8]}@example.test",
+                hashed_password=hash_password("Regresst!Passw0rd"),
+                role="user",
+                is_active=True,
+            )
+        )
+    token = create_access_token({"sub": uid, "role": "user"}, settings.secret_key)
+    return {"Authorization": f"Bearer {token}"}
 
 
 async def test_chain_links_and_verifies() -> None:
@@ -235,3 +269,174 @@ async def test_verify_report_shape() -> None:
     assert "ok=True" in repr(report)
     with pytest.raises(FrozenInstanceError):
         report.ok = False  # type: ignore[misc]
+
+
+# ─── 写入路径接线（Step 4）：flush() 与登录路径 ───
+
+
+async def test_flush_writes_chain_and_verifies_on_new_session(isolated_settings) -> None:
+    """今天真正在写的那条路（`log_action()` → `flush()`）必须落到链上，且能被重新读出校验。
+
+    R3：`ip` / `user_agent` / `request_id` / `duration_ms` / `extra` 没有独立列，
+    但一条都不许丢 —— 审计轨迹少了来源 IP 或 request id 相对今天的 JSONL 就是退步。
+    """
+    log = AuditLogger(buffer_size=999, flush_interval=3600.0)  # 不让 log() 自己触发 flush
+    await log.log_action(
+        action="login",
+        user_id="u1",
+        username="t",
+        resource="auth",
+        method="POST",
+        path="/api/v1/auth/login",
+        ip="10.0.0.1",
+        user_agent="pytest-agent",
+        request_id="req-1",
+        duration_ms=3.5,
+        extra={"rows": 7},
+    )
+    assert await log.flush() == 1
+
+    async with get_container().database().session() as session:
+        # 不传 secret：写与读都取 settings.secret_key，这条用例顺便钉住"两边同源"。
+        report = await verify_chain(session)
+        row = (await session.scalars(select(AuditEvent))).one()
+    assert report.ok is True, report
+    payload = json.loads(row.payload_json)
+    assert payload["ip"] == "10.0.0.1"
+    assert payload["user_agent"] == "pytest-agent"
+    assert payload["request_id"] == "req-1"
+    assert payload["duration_ms"] == 3.5
+    assert payload["rows"] == 7          # extra 折进 payload 顶层
+    assert payload["entry_id"]           # 事件自带的 uuid 也留着
+    assert payload["entry_timestamp_iso"]
+
+
+async def test_flush_failure_is_counted_not_swallowed(isolated_settings, monkeypatch, caplog) -> None:
+    """R4：写库失败要 logger.error + 计数 + 条目回缓冲，既不抛回请求也不静默。"""
+    async def _boom(self, session, **kwargs):  # noqa: ANN001 - 替身
+        raise RuntimeError("库挂了")
+
+    monkeypatch.setattr(ChainAuditLogger, "log", _boom)
+    log = AuditLogger(buffer_size=999, flush_interval=3600.0)
+    await log.log_action(action="login", username="t")
+
+    with caplog.at_level(logging.ERROR, logger="audit.audit_log"):
+        assert await log.flush() == 0
+    stats = log.stats()
+    assert stats["flush_failures"] == 1
+    assert stats["buffer_size"] == 1, "没写进去的条目必须退回缓冲，等下次 flush 重试"
+    assert any("审计链写入失败" in r.getMessage() for r in caplog.records)
+
+
+async def test_flush_does_not_hang_when_caller_holds_the_write_lock(isolated_settings, caplog) -> None:
+    """调用方事务已经占住 SQLite WAL 写锁时，flush() 必须快速失败，而不是把请求拖满 30 秒。
+
+    knowledge_bulk 就是这个形状：先 `session.flush()` 写业务数据（拿到写锁），
+    再 `log_action()`。引擎的 busy_timeout 是 30 秒（app/infrastructure/database.py:59），
+    不限住就是每个批量请求白等半分钟。
+    """
+    log = AuditLogger(buffer_size=999, flush_interval=3600.0)
+    await log.log_action(action="export", username="t")
+
+    started = time.monotonic()
+    with caplog.at_level(logging.ERROR, logger="audit.audit_log"):
+        async with get_container().database().transaction() as session:
+            session.add(AuditEvent(action="business", username="t", hash="x"))
+            await session.flush()          # 持有写锁，且故意要到本块结束才提交
+            assert await log.flush() == 0
+    elapsed = time.monotonic() - started
+
+    assert elapsed < 10, f"审计写入把请求拖到了 {elapsed:.1f}s（engine busy_timeout=30s）"
+    assert log.stats()["flush_failures"] == 1
+    assert any("审计链写入失败" in r.getMessage() for r in caplog.records)
+
+
+# ─── 端点与路由注册（Step 5 / R7 / R8）───
+
+
+def test_every_route_module_imports_and_exposes_router() -> None:
+    """R7 的前置证明：清单里每一条今天都能 import 且暴露 `router`。
+
+    只有确认没有已知失败项，才允许把"静默 warning"改成"启动即失败"。
+    """
+    import importlib
+
+    from app.api.v1.router import _route_modules
+
+    assert len(_route_modules) >= 30
+    problems = []
+    for module_path, attr_name, _prefix, _tag in _route_modules:
+        try:
+            module = importlib.import_module(module_path)
+        except BaseException as e:  # noqa: BLE001 - 这里就是要收集任何失败
+            problems.append(f"{module_path}: import {type(e).__name__}: {e}")
+            continue
+        if getattr(module, attr_name, None) is None:
+            problems.append(f"{module_path}: 没有 {attr_name}")
+    assert not problems, "路由注册失败项：\n" + "\n".join(problems)
+
+
+def test_route_registration_failure_is_fatal() -> None:
+    """缺模块 / 缺 `router` 都必须抛，不再"跳过并记一行 warning"。"""
+    from app.api.v1.router import _mount_routes
+
+    with pytest.raises(ModuleNotFoundError):
+        _mount_routes([("app.api.__definitely_not_there__", "router", "/nope", "x")])
+    with pytest.raises(RuntimeError):
+        _mount_routes([("app.api.health", "not_a_router_attr", "/nope", "x")])
+
+
+def test_audit_events_routes_are_mounted_and_verify_after_login(
+    client: TestClient, auth_headers: dict[str, str], admin_user: dict[str, str]
+) -> None:
+    """端到端合规性质：走真路径（POST /auth/login）写一条，再从**全新 session** 校验为 ok。
+
+    这里的"新 session"是 /audit-events/verify 端点自己的 `Depends(get_db)` —— 它和登录
+    用的那个事务 session 没有共享身份映射，所以通过它证明的是"链能被重新读出来验"，
+    而不是"内存里刚好对得上"。404 也正是 R7 要修的那个失效模式。
+    """
+    r = client.post("/api/v1/auth/login", json=admin_user)
+    assert r.status_code == 200, r.text
+    assert "X-Audit-Warning" not in r.headers, "登录留痕失败被标成了 degraded"
+
+    g = client.get("/api/v1/audit-events", headers=auth_headers)
+    assert g.status_code == 200, f"路由没挂上（404 就是 fail-open 的表现）：{g.text[:200]}"
+    items = g.json()["data"]["items"]
+    assert any(i["action"] == "login" for i in items), items
+    login_row = next(i for i in items if i["action"] == "login")
+    assert login_row["username"] == admin_user["username"]
+    assert login_row["hash"] and len(login_row["hash"]) == 64
+
+    v = client.post("/api/v1/audit-events/verify", headers=auth_headers)
+    assert v.status_code == 200, v.text
+    body = v.json()["data"]
+    assert body["ok"] is True, body
+    assert body["broken_at"] is None
+    assert body["total"] >= 1
+
+
+def test_login_does_not_break_when_the_audit_write_fails(
+    client: TestClient, admin_user: dict[str, str], monkeypatch, caplog
+) -> None:
+    """R6：留痕失败既不阻断登录，也不许静默 —— 响应头 degraded + logger.error。"""
+
+    async def _boom(self, session, **kwargs):  # noqa: ANN001 - 替身
+        raise RuntimeError("链写不进去")
+
+    monkeypatch.setattr(ChainAuditLogger, "log", _boom)
+    with caplog.at_level(logging.ERROR, logger="audit.auth"):
+        r = client.post("/api/v1/auth/login", json=admin_user)
+
+    assert r.status_code == 200, r.text
+    assert r.headers.get("X-Audit-Warning") == "degraded"
+    assert any("审计写入失败" in msg for msg in caplog.messages)
+
+
+def test_audit_events_endpoints_are_admin_only(
+    client: TestClient, user_headers: dict[str, str]
+) -> None:
+    """R8：READ / EXECUTE 都走权限矩阵，非 admin 一律 403（姿势同既有授权测试）。"""
+    g = client.get("/api/v1/audit-events", headers=user_headers)
+    assert g.status_code == 403, f"GET /audit-events 对 user 返回了 {g.status_code}"
+    v = client.post("/api/v1/audit-events/verify", headers=user_headers)
+    assert v.status_code == 403, f"POST /audit-events/verify 对 user 返回了 {v.status_code}"

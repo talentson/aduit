@@ -7,6 +7,15 @@
   - 异步刷新:批量插入,降低 I/O 开销
   - 不可变:记录创建后不修改
   - TTL 自动清理:默认 90 天
+
+Phase 1 Task 4 改了"持久化"的**去处与性质**（docs/KNOWN_GAPS.md P1-1）：
+  - 权威记录是数据库里的哈希链 `audit_events`
+    （写算法与约定见 `app/services/chain_audit.py`），因为明文 JSONL 谁都能改而不留痕迹。
+  - `./logs/audit.log.jsonl` 退化为**可选镜像**（`settings.audit_log_jsonl_mirror`，默认关），
+    避免同一事件两份真相。
+  - 名字提醒（R11）：本模块的 `AuditLogger` 是**活的**那个；`app/security/audit.py` 里还有
+    一个同名 `AuditLogger`（链内存事件列表、`secret=""`、`verify_hash_chain` 零调用点）。
+    要区分就靠显式的模块路径，别 `from app.security.audit import *`。
 """
 from __future__ import annotations
 
@@ -15,11 +24,26 @@ import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
 
 logger = get_logger("audit.audit_log")
+
+# flush() 自取 session 写库时给这条连接一个**有界**的 busy_timeout（仅 SQLite）。
+# 为什么必须有界：调用方可能正持有 WAL 写锁（例如 knowledge_bulk 先写库再 log_action），
+# 第二个连接的 INSERT 会一路阻塞到引擎默认的 30 秒（app/infrastructure/database.py:59）
+# 才失败 —— 那是把审计写入的代价压在用户的请求上。宁可 1.5 秒后如实报失败
+# （logger.error + 计数 + 条目回缓冲重试），也不让请求卡死。
+# 常量而不是 f-string：这条 PRAGMA 没有任何外部输入参与拼接。
+_SQLITE_BUSY_TIMEOUT_SQL = "PRAGMA busy_timeout=1500"
+
+# 回缓冲的上限：DB 长时间不可用时不能让审计条目无限吃内存（进程会被 OOM 杀掉，
+# 那时候丢的就不是几条日志而是整个服务）。超出上限会 logger.error 说明丢了多少条。
+_MAX_PENDING_ENTRIES = 500
 
 ActionType = Literal[
     "login", "logout", "login_failed",
@@ -53,12 +77,104 @@ class AuditEntry:
         return d
 
 
+def chain_kwargs_for(entry: AuditEntry) -> dict[str, Any]:
+    """AuditEntry → `ChainAuditLogger.log()` 的关键字参数（裁定 R3）。
+
+    今天写进 JSONL 的 `ip` / `user_agent` / `request_id` / `duration_ms` / `extra`
+    在 `audit_events` 里没有独立列 —— 但**一个都不许丢**：审计轨迹少掉来源 IP 或
+    request id 相对今天就是退步。它们全部折进 `payload_json`，而那列本来就在哈希体内，
+    改一个字符就断链。
+
+    `entry.id` 与 `entry.timestamp` 也一起带上：`AuditEvent.ts` 记录的是"这一行被写入
+    的瞬间"（批处理时可能晚于事件本身若干秒），事件时间只有留在 payload 里才不丢。
+    `extra` 放在最后展开，与 R3 给的字面写法一致（键冲突时以 extra 为准）。
+    """
+    payload: dict[str, Any] = {
+        "entry_id": entry.id,
+        "entry_timestamp_iso": datetime.fromtimestamp(entry.timestamp, tz=UTC).isoformat(),
+        "ip": entry.ip,
+        "user_agent": entry.user_agent,
+        "request_id": entry.request_id,
+        "duration_ms": entry.duration_ms,
+        **entry.extra,
+    }
+    return {
+        "action": entry.action,
+        "user_id": entry.user_id,
+        "username": entry.username,
+        "resource": entry.resource,
+        "path": entry.path,
+        "method": entry.method,
+        "status_code": entry.status_code,
+        "payload": payload,
+    }
+
+
+def _make_entry(
+    action: ActionType,
+    user_id: str | None = None,
+    username: str | None = None,
+    resource: str = "",
+    method: str = "GET",
+    path: str = "",
+    status_code: int = 200,
+    ip: str | None = None,
+    user_agent: str | None = None,
+    request_id: str | None = None,
+    duration_ms: float = 0.0,
+    extra: dict | None = None,
+) -> AuditEntry:
+    """两条写入路径共用同一个构造器，避免"链里的字段"和"缓冲里的字段"各写一份。"""
+    return AuditEntry(
+        action=action,
+        user_id=user_id,
+        username=username,
+        resource=resource,
+        method=method,
+        path=path,
+        status_code=status_code,
+        ip=ip,
+        user_agent=user_agent,
+        request_id=request_id,
+        duration_ms=duration_ms,
+        extra=extra or {},
+    )
+
+
+if TYPE_CHECKING:
+    # 只为类型标注：core 不在导入期依赖 services（依赖方向，也避免循环导入）。
+    from app.services.chain_audit import ChainAuditLogger
+
+_chain_logger: ChainAuditLogger | None = None
+
+
+def get_chain_logger() -> ChainAuditLogger:
+    """链写入器的进程内单例。
+
+    密钥取 `settings.secret_key`（生产侧已有长度与弱模式的 fail-close 校验）；空密钥在
+    `ChainAuditLogger.__init__` 里就 ValueError（R9）—— 绝不再出现 app/security/audit.py
+    那种 `secret=""` 把自己废掉的写法。
+    """
+    global _chain_logger
+    if _chain_logger is None:
+        from app.services.chain_audit import ChainAuditLogger
+
+        _chain_logger = ChainAuditLogger()
+    return _chain_logger
+
+
 class AuditLogger:
     """R61: 审计日志记录器(进程内批处理 + 异步落盘)。
 
     用法:
         audit_log = AuditLogger()
         await audit_log.log(AuditEntry(action="login", user_id="..."))
+
+    两条写入路径，一个链（R11：别再引出第三套实现）：
+      - `log_in_transaction(session, ...)`：调用方已经有 session 时**必须**用这条，
+        审计行与业务写在同一事务里提交。登录路径走的就是它。
+      - `log_action(...)` → buffer → `flush()`：调用方没有 session（admin.py /
+        knowledge_bulk.py 今天就是这么调的），由 `flush()` 自取 session（R4）。
     """
 
     def __init__(self, buffer_size: int = 50, flush_interval: float = 5.0):
@@ -70,6 +186,7 @@ class AuditLogger:
         self._total_logged = 0
         self._total_flushed = 0
         self._flush_failures = 0
+        self._mirror_failures = 0
 
     async def log(self, entry: AuditEntry) -> None:
         """记录一条审计事件(立即入 buffer,达到阈值自动 flush)。"""
@@ -96,9 +213,9 @@ class AuditLogger:
         duration_ms: float = 0.0,
         extra: dict | None = None,
     ) -> None:
-        """便捷方法:创建并记录一条审计事件。"""
-        await self.log(AuditEntry(
-            action=action,
+        """便捷方法:创建并记录一条审计事件（进 buffer，由 flush() 落库）。"""
+        await self.log(_make_entry(
+            action,
             user_id=user_id,
             username=username,
             resource=resource,
@@ -109,39 +226,154 @@ class AuditLogger:
             user_agent=user_agent,
             request_id=request_id,
             duration_ms=duration_ms,
-            extra=extra or {},
+            extra=extra,
         ))
 
+    async def log_in_transaction(
+        self,
+        session: AsyncSession,
+        action: ActionType,
+        user_id: str | None = None,
+        username: str | None = None,
+        resource: str = "",
+        method: str = "GET",
+        path: str = "",
+        status_code: int = 200,
+        ip: str | None = None,
+        user_agent: str | None = None,
+        request_id: str | None = None,
+        duration_ms: float = 0.0,
+        extra: dict | None = None,
+    ) -> int:
+        """用**调用方的 session** 直接写进链，返回落库的 seq。
+
+        请求里已经有 session 就必须走这条：从第二个连接提交审计行，会让调用方那个
+        "先读后写"的事务立刻 `database is locked`（SQLite WAL 快照冲突，实测见
+        task-4-report.md 发现 A）。同事务写入既没有这个冲突，语义上也更硬 ——
+        "这次登录成功"与"这次登录的留痕"要么一起提交，要么一起回滚。
+
+        这里**不**进 buffer：buffer 是"调用方没有 session"时的退路，两份真相会让人
+        搞不清某条事件到底落在哪一边。
+        """
+        entry = _make_entry(
+            action,
+            user_id=user_id,
+            username=username,
+            resource=resource,
+            method=method,
+            path=path,
+            status_code=status_code,
+            ip=ip,
+            user_agent=user_agent,
+            request_id=request_id,
+            duration_ms=duration_ms,
+            extra=extra,
+        )
+        self._total_logged += 1
+        return await get_chain_logger().log(session, **chain_kwargs_for(entry))
+
     async def flush(self) -> int:
-        """将 buffer 持久化。R62: 写入 audit_log.jsonl 文件。"""
+        """将 buffer 持久化。Phase 1 Task 4: 写进 `audit_events` 哈希链。
+
+        契约（裁定 R4）：
+          - 签名与返回含义不变（返回本次**真正写入库**的条数），session 在这里自取 ——
+            admin.py / knowledge_bulk.py 是直接调 `log_action()` 的，没有 session 可给；
+          - DB 异常绝不抛回请求路径，也绝不静默：`logger.error` + `exc_info` +
+            `_flush_failures` 计数（经 `stats()` 暴露给 /api/v1/dashboard/v2），
+            没写进去的条目退回 buffer 等下次重试；
+          - 一批必须**串行**按同一顺序写入（R4），不 gather —— 并发写会把链写乱。
+        """
         if not self._buffer:
             return 0
         entries = self._buffer
         self._buffer = []
         self._last_flush = time.time()
+        written = 0
         try:
-            # R63: 真实生产环境应写入专门的审计表/ES
-            # 此处使用 JSONL 文件(便于 grep/jq 分析)
+            from app.core.config import get_settings
+            from app.core.container import get_container
+
+            settings = get_settings()
+            chain = get_chain_logger()
+            async with get_container().database().session() as session:
+                if settings.is_sqlite:
+                    # 见 _SQLITE_BUSY_TIMEOUT_SQL 的注释：调用方可能正持有 WAL 写锁，
+                    # 不限住 busy_timeout 就是把 30 秒压在用户请求上。
+                    conn = await session.connection()
+                    await conn.execute(text(_SQLITE_BUSY_TIMEOUT_SQL))
+                for entry in entries:
+                    await chain.log(session, **chain_kwargs_for(entry))
+                    written += 1
+                # database.session() 只管开关 session、不自带提交；链要落库必须显式
+                # commit（用 transaction() 反而会在中途报错时把已写的整批一起回滚）。
+                await session.commit()
+            self._total_flushed += written
+        except Exception as e:
+            self._flush_failures += 1
+            # commit 没跑成 = 本批一条都没落库，整批退回重试，返回值如实报 0。
+            self._requeue(entries)
+            written = 0
+            logger.error(
+                "审计链写入失败: %s（本批 %d 条已退回缓冲等待重试）",
+                e,
+                len(entries),
+                exc_info=True,
+            )
+        if _jsonl_mirror_enabled():
+            # 镜像永远按"尝试写入的全集"来写：DB 挂掉的时候，这份文件反而是唯一留下的证据。
+            self._write_jsonl(entries)
+        return written
+
+    def _requeue(self, entries: list[AuditEntry]) -> None:
+        """写库失败后把条目放回 buffer；超出上限时如实报丢了多少条。"""
+        pending = list(entries) + self._buffer
+        dropped = max(0, len(pending) - _MAX_PENDING_ENTRIES)
+        if dropped:
+            # 保新丢旧：留住最近的至少说明服务还在写审计，最老的那些已经重试过一轮了。
+            pending = pending[-_MAX_PENDING_ENTRIES:]
+            logger.error(
+                "审计缓冲溢出，丢弃 %d 条待写入事件（上限 %d）",
+                dropped,
+                _MAX_PENDING_ENTRIES,
+            )
+        self._buffer = pending
+
+    def _write_jsonl(self, entries: list[AuditEntry]) -> None:
+        """可选镜像（`settings.audit_log_jsonl_mirror`）：追加 JSONL，便于 grep/jq 取证。
+
+        权威记录是数据库里的链，所以这里的失败不改变 `flush()` 的返回值；但也绝不静默。
+        """
+        try:
             from pathlib import Path
+
             log_path = Path("./logs/audit.log.jsonl")
             log_path.parent.mkdir(parents=True, exist_ok=True)
             with log_path.open("a", encoding="utf-8") as f:
                 for e in entries:
                     f.write(json.dumps(e.to_dict(), ensure_ascii=False) + "\n")
-            self._total_flushed += len(entries)
-            return len(entries)
         except Exception as e:
-            self._flush_failures += 1
-            logger.warning("审计日志刷新失败: %s (%d entries)", e, len(entries))
-            return 0
+            self._mirror_failures += 1
+            logger.error("审计 JSONL 镜像写入失败: %s（%d 条）", e, len(entries), exc_info=True)
 
     def stats(self) -> dict:
         return {
             "total_logged": self._total_logged,
             "total_flushed": self._total_flushed,
             "flush_failures": self._flush_failures,
+            "mirror_failures": self._mirror_failures,
             "buffer_size": len(self._buffer),
         }
+
+
+def _jsonl_mirror_enabled() -> bool:
+    """读设置失败时按"关"处理，但要说出来，不要假装什么都没发生。"""
+    try:
+        from app.core.config import get_settings
+
+        return bool(get_settings().audit_log_jsonl_mirror)
+    except Exception as e:
+        logger.error("读取 audit_log_jsonl_mirror 失败，本次不写镜像: %s", e, exc_info=True)
+        return False
 
 
 # 模块级单例
@@ -158,5 +390,7 @@ def get_audit_logger() -> AuditLogger:
 __all__ = [
     "AuditEntry",
     "AuditLogger",
+    "chain_kwargs_for",
     "get_audit_logger",
+    "get_chain_logger",
 ]

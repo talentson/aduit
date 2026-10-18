@@ -120,15 +120,30 @@ def _client_ip(request: Request) -> str:
 
 
 def _get_audit_logger():
-    """R61: 延迟导入审计日志,模块缺失时返回 None 而非崩溃。"""
+    """R61: 延迟导入审计日志,模块缺失时返回 None 而非崩溃。
+
+    Task 4 之前这里是 `logger.debug` —— 审计模块起不来等于"留痕整条链路静默消失"，
+    debug 级别在生产根本看不见。改成 error；调用方拿到 None 时必须给响应打
+    `X-Audit-Warning: degraded`（R6），不许当没事发生。
+    """
     try:
         from app.core.audit_log import get_audit_logger
         return get_audit_logger()
     except AppError:
         raise
     except Exception as e:
-        logger.debug("审计日志模块不可用(非致命): %s", e)
+        logger.error("审计日志模块不可用，本次请求不会留痕: %s", e, exc_info=True)
         return None
+
+
+def _mark_audit_degraded(response: Response) -> None:
+    """R6: 审计写入失败不阻断登录，但必须在响应上留下可见的痕迹。
+
+    只加响应头、不改状态码、不改响应体：登录本身是成功的，客户端与网关可以把这个头
+    当成告警采集。之所以不能静默：今天的两处 `except Exception: pass` 让"审计没写进去"
+    与"审计写进去了"在外部完全无法区分。
+    """
+    response.headers["X-Audit-Warning"] = "degraded"
 
 
 # ─── 端点 ───
@@ -256,11 +271,23 @@ async def login(
         })
 
     logger.info("登录成功: username=%s role=%s ip=%s", body.username, user.role, ip)
-    # R61: 审计日志 — 延迟导入,模块缺失时静默跳过
-    try:
-        audit_logger = _get_audit_logger()
-        if audit_logger is not None:
-            await audit_logger.log_action(
+    # 更新last_login（业务写在前面：留痕失败只该让响应带上 degraded，不该让登录失败）
+    user.last_login = datetime.now(UTC)
+    await session.flush()
+
+    # R61 → Phase 1 Task 4: 登录留痕写进 audit_events 哈希链，用的就是本请求的 session，
+    # 所以"登录成功"与"这次登录的留痕"在同一次提交里，要么都在要么都不在。
+    # 为什么不用 buffer 路径（get_audit_logger().log_action）：那条路要另开一个连接提交，
+    # 而本事务已经在上面 SELECT 时建立了 WAL 读快照，别的连接一提交，这里随后的 UPDATE
+    # 立刻 `database is locked`（实测 SQLite WAL，见 task-4-report.md 发现 A）。
+    # R6: 失败不再 `except Exception: pass` —— 记 error 并给响应打 degraded 标记。
+    audit_logger = _get_audit_logger()
+    if audit_logger is None:
+        _mark_audit_degraded(response)
+    else:
+        try:
+            await audit_logger.log_in_transaction(
+                session,
                 action="login",
                 user_id=user.id,
                 username=user.username,
@@ -271,13 +298,12 @@ async def login(
                 user_agent=request.headers.get("user-agent"),
                 request_id=request.headers.get("X-Request-ID"),
             )
-    except AppError:
-        raise
-    except Exception:
-        pass
-    # 更新last_login
-    user.last_login = datetime.now(UTC)
-    await session.flush()
+        except AppError:
+            raise
+        except Exception as e:
+            logger.error("审计写入失败: %s", e, exc_info=True)
+            _mark_audit_degraded(response)
+
     return api_success(data={
         **_build_token_pair(user, settings),
         "mfa_required": False,
@@ -703,10 +729,15 @@ async def mfa_verify(
 
     db_user.last_login = datetime.now(UTC)
     logger.info("MFA验证成功，登录完成: user_id=%s username=%s", user_id, db_user.username)
-    try:
-        audit_logger = _get_audit_logger()
-        if audit_logger is not None:
-            await audit_logger.log_action(
+    # Phase 1 Task 4 + R6：与 login 同一条链、同一个事务；失败记 error + degraded 响应头，
+    # 不再 `except Exception: pass`。
+    audit_logger = _get_audit_logger()
+    if audit_logger is None:
+        _mark_audit_degraded(response)
+    else:
+        try:
+            await audit_logger.log_in_transaction(
+                session,
                 action="login_mfa",
                 user_id=db_user.id,
                 username=db_user.username,
@@ -717,10 +748,11 @@ async def mfa_verify(
                 user_agent=request.headers.get("user-agent"),
                 request_id=request.headers.get("X-Request-ID"),
             )
-    except AppError:
-        raise
-    except Exception:
-        pass
+        except AppError:
+            raise
+        except Exception as e:
+            logger.error("审计写入失败: %s", e, exc_info=True)
+            _mark_audit_degraded(response)
 
     return api_success(data={
         **_build_token_pair(db_user, settings),

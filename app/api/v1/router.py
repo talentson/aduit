@@ -1,19 +1,23 @@
 """API v1 router - consolidates all route modules.
 
 修复要点:
-  - 所有路由模块导入使用 try-except 保护,避免模块不存在导致启动失败
+  - 路由模块导入失败 / 缺 `router` 变量 → **启动即失败**（Phase 1 Task 4 之前是
+    `except ImportError: logger.warning(...)` 然后继续，等于"少一整组路由也能起来"。
+    那种 fail-open 最坏的情形是安全端点没挂上而运维以为它在：请求 404，日志里只有一行
+    warning，`/docs` 看上去还正常。现在由 tests/test_audit_chain.py 的
+    `test_every_route_module_imports_and_exposes_router` 先把每个模块都验一遍，
+    确认没有已知失败项，再把它改成致命。）
   - 统一路由前缀和标签命名规范
 """
+from __future__ import annotations
+
+import importlib
+
 from fastapi import APIRouter
-
-from app.core.exceptions import AppError
-from app.core.logging import get_logger
-
-logger = get_logger("audit.router")
 
 router = APIRouter()
 
-# ─── 安全导入路由模块(模块不存在时跳过并记录警告) ───
+# ─── 路由模块清单（导入失败即致命，见模块 docstring）───
 _route_modules: list[tuple[str, str, str | None, str | None]] = [
     # (模块路径, 路由变量名, 前缀, 标签)
     ("app.api.health", "router", "/health", "健康检查"),
@@ -26,6 +30,8 @@ _route_modules: list[tuple[str, str, str | None, str | None]] = [
     ("app.api.analysis", "router", "/analysis", "AI分析"),
     # Phase 1 Task 3: 审计结论查询（结论落库后可追溯，重启不再失效）
     ("app.api.findings", "router", "/findings", "审计结论"),
+    # Phase 1 Task 4: 防篡改审计轨迹查询 + 链校验（P1-1）
+    ("app.api.audit_events", "router", "/audit-events", "审计事件链"),
     ("app.api.report_v2", "router", "/reports", "报告生成"),
     ("app.api.system", "router", "/system", "系统配置"),
     # R18-R20 业务辅助
@@ -73,23 +79,23 @@ _route_modules: list[tuple[str, str, str | None, str | None]] = [
     ("app.api.ledger_penetration", "router", "/ledger-penetration", "科目余额穿透"),
 ]
 
-for module_path, attr_name, prefix, tag in _route_modules:
-    try:
-        import importlib
+def _mount_routes(modules: list[tuple[str, str, str | None, str | None]]) -> None:
+    """按清单导入并挂载路由；任何一条挂不上都是致命错误。
+
+    单独抽成函数只为了**可测**：tests/test_audit_chain.py 用一条不存在的模块和一条
+    没有 `router` 的模块分别断言这里会抛（R7）。行为与抽函数前完全一致。
+    """
+    for module_path, attr_name, prefix, tag in modules:
         module = importlib.import_module(module_path)
         sub_router = getattr(module, attr_name, None)
         if sub_router is None:
-            logger.warning("路由模块 %s 中未找到 %s,跳过注册", module_path, attr_name)
-            continue
+            raise RuntimeError(f"路由模块 {module_path} 中没有 {attr_name}，拒绝静默跳过注册")
         include_kwargs: dict = {}
         if prefix:
             include_kwargs["prefix"] = prefix
         if tag:
             include_kwargs["tags"] = [tag]
         router.include_router(sub_router, **include_kwargs)
-    except ImportError as e:
-        logger.warning("路由模块 %s 导入失败,跳过注册: %s", module_path, e)
-    except AppError:
-        raise
-    except Exception as e:
-        logger.warning("路由模块 %s 注册异常,跳过: %s", module_path, e)
+
+
+_mount_routes(_route_modules)

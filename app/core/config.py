@@ -333,6 +333,16 @@ class Settings(BaseSettings):
 
     # ─── 日志 ───
     log_level: str = "INFO"
+    # Phase 1 Task 4: 审计留痕的权威记录是数据库里的哈希链
+    # （app/services/chain_audit.py + audit_events 表），因为只有落库才谈得上
+    # "不可悄悄改"。今天的 ./logs/audit.log.jsonl 明文追加退化为**可选镜像**：
+    # 默认关，避免同一事件两份真相（谁改了哪一份说不清）；确实要文件副本做
+    # grep/jq 取证时显式打开 AUDIT_LOG_JSONL_MIRROR=true。
+    audit_log_jsonl_mirror: bool = Field(
+        default=False,
+        description="把审计事件同时追加到 ./logs/audit.log.jsonl（纯镜像，默认关）。"
+        "数据库里的 audit_events 哈希链才是权威记录。",
+    )
     metrics_token: str = Field(
         default="",
         description="指标端点(/metrics、/api/v1/system/metrics)的 Bearer 令牌。"
