@@ -22,10 +22,183 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
+from app.infrastructure.audit_models import AuditFinding
 from app.infrastructure.models import Report, ReportTemplate
-from app.services.finding_service import normalize_severity
+from app.services.finding_service import (
+    ENVELOPE_KINDS,
+    SEVERITY_HIGH,
+    normalize_severity,
+)
 
 logger = get_logger("audit.report_gen")
+
+
+# ──────────────────────────────────────────────────────────
+# 文书依据与局限（批 2 G1 / 终审 §(C) N16）
+# ──────────────────────────────────────────────────────────
+#
+# 为什么是"渲染时拼装"而不是 `reports.assurance_json` 一列：终审评审明确警告过，
+# 加列会同时打断内容逐字节断言、`byte_size` 与模板变量，却不会多买到一分真相 ——
+# 这里要印出来的每一项都能从**已经查得到**的数据里算出来
+# （`audit_findings` + 调用方手里那份分析结果 + 门禁自己的判定）。
+#
+# 一条硬规则：**不知道的字段一律印 `未知`，绝不省略整行**。省略一行在审计文书里
+# 会被读成"干净"，而这正是本轮要关掉的失效模式（一份由截断阅读/未复核结论拼出来的
+# 正式报告，纸面上与一份全人工确认的报告一模一样）。
+
+_UNKNOWN = "未知"
+_ASSURANCE_TITLE = "文书依据与局限（系统自动生成）"
+_ASSURANCE_NOTE = (
+    "> 本节由系统在生成文书时按**当时代里查得到的数据**自动拼装。"
+    "出现 `未知` 表示系统确实不知道，**不表示这一项没有问题**；"
+    "要把它当结论采信，请回到 `audit_findings` / `evidences` / `work_papers` 人工核对。"
+)
+
+
+def _fmt_tally(tally: dict[str, int]) -> str:
+    """把计数字典收成 `a=2、b=1`；空字典是"没有可显示的值"= 未知，不是空白。"""
+    if not tally:
+        return _UNKNOWN
+    return "、".join(
+        f"{key}={count}"
+        for key, count in sorted(tally.items(), key=lambda x: (-x[1], x[0]))
+    )
+
+
+def _inc(tally: dict[str, int], key: str) -> None:
+    tally[key] = tally.get(key, 0) + 1
+
+
+async def _query_conclusion_rows(
+    session: AsyncSession | None, project_id: str | None,
+) -> list[Any] | None:
+    """读本项目 `audit_findings` 的判定所需列。
+
+    返回 `None` = **查不了**（没有 session、或没有项目句柄），与返回 `[]`
+    （查了，这个项目一条结论都没有）必须区分开：前者在文书里是 `未知`，
+    后者才是"0 条"。把它们混成一个，就等于把"系统没看过这张表"印成"这张表是干净的"。
+    """
+    pid = str(project_id or "").strip()
+    if session is None or not pid:
+        return None
+    result = await session.execute(
+        select(
+            AuditFinding.kind,
+            AuditFinding.severity,
+            AuditFinding.source,
+            AuditFinding.llm_provider,
+            AuditFinding.reviewed,
+            AuditFinding.reviewed_by,
+            AuditFinding.reviewed_at,
+        ).where(AuditFinding.project_id == pid)
+    )
+    return list(result)
+
+
+async def compose_assurance(
+    session: AsyncSession | None,
+    *,
+    project_id: str | None,
+    item_origin: str | None = None,
+    evidence_status_tally: dict[str, int] | None = None,
+    workpaper_status_tally: dict[str, int] | None = None,
+    analysis_provenance: dict[str, Any] | None = None,
+    gate_state: str | None = None,
+) -> dict[str, str]:
+    """拼出一份文书的"依据与局限"字段表（每一项要么有出处、要么写 `未知`）。
+
+    `analysis_provenance` 是**调用方手里那份分析结果**的镜像（`ai_service.analyze_document`
+    的 `provenance`/`truncated`，或 G3 之后技能结果里的同名字段）；传 `None` 不等于
+    "没有截断"，而是"这份文书不是从一次可追溯的分析生成的" → 逐字段 `未知`。
+    """
+    prov: dict[str, Any] = analysis_provenance if isinstance(analysis_provenance, dict) else {}
+    assurance: dict[str, str] = {}
+
+    assurance["正文条目来自哪里"] = str(item_origin).strip() if item_origin else _UNKNOWN
+
+    prov_source = str(prov.get("source") or "").strip()
+    assurance["本次分析结论来源(source)"] = prov_source or _UNKNOWN
+    prov_provider = str(prov.get("llm_provider") or "").strip()
+    assurance["服务方(llm_provider)"] = prov_provider or _UNKNOWN
+
+    truncated = prov.get("truncated")
+    if isinstance(truncated, bool):
+        assurance["输入是否被截断"] = (
+            "是 —— 源文本只取了前 8000 字，后面的内容没有被读过"
+            if truncated else "否 —— 源文本完整读入"
+        )
+    else:
+        assurance["输入是否被截断"] = _UNKNOWN
+
+    rows = await _query_conclusion_rows(session, project_id)
+    if rows is None:
+        assurance["本项目结论行(audit_findings)"] = (
+            f"{_UNKNOWN}（本次生成没有数据库句柄或没有项目归属，这张表根本没被读过）"
+        )
+        assurance["其中高危"] = _UNKNOWN
+        assurance["其中已人工复核"] = _UNKNOWN
+        assurance["复核人/复核时间"] = _UNKNOWN
+        assurance["结论行来源(source)分布"] = _UNKNOWN
+        assurance["结论行服务方(llm_provider)分布"] = _UNKNOWN
+    else:
+        conclusions = [r for r in rows if str(r.kind or "") not in ENVELOPE_KINDS]
+        high = [r for r in conclusions if normalize_severity(r.severity) == SEVERITY_HIGH]
+        reviewed = [r for r in conclusions if bool(r.reviewed)]
+        assurance["本项目结论行(audit_findings)"] = (
+            f"{len(conclusions)} 条"
+            f"（另有 {len(rows) - len(conclusions)} 条运行信封行，按 Task 3 口径不是审计结论）"
+        )
+        assurance["其中高危"] = (
+            f"{len(high)} 条" if high else "0 条（本项目没有高危结论行）"
+        )
+        assurance["其中已人工复核"] = (
+            f"{len(reviewed)} 条已复核 / {len(conclusions) - len(reviewed)} 条未复核"
+        )
+        principals = sorted(
+            {
+                f"{str(r.reviewed_by or _UNKNOWN)}（{r.reviewed_at.isoformat() if r.reviewed_at else '时间未知'}）"
+                for r in reviewed
+            }
+        )
+        assurance["复核人/复核时间"] = "、".join(principals) if principals else (
+            "没有任何已复核的结论行（reviewed_by 全为空）"
+        )
+        source_tally: dict[str, int] = {}
+        provider_tally: dict[str, int] = {}
+        for r in conclusions:
+            _inc(source_tally, str(r.source or "无值"))
+            _inc(provider_tally, str(r.llm_provider or "无值"))
+        assurance["结论行来源(source)分布"] = _fmt_tally(source_tally) if conclusions else "无结论行"
+        assurance["结论行服务方(llm_provider)分布"] = (
+            _fmt_tally(provider_tally) if conclusions else "无结论行"
+        )
+
+    assurance["证据状态分布"] = (
+        _fmt_tally(evidence_status_tally) if evidence_status_tally else _UNKNOWN
+    )
+    assurance["底稿结论状态分布"] = (
+        _fmt_tally(workpaper_status_tally) if workpaper_status_tally else _UNKNOWN
+    )
+    assurance["报告门禁"] = str(gate_state).strip() if gate_state else (
+        f"{_UNKNOWN}（本次生成没有记录门禁是否跑过）"
+    )
+    assurance["严重度判定口径"] = (
+        "本文件所有高/中/低计数都走 app/services/finding_service.normalize_severity "
+        "这一份词表（高=high/高/重大/严重），与正式报告门禁同一口径"
+    )
+    return assurance
+
+
+def render_assurance_section(assurance: dict[str, str]) -> str:
+    """把字段表渲染成文书末尾的那一节（Markdown）。
+
+    这一节必须进**文书正文**而不是只进 API 字段：审计师手里那份纸/导出的 docx
+    才是会被归档的东西，屏幕上的 JSON 字段没人打印。
+    """
+    lines: list[str] = [f"## {_ASSURANCE_TITLE}", "", _ASSURANCE_NOTE, ""]
+    for key, value in assurance.items():
+        lines.append(f"- **{key}**：{value}")
+    return "\n".join(lines)
 
 
 # ──────────────────────────────────────────────────────────
@@ -64,6 +237,7 @@ def _render_markdown_report(
     risk_level: str,
     workpaper_conclusion: str = "",
     generated_by: str = "",
+    assurance_section: str = "",
 ) -> str:
     """渲染完整 Markdown 报告。"""
     sev_count = {"high": 0, "medium": 0, "low": 0}
@@ -170,6 +344,12 @@ def _render_markdown_report(
         lines.append("5. **开展专项复查**:对高风险问题开展专项复查,验证整改效果。")
     lines.append("")
 
+    # G1：依据与局限这一节**必须**出现在纸上（放在页脚之前），
+    # 空字符串只会在调用方明确不要这一节时出现，本服务默认一定会给。
+    if assurance_section:
+        lines.append(assurance_section)
+        lines.append("")
+
     lines.append("---")
     lines.append("")
     lines.append(f"*本报告由审计系统自动生成 · 报告版本 v1 · 生成时间 {datetime.now(UTC).isoformat()}*")
@@ -274,8 +454,9 @@ def _render_json_report(
     total_amount: float,
     risk_level: str,
     workpaper_conclusion: str,
+    assurance: dict[str, str] | None = None,
 ) -> str:
-    obj = {
+    obj: dict[str, Any] = {
         "title": title,
         "project_id": project_id,
         "project_name": project_name,
@@ -288,6 +469,12 @@ def _render_json_report(
         "conclusion": workpaper_conclusion,
         "generated_at": datetime.now(UTC).isoformat(),
     }
+    # json 格式没有"末尾那一节"可以印，但同样必须带着这份依据走：
+    # 字段表 + 渲染好的文本都放进去，拿文件的人不必相信屏幕上的东西。
+    obj["assurance"] = dict(assurance) if assurance else {
+        "依据与局限": f"{_UNKNOWN}（本次生成没有拼装这一节，不代表这一节干净）"
+    }
+    obj["assurance_block"] = render_assurance_section(obj["assurance"])
     return json.dumps(obj, ensure_ascii=False, indent=2)
 
 
@@ -516,12 +703,33 @@ class ReportGenerationService:
         format: str = "markdown",
         title: str | None = None,
         generated_by: str | None = None,
+        analysis_provenance: dict[str, Any] | None = None,
+        gate_state: str | None = None,
+        item_origin: str | None = None,
+        evidence_status_tally: dict[str, int] | None = None,
+        workpaper_status_tally: dict[str, int] | None = None,
     ) -> Report:
-        """生成并持久化报告。"""
+        """生成并持久化报告。
+
+        批 2 G1：末尾一定会带上"文书依据与局限"那一节（Markdown/HTML 走正文，
+        JSON 走 `assurance` + `assurance_block`）。三个新参数都是**可选**的，
+        不给就等于"系统不知道"，纸面上印 `未知`，不会省略整行。
+        """
         issues_count = len(issues)
         high_count = sum(1 for i in issues if str(i.get("severity", "")).lower() == "high")
         medium_count = sum(1 for i in issues if str(i.get("severity", "")).lower() == "medium")
         report_title = title or f"{project_name} 审计报告"
+
+        assurance = await compose_assurance(
+            session,
+            project_id=project_id,
+            item_origin=item_origin,
+            evidence_status_tally=evidence_status_tally,
+            workpaper_status_tally=workpaper_status_tally,
+            analysis_provenance=analysis_provenance,
+            gate_state=gate_state,
+        )
+        assurance_section = render_assurance_section(assurance)
 
         # 如果指定了模板,用模板渲染;否则用内置 Markdown 模板
         content = ""
@@ -552,7 +760,13 @@ class ReportGenerationService:
                 risk_level=risk_level,
                 workpaper_conclusion=workpaper_conclusion,
                 generated_by=generated_by or "",
+                assurance_section=assurance_section,
             )
+        else:
+            # 自定义模板里没有 `assurance` 变量，所以这一节只能**追加在模板之外**：
+            # 换一列 `reports.assurance_json` 或改所有内置模板都不是这里的必要代价，
+            # 而"每一份生成的文书都自带依据"才是（终审 §(C) 对加列的警告）。
+            content = f"{content}\n\n{assurance_section}\n"
 
         # 格式转换
         if format == "html":
@@ -568,6 +782,7 @@ class ReportGenerationService:
                 total_amount=total_amount,
                 risk_level=risk_level,
                 workpaper_conclusion=workpaper_conclusion,
+                assurance=assurance,
             )
 
         report = Report(
@@ -602,11 +817,15 @@ class ReportGenerationService:
         format: str = "markdown",
         template_id: str | None = None,
         generated_by: str | None = None,
+        analysis_provenance: dict[str, Any] | None = None,
+        gate_state: str | None = None,
     ) -> Report:
         """从项目自动生成报告(汇总 evidence + workpaper)。"""
         issues = []
         total_amount = 0.0
+        evidence_status_tally: dict[str, int] = {}
         for ev in evidences:
+            _inc(evidence_status_tally, str(ev.get("status") or "无状态"))
             issues.append({
                 "issue": ev.get("issue", ""),
                 # 严重度必须读严重度字段。这里过去只读 `status`，于是
@@ -642,6 +861,9 @@ class ReportGenerationService:
 
         # workpaper 结论
         wp_conclusion = ""
+        workpaper_status_tally: dict[str, int] = {}
+        for wp in (workpapers or []):
+            _inc(workpaper_status_tally, str(wp.get("status") or "未提供状态"))
         if workpapers:
             wp_conclusion = "\n\n".join(
                 wp.get("conclusion", "") for wp in workpapers if wp.get("conclusion")
@@ -659,6 +881,15 @@ class ReportGenerationService:
             format=format,
             template_id=template_id,
             generated_by=generated_by,
+            analysis_provenance=analysis_provenance,
+            gate_state=gate_state,
+            item_origin=(
+                "本项目 `evidences` 表的全部行（汇总时**没有**按 status 过滤，"
+                "未确认的行也会印进正文）+ `work_papers` 的结论字段；"
+                "一行 `audit_findings` 都不会被印出来（docs/KNOWN_GAPS.md N52）"
+            ),
+            evidence_status_tally=evidence_status_tally,
+            workpaper_status_tally=workpaper_status_tally,
         )
 
     async def list_reports(

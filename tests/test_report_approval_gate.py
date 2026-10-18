@@ -1304,3 +1304,162 @@ async def test_report_low_status_does_not_downgrade_a_high_severity(isolated_set
         )
     assert report.high_severity_count == 1
     assert report.risk_level == "high"
+
+
+# ══════════════════════════════════════════════════════════════════
+# 批 2 G1（终审 §(C) N16）：生成的文书必须自陈出处
+# 一份由截断阅读 + 未复核结论拼出来的正式报告，今天在纸面上与一份
+# 全人工确认的报告**完全一样**。这一组用例守的就是这个差别。
+# 刻意**不加列**：依据是渲染时从查得到的数据拼出来的（评审明确警告
+# `reports.assurance_json` 会打断逐字节断言与模板变量却不增加真相）。
+# ══════════════════════════════════════════════════════════════════
+
+_ASSURANCE_LABELS = (
+    "正文条目来自哪里",
+    "本次分析结论来源(source)",
+    "服务方(llm_provider)",
+    "输入是否被截断",
+    "本项目结论行(audit_findings)",
+    "其中高危",
+    "其中已人工复核",
+    "复核人/复核时间",
+    "证据状态分布",
+    "底稿结论状态分布",
+    "报告门禁",
+    "严重度判定口径",
+)
+
+
+async def test_generated_document_prints_the_truncation_line(isolated_settings) -> None:
+    """简报点名的第一条：由**被截断的分析**生成的文书，纸上必须有截断那一行。"""
+    from app.services.report_generation_service import ReportGenerationService
+
+    pid = str(uuid.uuid4())
+    await _seed_project(pid)
+    async with get_container().database().transaction() as session:
+        report = await ReportGenerationService().generate_report(
+            session,
+            project_id=pid,
+            project_name="市政道路工程审计",
+            issues=[{"issue": "未批先建", "severity": "high", "amount": 5000}],
+            analysis_provenance={
+                "source": "hybrid",
+                "llm_provider": "deepseek",
+                "truncated": True,
+            },
+        )
+    assert "输入是否被截断" in report.content
+    assert "只取了前 8000 字" in report.content, "截断必须说得出口，不能只有一个布尔"
+    assert "本次分析结论来源(source)" in report.content
+    assert "hybrid" in report.content and "deepseek" in report.content
+
+
+async def test_generated_document_says_the_text_was_read_in_full(isolated_settings) -> None:
+    """另一半形状：truncated=False 也要**说出来**，省略这一行会被读成"没截断"。"""
+    from app.services.report_generation_service import ReportGenerationService
+
+    pid = str(uuid.uuid4())
+    await _seed_project(pid)
+    async with get_container().database().transaction() as session:
+        report = await ReportGenerationService().generate_report(
+            session,
+            project_id=pid,
+            project_name="专项资金审计",
+            issues=[{"issue": "截留专项资金", "severity": "medium"}],
+            analysis_provenance={"source": "rule_engine", "llm_provider": "none", "truncated": False},
+        )
+    assert "否 —— 源文本完整读入" in report.content
+
+
+async def test_generated_document_names_the_human_reviewer(isolated_settings) -> None:
+    """简报点名的第二条：由**已复核结论**生成的文书必须写出复核人是谁。"""
+    from datetime import UTC, datetime
+
+    from sqlalchemy import update
+
+    from app.services.report_generation_service import ReportGenerationService
+
+    pid = str(uuid.uuid4())
+    await _seed_project(pid)
+    finding_ids = await _seed_findings(pid, count=2, severity="重大")
+    reviewer = "reviewer-9f8e7d6c"
+    reviewed_at = datetime(2026, 10, 18, 3, 4, 5, tzinfo=UTC)
+    async with get_container().database().transaction() as session:
+        await session.execute(
+            update(AuditFinding)
+            .where(AuditFinding.id == finding_ids[0])
+            .values(reviewed=True, reviewed_by=reviewer, reviewed_at=reviewed_at)
+        )
+    async with get_container().database().transaction() as session:
+        report = await ReportGenerationService().generate_report(
+            session, project_id=pid, project_name="城中村改造审计", issues=[]
+        )
+    assert reviewer in report.content, "复核人必须被点名"
+    assert "已复核" in report.content and "未复核" in report.content
+    # 高危计数走的是唯一词表：库里那两条"重大"必须被数成高危（G4 的前置）
+    assert "**其中高危**：2 条" in report.content
+
+
+async def test_assurance_lines_unknown_when_nothing_is_known(isolated_settings) -> None:
+    """不知道的一律印 `未知`，**不许整行省略**（这就是本轮要关的失效模式）。"""
+    from app.services.report_generation_service import ReportGenerationService
+
+    pid = str(uuid.uuid4())
+    await _seed_project(pid)
+    async with get_container().database().transaction() as session:
+        report = await ReportGenerationService().generate_report(
+            session, project_id=pid, project_name="没有分析来源的一份文书", issues=[]
+        )
+    for label in _ASSURANCE_LABELS:
+        assert label in report.content, f"依据与局限少了这一行：{label}"
+    assert "未知" in report.content
+    # 没有 provenance 传进来时，"完整读入"这种暗示干净的说法一个都不许出现
+    assert "源文本完整读入" not in report.content
+
+
+async def test_assurance_section_without_db_handle_says_it_was_not_read(isolated_settings) -> None:
+    """查不了 ≠ 查出来是空的：没有 session 时这一行必须写明"这张表根本没被读过"。"""
+    from app.services.report_generation_service import compose_assurance
+
+    assurance = await compose_assurance(None, project_id=None, item_origin="x")
+    assert "根本没被读过" in assurance["本项目结论行(audit_findings)"]
+    assert assurance["其中已人工复核"] == "未知"
+
+    empty = await compose_assurance(None, project_id="")
+    assert "根本没被读过" in empty["本项目结论行(audit_findings)"]
+
+
+async def test_assurance_block_survives_html_json_and_template(isolated_settings) -> None:
+    """这一节必须活过下载/打印：三种格式与自定义模板路径都得带上（G1 的第三条要求）。"""
+    from app.services.report_generation_service import _ASSURANCE_TITLE, ReportGenerationService
+
+    pid = str(uuid.uuid4())
+    await _seed_project(pid)
+    svc = ReportGenerationService()
+    async with get_container().database().transaction() as session:
+        await svc.ensure_builtin_templates(session)
+        tpl = (await svc.list_templates(session))[0]
+
+    for fmt in ("markdown", "html", "json"):
+        async with get_container().database().transaction() as session:
+            report = await svc.generate_report(
+                session,
+                project_id=pid,
+                project_name="多格式一致性检查",
+                issues=[{"issue": "虚报工程量", "severity": "high"}],
+                format=fmt,
+                analysis_provenance={"source": "llm", "llm_provider": "ollama", "truncated": True},
+            )
+        assert _ASSURANCE_TITLE in report.content, f"{fmt} 格式丢了依据这一节"
+        assert "严重度判定口径" in report.content, f"{fmt} 格式丢了口径这一行"
+        assert report.byte_size == len(report.content.encode("utf-8"))
+
+    async with get_container().database().transaction() as session:
+        report = await svc.generate_report(
+            session,
+            project_id=pid,
+            project_name="模板路径也要带依据",
+            issues=[{"issue": "超概算", "severity": "high"}],
+            template_id=tpl.id,
+        )
+    assert _ASSURANCE_TITLE in report.content, "自定义模板里没有 assurance 变量，所以这一节必须补在模板之外"

@@ -65,6 +65,16 @@ logger = get_logger("audit.report_v2_api")
 
 router = APIRouter()
 
+# 批 2 G1：门禁跑过这件事要能被读到纸上。这里只陈述**这一次请求里真正发生的事**：
+# `assert_reportable` 抛错时请求根本走不到生成，所以走到这里就是"通过"，
+# 而它通过的判据只有 `audit_findings` 那张表 —— 文书正文来自别处（N52），
+# 这句话必须自己说清楚，否则印在纸上的"已过门禁"会被读成"正文已被复核"。
+_GATE_STATE_PASSED = (
+    "本次生成前已运行 assert_reportable 并通过："
+    "本项目 audit_findings 里没有未复核的高危结论行。"
+    "注意这条判定**只覆盖结论表**，不覆盖本文件正文引用的 evidences/work_papers"
+)
+
 
 # ──────────────────────────────────────────────────────────
 # Pydantic schemas
@@ -220,6 +230,13 @@ async def generate_report(
         format=body.format,
         title=body.title,
         generated_by=to_uuid_str(user["id"]) if user.get("id") else None,
+        # G1：这条路径的正文 100% 是调用方打字进来的，纸面上必须这么说；
+        # 分析来源与截断这里无从得知，所以是 未知（不是"否"）。
+        gate_state=_GATE_STATE_PASSED,
+        item_origin=(
+            "调用方在请求体 issues 里自报的文本（不是从 evidences/work_papers 汇总来的，"
+            "也没有对应的 audit_findings 行）"
+        ),
     )
     return api_success(data=_to_report_response(report).model_dump())
 
@@ -330,6 +347,9 @@ async def generate_from_project(
                 "id": str(w.id),
                 "conclusion": w.conclusion or "",
                 "findings": w.findings or "[]",
+                # G1：底稿状态要被印出来（被驳回的底稿结论与已批准的印成同一个样子，
+                # 是终审 §(C) 点名的形状）。汇总仍然不按状态过滤，这里只是不再隐瞒。
+                "status": w.status,
             }
             for w in wp_rows
         ]
@@ -345,6 +365,9 @@ async def generate_from_project(
             format=format,
             template_id=to_uuid_str(template_id) if template_id else None,
             generated_by=to_uuid_str(user["id"]) if user.get("id") else None,
+            # G1：这条路手里没有"一次分析"的结果（截断与否在库里没有列可查，§(A) 断点 1），
+            # 所以 analysis_provenance 不传 → 纸上印 未知；门禁状态与正文来源必须印得出来。
+            gate_state=_GATE_STATE_PASSED,
         )
         resp = _to_report_response(report).model_dump()
         resp["task_id"] = task_id
