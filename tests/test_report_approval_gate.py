@@ -1228,3 +1228,79 @@ async def test_report_draft_skill_without_project_context_still_works(isolated_s
 # 所以那三条也加在那里（见该文件的 test_production_*_llm_key_* 用例）。
 # ══════════════════════════════════════════════════════════════════
 
+
+
+# ══════════════════════════════════════════════════════════════════
+# 修复轮 2b / FIX2-7：正式文书里的严重度必须读 severity，不是 status
+# 评审实测：一条 severity="重大" 的证据在生成的报告里被印成 [LOW]、
+# high_severity_count=0 —— 一份低估风险的审计文书。
+# ══════════════════════════════════════════════════════════════════
+
+
+async def test_report_severity_uses_the_severity_field(isolated_settings) -> None:
+    """severity="重大" 的证据必须算作 high：归一化走 finding_service 的唯一词表。"""
+    from app.services.report_generation_service import ReportGenerationService
+
+    pid = str(uuid.uuid4())
+    await _seed_project(pid)
+    async with get_container().database().transaction() as session:
+        report = await ReportGenerationService().generate_from_project(
+            session,
+            project_id=pid,
+            project_name="市政道路工程审计",
+            evidences=[{
+                "id": "ev-1",
+                "issue": "未批先建，边设计边施工",
+                "severity": "重大",
+                "amount": 5_000.0,
+                "status": "confirmed",
+            }],
+        )
+    assert report.high_severity_count == 1
+    assert report.risk_level == "high"
+    assert "高风险 1 项" in report.summary
+
+
+async def test_report_severity_falls_back_to_status_only_when_absent(isolated_settings) -> None:
+    """证据没给 severity 时，仍按旧的 status 推断（修复不许改掉这一条路径的形状）。"""
+    from app.services.report_generation_service import ReportGenerationService
+
+    pid = str(uuid.uuid4())
+    await _seed_project(pid)
+    async with get_container().database().transaction() as session:
+        report = await ReportGenerationService().generate_from_project(
+            session,
+            project_id=pid,
+            project_name="市政道路工程审计",
+            evidences=[{
+                "id": "ev-2",
+                "issue": "签证手续不完备",
+                "severity": "",
+                "amount": 1_000.0,
+                "status": "重大",
+            }],
+        )
+    assert report.high_severity_count == 1
+
+
+async def test_report_low_status_does_not_downgrade_a_high_severity(isolated_settings) -> None:
+    """最坏的那种错：status 看着轻、severity 明确是 high —— 必须以 severity 为准。"""
+    from app.services.report_generation_service import ReportGenerationService
+
+    pid = str(uuid.uuid4())
+    await _seed_project(pid)
+    async with get_container().database().transaction() as session:
+        report = await ReportGenerationService().generate_from_project(
+            session,
+            project_id=pid,
+            project_name="专项资金审计",
+            evidences=[{
+                "id": "ev-3",
+                "issue": "截留挪用专项资金",
+                "severity": "high",
+                "amount": 800_000.0,
+                "status": "draft",
+            }],
+        )
+    assert report.high_severity_count == 1
+    assert report.risk_level == "high"

@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
 from app.infrastructure.models import Report, ReportTemplate
+from app.services.finding_service import normalize_severity
 
 logger = get_logger("audit.report_gen")
 
@@ -608,7 +609,17 @@ class ReportGenerationService:
         for ev in evidences:
             issues.append({
                 "issue": ev.get("issue", ""),
-                "severity": _severity_from_status(ev.get("status", "")),
+                # 严重度必须读严重度字段。这里过去只读 `status`，于是
+                # `severity="重大"` 的证据在正式文书里被印成 `[LOW]`、
+                # `high_severity_count=0` —— 一份低估风险的审计文书
+                # （Phase 1 Task 5 修复轮 2，评审 FIX2-7）。
+                # 归一化一律走 finding_service.normalize_severity（唯一词表），
+                # 只有证据确实没给 severity 时才退回按 status 推断。
+                "severity": (
+                    normalize_severity(ev.get("severity"))
+                    if str(ev.get("severity") or "").strip()
+                    else _severity_from_status(ev.get("status", ""))
+                ),
                 "amount": ev.get("amount", 0) or 0,
                 "regulation_basis": ev.get("regulation_basis", ""),
                 "category": _category_from_issue(ev.get("issue", "")),
