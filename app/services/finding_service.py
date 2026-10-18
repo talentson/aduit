@@ -62,10 +62,16 @@ def finding_detail(row: AuditFinding) -> dict[str, Any]:
 def legacy_payload(row: AuditFinding) -> dict[str, Any]:
     """把一行还原成 bid_review 历史上的响应形状（R5）。
 
-    原则：payload 原样存、原样还，只额外暴露行 ID 与落库时间。
+    原则：payload 原样存、原样还。R5 写的表达式是
+    `{**detail, "id": row.id, "created_at": row.created_at.isoformat()}`，
+    但串标/合规审查记录本身的 payload 里就带 `id`（形如 `cr-20261018100000`），
+    那才是客户端拿去 GET/DELETE 的句柄 —— 直接覆盖成 uuid 会让响应里的 ID 变成
+    查不回来的值。所以这里 `id` 只在 payload 没有该键时才用行 ID 兜底，并始终
+    额外暴露 `finding_id`（audit_findings 主键），两者都看得见。
     """
     payload = dict(finding_detail(row))
-    payload["id"] = row.id
+    payload.setdefault("id", row.id)
+    payload["finding_id"] = row.id
     payload["created_at"] = row.created_at.isoformat() if row.created_at else None
     return payload
 

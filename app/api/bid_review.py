@@ -5,6 +5,17 @@
   - 串标分析（POST /bid-review/collusion/analyze）
   - 相似度矩阵（GET /bid-review/collusion/similarity-matrix）
   - 合规审查（POST /bid-review/compliance/check）
+
+结论存储（Phase 1 Task 3 / R5）:
+  - 检测运行、跨项目筛查、串标审查记录、合规审查记录一律写入 `audit_findings`
+    （见 app/services/finding_service.py），进程重启不再丢失结论。
+    原先承载这三类结论的三个模块级 dict 已整体删除 —— 读路径都来自数据库后，
+    留一份"写了不读"的缓存只会让人误判状态。
+  - 本步**未**迁移的仍是内存态：合规检查结果（/compliance/check）、全流程记录、
+    报告、投标文档批次。它们留给 Phase 2；`/records` 与 `/records/{id}` 因此
+    仍是"数据库 + 内存"的聚合视图。
+  - 来源标记（R6）：本模块全部结论出自规则引擎，落库时恒为
+    source="rule_engine" / llm_provider="none"，绝不伪造成 llm/hybrid/mock。
 """
 from __future__ import annotations
 
@@ -24,8 +35,9 @@ from fastapi import (
     Response,
     UploadFile,
 )
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_db, get_db_transaction
 from app.api.response import api_success
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
@@ -33,6 +45,15 @@ from app.services.bid_collusion import (
     get_collusion_detector,
     get_evidence_chain_assessor,
     result_to_dict,
+)
+from app.services.finding_service import (
+    delete_findings_by_ref,
+    find_findings_by_ref,
+    finding_detail,
+    legacy_payload,
+    list_findings,
+    record_findings,
+    record_raw_finding,
 )
 
 logger = get_logger("audit.api.bid_review")
@@ -48,12 +69,84 @@ def _empty_page() -> dict:
     return api_success(data={"items": [], "total": 0, "page": 1, "page_size": 20})
 
 
-# ─── 内存存储（生产环境应替换为数据库）───
-_detection_results: dict[str, dict] = {}
-_collusion_records: dict[str, dict] = {}
-_compliance_records: dict[str, dict] = {}
+# 结论落库时使用的模块名与真实来源标记（R6）
+_MODULE = "bid_review"
+_RULE_META = {"source": "rule_engine", "llm_provider": "none"}
+
+# 检测/筛查 summary 里的风险口径 → audit_findings.severity 的既定词表
+_RISK_LEVEL_TO_SEVERITY = {"高风险": "high", "中风险": "medium", "低风险": "low"}
+
+# 一次检测运行由"1 条信封 + N 条结论"组成，删除时按这套 kind 整体清理
+_RUN_KINDS = ("detection_run", "detection")
+_RECORD_KINDS = ("collusion", "compliance")
+
+# ─── 仍是内存态的存储（Phase 2 迁移；本步只搬走三类结论）───
 _compliance_results: dict[str, dict] = {}
 _full_review_records: dict[str, dict] = {}
+
+
+def _run_severity(payload: dict) -> str:
+    """把规则引擎给出的风险等级折算成行上的 severity，默认 medium。"""
+    level = str((payload.get("summary") or {}).get("risk_level") or "")
+    return _RISK_LEVEL_TO_SEVERITY.get(level, "medium")
+
+
+def _record_title(record: dict, record_id: str) -> str:
+    """R5 的标题规则：title → name → issue → 兜底为记录 ID。"""
+    return str(record.get("title") or record.get("name") or record.get("issue") or f"审查记录 {record_id}")
+
+
+def _record_severity(record: dict) -> str:
+    return str(record.get("severity") or "medium")
+
+
+def _project_ref(body: dict, run_id: str) -> str:
+    """R5：project_id 这一列在没有项目上下文时退化为该运行/记录自身的 ID（N42）。"""
+    return str(body.get("project_id") or run_id)
+
+
+async def _store_detection_run(
+    session: AsyncSession,
+    *,
+    body: dict,
+    run_id: str,
+    title: str,
+    payload: dict,
+    ref_key: str,
+    user: dict | None,
+) -> None:
+    """一次检测/筛查落库：1 条 detection_run 信封 + 每条 finding 一行 detection。
+
+    信封与结论分开存（R5）：
+      - 信封保存整个响应 dict，`/collusion/results`、`/collusion/evidence-chain`、
+        相似度矩阵靠它逐键还原历史响应（summary / risk_score 不能被重建出来，
+        否则审计员重启后看到的风险等级会被悄悄改掉）；
+      - 结论（findings）各自成行，才是真正要长期可追溯的审计结论。
+    每条结论把本次运行的编号写进自己的 detail，这样按编号能整批找回、也能整批删除。
+    """
+    project_id = _project_ref(body, run_id)
+    await record_raw_finding(
+        session,
+        project_id=project_id,
+        module=_MODULE,
+        kind="detection_run",
+        title=title,
+        detail=payload,
+        severity=_run_severity(payload),
+        source_meta=_RULE_META,
+        user_id=(user or {}).get("id"),
+    )
+    items = [{**f, ref_key: run_id} for f in payload.get("findings", []) if isinstance(f, dict)]
+    if items:
+        await record_findings(
+            session,
+            project_id=project_id,
+            module=_MODULE,
+            kind="detection",
+            items=items,
+            source_meta=_RULE_META,
+            user_id=(user or {}).get("id"),
+        )
 
 
 @router.post("/collusion/detect", summary="检测围标串标")
@@ -61,6 +154,7 @@ async def detect_collusion(
     request: Request,
     body: dict = Body(default_factory=dict),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
 ):
     """
     根据投标数据检测围标串标嫌疑。
@@ -83,6 +177,11 @@ async def detect_collusion(
       ]
     }
     ```
+
+    可选 "project_id"：提供则本次检测的信封与结论都按该项目归档；不提供时
+    以本次检测 ID 作为归档键（audit_findings.project_id 的第二重含义，
+    docs/KNOWN_GAPS.md N42）。检测结论会写入 audit_findings（kind=detection），
+    本次运行的完整响应另存一行 kind=detection_run 的信封，重启后仍可查回。
     """
     project_name = body.get("project_name", "未知项目")
     control_price = float(body.get("control_price", 0) or 0)
@@ -105,7 +204,15 @@ async def detect_collusion(
     result_dict["detection_id"] = detection_id
     result_dict["status"] = "completed"
     result_dict["risk_summary"] = result.summary
-    _detection_results[detection_id] = result_dict
+    await _store_detection_run(
+        session,
+        body=body,
+        run_id=detection_id,
+        title=f"检测 {project_name}",
+        payload=result_dict,
+        ref_key="detection_id",
+        user=user,
+    )
 
     logger.info("围串标检测完成: project=%s, bidders=%d, findings=%d, risk=%s",
                 project_name, len(bidders), len(result.findings), result.summary.get("risk_level"))
@@ -165,6 +272,7 @@ async def screen_cross_project(
     request: Request,
     body: dict = Body(default_factory=dict),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
 ):
     """对被审计单位全量投标项目清单执行围串标筛查(文章5步审计路径)。
 
@@ -209,7 +317,15 @@ async def screen_cross_project(
     screening_id = f"sc-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
     rd["screening_id"] = screening_id
     rd["status"] = "completed"
-    _detection_results[screening_id] = rd
+    await _store_detection_run(
+        session,
+        body=body,
+        run_id=screening_id,
+        title=f"跨项目筛查 {len(projects)} 个项目",
+        payload=rd,
+        ref_key="screening_id",
+        user=user,
+    )
 
     logger.info("全量筛查完成: projects=%d, findings=%d, risk=%s, evidence_chain=%s",
                 len(projects), len(result.findings),
@@ -224,6 +340,7 @@ async def assess_evidence_chain(
     request: Request,
     detection_id: str = Query(..., description="检测结果ID(来自 detect/analyze/screen-cross-project)"),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
 ):
     """基于已有检测结果,评估文章第4步4类证据完整性。
 
@@ -233,9 +350,12 @@ async def assess_evidence_chain(
       - is_complete_chain: 是否构成完整证据链
       - gap_actions: 缺失证据类的补充取证建议
     """
-    result_data = _detection_results.get(detection_id)
-    if not result_data:
+    rows = await find_findings_by_ref(
+        session, module=_MODULE, ref=detection_id, kinds=("detection_run",)
+    )
+    if not rows:
         raise HTTPException(404, f"检测结果不存在: {detection_id}")
+    result_data = finding_detail(rows[0])
 
     # 将 dict findings 还原为简单对象供 assessor 使用
     findings_list = result_data.get("findings", [])
@@ -259,8 +379,15 @@ async def list_collusion_results(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
 ):
-    items = list(_detection_results.values())
+    """列表来自 audit_findings 的 detection_run 信封行（重启后仍然在）。
+
+    排序沿用历史口径：按 detection_id 倒序，跨项目筛查（只有 screening_id）在旧实现里
+    取到空串、排在末尾 —— 那是历史响应的一部分，本步不改行为，只做数据源迁移。
+    """
+    rows = await list_findings(session, module=_MODULE, kind="detection_run", limit=500)
+    items = [legacy_payload(r) for r in rows]
     items.sort(key=lambda x: x.get("detection_id", ""), reverse=True)
     start = (page - 1) * page_size
     end = start + page_size
@@ -273,13 +400,15 @@ async def list_collusion_results(
 
 
 @router.get("/collusion/records", summary="查询审查记录")
-async def list_collusion_records(
+async def list_collusion_review_records(
     request: Request,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
 ):
-    items = list(_collusion_records.values())
+    rows = await list_findings(session, module=_MODULE, kind="collusion", limit=500)
+    items = [legacy_payload(r) for r in rows]
     items.sort(key=lambda x: x.get("id", ""), reverse=True)
     start = (page - 1) * page_size
     return _ok(items=items[start:start + page_size], total=len(items), page=page, page_size=page_size)
@@ -290,10 +419,21 @@ async def create_collusion_record(
     request: Request,
     body: dict = Body(default_factory=dict),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
 ):
     record_id = f"cr-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
     record = {"id": record_id, "status": "pending", "created_by": user.get("id"), "created_at": datetime.utcnow().isoformat() + "Z", **body}
-    _collusion_records[record_id] = record
+    await record_raw_finding(
+        session,
+        project_id=_project_ref(body, record_id),
+        module=_MODULE,
+        kind="collusion",
+        title=_record_title(record, record_id),
+        detail=record,
+        severity=_record_severity(record),
+        source_meta=_RULE_META,
+        user_id=user.get("id"),
+    )
     return _ok(**record)
 
 
@@ -302,9 +442,12 @@ async def delete_collusion_record(
     request: Request,
     record_id: str = FPath(...),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
 ):
-    _collusion_records.pop(record_id, None)
-    _detection_results.pop(record_id, None)
+    """硬删除（与历史 API 行为一致）。已落库的审计结论被无痕删除是合规隐患，
+    正解是 Task 5 的 reviewed/审批流程，见 docs/KNOWN_GAPS.md N43。
+    """
+    await delete_findings_by_ref(session, module=_MODULE, ref=record_id, kinds=_RUN_KINDS + ("collusion",))
     return _ok(id=record_id, deleted=True)
 
 
@@ -313,13 +456,19 @@ async def collusion_similarity_matrix(
     request: Request,
     detection_id: str = Query(None),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
 ):
     """
     返回投标人两两之间的相似度矩阵，用于前端热力图展示。
     如果指定detection_id则返回对应检测结果的矩阵，否则返回空结构。
     """
-    if detection_id and detection_id in _detection_results:
-        result_data = _detection_results[detection_id]
+    rows = (
+        await find_findings_by_ref(session, module=_MODULE, ref=detection_id, kinds=("detection_run",))
+        if detection_id
+        else []
+    )
+    if rows:
+        result_data = finding_detail(rows[0])
         bidders_set = set()
         for f in result_data.get("findings", []):
             for b in f.get("bidders", []):
@@ -475,13 +624,15 @@ async def list_compliance_results(
 
 
 @router.get("/compliance/records")
-async def list_compliance_records(
+async def list_compliance_review_records(
     request: Request,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
 ):
-    items = list(_compliance_records.values())
+    rows = await list_findings(session, module=_MODULE, kind="compliance", limit=500)
+    items = [legacy_payload(r) for r in rows]
     items.sort(key=lambda x: x.get("id", ""), reverse=True)
     start = (page - 1) * page_size
     return _ok(items=items[start:start + page_size], total=len(items), page=page, page_size=page_size)
@@ -492,10 +643,21 @@ async def create_compliance_record(
     request: Request,
     body: dict = Body(default_factory=dict),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
 ):
     record_id = f"cpr-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
     record = {"id": record_id, "status": "pending", "created_at": datetime.utcnow().isoformat() + "Z", **body}
-    _compliance_records[record_id] = record
+    await record_raw_finding(
+        session,
+        project_id=_project_ref(body, record_id),
+        module=_MODULE,
+        kind="compliance",
+        title=_record_title(record, record_id),
+        detail=record,
+        severity=_record_severity(record),
+        source_meta=_RULE_META,
+        user_id=user.get("id"),
+    )
     return _ok(**record)
 
 
@@ -504,8 +666,10 @@ async def get_compliance_record(
     request: Request,
     record_id: str = FPath(...),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
 ):
-    rec = _compliance_records.get(record_id, {"id": record_id, "status": "unknown"})
+    rows = await find_findings_by_ref(session, module=_MODULE, ref=record_id, kinds=("compliance",))
+    rec = legacy_payload(rows[0]) if rows else {"id": record_id, "status": "unknown"}
     return _ok(**rec)
 
 
@@ -514,8 +678,10 @@ async def delete_compliance_record(
     request: Request,
     record_id: str = FPath(...),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
 ):
-    _compliance_records.pop(record_id, None)
+    """硬删除，同 /collusion/records/{id}（合规隐患见 N43）。"""
+    await delete_findings_by_ref(session, module=_MODULE, ref=record_id, kinds=("compliance",))
     return _ok(id=record_id, deleted=True)
 
 
@@ -655,10 +821,13 @@ async def list_records(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
 ):
-    all_records = []
-    all_records.extend(_collusion_records.values())
-    all_records.extend(_compliance_records.values())
+    """聚合视图：串标/合规审查记录已入库，全流程记录仍是内存态（本步不迁，见模块 docstring）。"""
+    all_records: list[dict] = []
+    for kind in _RECORD_KINDS:
+        rows = await list_findings(session, module=_MODULE, kind=kind, limit=500)
+        all_records.extend(legacy_payload(r) for r in rows)
     all_records.extend(_full_review_records.values())
     all_records.sort(key=lambda x: x.get("created_at", ""), reverse=True)
     start = (page - 1) * page_size
@@ -681,10 +850,16 @@ async def get_record(
     request: Request,
     record_id: str = FPath(...),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
 ):
-    rec = _detection_results.get(record_id) or _collusion_records.get(record_id) or _compliance_records.get(record_id) or _full_review_records.get(record_id)
-    if not rec:
-        rec = {"id": record_id, "status": "unknown"}
+    """查找顺序与历史一致：检测运行 → 串标记录 → 合规记录 → 全流程记录（内存）→ unknown。"""
+    rows = await find_findings_by_ref(
+        session, module=_MODULE, ref=record_id, kinds=("detection_run", "collusion", "compliance")
+    )
+    if rows:
+        rec = legacy_payload(rows[0])
+    else:
+        rec = _full_review_records.get(record_id) or {"id": record_id, "status": "unknown"}
     return _ok(**rec)
 
 
@@ -693,10 +868,12 @@ async def delete_record(
     request: Request,
     record_id: str = FPath(...),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
 ):
-    _detection_results.pop(record_id, None)
-    _collusion_records.pop(record_id, None)
-    _compliance_records.pop(record_id, None)
+    """删除该编号对应的信封行与其全部结论行（硬删除，隐患见 N43）。"""
+    await delete_findings_by_ref(
+        session, module=_MODULE, ref=record_id, kinds=_RUN_KINDS + _RECORD_KINDS
+    )
     _full_review_records.pop(record_id, None)
     return _ok(id=record_id, deleted=True)
 

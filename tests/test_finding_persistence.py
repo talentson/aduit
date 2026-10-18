@@ -307,3 +307,326 @@ async def test_findings_endpoint_serializes_detail(client: TestClient, auth_head
     # SQLite 的 DATETIME 不落 tzinfo，回读是朴素时间；这里只校验序列化成了 ISO 串
     assert isinstance(item["created_at"], str) and len(item["created_at"]) >= 19
     assert item["detail"]["severity"] == "high"
+
+
+# ══════════════════════════════════════════════════════════════════
+# 第二步（R4/R5/R6）：bid_review 三类内存结论改写入 audit_findings
+#
+# 这些路由此前 0 条测试覆盖（R5），所以下面每一条既验"落库"也验"响应形状不变"。
+# ══════════════════════════════════════════════════════════════════
+
+BR = "/api/v1/bid-review"
+
+# 两个投标人同 MAC / 同法人 / 同设备 / 同正文 —— 规则引擎必然出结论
+RIGGED_BIDDERS = [
+    {
+        "bidder_id": "B1",
+        "company_name": "甲建设公司",
+        "legal_person": "张三",
+        "mac_address": "AA:BB:CC:DD:EE:F1",
+        "phone": "13800000000",
+        "device_fingerprint": "DEV-ABC",
+        "bid_price": 100.0,
+        "text_content": "本工程采用钢筋混凝土结构，基础采用独立基础。投标有效期90天。",
+    },
+    {
+        "bidder_id": "B2",
+        "company_name": "乙建设公司",
+        "legal_person": "张三",
+        "mac_address": "AA:BB:CC:DD:EE:F1",
+        "phone": "13800000000",
+        "device_fingerprint": "DEV-ABC",
+        "bid_price": 101.0,
+        "text_content": "本工程采用钢筋混凝土结构，基础采用独立基础。投标有效期90天。",
+    },
+]
+
+
+def _findings_for(client: TestClient, headers: dict, **params) -> list[dict]:
+    r = client.get("/api/v1/findings", headers=headers, params={"module": "bid_review", **params})
+    assert r.status_code == 200, r.text[:200]
+    return r.json()["data"]["items"]
+
+
+def test_bid_review_in_memory_stores_are_gone() -> None:
+    """R5：三个 dict 必须整体消失，而不是留一个"写了不读"的缓存。"""
+    import app.api.bid_review as br
+
+    for name in ("_detection_results", "_collusion_records", "_compliance_records"):
+        assert not hasattr(br, name), f"{name} 仍在模块里，说明读路径还没搬进数据库"
+
+
+def test_collusion_detect_persists_envelope_and_conclusions(client: TestClient, auth_headers) -> None:
+    """检测运行 = 1 条 detection_run 信封 + N 条 detection 结论（R5）。"""
+    r = client.post(
+        f"{BR}/collusion/detect",
+        json={"project_name": "落库验证工程", "control_price": 200.0, "bidders": RIGGED_BIDDERS},
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text[:300]
+    data = r.json()["data"]
+    detection_id = data["detection_id"]
+    assert data["status"] == "completed"
+    assert len(data["findings"]) > 0, "样本应当命中规则引擎"
+
+    runs = _findings_for(client, auth_headers, kind="detection_run")
+    run = next((i for i in runs if i["detail"].get("detection_id") == detection_id), None)
+    assert run is not None, "检测运行没有落库"
+    assert run["title"] == "检测 落库验证工程"
+    assert run["source"] == "rule_engine" and run["llm_provider"] == "none"
+    # 信封必须能还原历史响应：summary/risk_score 是审计员看到的风险口径，重启后不能变
+    assert run["detail"]["summary"]["risk_level"] == data["summary"]["risk_level"]
+    assert run["detail"]["risk_summary"] == data["risk_summary"]
+    assert run["detail"]["status"] == "completed"
+
+    conclusions = _findings_for(client, auth_headers, kind="detection")
+    mine = [i for i in conclusions if i["detail"].get("detection_id") == detection_id]
+    assert len(mine) == len(data["findings"])
+    assert {i["title"] for i in mine} == {f["title"] for f in data["findings"]}
+    assert all(i["source"] == "rule_engine" and i["llm_provider"] == "none" for i in mine)
+
+
+def test_collusion_evidence_chain_and_matrix_read_from_db(client: TestClient, auth_headers) -> None:
+    r = client.post(
+        f"{BR}/collusion/detect",
+        json={"project_name": "读库验证", "control_price": 200.0, "bidders": RIGGED_BIDDERS},
+        headers=auth_headers,
+    )
+    detection_id = r.json()["data"]["detection_id"]
+
+    chain = client.get(f"{BR}/collusion/evidence-chain", params={"detection_id": detection_id}, headers=auth_headers)
+    assert chain.status_code == 200, chain.text[:300]
+    body = chain.json()["data"]
+    for key in ("detection_id", "categories", "overall_completeness", "is_complete_chain", "gap_actions"):
+        assert key in body, f"历史响应缺键: {key}"
+
+    matrix = client.get(f"{BR}/collusion/similarity-matrix", params={"detection_id": detection_id}, headers=auth_headers)
+    assert matrix.status_code == 200, matrix.text[:300]
+    mbody = matrix.json()["data"]
+    assert set(mbody) == {"matrix", "bidders", "summary"}
+    assert set(mbody["bidders"]) == {"甲建设公司", "乙建设公司"}
+
+    # 未知 ID 仍是 404 / 空结构（历史行为）
+    missing = client.get(f"{BR}/collusion/evidence-chain", params={"detection_id": "cd-not-exist"}, headers=auth_headers)
+    assert missing.status_code == 404
+    empty = client.get(f"{BR}/collusion/similarity-matrix", params={"detection_id": "cd-not-exist"}, headers=auth_headers)
+    assert empty.status_code == 200 and empty.json()["data"]["matrix"] == []
+
+
+def test_collusion_results_lists_persisted_runs(client: TestClient, auth_headers) -> None:
+    r = client.post(
+        f"{BR}/collusion/detect",
+        json={"project_name": "列表验证", "control_price": 200.0, "bidders": RIGGED_BIDDERS},
+        headers=auth_headers,
+    )
+    detection_id = r.json()["data"]["detection_id"]
+
+    listing = client.get(f"{BR}/collusion/results", params={"page": 1, "page_size": 20}, headers=auth_headers)
+    assert listing.status_code == 200, listing.text[:300]
+    body = listing.json()["data"]
+    assert set(body) == {"items", "total", "page", "page_size"}
+    hit = next((i for i in body["items"] if i.get("detection_id") == detection_id), None)
+    assert hit is not None, "重启后 /collusion/results 列不出历史检测"
+    assert hit["status"] == "completed"
+    assert hit["findings"], "信封 detail 必须原样带回 findings"
+    assert hit["created_at"] and hit["id"] and hit["finding_id"]
+    assert body["total"] >= len(body["items"])
+
+
+def test_screen_cross_project_persists_envelope_and_conclusions(client: TestClient, auth_headers) -> None:
+    projects = [
+        {
+            "project_name": f"P{i}",
+            "purchase_engineer": "张工",
+            "bidders": [
+                {"company_name": "A1", "is_winner": True, "bid_price": 100.0,
+                 "parent_company": "X集团", "invitation_type": "public"},
+                {"company_name": "A2", "is_winner": False, "bid_price": 105.0,
+                 "parent_company": "X集团", "invitation_type": "public"},
+                {"company_name": "B", "is_winner": False, "bid_price": 210.0,
+                 "invitation_type": "directed"},
+            ],
+        }
+        for i in range(1, 6)
+    ]
+    r = client.post(f"{BR}/collusion/screen-cross-project", json={"projects": projects}, headers=auth_headers)
+    assert r.status_code == 200, r.text[:300]
+    data = r.json()["data"]
+    screening_id = data["screening_id"]
+    assert len(data["findings"]) > 0
+
+    runs = _findings_for(client, auth_headers, kind="detection_run")
+    run = next((i for i in runs if i["detail"].get("screening_id") == screening_id), None)
+    assert run is not None
+    assert run["title"] == "跨项目筛查 5 个项目"
+    # 筛查的 summary 带风险口径，重启后必须原样恢复
+    assert run["detail"]["summary"] == data["summary"]
+
+    conclusions = _findings_for(client, auth_headers, kind="detection")
+    mine = [i for i in conclusions if i["detail"].get("screening_id") == screening_id]
+    assert len(mine) == len(data["findings"])
+
+
+def test_collusion_records_crud_roundtrip(client: TestClient, auth_headers) -> None:
+    created = client.post(
+        f"{BR}/collusion/records",
+        json={"title": "围标线索待核实", "severity": "high", "note": "同 MAC"},
+        headers=auth_headers,
+    )
+    assert created.status_code == 200, created.text[:300]
+    rec = created.json()["data"]
+    assert set(rec) >= {"id", "status", "created_by", "created_at", "title", "severity", "note"}
+    record_id = rec["id"]
+
+    listing = client.get(f"{BR}/collusion/records", headers=auth_headers)
+    assert listing.status_code == 200
+    body = listing.json()["data"]
+    assert set(body) == {"items", "total", "page", "page_size"}
+    hit = next((i for i in body["items"] if i["id"] == record_id), None)
+    assert hit is not None, "记录 ID 必须仍然是客户端手里的那个句柄"
+    assert hit["title"] == "围标线索待核实"
+    assert hit["note"] == "同 MAC"
+    assert hit["finding_id"], "同时暴露 audit_findings 行 ID"
+
+    found = client.get(f"{BR}/records/{record_id}", headers=auth_headers)
+    assert found.status_code == 200
+    assert found.json()["data"]["title"] == "围标线索待核实"
+
+    deleted = client.delete(f"{BR}/collusion/records/{record_id}", headers=auth_headers)
+    assert deleted.status_code == 200 and deleted.json()["data"]["deleted"] is True
+    after = client.get(f"{BR}/collusion/records", headers=auth_headers).json()["data"]["items"]
+    assert all(i["id"] != record_id for i in after)
+    unknown = client.get(f"{BR}/records/{record_id}", headers=auth_headers)
+    assert unknown.json()["data"]["status"] == "unknown"
+
+
+def test_compliance_records_crud_roundtrip(client: TestClient, auth_headers) -> None:
+    created = client.post(
+        f"{BR}/compliance/records",
+        json={"name": "招标程序合规复核", "severity": "重大"},
+        headers=auth_headers,
+    )
+    assert created.status_code == 200, created.text[:300]
+    record_id = created.json()["data"]["id"]
+
+    listed = client.get(f"{BR}/compliance/records", headers=auth_headers).json()["data"]
+    assert set(listed) == {"items", "total", "page", "page_size"}
+    hit = next((i for i in listed["items"] if i["id"] == record_id), None)
+    assert hit is not None
+    assert hit["name"] == "招标程序合规复核"
+
+    single = client.get(f"{BR}/compliance/records/{record_id}", headers=auth_headers)
+    assert single.status_code == 200
+    assert single.json()["data"]["name"] == "招标程序合规复核"
+
+    assert client.delete(f"{BR}/compliance/records/{record_id}", headers=auth_headers).status_code == 200
+    gone = client.get(f"{BR}/compliance/records/{record_id}", headers=auth_headers)
+    assert gone.json()["data"] == {"id": record_id, "status": "unknown"}
+
+    rows = _findings_for(client, auth_headers, kind="compliance")
+    assert all(r["id"] != record_id for r in rows)
+
+
+def test_records_aggregate_merges_db_rows_and_remaining_memory(client: TestClient, auth_headers) -> None:
+    """/records 仍是聚合视图：已迁移的走库，未迁移的（full review）留在内存。"""
+    cr = client.post(f"{BR}/collusion/records", json={"title": "聚合-串标"}, headers=auth_headers).json()["data"]["id"]
+    cpr = client.post(f"{BR}/compliance/records", json={"title": "聚合-合规"}, headers=auth_headers).json()["data"]["id"]
+    fr = client.post(f"{BR}/full-review/records", json={"title": "聚合-全流程"}, headers=auth_headers).json()["data"]["id"]
+
+    body = client.get(f"{BR}/records", params={"page": 1, "page_size": 100}, headers=auth_headers).json()["data"]
+    ids = {i["id"] for i in body["items"]}
+    assert {cr, cpr, fr} <= ids, "三类来源都要出现在聚合列表里"
+
+    deleted = client.delete(f"{BR}/records/{cr}", headers=auth_headers)
+    assert deleted.json()["data"]["deleted"] is True
+    after = client.get(f"{BR}/records", params={"page_size": 100}, headers=auth_headers).json()["data"]["items"]
+    assert cr not in {i["id"] for i in after}
+    assert fr in {i["id"] for i in after}
+
+    # full review 记录仍然只活在内存里（本步不迁它），按 ID 直读依旧可用
+    one = client.get(f"{BR}/records/{fr}", headers=auth_headers)
+    assert one.json()["data"]["title"] == "聚合-全流程"
+
+
+def test_delete_run_removes_envelope_and_its_conclusions(client: TestClient, auth_headers) -> None:
+    r = client.post(
+        f"{BR}/collusion/detect",
+        json={"project_name": "删除验证", "control_price": 200.0, "bidders": RIGGED_BIDDERS},
+        headers=auth_headers,
+    )
+    detection_id = r.json()["data"]["detection_id"]
+    assert client.delete(f"{BR}/records/{detection_id}", headers=auth_headers).status_code == 200
+
+    assert client.get(f"{BR}/collusion/evidence-chain", params={"detection_id": detection_id},
+                      headers=auth_headers).status_code == 404
+    runs = _findings_for(client, auth_headers, kind="detection_run")
+    assert all(i["detail"].get("detection_id") != detection_id for i in runs)
+    conclusions = _findings_for(client, auth_headers, kind="detection")
+    assert all(i["detail"].get("detection_id") != detection_id for i in conclusions)
+
+
+def test_collusion_detect_with_project_context_files_rows_under_that_project(client: TestClient, auth_headers) -> None:
+    """带 project_id 时按项目归档（N42），但仍能用检测 ID 找回（find_findings_by_ref 的第二步）。"""
+    project = "33333333-3333-3333-3333-333333333333"
+    r = client.post(
+        f"{BR}/collusion/detect",
+        json={"project_id": project, "project_name": "带项目上下文", "control_price": 200.0,
+              "bidders": RIGGED_BIDDERS},
+        headers=auth_headers,
+    )
+    detection_id = r.json()["data"]["detection_id"]
+    rows = _findings_for(client, auth_headers, project_id=project)
+    assert any(i["kind"] == "detection_run" for i in rows)
+    assert any(i["kind"] == "detection" for i in rows)
+    assert client.get(f"{BR}/collusion/evidence-chain", params={"detection_id": detection_id},
+                      headers=auth_headers).status_code == 200
+
+
+# ─── R7 / N39：三个重新投影的端点必须带上 Task 2 的 truncated 与 provenance ───
+
+def test_forensics_exposes_truncated_and_provenance(client: TestClient, auth_headers) -> None:
+    long_text = "白条入账" + ("填充" * 6000)
+    r = client.post(
+        "/api/v1/analysis/forensics",
+        json={"document_text": long_text},
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text[:200]
+    data = r.json()["data"]
+    assert data["truncated"] is True
+    assert data["provenance"]["truncated"] is True
+    assert "llm_provider" in data["provenance"] and "used_mock" in data["provenance"]
+    # 既有键一个都不能少
+    for key in ("issues", "summary", "chunks_analyzed", "duration_ms"):
+        assert key in data
+
+
+def test_workbench_exposes_truncated_and_provenance(client: TestClient, auth_headers) -> None:
+    """工作台会据分析结果自动落证据，风险结论是否只读了半截必须跟着走。"""
+    r = client.post(
+        "/api/v1/analysis/workbench",
+        json={"document_text": "该项目存在化整为零规避招标,白条入账,涉及金额 200万元"},
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text[:300]
+    analyze = r.json()["data"]["analyze"]
+    assert analyze["truncated"] is False
+    assert analyze["provenance"]["llm_provider"] in {"none", "mock", "openai", "ollama", "deepseek"}
+    assert analyze["provenance"]["truncated"] is False
+    for key in ("source", "risk_level", "summary", "total_issues", "high_severity_count", "medium_severity_count"):
+        assert key in analyze
+
+
+def test_batch_exposes_truncated_and_provenance(client: TestClient, auth_headers) -> None:
+    r = client.post(
+        "/api/v1/analysis/batch",
+        json={"documents": [{"name": "结算单", "text": "白条入账，涉及金额 200万元"}]},
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text[:300]
+    results = r.json()["data"]["results"]
+    assert len(results) == 1 and results[0]["ok"] is True
+    assert results[0]["truncated"] is False
+    assert results[0]["provenance"]["truncated"] is False
+    for key in ("name", "issues_count", "high", "medium", "risk_level", "source", "summary", "issues"):
+        assert key in results[0]

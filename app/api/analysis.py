@@ -187,6 +187,10 @@ async def forensics_analysis(
         "summary": result.get("summary", ""),
         "chunks_analyzed": result.get("chunks_analyzed", 0),
         "duration_ms": result.get("duration_ms", 0),
+        # R7 / N39：这次结论到底覆盖了全文还是只读了前 _MAX_LLM_CHARS 个字、
+        # 由谁服务，必须跟着出去，否则"结论可见性"在最常用的取证路径上仍然隐形。
+        "truncated": result.get("truncated", False),
+        "provenance": result.get("provenance"),
     }
     issues_to_verify = list(body.evidence_issues)
     if body.verify_regulations:
@@ -406,6 +410,10 @@ async def analysis_workbench(
                 "total_issues": analyze_result.get("total_issues"),
                 "high_severity_count": analyze_result.get("high_severity_count"),
                 "medium_severity_count": analyze_result.get("medium_severity_count"),
+                # R7 / N39：工作台会按这份结论自动创建证据，因此"输入是否被截断"
+                # 与"谁给出的结论"必须一起留痕，不然半截文档的结论会伪装成全文结论。
+                "truncated": analyze_result.get("truncated", False),
+                "provenance": analyze_result.get("provenance"),
             },
             "issues": issues_with_refs,
             "evidences_created": evidences_created,
@@ -467,6 +475,10 @@ async def batch_analyze(
                     "source": result.get("source"),
                     "summary": result.get("summary"),
                     "issues": result.get("issues", []),
+                    # R7 / N39：批量里每一份文档都可能被截到 _MAX_LLM_CHARS，
+                    # 逐份标出来才能知道哪几条结论只读了一半。
+                    "truncated": result.get("truncated", False),
+                    "provenance": result.get("provenance"),
                 }
             except Exception as e:
                 logger.warning("R31 单文档分析失败 %s: %s", name, e)
