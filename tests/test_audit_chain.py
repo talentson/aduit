@@ -408,15 +408,25 @@ async def test_flush_failure_is_counted_not_swallowed(isolated_settings, monkeyp
     assert any("审计链写入失败" in r.getMessage() for r in caplog.records)
 
 
-async def test_flush_does_not_hang_when_caller_holds_the_write_lock(isolated_settings, caplog) -> None:
-    """调用方事务已经占住 SQLite WAL 写锁时，flush() 必须快速失败，而不是把请求拖满 30 秒。
+@pytest.mark.slow
+async def test_flush_waits_the_engine_busy_timeout_when_the_write_lock_is_held(
+    isolated_settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    """FIX-G 之后必须如实记下的代价：抢不到写锁时，审计 flush 等的是**引擎级**的那个值。
 
-    knowledge_bulk 就是这个形状：先 `session.flush()` 写业务数据（拿到写锁），
-    再 `log_action()`。引擎的 busy_timeout 是 30 秒（app/infrastructure/database.py:59），
-    不限住就是每个批量请求白等半分钟。
+    原先这条用例断言 `elapsed < 10`，靠的正是 FIX-G 撤掉的那条连接级调参：它把等待上限
+    从 30 秒压到 1.5 秒，而这个数会**跟着连接池里的连接活满整个进程**（评审实测：后来一条
+    毫不相干的 `Database.session()` 读出来还是 1500）。撤掉它 = 把"审计路径在别的请求持锁时
+    最多按住 1.5 秒"换成"按住到引擎配置的 30 秒"（已记进 N47(b)，不是回归，是取舍）。
+    所以这条用例改为钉住三件事：等待确实是引擎配置那个量级（不再是 1.5 秒）、连接池的值没有
+    被审计路径改写、以及最重要的一条 —— 失败大声记录、条目退回缓冲、调用方自己的业务写照旧
+    提交（FIX-A 的性质，与等待时间无关）。
+
+    要等满 30 秒，故挂 slow：默认门禁 `-m "not slow"` 不跑，本轮单独跑并贴真实输出。
     """
+    configured = await _engine_configured_busy_timeout()
     log = AuditLogger(buffer_size=999, flush_interval=3600.0)
-    await log.log_action(action="export", username="t")
+    await log.log_action(action="export", username="t", resource="fix-g-contention")
 
     started = time.monotonic()
     with caplog.at_level(logging.ERROR, logger="audit.audit_log"):
@@ -426,9 +436,19 @@ async def test_flush_does_not_hang_when_caller_holds_the_write_lock(isolated_set
             assert await log.flush() == 0
     elapsed = time.monotonic() - started
 
-    assert elapsed < 10, f"审计写入把请求拖到了 {elapsed:.1f}s（engine busy_timeout=30s）"
+    assert elapsed >= 10, (
+        f"只等了 {elapsed:.1f}s：审计路径又在给连接偷偷下调等待上限了（引擎配置 {configured}ms）"
+    )
+    assert await _read_busy_timeout() == configured, "审计 flush 改写了连接池的 busy_timeout"
     assert log.stats()["flush_failures"] == 1
+    assert log.stats()["buffer_size"] == 1, "写失败的条目必须退回缓冲，等下一次 flush 重试"
     assert any("审计链写入失败" in r.getMessage() for r in caplog.records)
+
+    async with get_container().database().session() as session:
+        business = list((
+            await session.scalars(select(AuditEvent).where(AuditEvent.action == "business"))
+        ).all())
+    assert len(business) == 1, "审计写失败把调用方的业务写一起带走了"
 
 
 # ─── 端点与路由注册（Step 5 / R7 / R8）───
@@ -999,3 +1019,82 @@ async def test_shutdown_audit_flush_failure_is_logged_loudly(
     )
     assert audit.stats()["buffer_size"] == 1, "写失败的条目应留在缓冲里如实报，而不是被当成已落库"
     assert _read_rows(isolated_settings, "SELECT count(*) FROM audit_events", ())[0][0] == 0
+
+
+# ─── FIX-G：审计路径不许再对连接池"调参"（评审 REJECTED 的那条偏离）───
+
+
+async def _read_busy_timeout() -> int:
+    """读"当前从池里借到的那条连接"的 busy_timeout（毫秒）。
+
+    这是**测试侧**的观测语句，与"新表只用 ORM"无关：它既不读写 audit_events，也不是
+    应用代码 —— 应用代码里下这类语句正是要被测掉的东西（见
+    `test_audit_log_module_issues_no_pragma`）。
+    """
+    from sqlalchemy import text
+
+    async with get_container().database().session() as session:
+        conn = await session.connection()
+        return int((await conn.execute(text("PRAGMA busy_timeout"))).scalar_one())
+
+
+async def _engine_configured_busy_timeout() -> int:
+    """引擎的"出厂值"：先把连接池里的连接全部丢弃，再新建一条连接来读。
+
+    这样读到的就是 `app/infrastructure/database.py:71` 那条 connect 事件监听器设下去的数字，
+    不带"谁借过、谁改过"的历史 —— 正是 FIX-G 要比的基准。等待上限只许在这一层配置：
+    引擎级、有文档、对所有借用人一致。
+    """
+    from sqlalchemy import text
+
+    engine = get_container().database()._engine
+    assert engine is not None, "用例前提失效：引擎还没建起来"
+    await engine.dispose()
+    async with engine.connect() as conn:
+        return int((await conn.execute(text("PRAGMA busy_timeout"))).scalar_one())
+
+
+async def test_two_sequential_sessions_see_the_same_busy_timeout(isolated_settings) -> None:
+    """FIX-G 的核心性质：两条**先后**使用的 session 必须读到同一个配置值。
+
+    评审实测的失效形状是：`flush()` 在它那条连接上下了等待上限 1.5 秒，连接回到池后
+    这个值还在 —— 后面一条毫不相干的业务 session 读出来仍是 1500，于是整个进程的借用人
+    都被审计路径悄悄改过一遍。这里让审计 flush 真的跑一次（写 1 行，确实验过连接），
+    再拿先后两条 session 对表：值必须仍是引擎配置的那个数。
+    """
+    configured = await _engine_configured_busy_timeout()
+    assert configured > 0, "读不到 busy_timeout，用例前提失效"
+
+    before = await _read_busy_timeout()
+    assert before == configured, f"第一条 session 就读到了 {before}（引擎配置 {configured}）"
+
+    log = AuditLogger(buffer_size=999, flush_interval=3600.0)
+    await log.log_action(action="export", username="t", resource="fix-g-pool")
+    assert await log.flush() == 1, "审计写没落库 = 没让审计路径碰过那条连接，前提失效"
+
+    after = await _read_busy_timeout()
+    assert after == configured, (
+        f"审计 flush 把连接池的等待上限从 {configured} 改成了 {after} —— "
+        "连接级调参会跟着池里的连接活满整个进程生命周期"
+    )
+    assert after == before, f"先后两条 session 读到的值不一致：{before} → {after}"
+
+
+def test_audit_log_module_issues_no_pragma() -> None:
+    """FIX-G：`app/core/audit_log.py` 不许再下达任何连接级语句（注释行除外）。
+
+    扫描范围是"非注释行"，也就是真实代码 + docstring 一起管：刻意把 docstring 也一并
+    纳入，是为了让"用文字把调参重新请回来"这件事必须在评审里显形，而不是悄悄写在注释里。
+    等待上限只有一个合法归宿：引擎级的 `connect_args` / connect 事件监听器
+    （`app/infrastructure/database.py:59, 71`），文档化、统一、永不按 session 施加。
+    """
+    from pathlib import Path
+
+    import app.core.audit_log as audit_log_module
+
+    source = Path(audit_log_module.__file__).read_text(encoding="utf-8")
+    code = "\n".join(
+        line for line in source.splitlines() if not line.lstrip().startswith("#")
+    ).upper()
+    assert "PRAGMA" not in code, "审计路径不再对连接下 PRAGMA：它会泄漏到整个连接池"
+    assert "BUSY_TIMEOUT" not in code, "等待上限只许在引擎级配置，不许出现在审计写入路径里"

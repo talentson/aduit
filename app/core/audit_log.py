@@ -26,20 +26,22 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
 
 logger = get_logger("audit.audit_log")
 
-# flush() 自取 session 写库时给这条连接一个**有界**的 busy_timeout（仅 SQLite）。
-# 为什么必须有界：调用方可能正持有 WAL 写锁（例如 knowledge_bulk 先写库再 log_action），
-# 第二个连接的 INSERT 会一路阻塞到引擎默认的 30 秒（app/infrastructure/database.py:59）
-# 才失败 —— 那是把审计写入的代价压在用户的请求上。宁可 1.5 秒后如实报失败
-# （logger.error + 计数 + 条目回缓冲重试），也不让请求卡死。
-# 常量而不是 f-string：这条 PRAGMA 没有任何外部输入参与拼接。
-_SQLITE_BUSY_TIMEOUT_SQL = "PRAGMA busy_timeout=1500"
+# FIX-G（评审 REJECTED 的那条偏离）：这里原先在 flush 借到的连接上下过一条
+# "PRAGMA busy_timeout=1500"。它不是"这条语句跑完就作废"的 —— SQLite 的连接是
+# AsyncAdaptedQueuePool 里长期存活的对象，值会跟着连接回到池子继续生效（评审实测：
+# 后来一条毫不相干的 Database.session() 读出来仍是 1500），于是审计写入路径把整个进程
+# 里每一个借用人的等待上限都悄悄重排了一遍。
+# 现在等待上限只有一个合法归宿：引擎级的 connect_args / connect 事件监听器
+# （app/infrastructure/database.py:59 与 :71），有文档、全库统一、永不按 session 施加。
+# 撤掉它的代价也如实记下：别的请求持有 WAL 写锁时，这条自取 session 的缓冲路径最多按
+# 引擎配置的 30 秒才失败（KNOWN_GAPS N47(b)；FIX-A 的 SAVEPOINT 已经保住登录
+# 与业务写，短的等待上限不再是为了保护请求而存在的东西）。
 
 # 回缓冲的上限：DB 长时间不可用时不能让审计条目无限吃内存（进程会被 OOM 杀掉，
 # 那时候丢的就不是几条日志而是整个服务）。超出上限会 logger.error 说明丢了多少条。
@@ -303,7 +305,11 @@ class AuditLogger:
           - DB 异常绝不抛回请求路径，也绝不静默：`logger.error` + `exc_info` +
             `_flush_failures` 计数（经 `stats()` 暴露给 /api/v1/dashboard/v2），
             没写进去的条目退回 buffer 等下次重试；
-          - 一批必须**串行**按同一顺序写入（R4），不 gather —— 并发写会把链写乱。
+          - 一批必须**串行**按同一顺序写入（R4），不 gather —— 并发写会把链写乱；
+          - 修复轮 FIX-G：本方法**绝不**对借到的连接做任何调参。连接属于
+            `AsyncAdaptedQueuePool`，在这里设的东西会跟着它回到池子继续被别人的请求借走，
+            等于用一条审计写入重排全进程的数据库行为。等待上限一类的设置只在引擎级
+            （`app/infrastructure/database.py`）配置一次，对所有借用人统一生效。
         """
         if not self._buffer:
             return 0
@@ -312,17 +318,13 @@ class AuditLogger:
         self._last_flush = time.time()
         written = 0
         try:
-            from app.core.config import get_settings
             from app.core.container import get_container
 
-            settings = get_settings()
             chain = get_chain_logger()
+            # FIX-G：这里**不再**对借到的连接下任何语句级调参（原因见文件顶部
+            # _MAX_PENDING_ENTRIES 之前那段注释）。这条路径只用容器给的引擎、给它的
+            # 连接池、给它的事件监听器配置出来的等待上限 —— 与任何业务请求完全一致。
             async with get_container().database().session() as session:
-                if settings.is_sqlite:
-                    # 见 _SQLITE_BUSY_TIMEOUT_SQL 的注释：调用方可能正持有 WAL 写锁，
-                    # 不限住 busy_timeout 就是把 30 秒压在用户请求上。
-                    conn = await session.connection()
-                    await conn.execute(text(_SQLITE_BUSY_TIMEOUT_SQL))
                 for entry in entries:
                     await chain.log(session, **chain_kwargs_for(entry))
                     written += 1
