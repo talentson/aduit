@@ -252,6 +252,26 @@ class AuditLogger:
         task-4-report.md 发现 A）。同事务写入既没有这个冲突，语义上也更硬 ——
         "这次登录成功"与"这次登录的留痕"要么一起提交，要么一起回滚。
 
+        审计行写在调用方事务的 **SAVEPOINT** 里（修复轮 FIX-A）。为什么必须有：
+        留痕写失败（SQLITE_BUSY / 约束 / 磁盘）时，SQLAlchemy 会把整笔事务标成
+        "需要回滚"，调用方 catch 住异常继续返回 200 —— 于是**业务写跟着审计行一起
+        消失**，而客户端以为请求成功了（评审在真实 login 形状上复现：0 行存活）。
+        有了 savepoint，失败只回滚留痕这一子写入，外层事务照常可用，业务写活下来。
+        异常仍然原样抛给调用方，由调用方记 `logger.error` + 打 degraded 响应头（R6），
+        本方法绝不吞掉、也绝不把异常"降级"成成功。
+
+        两个必须知道的实现约定：
+
+        1. **进 savepoint 前先 flush 一次**。pysqlite/aiosqlite 只在 DML 之前隐式发
+           BEGIN（实测语句序列：会话刚打开就 `begin_nested()` 时，发出的是
+           `SAVEPOINT …` / `INSERT …` / `RELEASE SAVEPOINT …`，而 RELEASE 最外层
+           savepoint 等同于提交 —— 那会让"请求回滚 → 留痕一起回滚"这条既有语义
+           （N47(c)）悄悄变成"留痕独立提交"。先 flush 调用方自己的待写变更，外层事务
+           就确实已经存在，savepoint 才是真正的嵌套。
+        2. **调用方要保证业务写已经 flush 在本 savepoint 之前**（login/MFA 就是这样，
+           mfa_verify 这一版也补上了）。业务写如果被推迟到 savepoint 内部才发出，
+           留痕失败回滚时它会一起消失。
+
         这里**不**进 buffer：buffer 是"调用方没有 session"时的退路，两份真相会让人
         搞不清某条事件到底落在哪一边。
         """
@@ -270,7 +290,9 @@ class AuditLogger:
             extra=extra,
         )
         self._total_logged += 1
-        return await get_chain_logger().log(session, **chain_kwargs_for(entry))
+        await session.flush()          # 见上面约定 1
+        async with session.begin_nested():
+            return await get_chain_logger().log(session, **chain_kwargs_for(entry))
 
     async def flush(self) -> int:
         """将 buffer 持久化。Phase 1 Task 4: 写进 `audit_events` 哈希链。

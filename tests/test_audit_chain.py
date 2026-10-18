@@ -25,6 +25,7 @@ from dataclasses import FrozenInstanceError
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
 
 # `AuditEvent` 那一行不能删：只有被 import 过的表才会被非生产环境的
 # create_all(checkfirst=True) 建出来（R1）。
@@ -32,7 +33,7 @@ from app.core.audit_log import AuditLogger
 from app.core.config import get_settings
 from app.core.container import get_container
 from app.core.security import create_access_token, hash_password
-from app.infrastructure.audit_models import AuditEvent
+from app.infrastructure.audit_models import AuditEvent, AuditFinding
 from app.services.chain_audit import ChainAuditLogger, verify_chain
 
 SECRET = "unit-test-chain-secret-0123456789abcdef"
@@ -48,6 +49,24 @@ async def _isolated_db_and_clean_events(isolated_settings):  # noqa: B008 - pyte
     async with get_container().database().transaction() as session:
         await session.execute(delete(AuditEvent))
     yield
+
+
+def _read_rows(settings_obj, sql: str, params: tuple) -> list[tuple]:
+    """直接用 stdlib sqlite3 读那个临时库文件。
+
+    FIX-A 要断言的是"提交**落到了磁盘上**"，所以不能再用同一个容器 session 读
+    （身份映射会把内存里的对象冒充成持久化的行）。TestClient 自带一条事件循环，
+    测试线程里再 `asyncio.run` 去共用那个引擎也不可靠，故走最直白的一条路。
+    """
+    import sqlite3
+
+    url = settings_obj.database_url
+    assert url.startswith("sqlite+aiosqlite:///"), url
+    conn = sqlite3.connect(url.replace("sqlite+aiosqlite:///", ""))
+    try:
+        return conn.execute(sql, params).fetchall()
+    finally:
+        conn.close()
 
 
 @pytest.fixture
@@ -415,13 +434,28 @@ def test_audit_events_routes_are_mounted_and_verify_after_login(
     assert body["total"] >= 1
 
 
-def test_login_does_not_break_when_the_audit_write_fails(
-    client: TestClient, admin_user: dict[str, str], monkeypatch, caplog
+def test_login_survives_when_the_audit_write_fails(
+    client: TestClient,
+    admin_user: dict[str, str],
+    isolated_settings,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """R6：留痕失败既不阻断登录，也不许静默 —— 响应头 degraded + logger.error。"""
+    """FIX-A（Critical）：留痕写失败**绝不能把调用方的业务写一起带走**。
+
+    评审在真实的 login 形状上复现了旧行为：业务 flush 成功 → 审计 flush 抛
+    `IntegrityError` → auth 吞掉并返回 200 → 收尾 commit 不报错 → **0 行存活**。
+    原用例照不到这一条，因为它的假失败发生在 session 还没被动过之前。
+    这里改成"业务写已经落盘、随后才是真实 DB 错误"，并同时断言：
+      (i) 响应 200 + `X-Audit-Warning: degraded`（R6：不阻断登录，但绝不静默）；
+      (ii) 业务行（users.last_login）**还在**（直接读库文件，不靠身份映射）。
+    """
 
     async def _boom(self, session, **kwargs):  # noqa: ANN001 - 替身
-        raise RuntimeError("链写不进去")
+        # 真实 DB 错误：NOT NULL 违反，而且是**在动过调用方 session 之后**才炸。
+        session.add(AuditEvent(action=None, username="t"))
+        await session.flush()
+        return 1
 
     monkeypatch.setattr(ChainAuditLogger, "log", _boom)
     with caplog.at_level(logging.ERROR, logger="audit.auth"):
@@ -430,6 +464,83 @@ def test_login_does_not_break_when_the_audit_write_fails(
     assert r.status_code == 200, r.text
     assert r.headers.get("X-Audit-Warning") == "degraded"
     assert any("审计写入失败" in msg for msg in caplog.messages)
+
+    rows = _read_rows(isolated_settings, "SELECT last_login FROM users WHERE username = ?",
+                      (admin_user["username"],))
+    assert rows, "登录路径根本没写到 users 表？用例前提失效"
+    assert rows[0][0], "业务写（users.last_login）随失败的审计写一起消失了"
+
+
+def test_failed_audit_savepoint_leaves_no_half_written_event(
+    client: TestClient,
+    admin_user: dict[str, str],
+    isolated_settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """FIX-A 的第二半：savepoint 只回滚审计尝试本身，库里不留半截事件。"""
+
+    async def _boom(self, session, **kwargs):  # noqa: ANN001 - 替身
+        session.add(AuditEvent(action=None, username="t"))
+        await session.flush()
+        return 1
+
+    monkeypatch.setattr(ChainAuditLogger, "log", _boom)
+    r = client.post("/api/v1/auth/login", json=admin_user)
+    assert r.status_code == 200, r.text
+
+    rows = _read_rows(isolated_settings, "SELECT count(*) FROM audit_events", ())
+    assert rows[0][0] == 0, "失败的审计尝试在链里留下了半截行"
+
+
+async def test_failed_audit_write_keeps_the_caller_transaction_usable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """FIX-A 服务层：审计 savepoint 回滚后，调用方的事务仍然可用，业务行照常提交。"""
+
+    async def _boom(self, session, **kwargs):  # noqa: ANN001 - 替身
+        session.add(AuditEvent(action=None, username="t"))
+        await session.flush()
+        return 1
+
+    monkeypatch.setattr(ChainAuditLogger, "log", _boom)
+    audit = AuditLogger(buffer_size=999, flush_interval=3600.0)
+    async with get_container().database().transaction() as session:
+        session.add(AuditFinding(id="biz-sp", project_id="p", module="m", title="业务行"))
+        await session.flush()
+        with pytest.raises(IntegrityError):
+            await audit.log_in_transaction(session, action="login", username="t")
+
+    async with get_container().database().session() as session:
+        biz = list((await session.scalars(select(AuditFinding))).all())
+        assert [b.id for b in biz] == ["biz-sp"], "调用方事务在审计失败后就不可用了"
+        assert list(await session.scalars(select(AuditEvent))) == []
+
+
+async def test_request_rollback_takes_the_audit_row_and_leaves_no_seq_gap() -> None:
+    """savepoint 不许改掉 N47(c) 的既有语义：请求回滚 → 留痕一起回滚。
+
+    顺带钉住 FIX-C 的前提：被回滚的 INSERT 不能把 AUTOINCREMENT 的 seq 白白吃掉，
+    否则"请求回滚"本身就会造出空洞，让空洞检查变成永久误报。
+    """
+    audit = AuditLogger(buffer_size=999, flush_interval=3600.0)
+    async with get_container().database().session() as session:
+        session.add(AuditFinding(id="biz-rb", project_id="p", module="m", title="业务行"))
+        await audit.log_in_transaction(session, action="login", username="t")
+        await session.rollback()
+
+    async with get_container().database().session() as session:
+        assert list(await session.scalars(select(AuditEvent))) == []
+        assert list(await session.scalars(select(AuditFinding))) == []
+
+    async with get_container().database().transaction() as session:
+        for i in range(2):
+            await audit.log_in_transaction(session, action=f"job_{i}", username="t")
+    async with get_container().database().session() as session:
+        seqs = [
+            r.seq
+            for r in (await session.scalars(select(AuditEvent).order_by(AuditEvent.seq))).all()
+        ]
+    assert seqs == [1, 2], f"回滚过的审计写造出了 seq 空洞：{seqs}"
 
 
 def test_audit_events_endpoints_are_admin_only(

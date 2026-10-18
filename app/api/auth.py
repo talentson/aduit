@@ -280,6 +280,9 @@ async def login(
     # 为什么不用 buffer 路径（get_audit_logger().log_action）：那条路要另开一个连接提交，
     # 而本事务已经在上面 SELECT 时建立了 WAL 读快照，别的连接一提交，这里随后的 UPDATE
     # 立刻 `database is locked`（实测 SQLite WAL，见 task-4-report.md 发现 A）。
+    # 留痕本身写在这笔事务的 SAVEPOINT 里（修复轮 FIX-A）：留痕写失败只回滚留痕这一次
+    # 子写入，上面已经 flush 的 last_login 不受影响；反过来如果不这样做，调用方 catch
+    # 住异常返回 200 时，业务写会跟着被污染的整笔事务一起消失（评审复现：0 行存活）。
     # R6: 失败不再 `except Exception: pass` —— 记 error 并给响应打 degraded 标记。
     audit_logger = _get_audit_logger()
     if audit_logger is None:
@@ -728,9 +731,13 @@ async def mfa_verify(
         raise HTTPException(400, "验证码错误")
 
     db_user.last_login = datetime.now(UTC)
+    # FIX-A：业务写必须**先 flush 落进本事务、再写留痕**。留痕写在 savepoint 里，
+    # 失败时只回滚留痕自己；如果 last_login 还挂在 session 里没 flush，它就会推迟到
+    # savepoint 内部才发出 SQL，于是"留痕写失败 → 业务写一起回滚"，和登录那条缺陷同形。
+    await session.flush()
     logger.info("MFA验证成功，登录完成: user_id=%s username=%s", user_id, db_user.username)
-    # Phase 1 Task 4 + R6：与 login 同一条链、同一个事务；失败记 error + degraded 响应头，
-    # 不再 `except Exception: pass`。
+    # Phase 1 Task 4 + R6：与 login 同一条链、同一个事务（留痕写在其 SAVEPOINT 里）；
+    # 失败记 error + degraded 响应头，不再 `except Exception: pass`。
     audit_logger = _get_audit_logger()
     if audit_logger is None:
         _mark_audit_degraded(response)
