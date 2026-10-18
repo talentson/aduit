@@ -725,6 +725,49 @@ def test_cli_exits_nonzero_and_names_the_seq_when_tampered(
     assert "seq=2" in out, out
 
 
+async def _regrow_after_wipe(url: str, rows: int) -> None:
+    """绕过应用抹掉整张表（不带 WHERE 的 DELETE），再重新写出 `rows` 行。
+
+    F1.2 的破坏形状：本机 SQLite 的 `sqlite_sequence` 不会被这种 DELETE 清零，
+    所以重写的行是从下一个号开始的，而这段新链自身完全自洽。
+    """
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+    engine = create_async_engine(url, connect_args={"check_same_thread": False, "timeout": 30})
+    try:
+        log = ChainAuditLogger(secret=SECRET)
+        factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        async with factory() as session:
+            await session.execute(delete(AuditEvent))
+            await session.commit()
+        for i in range(rows):
+            async with factory() as session:
+                await log.log(session, action=f"regrown_{i}", username="t")
+                await session.commit()
+    finally:
+        await engine.dispose()
+
+
+def test_cli_names_the_reset_chain_head_as_a_break(
+    tmp_path, monkeypatch, cli_module, capsys
+) -> None:
+    """F1.2 的 CLI 一侧：删空后重写的链必须退 1，并且把那两种可能都说给运维听。
+
+    以前这种库是 `ok=True` 绿灯（判据缺失），现在链头不是 1 就是断链；文本不许再把
+    话说成"一定是被删过"以外的事，也不许给绿灯。
+    """
+    url = _cli_db_url(tmp_path, monkeypatch)
+    asyncio.run(_prepare_cli_db(url, rows=3, tamper_seq=None))
+    asyncio.run(_regrow_after_wipe(url, 2))
+
+    code = cli_module.main(["--secret", SECRET])
+    out = capsys.readouterr().out
+    assert code == cli_module.EXIT_BROKEN, f"删空重写的链退出了 {code}: {out}"
+    assert "seq=4" in out, out
+    assert "N47" in out, out
+    assert "链完整，没有发现篡改痕迹" not in out, "被重置的链不许读成绿灯"
+
+
 async def test_empty_chain_is_reported_as_empty_not_compliant() -> None:
     """报告对象层面：`ok` 仍是"没发现破坏"，"根本没有留痕"必须是另一个状态。"""
     async with get_container().database().session() as session:
@@ -797,6 +840,79 @@ async def test_contiguous_seq_is_not_reported_as_a_gap() -> None:
         # 写侧走 get_chain_logger()（settings.secret_key），校验也必须用同一个来源。
         report = await verify_chain(session)
     assert seqs == [1, 2, 3, 4], seqs
+    assert report.ok is True, report
+    assert report.reason is None
+
+
+# ─── F1.2（批1）：整表删空后重新长出来的链必须验不过（链头规则）───
+
+
+async def test_wiped_and_regrown_chain_is_reported_broken() -> None:
+    """绕过应用抹掉整张表、再重新写一条自洽的链 —— 这条以前是绿的。
+
+    原来的说法（`chain_audit.py` 的 docstring 与 N47(a)）是"不带 WHERE 的
+    `DELETE FROM audit_events` 会走 SQLite 的 truncate 优化，把 `sqlite_sequence`
+    一起清零，所以重新长出的链从 1 开始，本规则抓不到，只能靠外部锚点"。
+    终审在**本机这个 build 上实测**推翻了它：计数器在整表删空后仍然存活
+    （wipe 后 regrow 的首行 seq 是 7，不是 1），于是"删空 + 重写"长出来的链
+    seq 连续、每行 prev_hash 都接得上、每行 HMAC 都对，`verify_chain` 照旧报
+    `ok=True`。也就是说，那种破坏今天**不需要**外部锚点就能发现 —— 判据是
+    "一条链的第一个 seq 必须是 1"（本行规则），而它以前被当成"抓不到"的理由写在
+    了文件里。
+
+    这条用例钉三件事：
+      1. 用例前提：被删空再写回来的首行 seq **大于 1**（真被清零了就要改判据，
+         所以这里让前提本身可失败，不许悄悄假绿）；
+      2. 校验必须报断，且原因是链头不是 1，而不是含糊的 `hash_mismatch`；
+      3. 空表仍然是另一态（`empty`，`ok=True`）—— 见
+         `test_empty_chain_is_reported_as_empty_not_compliant`，本规则不得把它打红。
+    """
+    log = ChainAuditLogger(secret=SECRET)
+    async with get_container().database().transaction() as session:
+        for i in range(3):
+            await log.log(session, action=f"job_{i}", username="t")
+
+    # "整表删空" = 不带 WHERE 的 DELETE，也就是被证伪的那条断言所描述的操作本身。
+    async with get_container().database().transaction() as session:
+        await session.execute(delete(AuditEvent))
+
+    # 删空之后重新写三行：它们自己完全自洽（首行 prev_hash 空串，逐行链接）。
+    async with get_container().database().transaction() as session:
+        for i in range(3):
+            await log.log(session, action=f"regrown_{i}", username="t")
+
+    async with get_container().database().session() as session:
+        rows = list(
+            (await session.scalars(select(AuditEvent).order_by(AuditEvent.seq.asc()))).all()
+        )
+        report = await verify_chain(session, secret=SECRET)
+
+    seqs = [r.seq for r in rows]
+    assert seqs[0] > 1, (
+        f"用例前提失效：整表删空后计数器被清零了（首行 seq={seqs[0]}），"
+        "此时链头规则抓不到这种破坏，N47(a) 需要重新实测后再定判据"
+    )
+    assert rows[0].prev_hash == "", "重新长出的那段链必须是自洽的（否则测的不是本条规则）"
+    assert report.ok is False, f"删空后重写的链仍被报成完整：{report.to_dict()}"
+    assert report.broken_at == seqs[0], report
+    assert report.reason == "chain_head_not_first", report
+    assert report.to_dict()["reason"] == "chain_head_not_first", report
+    assert report.total == 3 and report.empty is False, report
+
+
+async def test_chain_starting_at_seq_one_still_verifies() -> None:
+    """链头规则的副作用检查：正常写出来的链（首行就是 1）不得因此变红。"""
+    log = ChainAuditLogger(secret=SECRET)
+    async with get_container().database().transaction() as session:
+        for i in range(3):
+            await log.log(session, action=f"job_{i}", username="t")
+
+    async with get_container().database().session() as session:
+        first = (
+            await session.scalars(select(AuditEvent).order_by(AuditEvent.seq.asc()))
+        ).first()
+        report = await verify_chain(session, secret=SECRET)
+    assert first is not None and first.seq == 1, "用例前提失效：首行不是 seq=1"
     assert report.ok is True, report
     assert report.reason is None
 

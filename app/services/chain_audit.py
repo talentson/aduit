@@ -128,6 +128,7 @@ REASON_SEQ_GAP = "seq_gap"                        # seq 不连续：有行被删
 REASON_PREV_MISMATCH = "prev_hash_mismatch"       # prev_hash 接不上（含被截头）
 REASON_HASH_MISMATCH = "hash_mismatch"            # 这一行的 HMAC 与内容不符
 REASON_SUSPECTED_KEY_CHANGE = "suspected_key_change"  # 每行 HMAC 都不符而链是连续的
+REASON_CHAIN_HEAD_NOT_FIRST = "chain_head_not_first"  # 链头的 seq 不是 1（整表被删空过）
 
 
 @dataclass(frozen=True)
@@ -288,6 +289,13 @@ async def verify_chain(session: AsyncSession, secret: str | None = None) -> Chai
     现在 `seq` 是真 AUTOINCREMENT，`verify_chain` 见洞就报断，`broken_at` 指向**前驱
     缺失的那一行**（洞在它前面）。
 
+    链头规则（批 1 F1.2，与 FIX-C 是同一条性质的两半）：`seq` 由 AUTOINCREMENT 分配，
+    只会往前走，所以一条从没被删空过的链**必然从 seq=1 开始**。首行的 seq 大于 1 就报断
+    （`reason="chain_head_not_first"`，`broken_at` 指向那个首行）—— 它补上了"整表删空后
+    重新写入"这个此前被误判成"只能靠外部锚点"的形状：本机 SQLite 实测删空不会清零
+    `sqlite_sequence`，重写的行是从下一个号开始的，因此链头自己就暴露了"前面的号用过"。
+    空表（0 行）不进这条规则，它由 `empty` 承载。
+
     为什么这样不会造出"永久误报"——合法的空洞来源，逐个查过（SQLite 侧全部实测，
     探针 `C:/Users/admin/backups/task4_fix1/probe1_sqlite_autoincrement.py`）：
 
@@ -299,9 +307,17 @@ async def verify_chain(session: AsyncSession, secret: str | None = None) -> Chai
         （`test_request_rollback_takes_the_audit_row_and_leaves_no_seq_gap` 钉住这条）。
       * **`SQLITE_BUSY` 之类写失败**：整批 INSERT 回滚 → 不产生洞。
       * 唯一的"非人为"来源是**有人绕过应用直接 `DELETE`**，那正是要报的东西。
-      * 反过来，`DELETE FROM audit_events`（不带 WHERE，触发 SQLite 的 truncate 优化）
-        会把计数器一起清零 —— 那种"整表删空后重新长出一条干净链"仍然只能靠外部锚点发现，
-        见 N47(a)，本条规则不假装能抓它。
+      * **整表删空之后重新写入不是合法形状，本规则现在就抓得住它**（批 1 F1.2 更正）：
+        这里原先写的是"不带 WHERE 的 `DELETE FROM audit_events` 会走 SQLite 的 truncate
+        优化把 `sqlite_sequence` 一起清零，所以重长的链从 1 开始、只能靠外部锚点发现"——
+        Phase 1 终审在**本机这个 build 上实测推翻了那个前提**：整表删空后计数器仍然存活，
+        重新写入的第一行拿到的是下一个号（实测 wipe 后 regrow 的首行 seq=7），于是那段
+        新链 seq 连续、prev_hash 一路接得上、每行 HMAC 都对，`verify_chain` 会报 `ok=True`。
+        也就是说"删空重写"这种破坏力最大的动作本来就不需要外部锚点：判据是
+        **一条链必须从 seq=1 开始**（见下面 `REASON_CHAIN_HEAD_NOT_FIRST`），
+        首行不是 1 就报断。空表是另一种状态（`empty=True`、`ok=True`），不受本规则影响；
+        真的被清零并重写成一条从 1 开始的链，仍然是本规则看不见的（那才需要 N47(a) 的
+        外部锚点）。残余局限与这条更正都记在 docs/KNOWN_GAPS.md **N47(a)**。
 
     PostgreSQL 侧**只有推理、没有实测**（本机无 PG 实例，见 task-4-report.md 未验证项）：
     `serial`/identity 分配出的号同样只增不减，所以"洞 = 有行被删掉"这条推理成立。但 PG
@@ -330,6 +346,13 @@ async def verify_chain(session: AsyncSession, secret: str | None = None) -> Chai
     continuity_ok = True          # seq 连续 + 每行 prev_hash 都接得上前一行
     last_seq: int | None = None
     last_hash = ""
+    # 链头规则（批 1 F1.2）：AUTOINCREMENT 分配的号只会往前走，所以一条**没有被删空过**
+    # 的链必然从 seq=1 开始。首行不是 1 = 前面那些号已经被用过、而那些行现在不在表里，
+    # 正是"整表删空后重新写入"留下的形状（本机 SQLite 实测计数器不会被清零，见上面
+    # docstring 的更正）。空表不进这里：`total=0` 由 `empty` 承载，不是断链。
+    if rows and rows[0].seq != 1:
+        broken_at = rows[0].seq
+        reason = REASON_CHAIN_HEAD_NOT_FIRST
     for row in rows:
         # 洞：上一行的 seq 不是 row.seq-1（首行没有前驱，谈不上洞）。
         gap = last_seq is not None and row.seq != last_seq + 1
@@ -349,13 +372,21 @@ async def verify_chain(session: AsyncSession, secret: str | None = None) -> Chai
             else:
                 reason = REASON_HASH_MISMATCH
         last_seq, last_hash = row.seq, row.hash
-    if broken_at is not None and hmac_failures == len(rows) and continuity_ok:
+    if (
+        broken_at is not None
+        and rows
+        and rows[0].seq == 1
+        and hmac_failures == len(rows)
+        and continuity_ok
+    ):
         # FIX-D：整表每行的 HMAC 都不符，而 seq 连续、prev_hash 一路接得上。
         # 改内容给不出这个形状（改一行只会让那一行不符），只有"签名密钥与写入时不是
         # 同一个"才这样 —— 而 settings.secret_key 在文件缺失时会自动重新生成
         # （app/core/config.py），所以这是常规运维事件，不是伪造事件。
         # 结论仍然 ok=False：验不了就是没有证据，绝不能报成合规；但 reason 要说清
         # 该去查什么，别把换钥匙直接写成"内部人改历史"。根治（每行存密钥指纹）见 N49。
+        # `rows[0].seq == 1` 这个条件是刻意加的：链头不是 1 是一个**确定的结构缺陷**
+        # （F1.2），不能被"多半是换钥匙"这种推断盖过去。
         reason = REASON_SUSPECTED_KEY_CHANGE
     return ChainReport(
         ok=broken_at is None,
@@ -366,6 +397,7 @@ async def verify_chain(session: AsyncSession, secret: str | None = None) -> Chai
 
 
 __all__ = [
+    "REASON_CHAIN_HEAD_NOT_FIRST",
     "REASON_HASH_MISMATCH",
     "REASON_PREV_MISMATCH",
     "REASON_SEQ_GAP",

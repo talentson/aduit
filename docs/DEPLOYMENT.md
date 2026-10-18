@@ -102,7 +102,26 @@ http {
 
 ## 扩缩容
 
-### 水平扩展
+> ⚠️ **先读这一段：用 SQLite 作为数据库时，本系统今天只能跑单进程。**
+> `app/main.py` 的 console 入口硬编码 `workers=1  # 单 worker 避免 SQLite 锁`，
+> 而 `audit_events` 防篡改哈希链的正确性就建立在这个单写者假设上
+> （`app/services/chain_audit.py`：`prev_hash` 按"`seq-1` 那一行"定位，
+> 进程内的写锁 `_write_lock()` **按事件循环分桶、跨进程无效**）。
+> 多进程写同一条链会分配出交错不了的 seq 与 `prev_hash=""`，把链**永久写坏且不可恢复**
+> （这笔账记在 `docs/KNOWN_GAPS.md` **N46**，与它同源的还有 N47(a) 的残余局限）。
+>
+> 因此下面这些"多副本/多 worker"的写法**在 SQLite 部署上不适用**，
+> 本节只在使用 PostgreSQL 时才成立。多 worker 的前置条件（两者都要满足）：
+>
+> 1. 数据库换成 PostgreSQL（`DATABASE_URL=postgresql+asyncpg://…`）；
+> 2. 链的写入侧改成数据库级串行化（`pg_advisory_lock` 或 `SELECT … FOR UPDATE`
+>    锁住前驱行，见 N46 —— 本仓库 `alembic/env.py:79` 已有 advisory lock 的先例）。
+>
+> 在那之前，`docker-entrypoint.sh` 虽然按 `--workers "${WORKERS:-1}"` 读环境变量，
+> **不要设置 `WORKERS`**（默认 1 是当前唯一被测试过的取值），也不要上多副本。
+> 需要更多吞吐时，先把上面两笔账还掉，再回来调这里。
+
+### 水平扩展（仅 PostgreSQL，且 N46 已解决）
 
 ```yaml
 # docker-compose.yml 中
@@ -117,10 +136,17 @@ services:
 
 ### 垂直扩展
 
+SQLite 部署下**不要**这样做（本节以前写的 `WORKERS=8 docker-compose up -d` 与链的
+单写者前提直接冲突，属于文档错误，2026-10-19 撤掉）：
+
 ```bash
-# 提升 worker 数(每核 2-4 个)
-WORKERS=8 docker-compose up -d
+# ✗ 错误示范：SQLite + 多 worker = 审计链可被写坏（N46），不要执行
+# WORKERS=8 docker-compose up -d
 ```
+
+单进程内的容量调整（加 CPU/内存、加大连接池与 `busy_timeout`）不需要改 `WORKERS`。
+真要横向扩展，按本节开头的前置条件走 PostgreSQL + advisory lock，并补一次
+`python scripts/verify_audit_chain.py` 作为上线校验。
 
 ## 备份与恢复
 

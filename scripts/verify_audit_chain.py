@@ -44,6 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.core.config import get_settings
 from app.services.chain_audit import (
+    REASON_CHAIN_HEAD_NOT_FIRST,
     REASON_SEQ_GAP,
     REASON_SUSPECTED_KEY_CHANGE,
     ChainReport,
@@ -173,16 +174,35 @@ async def _run(args: argparse.Namespace) -> int:
                 )
             elif report.reason == REASON_SUSPECTED_KEY_CHANGE:
                 # FIX-D：换密钥与伪造长得一样（每行 HMAC 都不符），但先查的东西完全不同。
+                # 批 1 F1.3 的更正：这里原先断言"不是有人改写了内容"—— 过度自信。
+                # **把每一行的内容整体重写一遍**给出的恰好是同一个形状（每行都不符、
+                # 而 seq/prev_hash 自洽），所以那句话会把一种真实破坏读成"虚惊一场"。
+                # 现在两种可能都点名，红灯本身不变（仍然非零退出、仍然不给合规结论）。
                 print(
                     f"结论        : 全部 {report.total} 行从 seq={report.broken_at} 起 HMAC 都对不上，"
-                    "而 seq 连续、prev_hash 一路接得上 —— 这更像**签名密钥与写入时不是同一个**"
-                    "（SECRET_KEY 轮换 / 丢失 / 换了环境或换了库），不是有人改写了内容。"
+                    "而 seq 连续、prev_hash 一路接得上。这个形状有两种来源，两种都要排查："
+                    "**签名密钥与写入时不是同一个**（SECRET_KEY 轮换 / 丢失 / 换了环境或换了库），"
+                    "**或者有人把整表内容逐行重写了一遍**（整体改写同样能留下这个形状）。"
                 )
                 print(
-                    "            : 先核对 SECRET_KEY 的来源与轮换记录再下结论；"
-                    "在此之前不要按「内部人篡改历史」立案。要真正在历史上区分轮换与伪造，"
+                    "            : 先核对 SECRET_KEY 的来源与轮换记录；对不上、或行数与外部记录"
+                    "对不齐时，按篡改流程继续排查并保留现场。仅凭这个形状既不能结案为「换了钥匙」，"
+                    "也不能结案为「内部人改历史」。要在历史上真正把轮换与伪造分开，"
                     "需要每行存密钥指纹，见 docs/KNOWN_GAPS.md N49。"
                 )
+            elif report.reason == REASON_CHAIN_HEAD_NOT_FIRST:
+                # 批 1 F1.2：链头不是 seq=1 —— AUTOINCREMENT 的号只会往前走，
+                # 所以它前面的号被用过，而那些行现在不在表里（典型 = 整表删空后重新写入）。
+                print(
+                    f"结论        : 链的第一个 seq={report.broken_at}，不是 1。"
+                    "AUTOINCREMENT 分配的号只增不减，所以它前面的号已经被用过、而那些行现在不在表里 —— "
+                    "典型形状是「整表删空之后重新写入」：SQLite 上 `DELETE FROM audit_events` "
+                    "**不会**清零计数器（本机实测），于是新写的那段链自己完全自洽、每行 HMAC 都对，"
+                    "只有链头暴露了「前面少过东西」。这不是尾部截断那种看不见的破坏，"
+                    "请按「留痕被重置」上报，并核对删空之前那次校验的记录；"
+                    "见 docs/KNOWN_GAPS.md N47(a)。"
+                )
+                print(f"            : 逐行明细请加 --details 查看（reason={report.reason}）。")
             else:
                 print(f"结论        : 链在 seq={report.broken_at} 处断开{hint}。")
         if args.details:
