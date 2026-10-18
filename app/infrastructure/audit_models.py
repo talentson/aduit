@@ -40,20 +40,27 @@ class AuditFinding(Base):
     __tablename__ = "audit_findings"
     __table_args__ = (
         Index("ix_findings_project_module", "project_id", "module"),
+        # created_at 只留这一个具名索引（评审 FIX-7）：列上再写 index=True 会
+        # 让同一列建出两个索引（ix_audit_findings_created_at + ix_findings_created_at），
+        # 纯写放大，而且 alembic check 会一直照着这份重复清单去比对 schema。
         Index("ix_findings_created_at", "created_at"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    # 项目 ID；无项目上下文时为该运行/记录自身的 ID（见模块 docstring 与 N42）
+    # 项目 ID；无项目上下文时为该运行/记录自身的 ID（见模块 docstring 与 N42）。
+    # 列宽 36 与库里其它 ID 列一致：更长的入参由 finding_service 统一截断并留警告
+    # （SQLite 静默截断、PostgreSQL 直接报错，评审 FIX-6），空值一律 ValueError。
     project_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
     module: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
     kind: Mapped[str] = mapped_column(String(40), default="issue")
     title: Mapped[str] = mapped_column(String(300), nullable=False)
     severity: Mapped[str] = mapped_column(String(10), default="medium", index=True)
     detail_json: Mapped[str] = mapped_column(Text, default="{}")
-    # 真实来源：rule_engine / llm / hybrid / mock，不允许伪造
+    # 真实来源：rule_engine / llm / hybrid / mock / unknown，取值由 finding_service
+    # 的 ALLOWED_SOURCES 白名单把关，白名单外一律按 unknown 存（评审 FIX-5 / R6）
     source: Mapped[str] = mapped_column(String(20), default="rule_engine")
+    # 同理走 ALLOWED_LLM_PROVIDERS（none / mock / openai / ollama / deepseek / unknown）
     llm_provider: Mapped[str] = mapped_column(String(20), default="none")
     reviewed: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     created_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)

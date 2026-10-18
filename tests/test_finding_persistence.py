@@ -11,6 +11,7 @@ create_all(checkfirst=True) 建不出这张表（app/infrastructure/database.py:
 from __future__ import annotations
 
 import json
+import logging
 
 import pytest
 from fastapi.testclient import TestClient
@@ -19,7 +20,10 @@ from fastapi.testclient import TestClient
 # 只会建出"已被导入的"表，所以这一行不能少（R1）。
 import app.infrastructure.audit_models  # noqa: F401
 from app.core.container import get_container
+from app.services import finding_service
 from app.services.finding_service import (
+    ENVELOPE_KINDS,
+    MAX_LIST_LIMIT,
     delete_findings_by_ref,
     find_findings_by_ref,
     legacy_payload,
@@ -31,6 +35,7 @@ from app.services.finding_service import (
 PROJECT = "11111111-1111-1111-1111-111111111111"
 USER = "00000000-0000-0000-0000-000000000001"
 RULE_META = {"source": "rule_engine", "llm_provider": "none"}
+SERVICE_LOGGER = "audit.finding_service"
 
 
 async def test_findings_survive_session_and_are_queryable(isolated_settings) -> None:
@@ -76,11 +81,14 @@ async def test_record_findings_drops_untitled_items(isolated_settings) -> None:
             source_meta=RULE_META,
             user_id=USER,
         )
-    assert ids  # 只有带标题的那条进来
+    # 三条里只有带标题的那条入库，返回的就是它那一条的行 ID
     assert len(ids) == 1
+    assert isinstance(ids[0], str) and len(ids[0]) == 36
     async with db.session() as session:
         rows = await list_findings(session, project_id=PROJECT, module="bid_review")
     assert [r.title for r in rows] == ["陪标特征"]
+    assert len(rows) == 1
+    assert rows[0].id == ids[0]
 
 
 async def test_list_findings_filters_by_kind(isolated_settings) -> None:
@@ -108,8 +116,11 @@ async def test_list_findings_filters_by_kind(isolated_settings) -> None:
         )
     async with db.session() as session:
         runs = await list_findings(session, module="bid_review", kind="detection_run")
-        all_rows = await list_findings(session, module="bid_review")
+        conclusions = await list_findings(session, module="bid_review")
+        all_rows = await list_findings(session, module="bid_review", include_envelopes=True)
     assert [r.kind for r in runs] == ["detection_run"]
+    # R5 的两套 kind 能分开取；FIX-2 之后默认列表只给结论，信封要显式点名
+    assert [r.kind for r in conclusions] == ["collusion"]
     assert {r.kind for r in all_rows} == {"collusion", "detection_run"}
 
 
@@ -228,6 +239,7 @@ async def test_find_by_ref_requires_a_ref(isolated_settings, ref) -> None:
 
 
 async def test_list_findings_limit_is_capped(isolated_settings) -> None:
+    """FIX-3：数据条数必须多于 limit，否则"封顶"断言恒真、删掉实现也照样绿。"""
     db = get_container().database()
     async with db.transaction() as session:
         await record_findings(
@@ -235,12 +247,362 @@ async def test_list_findings_limit_is_capped(isolated_settings) -> None:
             project_id=PROJECT,
             module="bid_review",
             kind="collusion",
-            items=[{"issue": f"结论 {i}"} for i in range(3)],
+            items=[{"issue": f"结论 {i}"} for i in range(12)],
             source_meta=RULE_META,
             user_id=USER,
         )
     async with db.session() as session:
-        assert len(await list_findings(session, module="bid_review", limit=9999)) == 3
+        # 12 行数据里要 5 行 —— 旧实现（3 行数据 + limit=9999）证不了这件事
+        page = await list_findings(session, module="bid_review", limit=5)
+        assert len(page) == 5
+        assert len({r.id for r in page}) == 5
+        all_rows = await list_findings(session, module="bid_review", limit=12)
+    assert len(all_rows) == 12
+
+
+def test_clamp_limit_bounds_the_upper_end_only_by_the_helper() -> None:
+    """FIX-3：500 的封顶用纯函数直接证，不用造 501 行假装端到端。"""
+    assert MAX_LIST_LIMIT == 500
+    assert finding_service._clamp_limit(10_000) == MAX_LIST_LIMIT
+    assert finding_service._clamp_limit(501) == 500
+    assert finding_service._clamp_limit(500) == 500
+    assert finding_service._clamp_limit(5) == 5
+    assert finding_service._clamp_limit(1) == 1
+    # 下界也要夹住：SQLite 里 LIMIT 0 是空集、LIMIT -1 是"无限制"（全表扫描）
+    assert finding_service._clamp_limit(0) == 1
+    assert finding_service._clamp_limit(-5) == 1
+
+
+async def test_list_findings_excludes_envelope_rows_by_default(isolated_settings) -> None:
+    """FIX-2：detection_run 是信封不是结论，默认列表不能把它算进结论数。"""
+    ref = "cd-20261018envelope"
+    db = get_container().database()
+    async with db.transaction() as session:
+        await record_raw_finding(
+            session,
+            project_id=PROJECT,
+            module="bid_review",
+            kind="detection_run",
+            title="检测 信封计数",
+            detail={"detection_id": ref, "summary": {"risk_level": "高风险"}},
+            source_meta=RULE_META,
+            user_id=USER,
+        )
+        await record_findings(
+            session,
+            project_id=PROJECT,
+            module="bid_review",
+            kind="detection",
+            items=[{"title": f"结论 {i}", "detection_id": ref} for i in range(3)],
+            source_meta=RULE_META,
+            user_id=USER,
+        )
+    async with db.session() as session:
+        default_rows = await list_findings(session, project_id=PROJECT, module="bid_review")
+        with_envelopes = await list_findings(
+            session, project_id=PROJECT, module="bid_review", include_envelopes=True
+        )
+        # bid_review 的调用点全部显式给 kind，这条路必须原样可用
+        explicit_run = await list_findings(session, module="bid_review", kind="detection_run")
+    assert len(default_rows) == 3
+    assert {r.kind for r in default_rows} == {"detection"}
+    assert len(with_envelopes) == 4
+    assert {r.kind for r in with_envelopes} == {"detection", "detection_run"}
+    assert [r.kind for r in explicit_run] == ["detection_run"]
+    assert "detection_run" in ENVELOPE_KINDS
+
+
+async def test_find_by_ref_still_returns_envelope_rows(isolated_settings) -> None:
+    """FIX-2 的反向保险：按编号查找（含 kinds=detection_run）不能被默认排除打断。"""
+    ref = "cd-20261018findenv"
+    db = get_container().database()
+    async with db.transaction() as session:
+        await record_raw_finding(
+            session,
+            project_id=ref,
+            module="bid_review",
+            kind="detection_run",
+            title="检测 查找信封",
+            detail={"detection_id": ref},
+            source_meta=RULE_META,
+            user_id=USER,
+        )
+    async with db.session() as session:
+        by_run_kind = await find_findings_by_ref(
+            session, module="bid_review", ref=ref, kinds=("detection_run",)
+        )
+        by_ref_any_kind = await find_findings_by_ref(session, module="bid_review", ref=ref)
+        listed = await list_findings(session, module="bid_review", project_id=ref)
+    assert [r.kind for r in by_run_kind] == ["detection_run"]
+    assert [r.kind for r in by_ref_any_kind] == ["detection_run"]
+    # 结论列表里则看不到它
+    assert listed == []
+
+
+async def test_delete_findings_by_ref_is_not_bounded_by_a_page(isolated_settings) -> None:
+    """FIX-1：一次删除必须清干净整批。旧实现继承了查找分页 limit=200，
+    205 条结论只删掉 200 条，剩下的因为信封行已消失而再也查不回来（孤儿行）。"""
+    ref = "cd-20261018bigbatch"
+    total = 205
+    db = get_container().database()
+    async with db.transaction() as session:
+        await record_raw_finding(
+            session,
+            project_id=ref,
+            module="bid_review",
+            kind="detection_run",
+            title="检测 大批量删除",
+            detail={"detection_id": ref},
+            source_meta=RULE_META,
+            user_id=USER,
+        )
+        ids = await record_findings(
+            session,
+            project_id=ref,
+            module="bid_review",
+            kind="detection",
+            items=[{"title": f"结论 {i}", "detection_id": ref} for i in range(total)],
+            source_meta=RULE_META,
+            user_id=USER,
+        )
+    assert len(ids) == total
+
+    async with db.transaction() as session:
+        removed = await delete_findings_by_ref(
+            session, module="bid_review", ref=ref, kinds=("detection_run", "detection")
+        )
+    assert removed == total + 1, "删除条数必须等于插入条数（信封 + 全部结论）"
+
+    async with db.session() as session:
+        leftovers = await list_findings(
+            session, module="bid_review", project_id=ref, include_envelopes=True, limit=500
+        )
+        assert leftovers == []
+        assert await find_findings_by_ref(session, module="bid_review", ref=ref) == []
+
+
+async def test_delete_findings_by_ref_also_clears_rows_filed_under_a_project(isolated_settings) -> None:
+    """FIX-1 的第二种形状：结论按真实 project_id 归档、detail 里带运行编号。
+    旧实现的查找先命中信封就直接返回，这些结论行会被留在库里成为孤儿。"""
+    ref = "cd-20261018crossfile"
+    db = get_container().database()
+    async with db.transaction() as session:
+        await record_raw_finding(
+            session,
+            project_id=ref,
+            module="bid_review",
+            kind="detection_run",
+            title="检测 跨归档删除",
+            detail={"detection_id": ref},
+            source_meta=RULE_META,
+            user_id=USER,
+        )
+        await record_findings(
+            session,
+            project_id=PROJECT,
+            module="bid_review",
+            kind="detection",
+            items=[{"title": f"结论 {i}", "detection_id": ref} for i in range(2)],
+            source_meta=RULE_META,
+            user_id=USER,
+        )
+    async with db.transaction() as session:
+        removed = await delete_findings_by_ref(
+            session, module="bid_review", ref=ref, kinds=("detection_run", "detection")
+        )
+    assert removed == 3
+    async with db.session() as session:
+        assert await list_findings(session, module="bid_review", include_envelopes=True) == []
+
+
+@pytest.mark.parametrize("bad_ref", ["", None, "   "])
+async def test_delete_findings_by_ref_refuses_empty_ref(isolated_settings, bad_ref) -> None:
+    """空 ref 绝不能退化成"删掉整个 module"（与查找侧同一条不变式）。"""
+    ref = "cd-20261018keepme"
+    db = get_container().database()
+    async with db.transaction() as session:
+        await record_raw_finding(
+            session,
+            project_id=ref,
+            module="bid_review",
+            kind="detection_run",
+            title="检测 不该被删",
+            detail={"detection_id": ref},
+            source_meta=RULE_META,
+            user_id=USER,
+        )
+    async with db.transaction() as session:
+        removed = await delete_findings_by_ref(session, module="bid_review", ref=bad_ref)
+    assert removed == 0
+    async with db.session() as session:
+        assert len(await list_findings(session, module="bid_review", include_envelopes=True)) == 1
+
+
+async def test_like_pattern_escapes_sql_wildcards(isolated_settings) -> None:
+    """ref 里的 % / _ 是 LIKE 通配符；删除谓词必须转义，否则一个带 % 的编号
+    会把别人家的结论一起删掉。"""
+    ref = "cd-2026%"
+    db = get_container().database()
+    async with db.transaction() as session:
+        await record_raw_finding(
+            session,
+            project_id=PROJECT,
+            module="bid_review",
+            kind="detection",
+            title="检测 通配符陷阱",
+            detail={"detection_id": "cd-20260101"},
+            source_meta=RULE_META,
+            user_id=USER,
+        )
+    async with db.transaction() as session:
+        removed = await delete_findings_by_ref(session, module="bid_review", ref=ref)
+    assert removed == 0
+    async with db.session() as session:
+        assert len(await list_findings(session, module="bid_review", include_envelopes=True)) == 1
+
+
+async def test_fabricated_source_is_stored_as_unknown_and_logged(isolated_settings, caplog) -> None:
+    """FIX-5 / R6：调用方编不出来源。白名单之外的值按 unknown 存并留警告，
+    绝不洗白成 rule_engine。"""
+    db = get_container().database()
+    with caplog.at_level(logging.WARNING, logger=SERVICE_LOGGER):
+        async with db.transaction() as session:
+            await record_findings(
+                session,
+                project_id=PROJECT,
+                module="bid_review",
+                kind="collusion",
+                items=[{"issue": "假来源结论", "source": "gpt-4-decides"}],
+                source_meta=RULE_META,
+                user_id=USER,
+            )
+    async with db.session() as session:
+        rows = await list_findings(session, project_id=PROJECT, kind="collusion")
+    assert len(rows) == 1
+    assert rows[0].source == "unknown"
+    assert rows[0].llm_provider == "none"
+    assert "未知结论来源" in caplog.text
+    assert "gpt-4-decides" in caplog.text
+
+
+async def test_declared_source_outside_the_dictionary_is_unknown(isolated_settings, caplog) -> None:
+    """source_meta 里的假来源同样不放行（今天没有调用方这么写，primitive 也不能放行）。"""
+    db = get_container().database()
+    with caplog.at_level(logging.WARNING, logger=SERVICE_LOGGER):
+        async with db.transaction() as session:
+            await record_raw_finding(
+                session,
+                project_id=PROJECT,
+                module="bid_review",
+                kind="detection_run",
+                title="检测 伪造 meta",
+                detail={"detection_id": "cd-20261018fake"},
+                source_meta={"source": "claude-5", "llm_provider": "gpt-4-turbo-preview"},
+                user_id=USER,
+            )
+    async with db.session() as session:
+        rows = await list_findings(session, project_id=PROJECT, kind="detection_run")
+    assert [r.source for r in rows] == ["unknown"]
+    assert [r.llm_provider for r in rows] == ["unknown"]
+    assert "未知结论来源" in caplog.text
+    assert "未知 LLM provider" in caplog.text
+
+
+@pytest.mark.parametrize("value", ["rule_engine", "llm", "hybrid", "mock", "unknown"])
+async def test_whitelisted_sources_survive(isolated_settings, value) -> None:
+    """白名单内的既有词表原样入库（R6 的 rule_engine 路径不能被白名单改坏）。"""
+    db = get_container().database()
+    project = f"55555555-5555-5555-5555-{value:0<12}"
+    assert len(project) == finding_service.PROJECT_ID_MAX_LEN
+    async with db.transaction() as session:
+        await record_findings(
+            session,
+            project_id=project,
+            module="bid_review",
+            kind="collusion",
+            items=[{"issue": f"来源 {value}"}],
+            source_meta={"source": value, "llm_provider": "none"},
+            user_id=USER,
+        )
+    async with db.session() as session:
+        rows = await list_findings(session, project_id=project, kind="collusion")
+    assert [r.source for r in rows] == [value]
+
+
+async def test_over_long_project_id_is_truncated_and_logged(isolated_settings, caplog) -> None:
+    """FIX-6：String(36) 在 SQLite 上静默截断、在 PostgreSQL 上报 500。
+    服务层统一截断 + 警告，两个后端行为一致且看得见。"""
+    long_id = "p" * 60
+    db = get_container().database()
+    with caplog.at_level(logging.WARNING, logger=SERVICE_LOGGER):
+        async with db.transaction() as session:
+            await record_findings(
+                session,
+                project_id=long_id,
+                module="bid_review",
+                kind="collusion",
+                items=[{"issue": "超长项目号"}],
+                source_meta=RULE_META,
+                user_id=USER,
+            )
+            await record_raw_finding(
+                session,
+                project_id=long_id,
+                module="bid_review",
+                kind="detection_run",
+                title="检测 超长项目号",
+                detail={"detection_id": "cd-20261018long"},
+                source_meta=RULE_META,
+                user_id=USER,
+            )
+    async with db.session() as session:
+        rows = await list_findings(
+            session, project_id="p" * 36, module="bid_review", include_envelopes=True, limit=500
+        )
+    assert len(rows) == 2
+    assert all(len(r.project_id) == finding_service.PROJECT_ID_MAX_LEN for r in rows)
+    assert all(r.project_id == "p" * 36 for r in rows)
+    assert caplog.text.count("超长") == 2, "两条写入各留一次警告，并写明原长度"
+
+
+@pytest.mark.parametrize("blank", ["", "   ", None])
+async def test_blank_project_id_is_rejected(isolated_settings, blank) -> None:
+    """FIX-6：project_id 既是 NOT NULL 列又是运行/记录句柄（N42），空白值必须报错，
+    不能悄悄存出一个谁也查不回来的归档键。"""
+    db = get_container().database()
+    with pytest.raises(ValueError):
+        async with db.transaction() as session:
+            await record_findings(
+                session,
+                project_id=blank,
+                module="bid_review",
+                kind="collusion",
+                items=[{"issue": "围标串标"}],
+                source_meta=RULE_META,
+                user_id=USER,
+            )
+    with pytest.raises(ValueError):
+        async with db.transaction() as session:
+            await record_raw_finding(
+                session,
+                project_id=blank,
+                module="bid_review",
+                kind="collusion",
+                title="审查记录",
+                detail={"id": "cr-1"},
+                source_meta=RULE_META,
+                user_id=USER,
+            )
+    async with db.session() as session:
+        assert await list_findings(session, module="bid_review", include_envelopes=True) == []
+
+
+def test_new_finding_is_the_only_construction_path() -> None:
+    """FIX-4：AuditFinding(...) 只允许在 _new_finding 里出现一次。"""
+    import inspect
+
+    src = inspect.getsource(finding_service)
+    assert src.count("AuditFinding(") == 1, "构造路径又被复制成两份了（评审 FIX-4）"
 
 
 def test_findings_endpoint_lists_persisted_rows(client: TestClient, auth_headers) -> None:
@@ -307,6 +669,69 @@ async def test_findings_endpoint_serializes_detail(client: TestClient, auth_head
     # SQLite 的 DATETIME 不落 tzinfo，回读是朴素时间；这里只校验序列化成了 ISO 串
     assert isinstance(item["created_at"], str) and len(item["created_at"]) >= 19
     assert item["detail"]["severity"] == "high"
+
+
+async def test_findings_endpoint_hides_envelope_rows_by_default(client: TestClient, auth_headers) -> None:
+    """FIX-2：默认列表里一次检测 = N 条结论，不是 N+1 条；要看信封得显式 include_runs=true，
+    并且响应 meta 必须把这一层口径写清楚，免得客户端把 data 当成"全部结论"。
+
+    （async + TestClient 混用的姿势沿用 test_findings_endpoint_serializes_detail。）
+    """
+    project = "66666666-6666-6666-6666-666666666666"
+    ref = "cd-20261018endpoint"
+    db = get_container().database()
+    async with db.transaction() as session:
+        await record_raw_finding(
+            session,
+            project_id=project,
+            module="bid_review",
+            kind="detection_run",
+            title="检测 端点计数",
+            detail={"detection_id": ref},
+            source_meta=RULE_META,
+            user_id=USER,
+        )
+        await record_findings(
+            session,
+            project_id=project,
+            module="bid_review",
+            kind="detection",
+            items=[{"title": f"结论 {i}", "detection_id": ref} for i in range(3)],
+            source_meta=RULE_META,
+            user_id=USER,
+        )
+
+    default = client.get("/api/v1/findings", params={"project_id": project}, headers=auth_headers)
+    assert default.status_code == 200, default.text[:200]
+    dbody = default.json()
+    assert dbody["code"] == 0
+    assert len(dbody["data"]["items"]) == 3, "信封行不能混进结论列表"
+    assert dbody["data"]["total"] == 3
+    assert {i["kind"] for i in dbody["data"]["items"]} == {"detection"}
+    assert dbody["meta"]["envelopes_excluded"] is True
+    assert dbody["meta"]["excluded_kinds"] == ["detection_run"]
+    assert dbody["meta"]["include_runs"] is False
+
+    with_runs = client.get(
+        "/api/v1/findings",
+        params={"project_id": project, "include_runs": "true"},
+        headers=auth_headers,
+    )
+    assert with_runs.status_code == 200, with_runs.text[:200]
+    wbody = with_runs.json()
+    assert len(wbody["data"]["items"]) == 4
+    assert wbody["data"]["total"] == 4
+    assert {i["kind"] for i in wbody["data"]["items"]} == {"detection", "detection_run"}
+    assert wbody["meta"]["envelopes_excluded"] is False
+
+    # 显式 kind 优先：点名要信封就只给信封，不受默认排除影响
+    only_runs = client.get(
+        "/api/v1/findings",
+        params={"project_id": project, "kind": "detection_run"},
+        headers=auth_headers,
+    )
+    assert [i["kind"] for i in only_runs.json()["data"]["items"]] == ["detection_run"]
+    assert only_runs.json()["meta"]["kind_filter"] == "detection_run"
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -430,7 +855,10 @@ def test_collusion_results_lists_persisted_runs(client: TestClient, auth_headers
     assert hit["status"] == "completed"
     assert hit["findings"], "信封 detail 必须原样带回 findings"
     assert hit["created_at"] and hit["id"] and hit["finding_id"]
-    assert body["total"] >= len(body["items"])
+    # 本用例的临时库里只有这一次检测：total/items 都要钉成具体值（评审 FIX-3）
+    assert body["total"] == 1
+    assert len(body["items"]) == 1
+    assert body["page"] == 1 and body["page_size"] == 20
 
 
 def test_screen_cross_project_persists_envelope_and_conclusions(client: TestClient, auth_headers) -> None:
@@ -575,7 +1003,8 @@ def test_collusion_detect_with_project_context_files_rows_under_that_project(cli
         headers=auth_headers,
     )
     detection_id = r.json()["data"]["detection_id"]
-    rows = _findings_for(client, auth_headers, project_id=project)
+    # 信封行默认不进结论列表（FIX-2），这里要看整套就得显式 include_runs
+    rows = _findings_for(client, auth_headers, project_id=project, include_runs="true")
     assert any(i["kind"] == "detection_run" for i in rows)
     assert any(i["kind"] == "detection" for i in rows)
     assert client.get(f"{BR}/collusion/evidence-chain", params={"detection_id": detection_id},

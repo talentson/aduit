@@ -14,6 +14,12 @@ app/api/bid_review.py 的模块级 dict 里，进程重启即静默清零，而�
 downgrade 只 drop_table：索引随表一起消失（SQLite 与 PostgreSQL 都是这个行为），
 "先 drop_index 再 drop_table"会在索引已不存在时抛
 `no such index: ...` —— 本项目在 baseline 迁移上就被这条坑过（R2 / N12 记录）。
+
+本修订就地改写过一次（评审 FIX-7）：`created_at` 原来被建了两个索引
+（列上 `index=True` 的 ix_audit_findings_created_at + `__table_args__` 里的
+ix_findings_created_at），重复纯属写放大。因为这张表还没有任何已部署实例
+（无远端、未发版），按 controller 裁定直接编辑本修订使其与模型一致，
+而不是再叠一层 drop_index 修订。建成对象共 6 个索引。
 """
 from collections.abc import Sequence
 from typing import Union
@@ -45,7 +51,6 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index(op.f("ix_audit_findings_created_at"), "audit_findings", ["created_at"], unique=False)
     op.create_index(op.f("ix_audit_findings_module"), "audit_findings", ["module"], unique=False)
     op.create_index(op.f("ix_audit_findings_project_id"), "audit_findings", ["project_id"], unique=False)
     op.create_index(op.f("ix_audit_findings_reviewed"), "audit_findings", ["reviewed"], unique=False)
