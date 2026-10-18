@@ -22,6 +22,19 @@
 本脚本**从不打印密钥**。`--details` 的逐行明细默认不含哈希值，要看哈希得再加
 `--show-hashes`。
 
+只读工具不许改本机凭据（批 1 F5.2 / 评审 T4-14，docs/KNOWN_GAPS.md N57(b)）：
+`app/core/config.py` 在 `DEFAULT_ADMIN_PASSWORD` 缺失时（非生产）会**当场生成一个随机
+密码并写进 `data/.generated_admin_password`** —— 这个副作用长在"任何一次 Settings 构造"
+上，而本脚本连库要读 `settings.database_url`，就一定会构造 Settings。于是"我只是校验
+一下审计链"会把本机管理员口令换掉/写出来，一个合规检查工具不能这样。现在 `_run()`
+全程在一个临时压住该分支的上下文里执行：环境变量本就设了就不动；没设就放一个
+**占位值**让那条分支不被触发（本脚本从不登录，占位值因此不可能变成任何凭据），
+退出时原样恢复。 stderr 会明说了这件事。
+一处必须如实保留的边界：`settings.secret_key` 仍然按原样解析 —— 在 `data/.secret_key`
+不存在时它会生成并落盘（N49 记的就是这条路径）。这条**不能**压：写侧用的就是这把钥匙，
+校验侧若拿一个临时值，等于每次都报"全表 HMAC 不符"的假警。工具因此不是零副作用，
+但它动的只有"与写入侧同源的那把钥匙"，不再动口令。
+
 用法示例：
     python scripts/verify_audit_chain.py
     python scripts/verify_audit_chain.py --details
@@ -33,7 +46,10 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
+from contextlib import contextmanager
+from collections.abc import Iterator
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -56,6 +72,38 @@ EXIT_OK = 0
 EXIT_BROKEN = 1
 EXIT_CANNOT_VERIFY = 2
 EXIT_NO_TRAIL = 3
+
+_ADMIN_PASSWORD_ENV = "DEFAULT_ADMIN_PASSWORD"
+# 只用来让 config.py 那条"缺省即生成并写文件"的分支不被触发；本脚本从不认证，
+# 这个值不会成为任何凭据，也从不被打印。
+_ADMIN_PASSWORD_PLACEHOLDER = "verify-audit-chain-placeholder-not-a-credential"
+
+
+@contextmanager
+def _no_admin_password_side_effect() -> Iterator[None]:
+    """在本进程内压掉"没有 DEFAULT_ADMIN_PASSWORD 就生成一个并写文件"的副作用。
+
+    - 环境变量本来就非空 → 什么都不做（绝不覆盖运维真设的口令）；
+    - 否则临时放一个占位值，`finally` 里原样摘掉 —— 不泄漏给同进程里后来的构造者
+      （测试里 import 本脚本时尤其重要）；
+    - 全程不打印口令，也不打印占位值的内容以外的东西。
+    """
+    existing = os.environ.get(_ADMIN_PASSWORD_ENV, "").strip()
+    if existing:
+        yield
+        return
+    os.environ[_ADMIN_PASSWORD_ENV] = _ADMIN_PASSWORD_PLACEHOLDER
+    print(
+        "提示        : 本机未设置 DEFAULT_ADMIN_PASSWORD。本工具只做只读校验，已用占位值绕过"
+        "「自动生成管理员密码并写 data/.generated_admin_password」那一步（KNOWN_GAPS N57(b)），"
+        "不会改动本机口令文件。",
+        file=sys.stderr,
+    )
+    try:
+        yield
+    finally:
+        if os.environ.get(_ADMIN_PASSWORD_ENV) == _ADMIN_PASSWORD_PLACEHOLDER:
+            os.environ.pop(_ADMIN_PASSWORD_ENV, None)
 
 
 def _mask_url(url: str) -> str:
@@ -242,7 +290,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
-        return asyncio.run(_run(args))
+        # 整个校验过程都压住"生成管理员密码"的副作用（F5.2）：构造 Settings 的每一次机会
+        # ——本脚本自己的、以及 verify_chain 里 resolve_secret 走 settings 的那一次——
+        # 都在这个上下文之内。
+        with _no_admin_password_side_effect():
+            return asyncio.run(_run(args))
     except KeyboardInterrupt:
         print("已中断。", file=sys.stderr)
         return EXIT_CANNOT_VERIFY

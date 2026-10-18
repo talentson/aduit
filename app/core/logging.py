@@ -228,8 +228,13 @@ def log_event(
     logger_instance.log(level, message, extra=extra)
 
 
+# 本模块自己装到 root 上的 handler（批 1 F5.1 / docs/KNOWN_GAPS.md N57(a)）。
+# 只有这个清单里的东西可以被 setup_logging() 摘掉 —— root 上别人的 handler 一概不动。
+_OWN_HANDLERS: list[logging.Handler] = []
+
+
 def setup_logging(level: str = "INFO") -> None:
-    """配置日志输出格式。幂等,可多次调用。
+    """配置日志输出格式。幂等、可重入：只回收**自己装过**的 handler。
 
     R22 增强:
       - 支持 JSON 格式: 设置环境变量 LOG_JSON=true
@@ -239,11 +244,25 @@ def setup_logging(level: str = "INFO") -> None:
       - Windows GBK 编码兼容:reconfigure 失败时降级
       - LOG_DISABLE_EMOJI=true 去除 emoji
       - SafeFormatter 替代标准 Formatter
+
+    为什么"仅摘自己的"这件事是硬要求（批 1 F5.1，N57(a)）：旧实现一进门就
+    `for h in list(root.handlers): root.removeHandler(h)`，把 root 上**所有** handler
+    一起清掉。而 `create_app()` 是在 `app/main.py` 模块底部执行的，于是任何一条
+    **在测试体里**才 `import app.main` 的用例，会当场把 pytest 自己的 LogCaptureHandler
+    从 root 上摘走，此后 `caplog` 一条都收不到，`with caplog.at_level(...)` 也救不回来
+    （终审 §E 实测：`records == []`、`caplog.text == ''`）。全仓那批日志断言当时还是绿的，
+    只是因为 strip 发生在 setup 阶段、而 pytest 在 call 阶段又装了一个新 handler ——
+    那是顺序的巧合，没有任何东西保证它。危险的方向是**负向断言**
+    （"这行日志不该出现"）在这种状态下会静默变绿。现在只回收自己那一份，
+    pytest / gunicorn / 调用方装上的 handler 一概不动，也不再把 filter 加到别人的 handler 上。
     """
     root = logging.getLogger()
-    # 清理已有 handler,避免重复输出
-    for h in list(root.handlers):
-        root.removeHandler(h)
+    # 只清理本模块上一次装进去的 handler（重复调用因此仍然不会叠加输出）。
+    for h in list(_OWN_HANDLERS):
+        if h in root.handlers:
+            root.removeHandler(h)
+        h.close()
+    _OWN_HANDLERS.clear()
 
     use_json = os.environ.get("LOG_JSON", "false").lower() in ("1", "true", "yes")
     disable_emoji = os.environ.get("LOG_DISABLE_EMOJI", "false").lower() in ("1", "true", "yes")
@@ -270,20 +289,24 @@ def setup_logging(level: str = "INFO") -> None:
     handler = logging.StreamHandler(stream)
     handler.setFormatter(formatter)
     root.addHandler(handler)
+    _OWN_HANDLERS.append(handler)
     root.setLevel(getattr(logging, level.upper(), logging.INFO))
 
-    # 挂上 request_id filter
+    # 挂上 request_id filter —— 只挂在自己装的 handler 上（批 1 F5.1）。
+    # 旧写法遍历 root.handlers 全体，等于把 filter 塞进 pytest 的 LogCaptureHandler
+    # 或调用方自己装的 handler：那会改写别人对 record 的处理（SensitiveDataFilter
+    # 是**就地改 record.msg / record.args** 的），而且每次 create_app() 都再塞一层。
     try:
         from app.middleware.request_id import RequestIDFilter
-        for h in root.handlers:
+        for h in _OWN_HANDLERS:
             h.addFilter(RequestIDFilter())
     except Exception:
         # 早期加载时 middleware 还没就绪,容错
         pass
 
-    # R71-R80: 挂上敏感数据脱敏 filter(在 RequestIDFilter 之后)
+    # R71-R80: 挂上敏感数据脱敏 filter(在 RequestIDFilter 之后)，同样只对自己装的 handler 生效
     try:
-        for h in root.handlers:
+        for h in _OWN_HANDLERS:
             h.addFilter(SensitiveDataFilter())
     except Exception:
         pass

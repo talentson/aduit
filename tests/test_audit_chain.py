@@ -815,6 +815,73 @@ def test_cli_names_the_reset_chain_head_as_a_break(
     assert "链完整，没有发现篡改痕迹" not in out, "被重置的链不许读成绿灯"
 
 
+# ─── F5.2（批1 / T4-14 / N57(b)）：只读校验工具不许改本机凭据 ───
+
+
+def test_cli_leaves_the_generated_admin_password_alone(
+    tmp_path, monkeypatch, cli_module, capsys
+) -> None:
+    """一个"校验一下审计链"的命令，不许顺手把本机管理员口令换掉。
+
+    `app/core/config.py` 在 `DEFAULT_ADMIN_PASSWORD` 缺失且非生产时会**生成随机口令并写
+    `./data/.generated_admin_password`**，而这个副作用长在"任何一次 Settings 构造"上；
+    CLI 要读 `settings.database_url`，就一定会构造 Settings（评审实测：套件跑动期间
+    该文件的 mtime 被推到 00:35）。
+
+    用例刻意 `monkeypatch.chdir(tmp_path)`：那条路径是**相对 cwd** 的，所以
+    1. 仓库的 `data/` 全程不会被碰（本轮明确禁止写它，回归时也一样）；
+    2. 两个态都能测到 —— 文件已存在时必须一字不改，文件不存在时**不许被创建**。
+    """
+    url = _cli_db_url(tmp_path, monkeypatch)
+    asyncio.run(_prepare_cli_db(url, rows=2, tamper_seq=None))
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    pw_file = data_dir / ".generated_admin_password"
+    sentinel = "sentinel-password-must-not-be-rotated"
+    pw_file.write_text(sentinel, encoding="utf-8")
+    monkeypatch.delenv("DEFAULT_ADMIN_PASSWORD", raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    # 态一：文件已经存在 → 跑完 CLI 必须原样。
+    assert cli_module.main(["--secret", SECRET]) == cli_module.EXIT_OK
+    captured = capsys.readouterr()
+    assert pw_file.read_text(encoding="utf-8") == sentinel, (
+        "只读校验工具重写了 data/.generated_admin_password（等于改了本机口令文件）"
+    )
+    assert sentinel not in captured.out and sentinel not in captured.err, "口令内容被打印出来了"
+    assert "DEFAULT_ADMIN_PASSWORD" in captured.err, (
+        f"绕开该副作用这件事必须说出来，不能静默：{captured.err!r}"
+    )
+
+    # 态二：文件本来不存在 → CLI 不许把它创建出来。
+    pw_file.unlink()
+    assert cli_module.main(["--secret", SECRET]) == cli_module.EXIT_OK
+    capsys.readouterr()
+    assert not pw_file.exists(), "CLI 无中生有地写出了一个 data/.generated_admin_password"
+
+
+def test_cli_does_not_leak_the_password_placeholder_after_running(
+    tmp_path, monkeypatch, cli_module, capsys
+) -> None:
+    """占位值只能在 CLI 运行期间存在：跑完必须从进程环境里摘掉。
+
+    同进程里后来的 Settings 构造者（典型就是测试会话）不该被一条 CLI 的绕过手法
+    影响 —— 那会把"缺省即生成"的保护悄悄关掉，正是要防的那类跨用例污染。
+    """
+    import os
+
+    url = _cli_db_url(tmp_path, monkeypatch)
+    asyncio.run(_prepare_cli_db(url, rows=1, tamper_seq=None))
+    (tmp_path / "data").mkdir(parents=True, exist_ok=True)
+    monkeypatch.delenv("DEFAULT_ADMIN_PASSWORD", raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    assert cli_module.main(["--secret", SECRET]) == cli_module.EXIT_OK
+    capsys.readouterr()
+    assert "DEFAULT_ADMIN_PASSWORD" not in os.environ, "CLI 把占位口令泄漏进了进程环境"
+
+
 async def test_empty_chain_is_reported_as_empty_not_compliant() -> None:
     """报告对象层面：`ok` 仍是"没发现破坏"，"根本没有留痕"必须是另一个状态。"""
     async with get_container().database().session() as session:
@@ -869,7 +936,14 @@ async def test_deleting_the_newest_row_then_appending_is_a_detected_gap() -> Non
     assert report.ok is False, report
     assert report.broken_at == 4
     assert report.reason == "seq_gap", report
-    assert "seq_gap" in report.to_dict().values() or report.to_dict()["reason"] == "seq_gap"
+    # 断的是**对外形状**：`POST /api/v1/audit-events/verify` 把 to_dict() 原样发出去，
+    # 消费方（合规面板、运维脚本）读的就是这三个键。原来这里写的是
+    # `"seq_gap" in to_dict().values() or to_dict()["reason"] == "seq_gap"` ——
+    # 两个析取式等价，恒为真，删掉整行也不会红（终审 F6 / 评审 Minor T4-5）。
+    payload = report.to_dict()
+    assert payload["reason"] == "seq_gap", payload
+    assert payload["broken_at"] == 4, payload
+    assert payload["empty"] is False, payload
 
 
 async def test_contiguous_seq_is_not_reported_as_a_gap() -> None:
@@ -1313,10 +1387,14 @@ def buffered_audit_singleton(monkeypatch: pytest.MonkeyPatch):
 class _MessageRecorder(logging.Handler):
     """把日志消息连同级别收进内存，供断言用。
 
-    为什么不用现成的 `caplog`：`import app.main` 会在模块底部执行 `create_app()`，
-    而它调的 `setup_logging()`（`app/main.py:269` → `app/core/logging.py:243-246`）把
-    **root 上的 handler 全部摘掉** —— 实测同一用例里 caplog 因此一条都收不到，只有在
-    "恰好别的用例先 import 过 app.main"时才碰巧是绿的。挂到目标 logger 上就不受影响。
+    为什么仍然不用现成的 `caplog`（批 1 F5.1 之后这条理由换了，但结论不变）：
+    `setup_logging()` 过去会摘掉 root 上**所有** handler（`app/main.py` 底部的
+    `create_app()` 一执行就走那条路），同一用例里的 `caplog` 因此一条都收不到 ——
+    那个坑现在被 F5.1 堵住了（只回收自己装的 handler，见
+    `test_setup_logging_only_removes_handlers_it_installed`）。本类留着是因为它解决的是
+    **另一半**问题：这几条用例要断言的是 `audit` 这棵子 logger 上"谁在什么级别说了什么"，
+    挂在自己 handler 上就不受 root 级别、别人装的 handler、以及 `-o log_cli` 之类
+    pytest 配置的影响。也就是说它从"逃生通道"变成了"隔离级别的选择"，不再是运气。
     """
 
     def __init__(self) -> None:
@@ -1329,6 +1407,74 @@ class _MessageRecorder(logging.Handler):
     @property
     def messages(self) -> list[str]:
         return [msg for _level, msg in self.records]
+
+
+# ─── F5.1（批1 / N57(a)）：setup_logging() 不得再摘别人的 handler ───
+
+
+def test_setup_logging_only_removes_handlers_it_installed() -> None:
+    """`setup_logging()` 必须是"仅追加/可重入"的：只回收自己装过的那一份。
+
+    旧实现（`app/core/logging.py:242-244`）一进门 `for h in list(root.handlers):
+    root.removeHandler(h)`，把 root 上**所有** handler 一起清掉。因为 `create_app()`
+    在 `app/main.py` 模块底部执行，任何在测试体里才 import 它的用例都会当场把 pytest 的
+    LogCaptureHandler 摘走。这里用一个自己造的"外来 handler"当探针，直接钉住那条性质。
+    """
+    from app.core.logging import _OWN_HANDLERS, setup_logging
+
+    root = logging.getLogger()
+    foreign = logging.Handler()
+    root.addHandler(foreign)
+    try:
+        setup_logging(level="INFO")
+        assert foreign in root.handlers, "setup_logging() 又把所有 root handler 摘掉了"
+        assert not foreign.filters, f"filter 被挂到了别人的 handler 上：{foreign.filters}"
+
+        # 幂等仍然成立：重复调用不许把自己的 handler 叠起来。
+        setup_logging(level="INFO")
+        setup_logging(level="WARNING")
+        own_on_root = [h for h in root.handlers if h in _OWN_HANDLERS]
+        assert len(own_on_root) == 1, f"自己装的 handler 叠成了 {len(own_on_root)} 个"
+        assert foreign in root.handlers, "第二次以后的调用把外来 handler 摘了"
+    finally:
+        root.removeHandler(foreign)
+
+
+def test_caplog_still_captures_after_setup_logging_runs_in_the_test_body(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """F5.1 的实际后果：在测试体里跑一次 `setup_logging()` 之后，`caplog` 必须还收得到。
+
+    这是 N57(a) 描述的那个形状（在测试体里 import app.main → create_app() →
+    setup_logging() → caplog 静默）。这里直接调 `setup_logging()`，不依赖 import 顺序，
+    所以这条用例不会随着 `app/main.py` 的重构而退化成"恰好没触发"。
+    危险的方向是**负向断言**在这种状态下会静默变绿，故同时断言"消息确实到了"。
+    """
+    from app.core.logging import setup_logging
+
+    marker = "phase1-batch1-f51-capture-marker"
+    with caplog.at_level(logging.WARNING, logger="audit.probe.f51"):
+        setup_logging(level="INFO")
+        logging.getLogger("audit.probe.f51").warning(marker)
+
+    assert marker in caplog.text, (
+        "setup_logging() 摘掉了 pytest 的 capture handler —— N57(a) 的原始失效形状，"
+        "此后任何 caplog 断言（尤其是负向的）都会静默变绿"
+    )
+
+
+def test_log_asserting_chain_tests_still_pass_after_the_handler_fix() -> None:
+    """F5.1 的回归确认：本轮改了进程级日志行为，必须证明那批日志断言不是"白捡的绿"。
+
+    做法是把它们点名列进这条用例的说明里、由本文件整体跑一次保证；这条自身只做一个
+    最小检查：`audit` 这棵 logger 的 propagate 行为没有被 setup_logging 改动
+    （改了就等于把子 logger 的记录截在本地，caplog 与 recorder 两类断言都会失真）。
+    """
+    from app.core.logging import setup_logging
+
+    setup_logging(level="INFO")
+    assert logging.getLogger("audit.chain").propagate is True
+    assert logging.getLogger("audit.audit_log").propagate is True
 
 
 @pytest.fixture
