@@ -114,6 +114,49 @@ class TestSettings:
         settings = self._production(llm_provider="mock", deepseek_api_key="")
         assert settings.llm_provider == "mock"
 
+    # ─── FIX2-4（评审 Minor #9）：这道守卫过去接受垃圾值，N16 于是从后门回来了 ───
+    # `app/infrastructure/llm/manager.py:449` 的 `auto` 分支判的是
+    # `len(settings.deepseek_api_key) > 10`，而守卫判的是 `if not key`：
+    # `DEEPSEEK_API_KEY=" "` 能起服务，随后每次 LLM 调用都带着一个空白 key 失败，
+    # 或按 `llm_auth_error_fallback` 降到 mock —— 正是完成定义 #5 要关掉的那件事。
+
+    def test_production_whitespace_only_key_refuses_to_start(self):
+        """纯空白 = 没配：不许"看起来有值"就放行。"""
+        with pytest.raises(ValueError) as exc:
+            self._production(llm_provider="openai", deepseek_api_key="   ")
+        message = str(exc.value)
+        assert "DEEPSEEK_API_KEY" in message
+        assert "LLM_PROVIDER" in message
+
+    def test_production_short_key_refuses_to_start(self):
+        """短到不可能是真 key 的值同样拒（阈值与 manager.py 的 `len > 10` 对齐）。"""
+        for junk in ("sk-1", "CHANGE_ME", "x" * 10):
+            with pytest.raises(ValueError) as exc:
+                self._production(llm_provider="openai", deepseek_api_key=junk)
+            assert "DEEPSEEK_API_KEY" in str(exc.value), junk
+
+    def test_production_key_is_stripped_when_accepted(self):
+        """首尾空白是复制粘贴的常态：收下的同时把值归一，免得 provider 带着空格去鉴权。"""
+        settings = self._production(
+            llm_provider="openai", deepseek_api_key="  sk-test-0123456789abcdef  "
+        )
+        assert settings.deepseek_api_key == "sk-test-0123456789abcdef"
+
+    def test_development_keeps_refusing_to_start_only_in_production(self):
+        """这道守卫只管生产：开发/测试无 key 或短 key 照样构造（R7 的边界）。
+
+        首尾空白的归一**不分环境**（一个带空格的 key 从来不是调用方的本意，
+        带着空格去鉴权只会变成一次难查的运行期失败），所以这里断言的是
+        "值被归一"与"构造没失败"两件事，而不是"开发环境保留原样"。
+        """
+        from app.core.config import Settings
+
+        s = Settings(_env_file=None, env="development", llm_provider="openai", deepseek_api_key="   ")
+        assert s.is_production is False
+        assert s.deepseek_api_key == ""
+        s2 = Settings(_env_file=None, env="development", llm_provider="openai", deepseek_api_key="")
+        assert s2.deepseek_api_key == ""
+
     def test_production_ollama_without_key_constructs(self):
         """ollama 只要 OLLAMA_BASE_URL（默认 http://localhost:11434，本地端点）：
         OllamaProvider 根本没有 api_key 参数，要求 key 会挡掉一个可用的生产配置。"""

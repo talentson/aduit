@@ -490,11 +490,24 @@ class Settings(BaseSettings):
         #     `llm_auto_fallback_to_mock=true` 在没 key 时静默降到 mock
         #     （N37 就是这条：开发 .env 里带了那个 true）。现在这条路在
         #     `ENV=production` 下起不来了，属于完成定义 #5 要求的行为变化。
+        # 首尾空白是复制粘贴的常态，不分环境都归一：带着空格的 key 从来不是调用方本意，
+        # 而且只会变成一次难查的运行期鉴权失败。
+        raw_key = self.deepseek_api_key or ""
+        stripped_key = raw_key.strip()
+        if stripped_key != raw_key:
+            self.deepseek_api_key = stripped_key
+
         if self.is_production and self.llm_provider not in ("mock", "ollama"):
-            if not self.deepseek_api_key:
+            # 判据与 `app/infrastructure/llm/manager.py:449` 的 `len(...) > 10` 对齐：
+            # 原先只判 `if not key`，于是 `DEEPSEEK_API_KEY="   "` 能起服务，之后每次
+            # LLM 调用都带着一个空白/垃圾 key 失败，或按降级策略退回 mock ——
+            # 那正是完成定义 #5 要从后门关掉的事（N16/N37）。
+            if not stripped_key or len(stripped_key) <= 10:
                 raise ValueError(
-                    f"生产环境 LLM_PROVIDER={self.llm_provider!r} 必须提供 API key："
-                    "该 provider 走 OpenAI 兼容接口，没有 key 时每次 LLM 调用都会失败，"
+                    f"生产环境 LLM_PROVIDER={self.llm_provider!r} 必须提供有效 API key，"
+                    f"当前 DEEPSEEK_API_KEY 去空白后长度为 {len(stripped_key)}，"
+                    "少于 11 个字符的值不可能是真 key："
+                    "该 provider 走 OpenAI 兼容接口，没有可用 key 时每次 LLM 调用都会失败，"
                     "而系统过去只会记一行 warning 然后照常出结论（canned 文本冒充 AI 结论）。"
                     "请设置环境变量 DEEPSEEK_API_KEY（或 .env 里的同名项），"
                     "或把 LLM_PROVIDER 改为 mock / ollama。"
