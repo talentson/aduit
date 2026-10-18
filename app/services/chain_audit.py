@@ -1,0 +1,235 @@
+"""防篡改审计链：SHA-256 + prev_hash + HMAC，链的是**已落库的行**（docs/KNOWN_GAPS.md P1-1）。
+
+为什么又"写一套链"（R11）：`app/security/audit.py` 里那套实现（`AuditEvent.compute_hash`
+/ `AuditLogger` / `verify_hash_chain`）链的是**内存中的事件列表**——进程一重启，被链的东西
+就没了，哈希也就无从校验，证明不了任何事；它的 `AuditLogger.default()` 还直接用
+`secret=""`，HMAC 形同虚设，`verify_hash_chain` 至今零调用点。本模块链的是数据库里按
+`seq` 排序的行：只要库还在，任何人都能离线重算整条链。这才是政府审计场景要的"留痕不可
+悄悄改"。两套链并存本身是债，已记进 docs/KNOWN_GAPS.md（Phase 3 归并或下线旧实现）。
+
+三条设计约定（都有对应的回归测试，见 tests/test_audit_chain.py）：
+
+1. **时间戳只在一个地方规范化**（`_ts_canonical`）。列类型是不带时区的 `DateTime`，
+   写入侧拿到的是 tz-aware、从库里读回来是 naive，两个 `isoformat()` 不相等，
+   哈希体只要混进这个差别就会把**每一条正常的链**判成篡改（Task 4 裁定的 R2）。
+   存储继续用 UTC，规范化只服务于哈希。
+2. **`prev_hash` 指向"`seq-1` 那一行"，不是"写入时读到的最后一行"**。后者在"提交发生在
+   进程锁之外"时必然分叉：A 读 prev → A 插入(未提交) → 释放锁 → B 读到同一个 prev →
+   两条链。按 seq 相对定位后，顺序由数据库分配 seq 的那一刻决定，SQLite 的单写锁天然
+   串行化"分配 seq"与"读上一行"，`_write_lock()` 只负责同批内的写入顺序（R4）。
+3. **`hash` 列 NOT NULL 但先落空串再回填**：brief 的实现是 `add → flush → 算 hash →
+   flush`，第一趟 INSERT 时 `hash` 还是 None，NOT NULL 直接报
+   `IntegrityError: NOT NULL constraint failed`（实测踩过）。列给 `default=""` 才能两趟
+   flush；回填和插入在同一个事务里完成，落库后不存在空 hash 的行。
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import json
+import threading
+import weakref
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.core.logging import get_logger
+from app.infrastructure.audit_models import AuditEvent
+
+logger = get_logger("audit.chain")
+
+# 进程内串行：一批审计必须按同一顺序写入（R4）。锁**按事件循环分桶**——
+# 3.12 的 asyncio.Lock 一旦被某条循环里发生过争用的 acquire/release 绑定，
+# 换一条循环再争用就抛 `RuntimeError: ... is bound to a different event loop`
+# （实测），而 pytest-asyncio 默认每条用例一个新循环。生产是 workers=1 单循环，
+# 分桶不改变语义；多进程放开时必须换成数据库级建议锁（见 KNOWN_GAPS，
+# PG 已有 pg_advisory_lock 先例，见 alembic/env.py）。
+_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
+_LOCKS_GUARD = threading.Lock()
+
+
+def _write_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    with _LOCKS_GUARD:
+        lock = _LOCKS.get(loop)
+        if lock is None:
+            lock = asyncio.Lock()
+            _LOCKS[loop] = lock
+        return lock
+
+
+def _ts_canonical(ts: datetime | None) -> str:
+    """时间戳唯一的哈希表示：丢掉时区信息，只留 naive UTC 的 isoformat。
+
+    写入侧（tz-aware）与读回侧（naive）必须算出同一个串，否则校验必然全红（R2）。
+    """
+    if ts is None:
+        return ""
+    return ts.replace(tzinfo=None).isoformat() if ts.tzinfo else ts.isoformat()
+
+
+def _s(value: Any) -> str:
+    """字段进哈希体前的统一表示。
+
+    校验器不能因为一条被改坏的行（例如有人把 NOT NULL 列硬塞成 NULL）就抛异常，
+    它必须给出"这一行断了"的结论——所以这里必须是对任意输入都成立的全函数。
+    """
+    if value is None:
+        return ""
+    return value if isinstance(value, str) else str(value)
+
+
+def _row_hash(row: AuditEvent, secret: str) -> str:
+    body = "|".join([
+        _s(row.seq), _ts_canonical(row.ts), _s(row.action), _s(row.user_id),
+        _s(row.username), _s(row.resource), _s(row.path), _s(row.method),
+        _s(row.status_code), _s(row.payload_json), _s(row.prev_hash),
+    ])
+    return hmac.new(secret.encode(), body.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _col_width(name: str) -> int:
+    """从模型列定义取宽度，避免这里的常量与 schema 各写一份、改一漏一。"""
+    length = getattr(AuditEvent.__table__.columns[name].type, "length", None)
+    return length if isinstance(length, int) and length > 0 else 0
+
+
+_CLIP_WIDTHS: dict[str, int] = {
+    name: _col_width(name)
+    for name in ("action", "user_id", "username", "resource", "path", "method")
+}
+
+
+def _clip(value: str | None, field: str) -> str | None:
+    """定长列超长就截断并留警告。
+
+    为什么不在这里报错：审计行的价值在于"留下了痕迹"。SQLite 会静默截断、
+    PostgreSQL 会直接 raise 让整条审计写入失败（评审对 Task 3 的同类问题见 FIX-6），
+    两种结果都比"少几位字符的字段"糟。变长的 payload 走 payload_json（Text），不截断。
+    """
+    if value is None:
+        return None
+    width = _CLIP_WIDTHS.get(field, 0)
+    if width <= 0 or len(value) <= width:
+        return value
+    logger.warning("审计字段 %s 超长（%d>%d），已截断入库", field, len(value), width)
+    return value[:width]
+
+
+@dataclass(frozen=True)
+class ChainReport:
+    ok: bool
+    broken_at: int | None
+    total: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"ok": self.ok, "broken_at": self.broken_at, "total": self.total}
+
+
+def resolve_secret(secret: str | None = None) -> str:
+    """密钥解析：显式传入优先，否则用 settings.secret_key（生产已有 fail-close 校验）。
+
+    空密钥一律拒绝（R9）——`secret=""` 正是 app/security/audit.py 那条链形同虚设的原因。
+    本函数**绝不打印密钥**。
+    """
+    resolved = (get_settings().secret_key if secret is None else secret) or ""
+    if not resolved.strip():
+        raise ValueError("审计链密钥不能为空，否则 HMAC 形同虚设")
+    return resolved
+
+
+class ChainAuditLogger:
+    """把审计事件写成一条链上的行。
+
+    `log()` 用**调用方的 session**：审计行与业务写在同一事务里提交。这既是语义上想要的
+    （"这次登录成功了"与"这次登录的留痕"要么都在、要么都不在），也是 SQLite 上唯一可行
+    的做法——从第二个连接提交会让调用方已建立读快照的事务在随后写入时立刻
+    `database is locked`（实测，见 task-4-report.md 发现 A）。
+    """
+
+    def __init__(self, secret: str | None = None) -> None:
+        self._secret = resolve_secret(secret)
+
+    async def log(
+        self,
+        session: AsyncSession,
+        *,
+        action: str,
+        user_id: str | None = None,
+        username: str | None = None,
+        resource: str = "",
+        path: str = "",
+        method: str = "",
+        status_code: int = 200,
+        payload: dict[str, Any] | None = None,
+    ) -> int:
+        async with _write_lock():
+            row = AuditEvent(
+                action=_clip(action, "action") or "",
+                user_id=_clip(user_id, "user_id"),
+                username=_clip(username, "username"),
+                resource=_clip(resource, "resource") or "",
+                path=_clip(path, "path") or "",
+                method=_clip(method, "method") or "",
+                status_code=status_code,
+                # default=str：extra 里塞了 datetime/UUID 之类的东西时，
+                # 宁可存成字符串，也不能让序列化失败把整条审计弄丢。
+                payload_json=json.dumps(payload or {}, ensure_ascii=False, default=str),
+            )
+            session.add(row)
+            await session.flush()          # 拿到自增 seq 与 ts 默认值
+            row.prev_hash = await _prev_hash_for(session, row.seq)
+            row.hash = _row_hash(row, self._secret)
+            await session.flush()
+            return row.seq
+
+
+async def _prev_hash_for(session: AsyncSession, seq: int) -> str:
+    """本行的 prev_hash := `seq-1` 那一行的 hash；上一行不存在就是空串。
+
+    与 `verify_chain()` 里的连续性规则是同一件事的两种写法，两处必须一致。
+    """
+    if seq <= 1:
+        return ""
+    prev = (await session.scalars(
+        select(AuditEvent).where(AuditEvent.seq == seq - 1)
+    )).one_or_none()
+    if prev is None:
+        # 中间被删过洞（或首行不是 1）：按"上一行不存在"处理，校验侧同样如此。
+        return ""
+    return prev.hash or ""
+
+
+async def verify_chain(session: AsyncSession, secret: str | None = None) -> ChainReport:
+    """全量重算校验：prev_hash 连续性 + 每行 HMAC。
+
+    只依赖从库里读出来的行，不碰任何写会话的 identity map —— 否则"重启后再也验不过"
+    这类问题根本测不出来。成本是 O(全表)，见 docs/KNOWN_GAPS.md（要上 checkpoint）。
+    """
+    key = resolve_secret(secret)
+    rows = list((await session.scalars(
+        select(AuditEvent).order_by(AuditEvent.seq.asc())
+    )).all())
+    last_seq: int | None = None
+    last_hash = ""
+    for row in rows:
+        expected_prev = last_hash if (last_seq is not None and row.seq == last_seq + 1) else ""
+        if row.prev_hash != expected_prev or _row_hash(row, key) != row.hash:
+            return ChainReport(ok=False, broken_at=row.seq, total=len(rows))
+        last_seq, last_hash = row.seq, row.hash
+    return ChainReport(ok=True, broken_at=None, total=len(rows))
+
+
+__all__ = [
+    "ChainAuditLogger",
+    "ChainReport",
+    "resolve_secret",
+    "verify_chain",
+]

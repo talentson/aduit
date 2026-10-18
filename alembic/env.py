@@ -15,8 +15,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 # 于是 autogenerate 与 baseline 都漏掉它们；`app/models/__init__.py` 又是空的，
 # 单 `import app.models` 也注册不上，必须逐个模块导入。
 # Phase 1 Task 3 的 audit_models（audit_findings）同理，必须在这里显式导入
-# 才会进迁移元数据（R2）；audit_events 由 Task 4 在自己的修订里追加。
-import app.infrastructure.audit_models  # noqa: F401  (audit_findings)
+# 才会进迁移元数据（R2）；Task 4 的 audit_events 在同一个模块里，一并被覆盖。
+import app.infrastructure.audit_models  # noqa: F401  (audit_findings / audit_events)
 import app.infrastructure.models  # noqa: F401  (users/projects/... 共 11 张表)
 import app.models.feedback  # noqa: F401  (feedbacks)
 import app.models.survey  # noqa: F401  (nps_surveys)

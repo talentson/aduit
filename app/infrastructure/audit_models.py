@@ -15,14 +15,17 @@ app/api/bid_review.py 的模块级 dict 里，进程重启或崩溃即静默清�
 这样 `list_findings(session, project_id=detection_id)` 才能成为历史端点的查找路径。
 这是有意留下的债，Phase 2 要把它拆成 `project_id` / `run_id` 两列。
 
-本迁移只建 `audit_findings`；`audit_events`（审计轨迹）由 Task 4 在自己的修订里加。
+`audit_events` 是防篡改审计轨迹（Phase 1 Task 4 / docs/KNOWN_GAPS.md P1-1）：每行的
+HMAC 覆盖自身全部字段 + 上一行的 hash，所以改内容、删中间行、换密钥都会让
+`app/services/chain_audit.verify_chain()` 报 broken_at。建表在迁移
+`2026_10_18_audit_events_chain` 里。
 """
 from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, DateTime, Index, String, Text
+from sqlalchemy import Boolean, DateTime, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.database import Base
@@ -34,6 +37,21 @@ def _uuid() -> str:
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+def _utcnow_naive() -> datetime:
+    """UTC 但去掉 tzinfo —— 只给 `audit_events.ts` 用。
+
+    列类型是 `DateTime`（不带 timezone=True），SQLite 读回来一定是 naive。
+    如果默认值是 tz-aware 的 `_utcnow()`，写入侧与读回侧的 `isoformat()` 就不相等，
+    而哈希体里正好用了这个串（`app/services/chain_audit._row_hash`），于是
+    **每一条正常的链都会被验成篡改**（Task 4 裁定的 R2）。
+
+    为什么不动 `_utcnow()`：`AuditFinding.created_at` 已经用它落过库，改默认值等于
+    悄悄改掉 Task 3 已存的语义；R2 明确要求"留着 `_utcnow`，另加 naive 版本"。
+    读回来依旧是 naive UTC，所以 `ts` 列的值在任何方言下都是同一个瞬间。
+    """
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 class AuditFinding(Base):
@@ -66,3 +84,34 @@ class AuditFinding(Base):
     reviewed: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     created_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
+class AuditEvent(Base):
+    """防篡改审计轨迹。链式哈希的算法与约定见 `app/services/chain_audit.py`。
+
+    `seq` 就是链的顺序本身：`prev_hash` 指向"seq-1 那一行"，所以并发写不会把链分叉
+    （SQLite 单写锁让"分配 seq"与"读上一行"天然串行；PG 侧需要数据库级建议锁，已记
+    docs/KNOWN_GAPS.md）。尾部截断——删掉最后一行——单看这张表验不出来，同一条清单
+    里也记了这条局限。
+    """
+
+    __tablename__ = "audit_events"
+
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # naive UTC，理由见 _utcnow_naive()（R2 的时区陷阱）。
+    ts: Mapped[datetime] = mapped_column(DateTime, default=_utcnow_naive, index=True)
+    action: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
+    user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    username: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    resource: Mapped[str] = mapped_column(String(200), default="")
+    path: Mapped[str] = mapped_column(String(300), default="")
+    method: Mapped[str] = mapped_column(String(10), default="")
+    status_code: Mapped[int] = mapped_column(Integer, default=200)
+    # 变长上下文全折进这里：ip / user_agent / request_id / duration_ms 以及原 JSONL
+    # 记录的 extra（R3：这几项今天就在写，落库时不能丢）。payload 已在哈希体内。
+    payload_json: Mapped[str] = mapped_column(Text, default="{}")
+    prev_hash: Mapped[str] = mapped_column(String(64), default="")
+    # NOT NULL 但默认空串：写链要两趟 flush（先 INSERT 拿到自增 seq，再回填 hash），
+    # 没有 default 时第一趟 INSERT 直接撞 NOT NULL 约束。两趟在同一事务里完成，
+    # 所以提交后库里不存在空 hash 的行。
+    hash: Mapped[str] = mapped_column(String(64), nullable=False, default="")
