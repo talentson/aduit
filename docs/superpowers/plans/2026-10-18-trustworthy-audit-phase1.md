@@ -379,7 +379,7 @@ Expected: PASS（若端点名不同，以 `app/api/analysis.py` 实际路径为�
   `record_findings(session, *, project_id, module, kind, items, source_meta, user_id) -> list[str]`、
   `list_findings(session, *, project_id=None, module=None, limit=100) -> list[AuditFinding]`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 # tests/test_finding_persistence.py
@@ -410,12 +410,12 @@ async def test_findings_survive_session_and_are_queryable() -> None:
     assert rows[0].source == "rule_engine"
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `.venv/Scripts/python.exe -m pytest tests/test_finding_persistence.py -q -p no:cacheprovider`
 Expected: FAIL — `ModuleNotFoundError: app.services.finding_service`
 
-- [ ] **Step 3: 定义模型**
+- [x] **Step 3: 定义模型**
 
 ```python
 # app/infrastructure/audit_models.py
@@ -466,7 +466,7 @@ class AuditFinding(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, index=True)
 ```
 
-- [ ] **Step 4: 写服务层**
+- [x] **Step 4: 写服务层**
 
 ```python
 # app/services/finding_service.py
@@ -530,7 +530,7 @@ async def list_findings(
     return list((await session.scalars(stmt)).all())
 ```
 
-- [ ] **Step 5: 生成并检查迁移**
+- [x] **Step 5: 生成并检查迁移**
 
 ```bash
 DATABASE_URL="sqlite+aiosqlite:///C:/Users/admin/backups/_mig_dev.db" .venv/Scripts/python.exe -X utf8 -m alembic revision --autogenerate -m "audit trust tables"
@@ -538,7 +538,7 @@ DATABASE_URL="sqlite+aiosqlite:///C:/Users/admin/backups/_mig_dev.db" .venv/Scri
 ```
 Expected: 生成的迁移含 `op.create_table('audit_findings'...)`；若 autogenerate 看不到新表，先确认 `alembic/env.py` 已 `import app.infrastructure.audit_models  # noqa: F401`。
 
-- [ ] **Step 6: 把 bid_review 的三类结论改为写库**
+- [x] **Step 6: 把 bid_review 的三类结论改为写库**
 
 `app/api/bid_review.py` 中 `_collusion_records` / `_compliance_records` / `_detection_results` 的写入点替换为
 `await record_findings(session, project_id=..., module="bid_review", kind="collusion|compliance|detection", items=..., source_meta={"source": "rule_engine", "llm_provider": "none"}, user_id=user["id"])`；
@@ -552,7 +552,7 @@ grep -n "_collusion_records\[\|_compliance_records\[\|_detection_results\[" app/
 每个 `_<dict>[rid] = <payload>` 形式对应一次 `record_findings(...)`：`project_id` 取该端点请求体/路径里已有的项目标识，`items` 取 `<payload>` 中的 `issues`/`results` 列表（若该 payload 没有列表字段，就把整个 dict 作为单条 `items=[{"issue": <它的标题字段>, "severity": <它的严重度字段>, ...}]` 传入），`kind` 按字典名映射 `collusion|compliance|detection`。
 读取点用 `list_findings`。字典保留为**只读缓存**并在提交说明里注明；一个任务内不要迁完全部 11 个 dict（其余留给 Phase 2）。
 
-- [ ] **Step 7: 回归测试**
+- [x] **Step 7: 回归测试**
 
 ```python
 def test_findings_endpoint_lists_persisted_rows(client, auth_headers) -> None:
@@ -564,7 +564,7 @@ def test_findings_endpoint_lists_persisted_rows(client, auth_headers) -> None:
 Run: `.venv/Scripts/python.exe -m pytest tests/test_finding_persistence.py tests/test_bid_collusion_algorithms.py -q -p no:cacheprovider`
 Expected: PASS
 
-- [ ] **Step 8: 全量门禁 + 提交**
+- [x] **Step 8: 全量门禁 + 提交**
 
 提交信息 `feat(db): 审计结论落库，取代进程内存存储（P1 内存态风险）`。
 
