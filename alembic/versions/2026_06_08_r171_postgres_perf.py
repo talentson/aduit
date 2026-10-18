@@ -18,9 +18,9 @@
 """
 from __future__ import annotations
 
-from alembic import op
 import sqlalchemy as sa
 
+from alembic import op
 
 revision = "2026_06_08_r171_postgres_perf"
 down_revision = "0001_baseline_schema"

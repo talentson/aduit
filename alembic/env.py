@@ -9,10 +9,17 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
+# 关键：alembic 只能看到"已被 import 的"模型。此前这里只导入
+# app.infrastructure.models，而 feedbacks / nps_surveys 两张表的模型定义在
+# app/models/ 下（该目录曾被 .gitignore 的裸 `models/` 规则整个忽略过），
+# 于是 autogenerate 与 baseline 都漏掉它们；`app/models/__init__.py` 又是空的，
+# 单 `import app.models` 也注册不上，必须逐个模块导入。
+import app.infrastructure.models  # noqa: F401  (users/projects/... 共 11 张表)
+import app.models.feedback  # noqa: F401  (feedbacks)
+import app.models.survey  # noqa: F401  (nps_surveys)
 from alembic import context
-
 from app.core.config import Settings
-from app.infrastructure.models import Base
+from app.infrastructure.database import Base
 
 config = context.config
 
@@ -20,6 +27,27 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 target_metadata = Base.metadata
+
+# 这 7 个索引由 2026_06_08_r171_postgres_perf / 2026_06_23_knowledge_title_idx
+# 直接建在库上，模型里并没有声明（其中 trgm 是 PostgreSQL 专有的，SQLite 侧无法表达）。
+# alembic 的比对规则是"库里有、模型没有 => 建议 drop"，于是 `alembic check` 永远报
+# 7 处漂移、退出码非零，漂移门禁就等于没有。这里显式把它们登记为"由迁移管理"，
+# 不再参与比对；新增此类索引时应同步维护本清单，或改为在模型里声明。
+_MIGRATION_ONLY_INDEXES = {
+    "idx_knowledge_items_title",
+    "ix_knowledge_category_created",
+    "ix_knowledge_title_trgm",
+    "ix_projects_status_updated",
+    "ix_reports_project_created",
+    "ix_users_email",
+    "ix_workpapers_project_status",
+}
+
+
+def _include_object(obj, name, type_, reflected, compare_to) -> bool:
+    if type_ == "index" and (name or "") in _MIGRATION_ONLY_INDEXES:
+        return False
+    return True
 
 
 def run_migrations_offline() -> None:
@@ -29,6 +57,7 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        include_object=_include_object,
     )
 
     with context.begin_transaction():
@@ -36,10 +65,28 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata)
+    # 迁移串行化：生产 compose 同时起 api + celery-worker + celery-beat，
+    # K8s 又是 replicas: 2，每个容器启动都跑一次 `alembic upgrade head`。
+    # 没有锁时两个容器会并发执行同一批 DDL（重复建表/建索引、alembic_version
+    # 写入交错）。用 PostgreSQL 会话级 advisory lock 串行化；SQLite 单文件库
+    # 由 WAL + busy timeout 承担，且 docker-entrypoint 只在容器内跑一次。
+    dialect = connection.dialect.name
+    lock_key = 48271953
+    if dialect == "postgresql":
+        connection.exec_driver_sql(f"SELECT pg_advisory_lock({lock_key})")
 
-    with context.begin_transaction():
-        context.run_migrations()
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        include_object=_include_object,
+    )
+
+    try:
+        with context.begin_transaction():
+            context.run_migrations()
+    finally:
+        if dialect == "postgresql":
+            connection.exec_driver_sql(f"SELECT pg_advisory_unlock({lock_key})")
 
 
 async def run_async_migrations() -> None:

@@ -137,8 +137,8 @@
 | N9 | `nginx` conf 写 `${MAX_UPLOAD_SIZE:-50m}`，但文件直挂 `/etc/nginx/conf.d/default.conf`（nginx 只对 `templates/*.template` 做 envsubst）→ `nginx -t` 失败，而它正是 nginx 服务的 healthcheck，进而卡死 backend 的 `depends_on: service_healthy` | `deploy/nginx/audit-system.conf:92`、`docker-compose.prod.yml:12,20` | ✅ 已改为固定 `50m` 并注明可配置化的正确做法 |
 | N10 | `Dockerfile` 在 `FROM python:${PYTHON_VERSION:-3.12}-slim` 之前没有 `ARG PYTHON_VERSION` | `Dockerfile:30,54` | ✅ 已补 `ARG` 声明（与 `.python-version` 对齐） |
 | N11 | `.dockerignore` 未排除 `.worktrees/`(1.24GB)、`models/`(1.22GB)、`backups/`、`资源收集/`、`node_modules/` → 构建上下文 3GB+ | `.dockerignore`（修复前） | ✅ 已补全；保留 `frontend/` 与 `frontend/package-lock.json`，因 `Dockerfile.prod` 的 node 阶段要 COPY 它们 |
-| N12 | **生产库建不出任何表**：production 禁用 `create_all` 只做 `SELECT 1`，而 4 个 alembic 迁移的 `create_table` 计数为 0（baseline `upgrade()` 是 `pass`）；`docker-entrypoint.sh:10` 的 `alembic upgrade head \|\| echo "Migration skipped"` 又把失败变成噪声 | `app/infrastructure/database.py:111-131`、`alembic/versions/0001_baseline_schema.py:16-25` | ⏳ 待处理：需 autogenerate 出真实 baseline；另 `migrations/versions/001,002` 是第二套并行迁移目录，归属不明 |
-| N13 | 开发库 `alembic_version` 停在 `2026_06_23_knowledge_title_idx`（落后 head），但 `projects.audit_type` 已存在 —— 说明该列由 `_migrate_sqlite_columns()` 临时补，schema 与 alembic 记录脱钩 | `data/audit.db`、`app/infrastructure/database.py:122` | ⏳ 随 N12 一并处理 |
+| N12 | **生产库建不出任何表**：production 禁用 `create_all` 只做 `SELECT 1`，而 4 个 alembic 迁移的 `create_table` 计数为 0（baseline `upgrade()` 是 `pass`）；`docker-entrypoint.sh:10` 的 `alembic upgrade head \|\| echo "Migration skipped"` 又把失败变成噪声 | `app/infrastructure/database.py:111-131`、`alembic/versions/0001_baseline_schema.py` | ✅ 2026-10-18 已修：0001 改为由 autogenerate 生成的真实 schema（13 张表 + 38 个索引），entrypoint 去掉 `\|\| echo`（迁移失败即启动失败），`alembic/env.py` 加 PostgreSQL advisory lock 解决多副本并发迁移。实测：全新 SQLite 库 `alembic upgrade head` → 13 张表、`ENV=production` 启动应用、`/api/v1/projects` 与 `/readyz` 均 200；`alembic check` exit 0。CI 新增阻断性 schema 门禁（干净 PG 库 + 断言表数 ≥13），这也是 baseline 首次在 PG 方言上被验证 |
+| N13 | 开发库 `alembic_version` 停在 `2026_06_23_knowledge_title_idx`（落后 head），但 `projects.audit_type` 已存在 —— 该列由 `_migrate_sqlite_columns()` 临时补，schema 与 alembic 记录脱钩 | `data/audit.db`、`app/infrastructure/database.py:122` | ✅ 已消解：后续索引/加列迁移本身幂等，且 0001 现在包含全表；已 stamp 的存量库不会重跑 baseline，只补跑尾部迁移，结果与 `_migrate_sqlite_columns` 的补丁一致 |
 | N14 | `chromadb>=0.4,<0.5` 的传递依赖 `chroma-hnswlib==0.7.3` 无 cp312 / win_amd64 wheel（0.7.5 才有） | 本机 `uv pip install -e ".[dev]"` 失败实录 | ⏳ Windows 上按 README 的步骤装不起来，需 MSVC Build Tools 或调整版本；CI(Linux) 不受影响 |
 | N15 | 向量检索实际为空：配置指向的 `./data/chroma` 有 **0 条向量**，1,384 条的旧索引躺在无人使用的 `vector_db/`；embedding 失败退化为零向量/哈希向量且 `store.py` 静默返回 `[]` | `app/core/config.py:300`、`app/knowledge/store.py:140-149`、`embedder.py:69-70,141-164` | ⏳ 待重建索引 + 失败改为显式报错 |
 | N16 | Mock 来源被标成真实来源：`MockProvider` 把正则命中写成 `"source": "llm"`，且无 API key 时启动自动降级到 mock | `app/infrastructure/llm/mock.py:43`、`manager.py:433-438` | ⏳ 政府审计场景的高风险项：生产禁止降级，输出必须带真实 provenance |
@@ -157,6 +157,9 @@
 | N24 | 运行时产物被跟踪：`data/uvicorn*.out`(最大 4.2MB)、`data/frontend_sdk/`(文档本标注为生成产物)、`frontend/stats.html`(2.1MB)、`data/test_backups/` 等；`audit_models/*.joblib` 仍在库 | ✅ 已从索引移除（`data/` 跟踪文件 47 → 14）；`.joblib` 待议 |
 | N25 | 依赖声明双源：`requirements.txt`(49 条，含 paddle 与 pytest) 与 `pyproject [project].dependencies`(44 条) 手工同步，实测重叠部分约束完全一致；无 lockfile | ⏳ 版本区间而非精确锁定，`pip-audit` 的判定因此不稳定 |
 | N26 | `资源收集/` 有 **7,108 个被跟踪文件（占全仓 7,885 的 90%）**，为含真实企业与个人名称的审计报告语料 | ⏳ **推送前置阻断项**：需迁出 git 或转加密存储；本轮按用户决定维持跟踪状态不变 |
+| N32 | 迁移机制有**三套并存**：`alembic/`（唯一被 entrypoint/deploy.sh 使用，但 baseline 是空的）、`migrations/versions/*.py`（2 个孤儿文件，`script_location=alembic` 根本不会加载它）、`scripts/migrations/*.sql` + `scripts/run_migrations.py`（自造 runner，读 `scripts/migrations/*.sql`），外加第 4 条 ad-hoc 建表路径 `scripts/create_workpaper_tables.py` | 均为 0 处引用（`scripts/deploy.sh` 里的同名函数是 shell 里直接调 alembic） | ✅ 已归一到 alembic 一套：上述四项全部从版本库移除（内容仍在 git 历史，需要时可取回） |
+| N33 | 被移除的 `scripts/migrations/001_initial_postgres_schema.sql` 描述的是 **26 张表**的 v6 设计（roles / permissions / audit_logs / bank_transactions / ocr_tasks / regulations / document_versions …），而当前 ORM 只有 **13 张**。二者只差 `users/projects/evidences` 等少数交集 —— 说明这批表从未被迁进现行 schema，任何依赖它们的代码都不可能工作 | 对比脚本：`CREATE TABLE` 提取 vs `__tablename__` | ⏳ 记录备查。若将来要恢复 roles/permissions 等能力，必须重新建模并写迁移，而不是"找回那个 SQL 文件" |
+| N34 | `alembic check` 报 7 处"应删除索引"（`ix_users_email`、`ix_knowledge_title_trgm` 等）：它们由后两个迁移直接建在库上、模型里没声明，导致漂移门禁永远非零 | `alembic/env.py` | ✅ 已在 env.py 用 `include_object` + 显式清单登记为"由迁移管理"，`alembic check` 现 exit 0。清单是可维护性负债：新增此类索引要么进清单，要么在模型里声明 |
 
 ### 角色分级（2026-10-17，P1-3 的第一步）
 
@@ -184,6 +187,9 @@
 | `pytest tests/ --collect-only` | 758 项，2.8s |
 | `pytest tests/ -m "not slow"` | **790 passed / 0 failed / 6 deselected，358.83s**（含本轮新增的 18 条授权回归） |
 | `python scripts/check_type_debt.py` | 606/2856 (21.2%) |
+| `alembic upgrade head`（全新空库） | 13 张表 + 44 个 `ix_*` 索引，stamp 落在 head；`ENV=production` 下应用启动、`/readyz` `/api/v1/projects` `/api/v1/knowledge/items` 均 200 |
+| `alembic downgrade base`（同一库） | exit 0，库内只剩 `alembic_version`；再次 `upgrade head` 恢复 13 张表。注：autogenerate 生成的 downgrade 是"逐条 drop_index + drop_table"，实测会抛 `no such index: ix_reports_status`（索引已随表删除），已改为按建表反序 drop_table |
+| `alembic check`（同上库） | exit 0，No new upgrade operations detected |
 | `tsc --noEmit`（frontend） | 通过；`vitest run` 16 failed / 55 passed / 1 skipped |
 
 ---

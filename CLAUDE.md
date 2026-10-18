@@ -52,8 +52,20 @@ python scripts/check_type_debt.py         # 类型注解债务统计
 ```bash
 alembic upgrade head                      # 运行迁移
 alembic revision --autogenerate -m "..."  # 生成迁移
+alembic check                             # 漂移门禁（CI 阻断；非 0 即模型与库不一致）
 alembic downgrade -1                      # 回滚一步
 ```
+
+> **schema 的唯一来源是 alembic**（2026-10-18 起）。`0001_baseline_schema` 含全部
+> 13 张表；production 下 `Database.init()` 明确禁用 `create_all`，只验连通性。
+> 新增模型必须做两件事，否则迁移看不见它：
+> 1. 在 `alembic/env.py` 里 import 该模型模块（`app/models/` 不会被自动发现，
+>    它的 `__init__.py` 是空的）；
+> 2. 写一个真实迁移，不要依赖 `create_all` 兜底。
+> 只有在迁移里直接建、而模型里不声明的索引，要登记进 `env.py` 的
+> `_MIGRATION_ONLY_INDEXES`，否则 `alembic check` 会一直建议 drop 它们。
+> 多副本并发迁移由 env.py 的 PostgreSQL advisory lock 串行化；
+> `docker-entrypoint.sh` 里迁移失败会直接终止启动。
 
 ### 健康检查 (启动后)
 ```bash

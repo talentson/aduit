@@ -52,8 +52,11 @@ jobs:
           pip install safety python-dotenv
 
       - name: Run ruff (linting)
+        # 范围从 app/ 扩到 tests/ 与 alembic/：三者当前都是 0 错误。
+        # scripts/ 有 595 处（多为一次性脚本的历史 W293/UP038），本次不纳入，
+        # 避免把无关噪声塞进这条阻断门禁。
         run: |
-          ruff check app/ --output-format=github
+          ruff check app/ tests/ alembic/ --output-format=github
 
       - name: Run mypy (type checking)
         run: |
@@ -281,7 +284,7 @@ jobs:
       - name: Create test environment file
         run: |
           cat > .env.test << EOF
-          DATABASE_URL=postgresql://test_user:test_password@localhost:5432/test_db
+          DATABASE_URL=postgresql+asyncpg://test_user:test_password@localhost:5432/test_db
           SECRET_KEY=ci-integration-test-secret-key-32chars-minimum
           ENV=test
           DEBUG=false
@@ -289,6 +292,31 @@ jobs:
           LLM_PROVIDER=mock
           LLM_FALLBACK_PROVIDER=mock
           EOF
+
+      # Schema 门禁（阻断）。这一步缺位正是 N12 长期无人发现的原因：
+      # baseline 迁移是空的 + 生产禁用 create_all，于是 `alembic upgrade head`
+      # 对全新库返回成功却建不出任何表。
+      # 这里用一个干净的数据库跑完整链条，并断言表数量；顺带首次在 PostgreSQL
+      # 方言上验证 baseline 的 DDL（本地只有 SQLite，渲染结果无法在开发机确认）。
+      # 注：.env.test 里的 DATABASE_URL 此前写成 postgresql://，会被 config.py 的
+      # 驱动校验拒绝（只接受 sqlite+aiosqlite:/// 与 postgresql+asyncpg://），已修正。
+      - name: Alembic schema gate (fresh PostgreSQL)
+        env:
+          DATABASE_URL: postgresql+asyncpg://test_user:test_password@localhost:5432/schema_gate
+          SECRET_KEY: ci-schema-gate-secret-key-32-chars-min
+          ENV: production
+          CORS_ORIGINS: https://audit.example.gov.cn
+          DEFAULT_ADMIN_PASSWORD: Gate!Passw0rd123
+        run: |
+          set -euo pipefail
+          PGPASSWORD=test_password psql -h localhost -U test_user -d test_db \
+            -v ON_ERROR_STOP=1 -c 'CREATE DATABASE schema_gate OWNER test_user;'
+          alembic upgrade head
+          alembic check
+          n=$(PGPASSWORD=test_password psql -h localhost -U test_user -d schema_gate -t -A \
+              -c "select count(*) from information_schema.tables where table_schema='public' and table_name<>'alembic_version';")
+          echo "tables created by migrations: $n"
+          test "$n" -ge 13 || { echo "::error::迁移未能建出完整表结构（期望 >=13，实际 $n）"; exit 1; }
 
       # P0 修复: 原为 `pytest tests/integration/ -v --tb=short`，但该目录不存在
       # —— pytest 会以 "no tests collected" (exit 4) 失败；而本 job 又是

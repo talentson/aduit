@@ -6,8 +6,12 @@ export PORT="${PORT:-8000}"
 echo "Starting application on port ${PORT}..."
 
 # 数据库迁移
+# 不再写成 `alembic upgrade head || echo "Migration skipped"`：那会在迁移真的
+# 失败时（连不上库、DDL 报错、版本链断裂）照常把服务拉起来，让"带着空 schema
+# 或落后 schema 运行"成为静默常态。set -e 已生效，迁移失败即启动失败。
+# 多副本/多容器并发执行由 alembic/env.py 的 PostgreSQL advisory lock 串行化。
 echo "Running database migrations..."
-alembic upgrade head || echo "Migration skipped (no DB or already up-to-date)"
+alembic upgrade head
 
 # 数据目录
 mkdir -p /app/data /app/data/chroma /app/output /app/logs

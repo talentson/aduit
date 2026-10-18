@@ -6,9 +6,9 @@ Create Date: 2026-06-23
 """
 from __future__ import annotations
 
-from alembic import op
 import sqlalchemy as sa
 
+from alembic import op
 
 revision = "2026_06_23_knowledge_title_idx"
 down_revision = "2026_06_08_r171_postgres_perf"
@@ -33,7 +33,7 @@ def _existing_indexes(bind: sa.engine.Connection, table: str) -> set[str]:
 
 def upgrade() -> None:
     bind = op.get_bind()
-    
+
     # 为 knowledge_items.title 添加 B-tree 索引
     if _table_columns(bind, "knowledge_items") and "title" in _table_columns(bind, "knowledge_items"):
         if "idx_knowledge_items_title" not in _existing_indexes(bind, "knowledge_items"):
@@ -48,7 +48,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     bind = op.get_bind()
     inspector = sa.inspect(bind)
-    
+
     if "knowledge_items" in inspector.get_table_names():
         if "idx_knowledge_items_title" in _existing_indexes(bind, "knowledge_items"):
             op.drop_index("idx_knowledge_items_title", table_name="knowledge_items")

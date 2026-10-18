@@ -13,8 +13,9 @@ Create Date: 2026-07-26
 
 对 SQLite ADD COLUMN 做幂等处理（列已存在则跳过）。
 """
-from alembic import op
 import sqlalchemy as sa
+
+from alembic import op
 
 revision = "2026_07_26_project_audit_type"
 down_revision = "2026_06_23_knowledge_title_idx"
