@@ -125,12 +125,39 @@ def _clip(value: str | None, field: str) -> str | None:
 
 @dataclass(frozen=True)
 class ChainReport:
+    """一次全量重算的结论。
+
+    三个字状各有分工，混起来就会造假（修复轮 FIX-B）：
+
+      - `ok`：**只表示"没有发现被破坏的痕迹"**。它不等于"这份轨迹可用"。
+      - `total`：验了多少行。
+      - `empty`（由 `total` 派生，不是构造参数 —— 省得有人传错）：整张表一行都没有。
+        "留痕被删空"是破坏力最大的篡改，而它在 `audit_events` 里和"刚装好、还没写过
+        审计"长得一模一样；把 `total=0` 印成"链完整"等于让这种破坏把门禁点成绿灯。
+        所以这里把它单独成态，由 CLI / `POST /audit-events/verify` 的消费方按
+        **非绿**处理（CLI 默认非零退出，只有显式 `--allow-empty` 才放行）。
+
+    为什么不顺手把 `ok` 在空表时翻成 False：`ok=False` 在别处意味着"验出了断点"，
+    而空表**什么都没验出来**——把"没有证据"和"有罪证据"塞进同一个布尔，运维读不出
+    区别，`broken_at` 也无处可指。诚实的做法是多给一个状态，而不是改老状态的含义。
+    """
+
     ok: bool
     broken_at: int | None
     total: int
 
+    @property
+    def empty(self) -> bool:
+        """没有任何可校验的留痕（与"链完整"是两件事）。"""
+        return self.total == 0
+
     def to_dict(self) -> dict[str, Any]:
-        return {"ok": self.ok, "broken_at": self.broken_at, "total": self.total}
+        return {
+            "ok": self.ok,
+            "broken_at": self.broken_at,
+            "total": self.total,
+            "empty": self.empty,
+        }
 
 
 def resolve_secret(secret: str | None = None) -> str:
@@ -212,6 +239,10 @@ async def verify_chain(session: AsyncSession, secret: str | None = None) -> Chai
 
     只依赖从库里读出来的行，不碰任何写会话的 identity map —— 否则"重启后再也验不过"
     这类问题根本测不出来。成本是 O(全表)，见 docs/KNOWN_GAPS.md（要上 checkpoint）。
+
+    空表：`ok=True / total=0 / empty=True`。库里没有行就没有"被破坏的痕迹"，所以 ok
+    不翻 False；但**结论不能当成合规**，"没有留痕"这件事由 `empty` 承载，CLI 与 API
+    都必须把它单独显示、单独给非零退出码（FIX-B）。
     """
     key = resolve_secret(secret)
     rows = list((await session.scalars(

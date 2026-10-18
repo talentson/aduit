@@ -2,15 +2,21 @@
 """离线校验审计链：`python scripts/verify_audit_chain.py`（Phase 1 Task 4 / P1-1）。
 
 给合规检查与 CI 用的只读入口：连 `settings.database_url`，把 `audit_events` 整条链
-重算一遍，打印 `total / ok / broken_at`，并按退出码给结论。
+重算一遍，打印 `total / ok / broken_at / empty`，并按退出码给结论。
 
-    0 = 链完整（ok=True）
+    0 = 链完整且有留痕（ok=True 且 total>0；空表要拿 0 必须显式 `--allow-empty`）
     1 = 链断（ok=False，会指出断在哪一行 seq）
     2 = 没法校验（密钥不可用 / 表不存在 / 连不上库）
+    3 = 没有留痕可校验（audit_events 是空表）
 
 第 2 类一定要和"断链"分开（裁定 R9）：密钥没配好时每一行都会算出不匹配的哈希，
 若照实回 ok=False，运维读到的是"有人篡改了审计"，而真因是自己没配 SECRET_KEY。
 所以这两种情况都非零退出并说清楚，绝不给出假的"篡改"结论。
+
+第 3 类是修复轮 FIX-B 加的：`total=0` 过去会打印"链完整"并退 0，于是"把整张表删空"
+——破坏力最大的那一种篡改——反而把合规门禁点成绿灯，而且和"刚装好的新库"完全无法
+区分。空表**不是**"验出了问题"（`ok` 仍然 True，因为确实没发现断点），但绝不是绿灯，
+默认非零退出；确属新装库/CI 引导时显式加 `--allow-empty` 放行。
 
 密钥默认取 `settings.secret_key`（与写入侧同一个来源）；空/纯空白一律拒绝启动。
 本脚本**从不打印密钥**。`--details` 的逐行明细默认不含哈希值，要看哈希得再加
@@ -19,6 +25,7 @@
 用法示例：
     python scripts/verify_audit_chain.py
     python scripts/verify_audit_chain.py --details
+    python scripts/verify_audit_chain.py --allow-empty   # 新装库/CI 引导：认可"暂无留痕"
     DATABASE_URL=postgresql+asyncpg://... python scripts/verify_audit_chain.py --json
 """
 from __future__ import annotations
@@ -41,6 +48,7 @@ from app.services.chain_audit import ChainReport, resolve_secret, verify_chain
 EXIT_OK = 0
 EXIT_BROKEN = 1
 EXIT_CANNOT_VERIFY = 2
+EXIT_NO_TRAIL = 3
 
 
 def _mask_url(url: str) -> str:
@@ -130,9 +138,24 @@ async def _run(args: argparse.Namespace) -> int:
         print(f"目标库      : {_mask_url(url)}")
         print(f"total       : {report.total}")
         print(f"ok          : {report.ok}")
+        print(f"empty       : {report.empty}")
         print(f"broken_at   : {report.broken_at}")
-        if report.ok:
-            print("结论        : 链完整，没有发现篡改痕迹。")
+        if report.empty:
+            # FIX-B：这三种状态必须能被区分开 —— 验过没事 / 断在第几行 / 根本没有留痕。
+            print(
+                "结论        : 没有留痕可校验 —— audit_events 是空表（0 行）。"
+                "无留痕 ≠ 链完整：整张表被删空与刚装好的新库在这张表里一模一样，"
+                "所以这里不给绿灯。"
+            )
+            if args.allow_empty:
+                print("            : 已按 --allow-empty 认可空表（仅适用于刻意的新装库 / CI 引导）。")
+            else:
+                print(
+                    "            : 确属新装库或 CI 首次引导，请显式加 --allow-empty；"
+                    "否则请按「留痕缺失」上报。"
+                )
+        elif report.ok:
+            print(f"结论        : 已校验 {report.total} 行，链完整，没有发现篡改痕迹。")
         else:
             hint = "（见下方明细）" if args.details else "（加 --details 看逐行明细）"
             print(f"结论        : 链在 seq={report.broken_at} 处断开{hint}。")
@@ -146,6 +169,8 @@ async def _run(args: argparse.Namespace) -> int:
                     line += " prev_hash={prev_hash} hash={hash}".format(**item)
                 print(line)
 
+    if report.empty:
+        return EXIT_OK if args.allow_empty else EXIT_NO_TRAIL
     return EXIT_OK if report.ok else EXIT_BROKEN
 
 
@@ -163,6 +188,12 @@ def main(argv: list[str] | None = None) -> int:
         "--show-hashes", action="store_true", help="明细里附带 prev_hash / hash"
     )
     parser.add_argument("--json", action="store_true", help="以 JSON 输出（供 CI 采集）")
+    parser.add_argument(
+        "--allow-empty",
+        action="store_true",
+        help="认可「表里一行都没有」并退 0。默认不认可：空表按「没有留痕可校验」"
+        "非零退出（EXIT_NO_TRAIL=3），因为整表被删空与刚装好的新库同样都是 0 行。",
+    )
     args = parser.parse_args(argv)
     try:
         return asyncio.run(_run(args))

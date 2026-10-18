@@ -283,7 +283,8 @@ async def test_verify_report_shape() -> None:
 
     async with get_container().database().session() as session:
         report = await verify_chain(session, secret=SECRET)
-    assert report.to_dict() == {"ok": True, "broken_at": None, "total": 1}
+    assert report.to_dict() == {"ok": True, "broken_at": None, "total": 1, "empty": False}
+    assert report.empty is False
     # frozen dataclass：报告构造完就不能再被就地改（否则"校验通过"可以被事后涂改）。
     assert "ok=True" in repr(report)
     with pytest.raises(FrozenInstanceError):
@@ -432,6 +433,8 @@ def test_audit_events_routes_are_mounted_and_verify_after_login(
     assert body["ok"] is True, body
     assert body["broken_at"] is None
     assert body["total"] >= 1
+    # FIX-B：API 消费方也要能区分"验过、没事"与"根本没东西可验"。
+    assert body["empty"] is False, body
 
 
 def test_login_survives_when_the_audit_write_fails(
@@ -551,3 +554,104 @@ def test_audit_events_endpoints_are_admin_only(
     assert g.status_code == 403, f"GET /audit-events 对 user 返回了 {g.status_code}"
     v = client.post("/api/v1/audit-events/verify", headers=user_headers)
     assert v.status_code == 403, f"POST /audit-events/verify 对 user 返回了 {v.status_code}"
+
+
+# ─── FIX-B：空链不是"合规"（报告对象 / CLI 三态 / API）───
+
+
+@pytest.fixture
+def cli_module():
+    """按文件路径加载 `scripts/verify_audit_chain.py`（scripts/ 不是包，不能 import）。"""
+    import importlib.util
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parent.parent / "scripts" / "verify_audit_chain.py"
+    spec = importlib.util.spec_from_file_location("verify_audit_chain_cli", script)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _cli_db_url(tmp_path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """把 CLI 指向这个用例自己的临时库（不碰容器、不碰开发库）。"""
+    url = f"sqlite+aiosqlite:///{tmp_path / 'cli.db'}"
+    monkeypatch.setenv("DATABASE_URL", url)
+    get_settings.cache_clear()
+    return url
+
+
+async def _prepare_cli_db(url: str, *, rows: int, tamper_seq: int | None) -> None:
+    """自建引擎灌链（写完 dispose，避免跨事件循环共用连接池）。"""
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+    engine = create_async_engine(url, connect_args={"check_same_thread": False, "timeout": 30})
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(AuditEvent.__table__.create)
+        log = ChainAuditLogger(secret=SECRET)
+        factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        for i in range(rows):
+            async with factory() as session:
+                await log.log(session, action=f"job_{i}", username="t")
+                await session.commit()
+        if tamper_seq is not None:
+            async with factory() as session:
+                await session.execute(
+                    update(AuditEvent).where(AuditEvent.seq == tamper_seq).values(username="attacker")
+                )
+                await session.commit()
+    finally:
+        await engine.dispose()
+
+
+def test_cli_reports_empty_table_as_non_green(tmp_path, monkeypatch, cli_module, capsys) -> None:
+    """FIX-B：删空整张表 = 最彻底的篡改，不能让合规门禁读成绿灯。"""
+    url = _cli_db_url(tmp_path, monkeypatch)
+    asyncio.run(_prepare_cli_db(url, rows=0, tamper_seq=None))
+
+    code = cli_module.main(["--secret", SECRET])
+    out = capsys.readouterr().out
+    assert code == cli_module.EXIT_NO_TRAIL, f"空表却退出了 {code}: {out}"
+    assert code != 0
+    assert "没有留痕" in out, out
+    assert "链完整，没有发现篡改痕迹" not in out, "空表被印成了'链完整'"
+
+    # 刻意的新装库/CI 引导：显式认可空表才给绿灯
+    code_allowed = cli_module.main(["--secret", SECRET, "--allow-empty"])
+    out_allowed = capsys.readouterr().out
+    assert code_allowed == 0
+    assert "--allow-empty" in out_allowed, out_allowed
+
+
+def test_cli_exits_zero_only_for_an_intact_chain(tmp_path, monkeypatch, cli_module, capsys) -> None:
+    url = _cli_db_url(tmp_path, monkeypatch)
+    asyncio.run(_prepare_cli_db(url, rows=3, tamper_seq=None))
+    assert cli_module.main(["--secret", SECRET]) == cli_module.EXIT_OK
+    assert "链完整" in capsys.readouterr().out
+
+
+def test_cli_exits_nonzero_and_names_the_seq_when_tampered(
+    tmp_path, monkeypatch, cli_module, capsys
+) -> None:
+    """验收项：改一条已落库的行 → 非零退出 + 点名 seq。"""
+    url = _cli_db_url(tmp_path, monkeypatch)
+    asyncio.run(_prepare_cli_db(url, rows=3, tamper_seq=2))
+
+    code = cli_module.main(["--secret", SECRET])
+    out = capsys.readouterr().out
+    assert code == cli_module.EXIT_BROKEN, f"篡改后退出码是 {code}: {out}"
+    assert code != 0
+    assert "seq=2" in out, out
+
+
+async def test_empty_chain_is_reported_as_empty_not_compliant() -> None:
+    """报告对象层面：`ok` 仍是"没发现破坏"，"根本没有留痕"必须是另一个状态。"""
+    async with get_container().database().session() as session:
+        report = await verify_chain(session, secret=SECRET)
+    assert report.total == 0
+    assert report.empty is True
+    assert report.to_dict()["empty"] is True
+    # 空表不是"被破坏"，所以 ok 不许被翻成 False —— 但 to_dict 里的 empty 让消费方
+    # 不可能把这份结论当成合规（FIX-B 的取舍写在 ChainReport 的 docstring 里）。
+    assert report.ok is True
