@@ -45,6 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.core.config import get_settings
 from app.services.chain_audit import (
     REASON_SEQ_GAP,
+    REASON_SUSPECTED_KEY_CHANGE,
     ChainReport,
     resolve_secret,
     verify_chain,
@@ -169,6 +170,18 @@ async def _run(args: argparse.Namespace) -> int:
                     f"结论        : 链在 seq={report.broken_at} 处断开 —— seq 不连续，"
                     "它的前一行不在表里。这不是尾部截断那种「看不见」，而是删过之后"
                     "又被续写：最近那段轨迹被替换过。" + hint
+                )
+            elif report.reason == REASON_SUSPECTED_KEY_CHANGE:
+                # FIX-D：换密钥与伪造长得一样（每行 HMAC 都不符），但先查的东西完全不同。
+                print(
+                    f"结论        : 全部 {report.total} 行从 seq={report.broken_at} 起 HMAC 都对不上，"
+                    "而 seq 连续、prev_hash 一路接得上 —— 这更像**签名密钥与写入时不是同一个**"
+                    "（SECRET_KEY 轮换 / 丢失 / 换了环境或换了库），不是有人改写了内容。"
+                )
+                print(
+                    "            : 先核对 SECRET_KEY 的来源与轮换记录再下结论；"
+                    "在此之前不要按「内部人篡改历史」立案。要真正在历史上区分轮换与伪造，"
+                    "需要每行存密钥指纹，见 docs/KNOWN_GAPS.md N49。"
                 )
             else:
                 print(f"结论        : 链在 seq={report.broken_at} 处断开{hint}。")

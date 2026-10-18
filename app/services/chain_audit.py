@@ -285,6 +285,14 @@ async def verify_chain(session: AsyncSession, secret: str | None = None) -> Chai
     这条差异和它需要的处置（写留痕要么用 advisory lock + 独立事务、要么接受洞并改用
     外部锚点判定）已经记在 docs/KNOWN_GAPS.md 的 N46 里，**PG 上线前必须先解决**；
     这里不把检查按方言放宽，因为"放宽后就没证据了"和"误报"同样糟。
+
+    换密钥 ≠ 篡改（修复轮 FIX-D）：`settings.secret_key` 在 `data/.secret_key` 缺失时
+    会自动重新生成（`app/core/config.py`），所以"密钥和写入时不是同一个"是常规运维事件。
+    它的形状很有辨识度：**每一行**的 HMAC 都不符，而 seq 连续、prev_hash 一路接得上。
+    命中这个形状时 `reason="suspected_key_change"`，让运维先去核对密钥来源与轮换记录，
+    而不是直接按"有人伪造了整条链"开调查。要真正在历史上区分"轮换"与"伪造"，得每行存
+    一个密钥指纹（key fingerprint / key_id），那是 schema 改动，已记 docs/KNOWN_GAPS.md
+    **N49**；本轮只做分类，不改表。
     """
     key = resolve_secret(secret)
     rows = list((await session.scalars(
@@ -292,6 +300,8 @@ async def verify_chain(session: AsyncSession, secret: str | None = None) -> Chai
     )).all())
     broken_at: int | None = None
     reason: str | None = None
+    hmac_failures = 0
+    continuity_ok = True          # seq 连续 + 每行 prev_hash 都接得上前一行
     last_seq: int | None = None
     last_hash = ""
     for row in rows:
@@ -300,6 +310,10 @@ async def verify_chain(session: AsyncSession, secret: str | None = None) -> Chai
         expected_prev = last_hash if (last_seq is not None and not gap) else ""
         prev_ok = (not gap) and row.prev_hash == expected_prev
         hash_ok = _row_hash(row, key) == row.hash
+        if not hash_ok:
+            hmac_failures += 1
+        if not prev_ok:
+            continuity_ok = False
         if broken_at is None and not (prev_ok and hash_ok):
             broken_at = row.seq
             if gap:
@@ -309,6 +323,14 @@ async def verify_chain(session: AsyncSession, secret: str | None = None) -> Chai
             else:
                 reason = REASON_HASH_MISMATCH
         last_seq, last_hash = row.seq, row.hash
+    if broken_at is not None and hmac_failures == len(rows) and continuity_ok:
+        # FIX-D：整表每行的 HMAC 都不符，而 seq 连续、prev_hash 一路接得上。
+        # 改内容给不出这个形状（改一行只会让那一行不符），只有"签名密钥与写入时不是
+        # 同一个"才这样 —— 而 settings.secret_key 在文件缺失时会自动重新生成
+        # （app/core/config.py），所以这是常规运维事件，不是伪造事件。
+        # 结论仍然 ok=False：验不了就是没有证据，绝不能报成合规；但 reason 要说清
+        # 该去查什么，别把换钥匙直接写成"内部人改历史"。根治（每行存密钥指纹）见 N49。
+        reason = REASON_SUSPECTED_KEY_CHANGE
     return ChainReport(
         ok=broken_at is None,
         broken_at=broken_at,

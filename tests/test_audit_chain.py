@@ -193,6 +193,60 @@ async def test_wrong_secret_reports_broken_chain() -> None:
     assert report.broken_at == 1
 
 
+async def test_rotated_secret_is_reported_as_key_change_not_forgery() -> None:
+    """FIX-D：`settings.secret_key` 会被自动生成/轮换（config.py），换钥匙不能长得像"有人伪造了整条链"。
+
+    分类依据是形状而不是猜测：每一行的 HMAC 都不符，**而 seq 连续、prev_hash 一路接得上**
+    —— 改内容做不到"每行都不符且链条自洽"，密钥不一致才给得出这个形状。
+    结论仍然 ok=False（验不了就不是合规），但 `reason` 把运维该去查的东西说清楚。
+    """
+    log = ChainAuditLogger(secret=SECRET)
+    async with get_container().database().transaction() as session:
+        for i in range(3):
+            await log.log(session, action=f"job_{i}", username="t")
+
+    async with get_container().database().session() as session:
+        report = await verify_chain(session, secret="rotated-secret-0123456789abcdef")
+    assert report.ok is False, "对不上密钥绝不能报成校验通过"
+    assert report.broken_at == 1
+    assert report.reason == "suspected_key_change", report
+    assert report.to_dict()["reason"] == "suspected_key_change"
+
+
+async def test_tampered_row_is_not_reported_as_key_change() -> None:
+    """FIX-D 的反面：只有一行被改 → 必须是那一行的内容问题，不许推给"密钥换了"。"""
+    log = ChainAuditLogger(secret=SECRET)
+    async with get_container().database().transaction() as session:
+        for i in range(3):
+            await log.log(session, action=f"job_{i}", username="t")
+
+    async with get_container().database().transaction() as session:
+        await session.execute(
+            update(AuditEvent).where(AuditEvent.seq == 2).values(username="attacker")
+        )
+
+    async with get_container().database().session() as session:
+        report = await verify_chain(session, secret=SECRET)
+    assert report.ok is False
+    assert report.broken_at == 2
+    assert report.reason == "hash_mismatch", report
+
+
+def test_cli_rotated_secret_says_key_change_not_tampering(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, cli_module, capsys
+) -> None:
+    """FIX-D：CLI 文本要告诉运维去查密钥轮换，而不是直接开伪造调查。"""
+    url = _cli_db_url(tmp_path, monkeypatch)
+    asyncio.run(_prepare_cli_db(url, rows=3, tamper_seq=None))
+
+    code = cli_module.main(["--secret", "a-rotated-secret-0123456789abc"])
+    out = capsys.readouterr().out
+    assert code != 0, "换了密钥也不许给绿灯"
+    assert code == cli_module.EXIT_BROKEN
+    assert "密钥" in out, out
+    assert "N49" in out, out
+
+
 async def test_payload_json_is_covered_by_the_hash() -> None:
     """payload_json 在哈希体内：偷改 payload（R3 用它装 ip/UA/request_id）必须被发现。"""
     log = ChainAuditLogger(secret=SECRET)
