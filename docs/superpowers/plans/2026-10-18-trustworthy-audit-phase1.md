@@ -74,7 +74,7 @@
 **Interfaces:**
 - Produces：`LLMManager.last_provider: str`（`"openai" | "ollama" | "mock" | "none"`）；`ai_service` 返回 dict 新增 `provenance: {"llm_provider": str, "used_mock": bool, "truncated": bool}`。Task 2/3 依赖这个字段名。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 # tests/test_llm_provenance.py
@@ -94,12 +94,12 @@ def test_mock_issues_are_not_labelled_as_llm() -> None:
     assert all(i["source"] != "llm" for i in issues), "mock 结果不得自称 LLM"
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `.venv/Scripts/python.exe -m pytest tests/test_llm_provenance.py -q -p no:cacheprovider`
 Expected: FAIL — `assert 'llm' == 'mock'`
 
-- [ ] **Step 3: 修 mock 的自述**
+- [x] **Step 3: 修 mock 的自述**
 
 `app/infrastructure/llm/mock.py:43` 改为：
 
@@ -110,7 +110,7 @@ Expected: FAIL — `assert 'llm' == 'mock'`
                 "source": "mock",
 ```
 
-- [ ] **Step 4: manager 记录真实 provider**
+- [x] **Step 4: manager 记录真实 provider**
 
 在 `LLMManager.__init__` 里加 `self.last_provider: str = "none"`；在 `_chat_with_fallback` 每次成功返回前设 `self.last_provider = getattr(provider, "provider_name", "unknown")`；认证失败立即降到 mock 的分支同样记录。然后：
 
@@ -123,7 +123,7 @@ Expected: FAIL — `assert 'llm' == 'mock'`
         }
 ```
 
-- [ ] **Step 5: ai_service 输出真实 source**
+- [x] **Step 5: ai_service 输出真实 source**
 
 `app/services/ai_service.py:606-620` 的合并段改为按 provider 决定标签，并附 provenance：
 
@@ -150,7 +150,7 @@ Expected: FAIL — `assert 'llm' == 'mock'`
             result["source"] = "rule_engine"
 ```
 
-- [ ] **Step 6: 生产不再静默降 mock**
+- [x] **Step 6: 生产不再静默降 mock**
 
 `app/core/config.py:246-249` 改为按环境取值，并在 `model_post_init` 加校验：
 
@@ -170,7 +170,7 @@ Expected: FAIL — `assert 'llm' == 'mock'`
 
 同步 `manager.py:433` 的 `getattr(settings, "llm_auto_fallback_to_mock", True)` → 去掉默认值 True，改为读取已解析好的布尔值。
 
-- [ ] **Step 7: 加两条行为测试并跑绿**
+- [x] **Step 7: 加两条行为测试并跑绿**
 
 ```python
 def test_production_disables_silent_mock_fallback(monkeypatch) -> None:
@@ -196,7 +196,7 @@ def test_dev_keeps_mock_fallback() -> None:
 Run: `.venv/Scripts/python.exe -m pytest tests/test_llm_provenance.py tests/test_core.py -q -p no:cacheprovider`
 Expected: PASS
 
-- [ ] **Step 8: 全量门禁 + 提交**
+- [x] **Step 8: 全量门禁 + 提交**
 
 ```bash
 .venv/Scripts/python.exe -m ruff check app/ tests/ alembic/

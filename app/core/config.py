@@ -242,10 +242,11 @@ class Settings(BaseSettings):
         description="R6: 主 LLM 失败时自动降级,可选 openai/ollama/mock,None 表示不启用",
     )
     # R3: auto 模式 — 若 llm_provider == 'auto' 或 OpenAI 兼容 provider 但无 api_key,
-    #     则自动选用 mock,避免 401 启动看起来 OK 但实际不可用
-    llm_auto_fallback_to_mock: bool = Field(
-        default=True,
-        description="R3: 当 OpenAI 兼容 provider 缺少 api_key 时自动切到 mock,启动即可用",
+    #     则按本开关决定是否降到 mock
+    llm_auto_fallback_to_mock: bool | None = Field(
+        default=None,
+        description="None=按环境决定（开发/测试 True，生产 False）。显式设置可覆盖。"
+        "生产环境静默降级到 mock 会让审计结论变成 canned 文本而无人察觉（N16）。",
     )
     chat_model: str = "gpt-4o-mini"
     ollama_base_url: str = "http://localhost:11434"
@@ -450,7 +451,13 @@ class Settings(BaseSettings):
                 pw_file,
             )
 
-        # 1c. 生产环境强制收紧 CORS
+        # 1c. LLM mock 降级策略：未显式配置时按环境决定
+        # 生产默认禁止静默降到 mock —— 之前它无条件 True，于是"没配 key 也能起服务，
+        # 但所有 AI 结论其实是 canned 文本"（docs/KNOWN_GAPS.md N16）。
+        if self.llm_auto_fallback_to_mock is None:
+            self.llm_auto_fallback_to_mock = not self.is_production
+
+        # 1d. 生产环境强制收紧 CORS
         # P1 修复: cors_allow_origin_regex 的默认值是
         #   https?://(localhost|127\.0\.0\.1)(:\d+)?
         # 字段注释写着"生产环境应设为 None 收紧"，但此前没有任何代码执行这条约束 ——

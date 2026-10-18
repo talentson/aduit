@@ -141,7 +141,7 @@
 | N13 | 开发库 `alembic_version` 停在 `2026_06_23_knowledge_title_idx`（落后 head），但 `projects.audit_type` 已存在 —— 该列由 `_migrate_sqlite_columns()` 临时补，schema 与 alembic 记录脱钩 | `data/audit.db`、`app/infrastructure/database.py:122` | ✅ 已消解：后续索引/加列迁移本身幂等，且 0001 现在包含全表；已 stamp 的存量库不会重跑 baseline，只补跑尾部迁移，结果与 `_migrate_sqlite_columns` 的补丁一致 |
 | N14 | `chromadb>=0.4,<0.5` 的传递依赖 `chroma-hnswlib==0.7.3` 无 cp312 / win_amd64 wheel（0.7.5 才有） | 本机 `uv pip install -e ".[dev]"` 失败实录 | ⏳ Windows 上按 README 的步骤装不起来，需 MSVC Build Tools 或调整版本；CI(Linux) 不受影响 |
 | N15 | 向量检索实际为空：配置指向的 `./data/chroma` 有 **0 条向量**，1,384 条的旧索引躺在无人使用的 `vector_db/`；embedding 失败退化为零向量/哈希向量且 `store.py` 静默返回 `[]` | `app/core/config.py:300`、`app/knowledge/store.py:140-149`、`embedder.py:69-70,141-164` | ⏳ 待重建索引 + 失败改为显式报错 |
-| N16 | Mock 来源被标成真实来源：`MockProvider` 把正则命中写成 `"source": "llm"`，且无 API key 时启动自动降级到 mock | `app/infrastructure/llm/mock.py:43`、`manager.py:433-438` | ⏳ 政府审计场景的高风险项：生产禁止降级，输出必须带真实 provenance |
+| N16 | Mock 来源被标成真实来源：`MockProvider` 把正则命中写成 `"source": "llm"`，且无 API key 时自动降级到 mock 且上层无感 | `app/infrastructure/llm/mock.py:43`、`manager.py:433-441`、`ai_service.py:606-620`（修复前） | ✅ 2026-10-18 已修（Phase 1 Task 1）：`mock.py` 逐条标 `source: "mock"`；`LLMManager` 新增 `last_provider`/`provenance()`，成功、认证降 mock、fallback 三条路径都如实记录；`ai_service` 只在真模型服务时才标 llm/hybrid，并输出 `provenance={llm_provider,used_mock,truncated}`；`llm_auto_fallback_to_mock` 默认改为按环境（生产 False）。回归见 `tests/test_llm_provenance.py`（6 条） |
 
 ### 仓库与工具链
 
@@ -160,6 +160,8 @@
 | N32 | 迁移机制有**三套并存**：`alembic/`（唯一被 entrypoint/deploy.sh 使用，但 baseline 是空的）、`migrations/versions/*.py`（2 个孤儿文件，`script_location=alembic` 根本不会加载它）、`scripts/migrations/*.sql` + `scripts/run_migrations.py`（自造 runner，读 `scripts/migrations/*.sql`），外加第 4 条 ad-hoc 建表路径 `scripts/create_workpaper_tables.py` | 均为 0 处引用（`scripts/deploy.sh` 里的同名函数是 shell 里直接调 alembic） | ✅ 已归一到 alembic 一套：上述四项全部从版本库移除（内容仍在 git 历史，需要时可取回） |
 | N33 | 被移除的 `scripts/migrations/001_initial_postgres_schema.sql` 描述的是 **26 张表**的 v6 设计（roles / permissions / audit_logs / bank_transactions / ocr_tasks / regulations / document_versions …），而当前 ORM 只有 **13 张**。二者只差 `users/projects/evidences` 等少数交集 —— 说明这批表从未被迁进现行 schema，任何依赖它们的代码都不可能工作 | 对比脚本：`CREATE TABLE` 提取 vs `__tablename__` | ⏳ 记录备查。若将来要恢复 roles/permissions 等能力，必须重新建模并写迁移，而不是"找回那个 SQL 文件" |
 | N34 | `alembic check` 报 7 处"应删除索引"（`ix_users_email`、`ix_knowledge_title_trgm` 等）：它们由后两个迁移直接建在库上、模型里没声明，导致漂移门禁永远非零 | `alembic/env.py` | ✅ 已在 env.py 用 `include_object` + 显式清单登记为"由迁移管理"，`alembic check` 现 exit 0。清单是可维护性负债：新增此类索引要么进清单，要么在模型里声明 |
+| N37 | 本机 `.env` 显式写了 `LLM_AUTO_FALLBACK_TO_MOCK=true`：新默认虽为"生产禁止静默降 mock"，但把这份 `.env` 原样带到生产就会重新打开静默降级 | `.env:11` | ⏳ 待处理：`PRODUCTION_CHECKLIST.md` 应加一条"生产不得复用开发 .env"，或让 config 在 `ENV=production` 且检测到该键为 true 时拒绝启动 |
+| N38 | `tests/conftest.py` 的 `isolated_settings` 只覆盖 DATABASE_URL/CHROMA/UPLOAD_DIR/LOG_LEVEL/ENV，**不隔离 `.env`**：其余所有 Settings 字段仍从仓库根 `.env` 读取，因此测试隐式依赖开发机配置（本任务写新测试时就得用 `Settings(_env_file=None)` 才能验证默认规则） | `tests/conftest.py:63-80` | ⏳ 待处理：给 isolated_settings 统一注入 `_env_file=None` 或清空 dotenv 源 |
 
 ### 角色分级（2026-10-17，P1-3 的第一步）
 

@@ -45,6 +45,10 @@ class LLMManager:
         self._last_failure: float = 0.0
         # R31: LLM response cache (lazily created, configurable via settings)
         self._cache: Any = None
+        # 最近一次真正服务该请求的 provider 名（openai/ollama/mock/none）。
+        # 没有它，上层只能凭"配置写了什么"标注结论来源，于是 mock 的 canned
+        # 文本会被标成 llm（KNOWN_GAPS N16）。
+        self.last_provider: str = "none"
 
     @property
     def primary(self):
@@ -73,6 +77,17 @@ class LLMManager:
             "last_failure_at": self._last_failure,
             "closed": self._closed,
             "is_ready": self.is_ready,
+        }
+
+    def provenance(self) -> dict:
+        """本次结论的实际服务方，供上层写进 source/provenance 字段。
+
+        与 status 的区别：status 描述"配置想用什么"，provenance 描述
+        "上一次真正用了什么"。降级到 mock 只有后者能反映。
+        """
+        return {
+            "llm_provider": self.last_provider,
+            "used_mock": self.last_provider == "mock",
         }
 
     def ensure_provider(self) -> Any:
@@ -135,6 +150,7 @@ class LLMManager:
         try:
             method = getattr(provider, call)
             result = await method(messages, **kwargs)
+            self.last_provider = getattr(provider, "provider_name", "unknown")
             # 成功:重置失败计数
             with self._lock:
                 if self._primary_failures > 0:
@@ -161,6 +177,9 @@ class LLMManager:
                 from app.infrastructure.llm.mock import MockProvider
                 mock = MockProvider()
                 method = getattr(mock, call)
+                # 认证错误直接落到 mock：必须如实记 mock，否则上层会把
+                # canned 文本当作模型结论（KNOWN_GAPS N16）。
+                self.last_provider = getattr(mock, "provider_name", "mock")
                 return await method(messages, **kwargs)
             # R48: permanent errors fall back immediately (no retry - provider already tried)
             # R48: transient errors also fall back (retries exhausted in provider layer)
@@ -173,7 +192,9 @@ class LLMManager:
                 logger.error("无 fallback 可用,抛出原异常")
                 raise
             method = getattr(fb, call)
-            return await method(messages, **kwargs)
+            result = await method(messages, **kwargs)
+            self.last_provider = getattr(fb, "provider_name", "fallback")
+            return result
 
     @staticmethod
     def _classify_error(exc: Exception) -> str:
@@ -430,7 +451,10 @@ def _create_provider_with_name(name: str, settings: Settings):
             logger.info("llm_provider=auto → 选择 openai (检测到有效 API Key)")
         else:
             # 显式降级:不再静默降级到 mock,而是根据配置决定
-            if getattr(settings, "llm_auto_fallback_to_mock", True):
+            # llm_auto_fallback_to_mock 已在 Settings.model_post_init 里按环境
+            # 解析成 bool（生产默认 False），此处不再放默认值 True ——
+            # 那会让"字段缺失"重新变成静默降到 mock。
+            if settings.llm_auto_fallback_to_mock:
                 name = "mock"
                 logger.warning(
                     "llm_provider=auto 但无有效 API Key,根据 llm_auto_fallback_to_mock=True 降级为 mock。"

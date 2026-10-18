@@ -604,18 +604,28 @@ class AIService:
                 logger.warning("LLM analyze 失败,使用规则引擎: %s", e)
 
         # 合并 LLM 和规则引擎结果
-        if llm_succeeded and llm_issues:
-            # LLM 成功且有结果:去重合并 LLM + 规则引擎
+        # 来源标注以"真正服务了这次请求的 provider"为准，而不是配置写了什么：
+        # mock 兜底出来的文本必须是 rule_engine/mock，绝不能标成 llm/hybrid
+        # （docs/KNOWN_GAPS.md N16）。
+        provider = getattr(self.llm, "last_provider", "none") if self.llm else "none"
+        result["provenance"] = {
+            "llm_provider": provider,
+            "used_mock": provider == "mock",
+            # Task 2 会把它收敛成 is_truncated 变量与 _MAX_LLM_CHARS 常量
+            "truncated": len(text) > 8000,
+        }
+        if llm_succeeded and provider != "mock" and llm_issues:
+            # 真模型成功且有结果:去重合并 LLM + 规则引擎
             result["issues"] = _merge_issues(llm_issues, rule_issues)
             result["summary"] = llm_summary
             result["source"] = "hybrid" if rule_issues else "llm"
-        elif llm_succeeded and not llm_issues:
-            # LLM 成功但返回空 issues:使用规则引擎结果补充
+        elif llm_succeeded and provider != "mock" and not llm_issues:
+            # 模型成功但返回空 issues:使用规则引擎结果补充
             result["issues"] = rule_issues
             result["summary"] = llm_summary
             result["source"] = "rule_engine"
         else:
-            # LLM 失败或解析失败:使用规则引擎结果
+            # 模型失败、解析失败、或实际由 mock 服务:只能是规则引擎结论
             result["issues"] = rule_issues
             result["source"] = "rule_engine"
 

@@ -40,7 +40,9 @@ def _analyze_audit_text(text: str) -> str:
                 "severity": info["severity"],
                 "regulation_basis": info["regulation"],
                 "description": f"检测到关键词匹配: {pat.pattern}",
-                "source": "llm",
+                # MockProvider 的正则命中，不是模型推理。此前写成 "llm"，
+                # 会让审计员把 canned 文本当作 AI 结论引用（KNOWN_GAPS N16）。
+                "source": "mock",
             })
     if not issues:
         # 通用回应
