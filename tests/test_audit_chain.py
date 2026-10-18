@@ -21,6 +21,7 @@ import logging
 import time
 import uuid
 from dataclasses import FrozenInstanceError
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -1069,6 +1070,121 @@ async def test_forged_extra_is_stored_with_the_real_ip() -> None:
     assert payload["request_id"] == "req-real", payload
     assert payload["note"] == "来自 extra 的合法新键", payload
     assert report.ok is True, report
+
+
+# ─── F3（批1）：轨迹查询端点不许对总数撒谎 ───
+
+
+async def _append_events(count: int, *, prefix: str) -> list[int]:
+    """用真实写手往链里追加 `count` 行（不传 secret：与端点用同一个来源）。"""
+    log = ChainAuditLogger()
+    seqs: list[int] = []
+    async with get_container().database().transaction() as session:
+        for i in range(count):
+            seqs.append(await log.log(session, action=f"{prefix}_{i}", username="paginator"))
+    return seqs
+
+
+async def test_audit_events_total_is_the_whole_match_not_the_page(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """T4-8：`total` 原先是"这一页有几条"，把截断的读取报成完整的读取。
+
+    这正是本 Phase 要消灭的失效模式，而且它长在合规审阅者用来翻页的那条端点上：
+    `limit=2` 拿到 2 条 + `total: 2`，读起来就像"整条链只有 2 行"。
+    """
+    await _append_events(4, prefix="page")
+
+    r = client.get("/api/v1/audit-events", params={"limit": 2}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    data = r.json()["data"]
+
+    async with get_container().database().session() as session:
+        real = len(list((await session.scalars(select(AuditEvent))).all()))
+    assert real == 5, f"用例前提失效：库里应有 1 条 login + 4 条 page，实际 {real}"
+    assert len(data["items"]) == 2
+    assert data["total"] == real, data
+    assert data["total"] > len(data["items"]), "total 必须大于本页长度，否则截断无法被发现"
+
+
+async def test_audit_events_offset_walks_the_chain_without_repeats(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """分页形状：`offset` 逐页走完整个结果集，不重复、不遗漏、越界给空页。"""
+    await _append_events(4, prefix="walk")
+
+    seen: list[int] = []
+    totals: list[int] = []
+    for off in (0, 2, 4, 6):
+        r = client.get(
+            "/api/v1/audit-events", params={"limit": 2, "offset": off}, headers=auth_headers
+        )
+        assert r.status_code == 200, f"offset={off} 被拒：{r.text[:200]}"
+        payload = r.json()
+        items = payload["data"]["items"]
+        seen.extend(item["seq"] for item in items)
+        totals.append(payload["data"]["total"])
+        assert payload["meta"]["offset"] == off, payload["meta"]
+        assert payload["meta"]["limit"] == 2, payload["meta"]
+        if off == 6:
+            assert items == [], f"越界的一页必须是空列表而不是回绕：{items}"
+
+    assert seen and len(seen) == len(set(seen)) == 5, f"分页有重复或漏行：{seen}"
+    assert set(totals) == {5}, f"total 必须与页码无关：{totals}"
+
+
+async def test_audit_events_total_respects_the_action_filter(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """`total` 必须是"这份过滤条件下的总数"，不是全表条数，也不是本页条数。"""
+    await _append_events(3, prefix="filt")
+
+    r = client.get(
+        "/api/v1/audit-events", params={"action": "filt_0", "limit": 100}, headers=auth_headers
+    )
+    assert r.status_code == 200, r.text
+    data = r.json()["data"]
+    assert [i["action"] for i in data["items"]] == ["filt_0"], data["items"]
+    assert data["total"] == 1, data
+
+
+async def test_audit_events_ts_carries_an_explicit_utc_marker(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """`ts` 存的是 naive UTC，端点原先原样 `isoformat()` 出去 —— 读侧无法判断那是
+    UTC、本地时间还是"没有时区"。跨系统比对留痕时间时这是会出错的那种含糊。"""
+    from datetime import UTC, timedelta
+
+    await _append_events(1, prefix="tstamp")
+
+    r = client.get("/api/v1/audit-events", headers=auth_headers)
+    ts = r.json()["data"]["items"][0]["ts"]
+    assert ts is not None
+    assert ts.endswith("+00:00"), f"时间戳必须带显式 UTC 标记：{ts}"
+    parsed = datetime.fromisoformat(ts)
+    assert parsed.tzinfo is not None
+    assert parsed.utcoffset() == timedelta(0), parsed
+    assert parsed.tzinfo == UTC, parsed
+
+
+async def test_audit_events_verify_docstring_matches_the_shipped_shape(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """注释与实现必须一致（批1 F3 的文本那一半）：重算端点返回的是五个键，
+    而模块/函数 docstring 原先只写 `{ok, broken_at, total}`，少了 `empty` 与 `reason`
+    —— 少了 `empty` 就等于告诉读者"没有留痕"这件事在响应里没有表达。"""
+    import inspect
+
+    from app.api import audit_events as module
+
+    r = client.post("/api/v1/audit-events/verify", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert set(r.json()["data"]) == {"ok", "broken_at", "total", "empty", "reason"}
+
+    docs = f"{module.__doc__}\n{inspect.getsource(module.verify_audit_chain_endpoint)}"
+    for token in ("empty", "reason"):
+        assert token in docs, f"docstring 没提 {token}：{docs[:400]}"
+    assert "{ok, broken_at, total}" not in docs, "旧的三键写法必须改掉"
 
 
 # ─── FIX-E：前一行读不到必须说出来（那是永久损伤，不是"假告警"）───
