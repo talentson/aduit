@@ -6,7 +6,11 @@
 
 设计口径（不要在这里悄悄加规则，加规则要改规格）：
 
-* 判断维度只有 `project_id + severity='high'`。`medium/low` 不拦，别的项目的未复核
+* 判断维度只有 `project_id` + "这一行的严重度属于高危那一组" + `reviewed`。
+  高危的取值集合是 `finding_service.HIGH_SEVERITY_VALUES`（`{high, 高, 重大, 严重}`，
+  由那张唯一词表反查而来），**不是**字面量 `"high"`：写入方 `bid_collusion.py` 用的
+  是中文，只比一个英文字面量会把最危险的一批整批放走（评审 Important #3）。
+  `medium/low` 不拦，别的项目的未复核
   结论也不拦本项目的报告（按项目归档，与 `finding_service` 的 N42 语义一致）。
 * `project_id` 为空白时**放行**：结论是按项目句柄归档的（`record_findings()` 拒绝空
   project_id，库里不可能存在挂在空键上的结论），报告若没有项目归属就无从判断，
@@ -29,18 +33,28 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import conflict
 from app.infrastructure.audit_models import AuditFinding
+from app.services.finding_service import HIGH_SEVERITY_VALUES
 
 
 async def assert_reportable(session: AsyncSession, *, project_id: str) -> None:
     """正式报告前置条件：本项目所有 high 结论必须已被人工复核。
 
     AI/规则给出的结论不能未经人工确认就进入对外文书。
+
+    高危的取值集合来自 `finding_service.SEVERITY_ALIASES`（`HIGH_SEVERITY_VALUES`），
+    不是字面量 `"high"` —— 本仓库唯一的真实写入方 `bid_collusion.py` 给的是中文
+    （重大/重要/一般），只比 `"high"` 会把危险的那批整批放走（评审 Important #3，
+    已 [proved]）。写入侧同时也按那张表归一，所以库里新行永远是英文 token；
+    这里仍按整组字面量反查，是为了照顾归一化之前就已存在的行。
     """
     total, reviewed = (await session.execute(
         select(
             func.count(),
             func.count().filter(AuditFinding.reviewed.is_(True)),
-        ).where(AuditFinding.project_id == project_id, AuditFinding.severity == "high")
+        ).where(
+            AuditFinding.project_id == project_id,
+            AuditFinding.severity.in_(tuple(sorted(HIGH_SEVERITY_VALUES))),
+        )
     )).one()
     if total and reviewed < total:
         raise conflict(

@@ -1569,3 +1569,95 @@ def test_severity_is_normalised_at_the_write_boundary_fix2(caplog, sent, stored)
     warnings = [rec.getMessage() for rec in caplog.records if rec.levelname == "WARNING"]
     if stored == "medium" and sent.strip().lower() not in ("medium", "low"):
         assert any("severity" in m or sent in m for m in warnings), warnings
+
+
+# ══════════════════════════════════════════════════════════════════
+# Task 5 修复轮 FIX-3：一份词表，三种用法（写入口 / 门禁 / 本文件的断言）
+#
+# `SEVERITY_ALIASES` 之前，仓库里同时存在三方各有各的"高危"口径：
+# `report_gate.py` 只认字面量 "high"，`bid_collusion.py` 产出 重大/重要/一般，
+# `analysis.py:382` 与 `report_generation_service.py:711-718` 又把 重大 当 high。
+# 评审 [proved] 的后果：真危险的一路放行，英文的 high 把人拦死。
+# 这一组用例钉的就是"只剩一份表"。
+# ══════════════════════════════════════════════════════════════════
+
+
+@pytest.mark.parametrize(
+    ("sent", "expected"),
+    [
+        # high
+        ("high", "high"),
+        ("HIGH", "high"),
+        ("  High  ", "high"),
+        ("高", "high"),
+        ("重大", "high"),
+        ("严重", "high"),
+        # medium
+        ("medium", "medium"),
+        ("中", "medium"),
+        ("重要", "medium"),
+        ("较大", "medium"),
+        ("", "medium"),
+        (None, "medium"),
+        # low
+        ("low", "low"),
+        ("低", "low"),
+        ("一般", "low"),
+        ("轻微", "low"),
+    ],
+)
+def test_severity_vocabulary_has_exactly_one_source_fix3(sent, expected) -> None:
+    """词表里每一条都必须是那个级别的 canonical token（FIX-3 的"只定义一次"）。"""
+    assert finding_service.normalize_severity(sent) == expected
+
+
+def test_high_severity_values_is_derived_from_the_same_table_fix3() -> None:
+    """`HIGH_SEVERITY_VALUES` 只能是那张表里 canonical=high 的键集合，不能有第二份清单。"""
+    assert finding_service.HIGH_SEVERITY_VALUES == {"high", "高", "重大", "严重"}
+    assert finding_service.SEVERITY_VALUES_BY_LEVEL["medium"] == {"medium", "中", "重要", "较大"}
+    assert finding_service.SEVERITY_VALUES_BY_LEVEL["low"] == {"low", "低", "一般", "轻微"}
+    # 词表外的值不属于任何一级（门禁不会凭空把它们算成高危）
+    for stray in ("critical", "高风险", "紧急", "灭顶之灾级"):
+        assert stray not in finding_service.SEVERITY_ALIASES
+
+
+@pytest.mark.parametrize("literal", ["重大", "严重", "高"])
+async def test_chinese_high_literal_is_stored_canonical_fix3(isolated_settings, literal) -> None:
+    """中文高危原文进库后是 `high`：列里存的仍是英文 token，历史行不被重新解释。"""
+    db = get_container().database()
+    async with db.transaction() as session:
+        await record_findings(
+            session,
+            project_id=PROJECT,
+            module="bid_review",
+            kind="detection",
+            items=[{"issue": f"IP 地址相同（{literal}）", "severity": literal}],
+            source_meta=RULE_META,
+            user_id=USER,
+        )
+    async with db.session() as session:
+        rows = await list_findings(session, project_id=PROJECT, kind="detection")
+    assert len(rows) == 1
+    assert rows[0].severity == "high"
+    # 原文没有丢：detail 里还是调用方/规则引擎说的那个词
+    assert finding_service.finding_detail(rows[0])["severity"] == literal
+
+
+async def test_run_envelope_severity_stays_in_the_vocabulary_fix3(isolated_settings) -> None:
+    """`_RISK_LEVEL_TO_SEVERITY` 折出来的 high/medium/low 必须仍然落在词表里（不能被归一掉）。"""
+    db = get_container().database()
+    async with db.transaction() as session:
+        row_id = await record_raw_finding(
+            session,
+            project_id=PROJECT,
+            module="bid_review",
+            kind="detection_run",
+            title="检测 高风险项目",
+            detail={"detection_id": "cd-fix3", "summary": {"risk_level": "高风险"}},
+            severity="high",
+            source_meta=RULE_META,
+            user_id=USER,
+        )
+    async with db.session() as session:
+        row = await session.get(finding_service.AuditFinding, row_id)
+    assert row is not None and row.severity == "high"

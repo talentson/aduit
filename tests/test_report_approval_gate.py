@@ -677,6 +677,133 @@ async def test_unrecognised_severity_falls_back_to_medium_and_cannot_jam(
 
 
 # ══════════════════════════════════════════════════════════════════
+# FIX-3（评审 Important #3）：门禁漏掉了**唯一真实写入方实际产出的那套词表**
+#
+# `bid_collusion.py` 给结论的级别是中文（重大/重要/一般，如 :328/:341/:354/:367/
+# :403/:431），而 `report_gate.py` 原先只比字面量 `"high"`。评审 [proved]：
+# 一个带两条串标结论（"IP 相同"= 重大、"保证金同源"= 重要）的项目**能出正式报告**；
+# 反过来 `analysis.py:382` 与 `report_generation_service.py:711-718` 早就把
+# 重大 当 high —— 也就是说门禁拦错了东西、放出了危险的东西。
+# 现在写入口与门禁读同一张表（`finding_service.SEVERITY_ALIASES`）。
+# ══════════════════════════════════════════════════════════════════
+
+
+async def _force_severity_literal(finding_id: str, value: str) -> None:
+    """把某一行的 severity 列**改写回中文原文**，模拟归一化之前就已存在的行。
+
+    只服务于"门禁按词表反查"这一条断言（绕过写入侧），不是复核流程。
+    """
+    from sqlalchemy import update
+
+    async with get_container().database().transaction() as session:
+        await session.execute(
+            update(AuditFinding).where(AuditFinding.id == finding_id).values(severity=value)
+        )
+
+
+async def test_gate_blocks_the_chinese_vocabulary_the_real_writer_produces(
+    client: TestClient, auth_headers
+) -> None:
+    """`重大` 必须拦住（写入侧归一 + 门禁按同一张表反查，两头都是同一个口径）。"""
+    project = "4b111111-1111-1111-1111-111111111111"
+    await _seed_project(project)
+    await _seed_findings(project, count=1, severity="重大")
+
+    blocked = client.post(f"{REPORTS}/from-project/{project}", headers=auth_headers)
+    assert blocked.status_code == 409, blocked.text[:300]
+    assert blocked.json()["data"]["high_total"] == 1, blocked.json()
+    assert blocked.json()["data"]["high_reviewed"] == 0
+    assert "1 条高危结论未经复核" in blocked.json()["message"]
+
+
+async def test_gate_passes_after_a_chinese_severity_conclusion_is_approved(
+    client: TestClient, auth_headers
+) -> None:
+    """同一条 `重大` 结论，复核之后必须放行 —— 锁有钥匙，词表也认得它。"""
+    project = "4b222222-2222-2222-2222-222222222222"
+    await _seed_project(project)
+    ids = await _seed_findings(project, count=2, severity="严重")
+    blocked = client.post(f"{REPORTS}/from-project/{project}", headers=auth_headers)
+    assert blocked.status_code == 409, blocked.text[:300]
+
+    await _approve_all(client, auth_headers, ids)
+    allowed = client.post(f"{REPORTS}/from-project/{project}", headers=auth_headers)
+    assert allowed.status_code == 200, allowed.text[:300]
+
+
+async def test_medium_chinese_vocabulary_does_not_block(client: TestClient, auth_headers) -> None:
+    """`重要`/`较大` 是 medium，不按 high 拦（规格只说 high，R4：不擅自扩大阻断面）。"""
+    project = "4b333333-3333-3333-3333-333333333333"
+    await _seed_project(project)
+    for severity in ("重要", "较大", "中"):
+        await _seed_findings(project, count=1, severity=severity)
+
+    r = client.post(f"{REPORTS}/from-project/{project}", headers=auth_headers)
+    assert r.status_code == 200, r.text[:300]
+    rows = client.get(FINDINGS, params={"project_id": project}, headers=auth_headers).json()["data"]["items"]
+    assert {row["severity"] for row in rows} == {"medium"}, rows
+
+
+async def test_low_chinese_vocabulary_does_not_block(client: TestClient, auth_headers) -> None:
+    """`一般`/`轻微`/`低` 是 low：串标检测里最常见的取值，绝不能把文书全拦死。"""
+    project = "4b444444-4444-4444-4444-444444444444"
+    await _seed_project(project)
+    for severity in ("一般", "轻微", "低"):
+        await _seed_findings(project, count=1, severity=severity)
+
+    r = client.post(f"{REPORTS}/from-project/{project}", headers=auth_headers)
+    assert r.status_code == 200, r.text[:300]
+
+
+async def test_gate_blocks_a_legacy_row_that_stores_the_chinese_literal(
+    client: TestClient, auth_headers
+) -> None:
+    """库里**已经存在**的行也可能是中文原文（归一化之前落库的、或绕过服务层写进去的）。
+
+    门禁因此不是 `severity == "high"`，而是 `severity IN (high 的那一组字面量)` ——
+    两边读同一张 `SEVERITY_ALIASES`，写入侧的归一化不能替代读取侧的反查。
+    """
+    project = "4b555555-5555-5555-5555-555555555555"
+    await _seed_project(project)
+    ids = await _seed_findings(project, count=1, severity="high")
+    await _force_severity_literal(ids[0], "重大")
+
+    blocked = client.post(f"{REPORTS}/from-project/{project}", headers=auth_headers)
+    assert blocked.status_code == 409, blocked.text[:300]
+    assert blocked.json()["data"]["high_total"] == 1
+
+    # 复核之后放行，且中文原文没被改动（本轮不回填历史行：库里 0 行，见报告）
+    await _approve_all(client, auth_headers, ids)
+    assert client.post(f"{REPORTS}/from-project/{project}", headers=auth_headers).status_code == 200
+    rows = client.get(FINDINGS, params={"project_id": project}, headers=auth_headers).json()["data"]["items"]
+    assert rows[0]["severity"] == "重大", "门禁读词表，不等于偷偷改写历史行"
+
+
+async def test_gate_counts_the_real_collusion_shape(client: TestClient, auth_headers) -> None:
+    """复现评审的那两条结论（"IP 相同"= 重大、"保证金同源"= 重要）—— 项目必须被拦住。"""
+    project = "4b666666-6666-6666-6666-666666666666"
+    await _seed_project(project)
+    async with get_container().database().transaction() as session:
+        await record_findings(
+            session,
+            project_id=project,
+            module="bid_review",
+            kind="detection",
+            items=[
+                {"issue": "IP 地址相同", "severity": "重大"},
+                {"issue": "保证金同源", "severity": "重要"},
+            ],
+            source_meta=RULE_META,
+            user_id=USER,
+        )
+
+    blocked = client.post(f"{REPORTS}/from-project/{project}", headers=auth_headers)
+    assert blocked.status_code == 409, blocked.text[:300]
+    assert blocked.json()["data"]["high_total"] == 1, "只有 重大 那一条算高危"
+    assert "1 条高危结论未经复核" in blocked.json()["message"]
+
+
+# ══════════════════════════════════════════════════════════════════
 # R7（完成定义 #5：生产环境缺 LLM key 必须拒绝启动）的用例不在本文件：
 # 它守的是 `Settings` 的构造规则，与报告门禁无关，同类的生产校验用例
 # （弱密钥 / 管理员密码 / CORS）都在 tests/test_core.py::TestSettings，
