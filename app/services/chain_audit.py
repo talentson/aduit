@@ -75,23 +75,56 @@ def _ts_canonical(ts: datetime | None) -> str:
     return ts.replace(tzinfo=None).isoformat() if ts.tzinfo else ts.isoformat()
 
 
-def _s(value: Any) -> str:
-    """字段进哈希体前的统一表示。
+def _hash_field(value: Any) -> str | None:
+    """单个字段进哈希体的表示：`None` 保持 `None`（JSON `null`），其余一律字符串化。
 
-    校验器不能因为一条被改坏的行（例如有人把 NOT NULL 列硬塞成 NULL）就抛异常，
-    它必须给出"这一行断了"的结论——所以这里必须是对任意输入都成立的全函数。
+    它取代了原来的 `_s()`（批 1 F2.1，连同 `_s` 一起删掉，不留一个"看着能用"的旧助手）。
+    被替掉的原因是 `_s(None) == _s("")` —— 旧写法让"把一列改成 NULL"和"把一列改成空串"
+    算出同一个摘要（终审 §F 第 6 条）。
+
+    全函数的性质必须保住：校验器对任意脏数据（有人把 NOT NULL 列硬塞成 NULL、或读回来
+    多了个时区）都要能给出"这一行断了"的结论，绝不能自己抛 —— 所以除 `None`/`str`/
+    `datetime` 之外的东西仍然走 `str()`。
     """
     if value is None:
-        return ""
+        return None
+    if isinstance(value, datetime):
+        return _ts_canonical(value)
     return value if isinstance(value, str) else str(value)
 
 
 def _row_hash(row: AuditEvent, secret: str) -> str:
-    body = "|".join([
-        _s(row.seq), _ts_canonical(row.ts), _s(row.action), _s(row.user_id),
-        _s(row.username), _s(row.resource), _s(row.path), _s(row.method),
-        _s(row.status_code), _s(row.payload_json), _s(row.prev_hash),
-    ])
+    """一行的 HMAC 摘要。
+
+    **字段集合是这条链的契约**（顺序与数量都算）：`seq, ts, action, user_id, username,
+    resource, path, method, status_code, payload_json, prev_hash` —— 少一个字段就有
+    一列不受保护，多一个字段就等于换了一次编码。要动它必须连带一次全量重签与版本化
+    哈希（见 docs/KNOWN_GAPS.md N49 的同源讨论）。
+
+    编码用 **JSON 数组 + 紧凑分隔符**（批 1 F2.1）而不是竖线拼接：`"|".join` 的 body 对
+    "值里带分隔符"是歧义的，`username="a|b", resource="c"` 与 `username="a",
+    resource="b|c"` 拼出**同一个串**（实测同一个摘要 `eb373bae…`），也就是"不改摘要地
+    搬内容"在防篡改原语内部就能做到；JSON 会把引号转义、把边界结构化，同时 `null` 与
+    `""` 也不再同形（`_hash_field`）。回归见
+    `tests/test_audit_chain.py::test_row_hash_body_is_unambiguous` 与
+    `::test_rewritten_field_still_verifies_and_a_swap_does_not`。
+
+    **现在换编码是免费的，以后不是**：`audit_events` 还没上线（迁移
+    `2026_10_18_audit_events_chain` 未随任何发布版本出去，库里现存的都是本机测试写的行），
+    所以这次改摘要格式不改变**任何已有已存行的含义**。一旦上线，行里的 `hash` 就是按旧
+    body 算出来的，换编码 = 把整条历史链判成 `hash_mismatch` 且无法自证 —— 那时只能加
+    `hash_version` 列并保留旧算法做迁移期双算，属另一笔账。
+    """
+    body = json.dumps(
+        [
+            _hash_field(row.seq), _hash_field(row.ts), _hash_field(row.action),
+            _hash_field(row.user_id), _hash_field(row.username), _hash_field(row.resource),
+            _hash_field(row.path), _hash_field(row.method), _hash_field(row.status_code),
+            _hash_field(row.payload_json), _hash_field(row.prev_hash),
+        ],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
     return hmac.new(secret.encode(), body.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
@@ -296,16 +329,23 @@ async def verify_chain(session: AsyncSession, secret: str | None = None) -> Chai
     `sqlite_sequence`，重写的行是从下一个号开始的，因此链头自己就暴露了"前面的号用过"。
     空表（0 行）不进这条规则，它由 `empty` 承载。
 
-    为什么这样不会造出"永久误报"——合法的空洞来源，逐个查过（SQLite 侧全部实测，
-    探针 `C:/Users/admin/backups/task4_fix1/probe1_sqlite_autoincrement.py`）：
+    为什么这样不会造出"永久误报"——合法的空洞来源，逐个查过。SQLite 侧这些结论今天
+    **都由仓库里的用例守着**，不依赖任何机器本地的探针（批 1 F2.3：这里原先引用的是
+    写这份实现时放在本机 scratch 目录的一个脚本路径，它不在仓库里、别人复查不到，
+    所以把"证据"换成能被重跑的那一条）：
 
       * **回滚掉的 INSERT 不吃 seq**：`sqlite_sequence` 和普通数据一样是事务性的，
         整笔事务回滚、或 FIX-A 那种审计 SAVEPOINT 回滚，计数器一起退回去，下一条
-        复用同一个号 → 没有洞（实测：`after tx-rollback + insert: [(1,…),(2,…)]`、
-        `after savepoint rollback: [(3,'after-savepoint-rollback')]` 顶掉了被回滚的 3）。
+        复用同一个号 → 没有洞（由
+        `tests/test_audit_chain.py::test_request_rollback_takes_the_audit_row_and_leaves_no_seq_gap`
+        钉住：先回滚一次审计写，随后写两行必须正好是 `[1, 2]`）。
       * **失败/中断的请求**：登录留痕与业务写同事务，请求回滚 → 留痕也回滚 → 同样不吃号
-        （`test_request_rollback_takes_the_audit_row_and_leaves_no_seq_gap` 钉住这条）。
-      * **`SQLITE_BUSY` 之类写失败**：整批 INSERT 回滚 → 不产生洞。
+        （同上那条用例，另有 `::test_failed_audit_savepoint_leaves_no_half_written_event`
+        证明回滚后库里一行都不剩）。
+      * **`SQLITE_BUSY` 之类写失败**：整批 INSERT 回滚 → 不产生洞
+        （`::test_flush_waits_the_engine_busy_timeout_when_the_write_lock_is_held`，挂 slow）。
+      * `AUTOINCREMENT` 本身是真的（不是普通 rowid 会被复用）：
+        `::test_seq_column_is_real_autoincrement_on_sqlite` 直接读 DDL 断言。
       * 唯一的"非人为"来源是**有人绕过应用直接 `DELETE`**，那正是要报的东西。
       * **整表删空之后重新写入不是合法形状，本规则现在就抓得住它**（批 1 F1.2 更正）：
         这里原先写的是"不带 WHERE 的 `DELETE FROM audit_events` 会走 SQLite 的 truncate

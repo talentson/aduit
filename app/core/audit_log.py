@@ -89,17 +89,32 @@ def chain_kwargs_for(entry: AuditEntry) -> dict[str, Any]:
 
     `entry.id` 与 `entry.timestamp` 也一起带上：`AuditEvent.ts` 记录的是"这一行被写入
     的瞬间"（批处理时可能晚于事件本身若干秒），事件时间只有留在 payload 里才不丢。
-    `extra` 放在最后展开，与 R3 给的字面写法一致（键冲突时以 extra 为准）。
+
+    **`extra` 先展开，权威字段后写**（批 1 F2.2，改的是原先"extra 摊在最后"的顺序）：
+    这七个键（`entry_id` / `entry_timestamp_iso` / `ip` / `user_agent` / `request_id` /
+    `duration_ms`）是 R3 定位成"不可抵赖的那部分"的字段，而 `payload_json` 整个在哈希体内 ——
+    旧写法下任何调用方（或任何把用户输入原样塞进 `extra` 的端点）传一个 `extra={"ip": "evil"}`
+    就能在**进哈希之前**把链里的来源 IP 改掉，且改完还是一条自洽的链，事后谁也看不出这行
+    被写过（终审 §F T4-11）。现在键冲突时以 `AuditEntry` 自己的字段为准，`extra` 只许补新键；
+    被丢弃的冲突键会按 warning 说清楚，绝不静默吞掉调用方以为写进去的东西。
     """
-    payload: dict[str, Any] = {
+    authoritative: dict[str, Any] = {
         "entry_id": entry.id,
         "entry_timestamp_iso": datetime.fromtimestamp(entry.timestamp, tz=UTC).isoformat(),
         "ip": entry.ip,
         "user_agent": entry.user_agent,
         "request_id": entry.request_id,
         "duration_ms": entry.duration_ms,
-        **entry.extra,
     }
+    shadowed = sorted(set(entry.extra) & set(authoritative))
+    if shadowed:
+        logger.warning(
+            "审计条目 %s 的 extra 里有 %s 与权威字段同名，已按权威值入库"
+            "（extra 不许覆盖链里的 ip / user_agent / request_id / duration_ms / entry_*）",
+            entry.id,
+            shadowed,
+        )
+    payload: dict[str, Any] = {**entry.extra, **authoritative}
     return {
         "action": entry.action,
         "user_id": entry.user_id,

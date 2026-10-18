@@ -21,6 +21,7 @@ import logging
 import time
 import uuid
 from dataclasses import FrozenInstanceError
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -915,6 +916,159 @@ async def test_chain_starting_at_seq_one_still_verifies() -> None:
     assert first is not None and first.seq == 1, "用例前提失效：首行不是 seq=1"
     assert report.ok is True, report
     assert report.reason is None
+
+
+# ─── F2（批1）：哈希体本身不许"构造即可伪造" ───
+
+
+def _synthetic_row(**overrides):  # noqa: ANN001, ANN202 - 只为哈希用例拼一行
+    """按字段拼一行**没进过库**的 AuditEvent，只用来比哈希。"""
+    from datetime import UTC, datetime
+
+    fields: dict[str, Any] = {
+        "seq": 1,
+        "ts": datetime(2026, 10, 19, 12, 0, 0, tzinfo=UTC),
+        "action": "login",
+        "user_id": "u1",
+        "username": "t",
+        "resource": "auth",
+        "path": "/api/v1/auth/login",
+        "method": "POST",
+        "status_code": 200,
+        "payload_json": "{}",
+        "prev_hash": "",
+        "hash": "",
+    }
+    fields.update(overrides)
+    return AuditEvent(**fields)
+
+
+def test_row_hash_body_is_unambiguous() -> None:
+    """F2.1：字段拼接必须无歧义 —— 旧写法 `"|".join` 能让两条不同的行算出同一个摘要。
+
+    两个可伪造的形状：
+      1. 值里带分隔符：`username="a|b", resource="c"` 与 `username="a", resource="b|c"`
+         用竖线拼出来的 body 一模一样 → 改了内容而摘要不变，链验不出来；
+      2. `None` 与空串同形：`_s(None) == _s("")` → 把一列 NULL 硬塞成 `""`（或反过来）
+         同样不动摘要。
+    换编码（JSON 数组 + 紧凑分隔符）之前，这两条断言都是红的。
+    """
+    from app.services.chain_audit import _row_hash
+
+    assert _row_hash(_synthetic_row(username="a|b", resource="c"), SECRET) != _row_hash(
+        _synthetic_row(username="a", resource="b|c"), SECRET
+    ), "值里带 | 就能跨字段搬动内容，哈希体必须对这种形状敏感"
+    assert _row_hash(_synthetic_row(username=None), SECRET) != _row_hash(
+        _synthetic_row(username=""), SECRET
+    ), "NULL 与空串必须留下不同的摘要"
+    # 字段集合不变：同样的行仍然算出同样的摘要，换密钥仍然算不出。
+    row = _synthetic_row()
+    assert _row_hash(row, SECRET) == _row_hash(_synthetic_row(), SECRET)
+    assert _row_hash(row, SECRET) != _row_hash(row, "another-secret-0123456789abcdef")
+    # 摘要仍然覆盖 payload_json（R3 把 ip/UA/request_id 折进这里）。
+    assert _row_hash(row, SECRET) != _row_hash(
+        _synthetic_row(payload_json='{"ip":"127.0.0.1"}'), SECRET
+    )
+
+
+async def test_rewritten_field_still_verifies_and_a_swap_does_not() -> None:
+    """F2.1 的库侧闭环：编码换了以后，正常写的链照旧绿；把两个字段的值对调必须红。
+
+    只测纯函数会漏掉"写入侧与校验侧读到的是不同形状"这一类问题（R2 的时区坑就是），
+    所以这里走真实写手 + 真实读回。
+    """
+    log = ChainAuditLogger(secret=SECRET)
+    async with get_container().database().transaction() as session:
+        await log.log(session, action="login", username="a|b", resource="c")
+        await log.log(session, action="logout", username="a", resource="b|c")
+
+    async with get_container().database().session() as session:
+        report = await verify_chain(session, secret=SECRET)
+    assert report.ok is True, report
+
+    # 把两行的 username / resource 互相搬一下：内容变了，摘要必须不再相符。
+    async with get_container().database().transaction() as session:
+        await session.execute(
+            update(AuditEvent).where(AuditEvent.action == "login").values(
+                username="a", resource="b|c"
+            )
+        )
+    async with get_container().database().session() as session:
+        report = await verify_chain(session, secret=SECRET)
+    assert report.ok is False, f"跨字段搬动内容必须验不过：{report.to_dict()}"
+    assert report.broken_at == 1
+
+
+def test_extra_cannot_override_the_authoritative_fields() -> None:
+    """F2.2（红→绿）：`**entry.extra` 原先摊在最后，调用方传 `extra={"ip": "evil"}`
+    就能在**进哈希之前**改掉链里的权威字段（ip / user_agent / request_id / duration_ms，
+    还有 entry_id / entry_timestamp_iso）。裁定 R3 给这些字段的定位是"不可抵赖的那部分"，
+    所以它们必须由 `AuditEntry` 的字段说了算，extra 只许补新键。
+    """
+    from app.core.audit_log import AuditEntry, chain_kwargs_for
+
+    entry = AuditEntry(
+        action="login",
+        user_id="u1",
+        username="t",
+        ip="10.0.0.1",
+        user_agent="real-agent",
+        request_id="req-1",
+        duration_ms=3.5,
+        extra={
+            "ip": "evil",
+            "request_id": "forged",
+            "user_agent": "forged-ua",
+            "duration_ms": 9999.0,
+            "entry_id": "forged-id",
+            "rows": 7,
+        },
+    )
+    payload = chain_kwargs_for(entry)["payload"]
+    assert payload["ip"] == "10.0.0.1", payload
+    assert payload["request_id"] == "req-1", payload
+    assert payload["user_agent"] == "real-agent", payload
+    assert payload["duration_ms"] == 3.5, payload
+    assert payload["entry_id"] == entry.id, payload
+    assert payload["entry_timestamp_iso"] == entry.to_dict()["timestamp_iso"], payload
+    # extra 里不冲突的键一条都不能丢（R3：相对今天的 JSONL 不许少字段）。
+    assert payload["rows"] == 7, payload
+    assert set(payload) == {
+        "entry_id",
+        "entry_timestamp_iso",
+        "ip",
+        "user_agent",
+        "request_id",
+        "duration_ms",
+        "rows",
+    }, payload
+
+
+async def test_forged_extra_is_stored_with_the_real_ip() -> None:
+    """F2.2 的落库闭环：经真实写入路径（buffer → flush）走一遍，链里存的那份也必须是真 ip。
+
+    断言的是库里那一行（不是内存对象）：`payload_json` 在哈希体内，所以这一条同时也证明
+    "改不动"是**被链保护的**，不是只在内存里纠正了一次。
+    """
+    log = AuditLogger(buffer_size=999, flush_interval=3600.0)
+    await log.log_action(
+        action="login",
+        user_id="u1",
+        username="t",
+        ip="10.0.0.1",
+        request_id="req-real",
+        extra={"ip": "evil", "request_id": "forged", "note": "来自 extra 的合法新键"},
+    )
+    assert await log.flush() == 1
+
+    async with get_container().database().session() as session:
+        row = (await session.scalars(select(AuditEvent))).one()
+        report = await verify_chain(session)
+    payload = json.loads(row.payload_json)
+    assert payload["ip"] == "10.0.0.1", payload
+    assert payload["request_id"] == "req-real", payload
+    assert payload["note"] == "来自 extra 的合法新键", payload
+    assert report.ok is True, report
 
 
 # ─── FIX-E：前一行读不到必须说出来（那是永久损伤，不是"假告警"）───

@@ -246,7 +246,7 @@
 | 同上（批 1 之后） | 见本表末尾的批 1 实测行 | 批 1 收尾时实测 |
 | `ruff check app/ tests/ alembic/` | All checks passed（exit 0）。范围与 CI 一致（`.github/workflows/main-ci.yml:59` 就是这三项），上一小节那行只记了 `app/ tests/` | 验收复核 #2 + 批 1 实测 |
 | `mypy app/ --ignore-missing-imports` | exit 0（269 个源文件，仍有 `annotation-unchecked` 提示） | 验收复核 #2 |
-| `alembic upgrade head`（全新空库，`C:/Users/admin/backups/phase1_fix1/alembic_probe.db`） | **15 张域表**（含新增的 `audit_findings`、`audit_events`）+ `alembic_version` + SQLite 自管的 `sqlite_sequence`，53 个 `ix_*` 索引；head = `2026_10_18_audit_events_chain` | 批 1 本机实测（`sqlite3` 直读 `sqlite_master`） |
+| `alembic upgrade head`（全新空库，指向本机 scratch 目录下的一个临时 sqlite 文件；重跑方法：`DATABASE_URL="sqlite+aiosqlite:///<临时路径>/probe.db" .venv/Scripts/python.exe -X utf8 -m alembic upgrade head`，再用 `sqlite3` 读 `sqlite_master`。**该库不在仓库里**，所以这里给的是命令而不是路径） | **15 张域表**（含新增的 `audit_findings`、`audit_events`）+ `alembic_version` + SQLite 自管的 `sqlite_sequence`，53 个 `ix_*` 索引；head = `2026_10_18_audit_events_chain` | 批 1 本机实测（`sqlite3` 直读 `sqlite_master`） |
 | `python scripts/verify_audit_chain.py` 四态 | `0` 有留痕且完整 / `1` 断链（点名 seq）/ `2` 没法校验（缺表等）/ `3` 空表（`--allow-empty` → `0`）；批 1 起 `1` 还包含"整表删空后重写"（`reason=chain_head_not_first`） | `tests/test_audit_chain.py` 的 CLI 用例 + 批 1 实测 |
 
 ---
