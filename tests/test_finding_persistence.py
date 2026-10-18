@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 
 import pytest
 from fastapi.testclient import TestClient
@@ -486,7 +487,13 @@ async def test_fabricated_source_is_stored_as_unknown_and_logged(isolated_settin
 
 
 async def test_declared_source_outside_the_dictionary_is_unknown(isolated_settings, caplog) -> None:
-    """source_meta 里的假来源同样不放行（今天没有调用方这么写，primitive 也不能放行）。"""
+    """source_meta 里的假来源同样不放行（今天没有调用方这么写，primitive 也不能放行）。
+
+    修复轮 FIX-R2f 之后两半边不再同规：`source` 是闭集词表（越界即 unknown），
+    `llm_provider` 改按**形状**校验，所以这里给的是形状不合格的值（含空格与 `!`），
+    而不是仅仅"词表里没有"的名字 —— 后者现在必须原样入库（见
+    `test_llm_provider_is_validated_by_shape_r2`）。
+    """
     db = get_container().database()
     with caplog.at_level(logging.WARNING, logger=SERVICE_LOGGER):
         async with db.transaction() as session:
@@ -497,7 +504,7 @@ async def test_declared_source_outside_the_dictionary_is_unknown(isolated_settin
                 kind="detection_run",
                 title="检测 伪造 meta",
                 detail={"detection_id": "cd-20261018fake"},
-                source_meta={"source": "claude-5", "llm_provider": "gpt-4-turbo-preview"},
+                source_meta={"source": "claude-5", "llm_provider": "gpt-4 turbo preview!!"},
                 user_id=USER,
             )
     async with db.session() as session:
@@ -1059,3 +1066,408 @@ def test_batch_exposes_truncated_and_provenance(client: TestClient, auth_headers
     assert results[0]["provenance"]["truncated"] is False
     for key in ("name", "issues_count", "high", "medium", "risk_level", "source", "summary", "issues"):
         assert key in results[0]
+
+
+# ══════════════════════════════════════════════════════════════════
+# 修复轮 2（task-3-fix-2.md）：FIX-R2a … FIX-R2f
+#
+# 守的是一条被修复轮 1 弄丢的性质：**删除只能删"写着这个编号"的行**。
+# FIX-1 把删除谓词改成 project_id / detail_json LIKE 的并集（为了不再受 200 页宽
+# 截断），但读取侧的 `_REF_DETAIL_KEYS` 精确复核没有跟着搬过去 —— 于是
+# DELETE /records/completed 会匹配到每一条信封（它们都写着 "status": "completed"），
+# 一次请求就把无关运行的结论删干净。re-review 已用真接口复现。
+# ══════════════════════════════════════════════════════════════════
+
+_ALL_DELETE_KINDS = ("detection_run", "detection", "collusion", "compliance")
+
+
+async def _headers_for_role(client: TestClient, role: str) -> dict[str, str]:
+    """按角色铸一个 token（库里必须真有这个用户，否则查库式 get_current_user 给 401）。
+
+    姿势沿用 tests/test_security_authorization.py:19-43：直接建 User 行，不走
+    /auth/register（那里有 5/minute 限流，套件内会随机 429）。
+    """
+    from app.api.deps import get_settings
+    from app.core.container import get_container
+    from app.core.security import create_access_token, hash_password
+    from app.infrastructure.models import User
+
+    settings = get_settings()
+    uid = str(uuid.uuid4())
+    async with get_container().database().transaction() as session:
+        session.add(
+            User(
+                id=uid,
+                username=f"{role}_{uid[:8]}",
+                email=f"{uid[:8]}@example.test",
+                hashed_password=hash_password("Regresst!Passw0rd"),
+                role=role,
+                is_active=True,
+            )
+        )
+    token = create_access_token({"sub": uid, "role": role}, settings.secret_key)
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def _seed_run(
+    session,
+    *,
+    handle: str,
+    filed_under: str | None = None,
+    detail_extra: dict | None = None,
+) -> None:
+    """造一次"1 信封 + 2 结论"的运行，形状与 bid_review 真实落库一致：
+    信封写 `"status": "completed"`，结论写 `"severity": "medium" / "high"`，
+    两边都带本次运行的编号。"""
+    archive = filed_under or handle
+    await record_raw_finding(
+        session,
+        project_id=archive,
+        module="bid_review",
+        kind="detection_run",
+        title=f"检测 {handle}",
+        detail={"detection_id": handle, "status": "completed", **(detail_extra or {})},
+        source_meta=RULE_META,
+        user_id=USER,
+    )
+    await record_findings(
+        session,
+        project_id=archive,
+        module="bid_review",
+        kind="detection",
+        items=[
+            {
+                "title": f"{handle} 结论 1",
+                "severity": "medium",
+                "detection_id": handle,
+                "status": "completed",
+                **(detail_extra or {}),
+            },
+            {"title": f"{handle} 结论 2", "severity": "high", "detection_id": handle, **(detail_extra or {})},
+        ],
+        source_meta=RULE_META,
+        user_id=USER,
+    )
+
+
+async def _all_rows(db) -> list:
+    async with db.session() as session:
+        return list(
+            await list_findings(session, module="bid_review", include_envelopes=True, limit=500)
+        )
+
+
+async def test_delete_findings_by_ref_ignores_the_status_word_completed_r2(isolated_settings) -> None:
+    """FIX-R2a：`"status": "completed"` 在每一条信封里都出现，它不是运行编号。
+    ref=completed 必须删 0 行（re-review 实测这一条请求真的删掉了两次无关运行的行）。"""
+    db = get_container().database()
+    async with db.transaction() as session:
+        await _seed_run(session, handle="cd-r2-keep-1")
+        await _seed_run(session, handle="cd-r2-keep-2")
+
+    async with db.transaction() as session:
+        removed = await delete_findings_by_ref(
+            session, module="bid_review", ref="completed", kinds=_ALL_DELETE_KINDS
+        )
+    assert removed == 0, "按通用状态词删除不得命中任何行"
+    rows = await _all_rows(db)
+    assert len(rows) == 6, "无关运行的信封与结论必须一根汗毛都不掉"
+    assert {r.project_id for r in rows} == {"cd-r2-keep-1", "cd-r2-keep-2"}
+
+
+@pytest.mark.parametrize("ref", ["medium", "high"])
+async def test_delete_findings_by_ref_ignores_severity_words_r2(isolated_settings, ref) -> None:
+    """FIX-R2a：每条结论的 detail 都写着 severity，ref=medium/high 不能当成编号。"""
+    db = get_container().database()
+    async with db.transaction() as session:
+        await _seed_run(session, handle="cd-r2-sev-a")
+        await _seed_run(session, handle="cd-r2-sev-b")
+
+    async with db.transaction() as session:
+        removed = await delete_findings_by_ref(session, module="bid_review", ref=ref, kinds=_ALL_DELETE_KINDS)
+    assert removed == 0
+    rows = await _all_rows(db)
+    assert len(rows) == 6
+
+
+async def test_delete_findings_by_ref_only_removes_rows_that_carry_the_ref_r2(isolated_settings) -> None:
+    """FIX-R2a 的判据：真实项目 UUID 当 ref 时，只删"按这个项目归档"的行；
+    detail 里**提到**这个 UUID、但句柄是另一次运行的行必须活着。"""
+    other_run = "cd-r2-mentioner"
+    db = get_container().database()
+    async with db.transaction() as session:
+        # run A：带项目上下文 → 列 project_id 就是这个 UUID（这才是该被删的）
+        await _seed_run(session, handle="cd-r2-in-project", filed_under=PROJECT)
+        # run B：没有项目上下文 → 句柄是它自己，只是 detail 里提到了同一个 UUID
+        await _seed_run(session, handle=other_run, detail_extra={"project_id": PROJECT})
+
+    async with db.transaction() as session:
+        removed = await delete_findings_by_ref(
+            session, module="bid_review", ref=PROJECT, kinds=_ALL_DELETE_KINDS
+        )
+    assert removed == 3, "只清掉按该 UUID 归档的那次运行（1 信封 + 2 结论）"
+
+    rows = await _all_rows(db)
+    assert [r.project_id for r in rows] == [other_run, other_run, other_run]
+    assert all(r.kind in {"detection_run", "detection"} for r in rows)
+
+    # 反向确认：按它自己的编号删，才轮到它
+    async with db.transaction() as session:
+        removed2 = await delete_findings_by_ref(
+            session, module="bid_review", ref=other_run, kinds=_ALL_DELETE_KINDS
+        )
+    assert removed2 == 3
+    assert await _all_rows(db) == []
+
+
+async def test_delete_findings_by_ref_ignores_a_ref_only_mentioned_or_prefixed_r2(isolated_settings) -> None:
+    """FIX-R2a：编号要么整串相等、要么写在 _REF_DETAIL_KEYS 上。
+    （a）别的运行 detail 里把该串当成"相关编号"提了一句；（b）某行的编号以它开头。"""
+    prefix_ref = "cd-2026010100000"
+    db = get_container().database()
+    async with db.transaction() as session:
+        await _seed_run(session, handle="cd-202601010000099999")  # (b) 前缀关系
+        await _seed_run(session, handle="cd-r2-mentions", detail_extra={"related_run": prefix_ref})  # (a)
+
+    async with db.transaction() as session:
+        removed = await delete_findings_by_ref(
+            session, module="bid_review", ref=prefix_ref, kinds=_ALL_DELETE_KINDS
+        )
+    assert removed == 0
+    assert len(await _all_rows(db)) == 6
+
+
+def test_delete_records_completed_keeps_real_runs_r2(client: TestClient, auth_headers) -> None:
+    """FIX-R2a 端到端复现：re-review 用这条请求打穿过真 API
+    （`DELETE /api/v1/bid-review/records/completed` 返回 200 并毁掉两次无关检测）。"""
+    r = client.post(
+        f"{BR}/collusion/detect",
+        json={"project_name": "误删验证", "control_price": 200.0, "bidders": RIGGED_BIDDERS},
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text[:300]
+    detection_id = r.json()["data"]["detection_id"]
+    conclusion_count = len(r.json()["data"]["findings"])
+
+    hit = client.delete(f"{BR}/records/completed", headers=auth_headers)
+    assert hit.status_code == 200, hit.text[:200]
+
+    runs = _findings_for(client, auth_headers, kind="detection_run")
+    assert any(i["detail"].get("detection_id") == detection_id for i in runs), "信封被误删"
+    conclusions = _findings_for(client, auth_headers, kind="detection")
+    mine = [i for i in conclusions if i["detail"].get("detection_id") == detection_id]
+    assert len(mine) == conclusion_count, "结论行被误删"
+    # 证据链读的是信封行，它还在就说明这次运行完好
+    chain = client.get(
+        f"{BR}/collusion/evidence-chain", params={"detection_id": detection_id}, headers=auth_headers
+    )
+    assert chain.status_code == 200, chain.text[:200]
+
+
+# ─── FIX-R2b：纯空白的 project_id 不该把四个写端点打成 500 ───
+
+def _screen_projects() -> list[dict]:
+    return [
+        {
+            "project_name": f"P{i}",
+            "purchase_engineer": "张工",
+            "bidders": [
+                {"company_name": "A1", "is_winner": True, "bid_price": 100.0, "parent_company": "X集团"},
+                {"company_name": "A2", "is_winner": False, "bid_price": 105.0, "parent_company": "X集团"},
+            ],
+        }
+        for i in range(1, 4)
+    ]
+
+
+@pytest.mark.parametrize("family", ["detect", "screen", "collusion_record", "compliance_record"])
+def test_whitespace_project_id_falls_back_to_the_run_handle_r2(
+    client: TestClient, auth_headers, family: str
+) -> None:
+    """`_project_ref` 要在端点侧 strip：`"   "` 是 truthy，会一路走到服务层的
+    ValueError（FIX-6 的守卫，不弱化它），把一次已经算完的检测整个打成 500。
+    正确做法是退回运行句柄，行照样归档、照样查得回。"""
+    if family == "detect":
+        r = client.post(
+            f"{BR}/collusion/detect",
+            json={"project_id": "   ", "project_name": "空白归档", "control_price": 200.0,
+                  "bidders": RIGGED_BIDDERS},
+            headers=auth_headers,
+        )
+        handle = r.json()["data"]["detection_id"] if r.status_code == 200 else None
+    elif family == "screen":
+        r = client.post(
+            f"{BR}/collusion/screen-cross-project",
+            json={"project_id": "   ", "projects": _screen_projects()},
+            headers=auth_headers,
+        )
+        handle = r.json()["data"]["screening_id"] if r.status_code == 200 else None
+    elif family == "collusion_record":
+        r = client.post(
+            f"{BR}/collusion/records",
+            json={"project_id": "   ", "title": "空白归档的串标记录"},
+            headers=auth_headers,
+        )
+        handle = r.json()["data"]["id"] if r.status_code == 200 else None
+    else:
+        r = client.post(
+            f"{BR}/compliance/records",
+            json={"project_id": "   ", "name": "空白归档的合规记录"},
+            headers=auth_headers,
+        )
+        handle = r.json()["data"]["id"] if r.status_code == 200 else None
+
+    assert r.status_code == 200, f"{family} 因空白 project_id 失败: {r.status_code} {r.text[:300]}"
+    assert handle
+
+    rows = _findings_for(client, auth_headers, project_id=handle, include_runs="true")
+    assert rows, f"{family} 没有按运行句柄归档"
+    assert all(i["project_id"] == handle for i in rows)
+
+    found = client.get(f"{BR}/records/{handle}", headers=auth_headers)
+    assert found.status_code == 200
+    assert found.json()["data"]["status"] != "unknown", f"{family} 的句柄查不回来"
+
+
+# ─── FIX-R2c：三个 DELETE 路由不能只靠登录 ───
+
+async def test_bid_review_delete_routes_require_data_delete_r2(
+    client: TestClient, auth_headers
+) -> None:
+    """任何登录用户都能删已落库的审计结论 = FIX-R2a 刚演示过的爆炸半径。
+    权限矩阵里 (DATA, DELETE) 只给 admin，三个 DELETE 端点必须按矩阵放行。"""
+    cr = client.post(f"{BR}/collusion/records", json={"title": "越权删除-串标"}, headers=auth_headers)
+    cpr = client.post(f"{BR}/compliance/records", json={"name": "越权删除-合规"}, headers=auth_headers)
+    det = client.post(
+        f"{BR}/collusion/detect",
+        json={"project_name": "越权删除-检测", "control_price": 200.0, "bidders": RIGGED_BIDDERS},
+        headers=auth_headers,
+    )
+    assert cr.status_code == cpr.status_code == det.status_code == 200
+    ids = {
+        "collusion": cr.json()["data"]["id"],
+        "compliance": cpr.json()["data"]["id"],
+        "run": det.json()["data"]["detection_id"],
+    }
+    paths = [
+        f"{BR}/collusion/records/{ids['collusion']}",
+        f"{BR}/compliance/records/{ids['compliance']}",
+        f"{BR}/records/{ids['run']}",
+    ]
+    total_before = len(_findings_for(client, auth_headers, include_runs="true"))
+    assert total_before > 0
+
+    auditor_headers = await _headers_for_role(client, "auditor")
+    for path in paths:
+        denied = client.delete(path, headers=auditor_headers)
+        assert denied.status_code == 403, f"auditor 竟然能删 {path}: {denied.status_code} {denied.text[:200]}"
+
+    # 403 之后一行都不能少
+    assert len(_findings_for(client, auth_headers, include_runs="true")) == total_before
+
+    for path in paths:
+        assert client.delete(path, headers=auth_headers).status_code == 200, path
+
+    for key in ("collusion", "compliance", "run"):
+        body = client.get(f"{BR}/records/{ids[key]}", headers=auth_headers).json()["data"]
+        assert body["status"] == "unknown", f"{key} 没被 admin 删掉: {body}"
+    assert _findings_for(client, auth_headers, kind="detection_run") == []
+    assert _findings_for(client, auth_headers, kind="detection") == []
+    assert _findings_for(client, auth_headers, kind="collusion") == []
+    assert _findings_for(client, auth_headers, kind="compliance") == []
+
+
+# ─── FIX-R2d：写入侧 strip、读取侧也必须 strip ───
+
+async def test_padded_project_id_filter_is_stripped_r2(isolated_settings) -> None:
+    """`_normalize_project_id` 写入时 strip，过滤值过去不 strip：
+    带空格的 project_id 存得进去、却查不到自己。"""
+    db = get_container().database()
+    async with db.transaction() as session:
+        await record_findings(
+            session,
+            project_id=f"  {PROJECT}  ",
+            module="bid_review",
+            kind="collusion",
+            items=[{"issue": "带空格的归档键"}],
+            source_meta=RULE_META,
+            user_id=USER,
+        )
+    async with db.session() as session:
+        exact = await list_findings(session, project_id=PROJECT)
+        padded = await list_findings(session, project_id=f"  {PROJECT} ", module=" bid_review ")
+    assert [r.project_id for r in exact] == [PROJECT]
+    assert [r.title for r in padded] == ["带空格的归档键"], "过滤值必须与写入侧同口径 strip"
+
+
+async def test_findings_endpoint_strips_filters_and_blank_means_no_filter_r2(
+    client: TestClient, auth_headers
+) -> None:
+    project = "77777777-7777-7777-7777-777777777777"
+    db = get_container().database()
+    async with db.transaction() as session:
+        await record_findings(
+            session,
+            project_id=project,
+            module="bid_review",
+            kind="collusion",
+            items=[{"issue": "端点侧的空格过滤"}],
+            source_meta=RULE_META,
+            user_id=USER,
+        )
+
+    padded = client.get(
+        "/api/v1/findings",
+        params={"project_id": f"  {project} ", "module": " bid_review "},
+        headers=auth_headers,
+    )
+    assert padded.status_code == 200, padded.text[:200]
+    assert padded.json()["data"]["total"] == 1, "带空格的 project_id 要能查到自己的行"
+
+    blank = client.get("/api/v1/findings", params={"project_id": "   "}, headers=auth_headers)
+    assert blank.status_code == 200, blank.text[:200]
+    assert blank.json()["data"]["total"] == 1, "空白过滤条件等于不加过滤，绝不能报错或查空"
+
+
+# ─── FIX-R2f：provider 按形状校验，不再用词表白名单洗白 ───
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        ("fallback", "fallback"),
+        ("auto", "auto"),
+        ("none", "none"),
+        ("ollama", "ollama"),
+        ("DeepSeek-V3", "DeepSeek-V3"),
+        ("custom.provider:1", "custom.provider:1"),
+        ("", "unknown"),
+        ("x" * 21, "unknown"),
+        ("中文 provider", "unknown"),
+        ("openai beta", "unknown"),
+        (None, "none"),
+    ],
+)
+def test_llm_provider_is_validated_by_shape_r2(value, expected) -> None:
+    """providers 是运维可配的（manager 会给出 "fallback"，settings 可以是 "auto"），
+    词表白名单会在 LLM 结论落库那天把真实 provider 洗成 unknown。"""
+    assert finding_service._clean_llm_provider(value) == expected
+
+
+async def test_real_llm_provider_survives_persistence_r2(isolated_settings) -> None:
+    """端到端：source 仍是闭集白名单，llm_provider 按形状放行。"""
+    db = get_container().database()
+    async with db.transaction() as session:
+        await record_findings(
+            session,
+            project_id=PROJECT,
+            module="bid_review",
+            kind="detection",
+            items=[{"issue": "模型给的结论"}],
+            source_meta={"source": "llm", "llm_provider": "fallback"},
+            user_id=USER,
+        )
+    async with db.session() as session:
+        rows = await list_findings(session, project_id=PROJECT, kind="detection")
+    assert len(rows) == 1
+    assert rows[0].source == "llm"
+    assert rows[0].llm_provider == "fallback"

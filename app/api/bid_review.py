@@ -16,6 +16,14 @@
     仍是"数据库 + 内存"的聚合视图。
   - 来源标记（R6）：本模块全部结论出自规则引擎，落库时恒为
     source="rule_engine" / llm_provider="none"，绝不伪造成 llm/hybrid/mock。
+
+授权（Phase 1 修复轮 2 / FIX-R2c）:
+  - 三个 DELETE 端点（`/collusion/records/{id}`、`/compliance/records/{id}`、
+    `/records/{id}`）不再只认"已登录"，改为 `require_action(Resource.DATA, Action.DELETE)`
+    —— 权限矩阵里这一档只给 admin/superadmin。已落库的审计结论谁能删是 Phase 1 的
+    硬指标，不是回归而是补漏，已记 docs/KNOWN_GAPS.md N44。
+  - 其余路由维持原状（只有 router 级 `Depends(get_current_user)`）：再往读/写两侧
+    扩面属于 Phase 3，本步不动。
 """
 from __future__ import annotations
 
@@ -41,12 +49,14 @@ from app.api.deps import get_current_user, get_db, get_db_transaction
 from app.api.response import api_success
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
+from app.core.permissions import Action, Resource, require_action
 from app.services.bid_collusion import (
     get_collusion_detector,
     get_evidence_chain_assessor,
     result_to_dict,
 )
 from app.services.finding_service import (
+    ENVELOPE_KIND,
     delete_findings_by_ref,
     find_findings_by_ref,
     finding_detail,
@@ -76,8 +86,12 @@ _RULE_META = {"source": "rule_engine", "llm_provider": "none"}
 # 检测/筛查 summary 里的风险口径 → audit_findings.severity 的既定词表
 _RISK_LEVEL_TO_SEVERITY = {"高风险": "high", "中风险": "medium", "低风险": "low"}
 
-# 一次检测运行由"1 条信封 + N 条结论"组成，删除时按这套 kind 整体清理
-_RUN_KINDS = ("detection_run", "detection")
+# 一次检测运行由"1 条信封 + N 条结论"组成，删除时按这套 kind 整体清理。
+# 信封 kind 不在这里重复定义：它只能来自 finding_service.ENVELOPE_KIND
+# （`ENVELOPE_KINDS` 就是由它组成的集合），否则默认排除口径与本模块的
+# kind 字面量迟早会各说各话（评审 FIX-R2e）。结论 kind 是本模块自己写的 detection。
+_CONCLUSION_KIND = "detection"
+_RUN_KINDS: tuple[str, ...] = (ENVELOPE_KIND, _CONCLUSION_KIND)
 _RECORD_KINDS = ("collusion", "compliance")
 
 # ─── 仍是内存态的存储（Phase 2 迁移；本步只搬走三类结论）───
@@ -101,8 +115,15 @@ def _record_severity(record: dict) -> str:
 
 
 def _project_ref(body: dict, run_id: str) -> str:
-    """R5：project_id 这一列在没有项目上下文时退化为该运行/记录自身的 ID（N42）。"""
-    return str(body.get("project_id") or run_id)
+    """R5：project_id 这一列在没有项目上下文时退化为该运行/记录自身的 ID（N42）。
+
+    这里必须先 strip（评审 FIX-R2b）：`body.get("project_id") or run_id` 里
+    `"   "` 是 truthy，会一路走到服务层的 `_normalize_project_id()` 并抛 ValueError
+    —— 服务层那道守卫是对的（NOT NULL 列 + N42 的句柄不能是空值），但一个用户手抖
+    敲出的空格不该把一次**已经算完**的检测整个打成 500 并回滚。端点是"用户给的值
+    变成没意义"的地方，所以规范化放在端点侧：空白就当成没填，退回本次运行句柄。
+    """
+    return str(body.get("project_id") or "").strip() or run_id
 
 
 async def _store_detection_run(
@@ -129,7 +150,7 @@ async def _store_detection_run(
         session,
         project_id=project_id,
         module=_MODULE,
-        kind="detection_run",
+        kind=ENVELOPE_KIND,
         title=title,
         detail=payload,
         severity=_run_severity(payload),
@@ -142,7 +163,7 @@ async def _store_detection_run(
             session,
             project_id=project_id,
             module=_MODULE,
-            kind="detection",
+            kind=_CONCLUSION_KIND,
             items=items,
             source_meta=_RULE_META,
             user_id=(user or {}).get("id"),
@@ -351,7 +372,7 @@ async def assess_evidence_chain(
       - gap_actions: 缺失证据类的补充取证建议
     """
     rows = await find_findings_by_ref(
-        session, module=_MODULE, ref=detection_id, kinds=("detection_run",)
+        session, module=_MODULE, ref=detection_id, kinds=(ENVELOPE_KIND,)
     )
     if not rows:
         raise HTTPException(404, f"检测结果不存在: {detection_id}")
@@ -386,7 +407,7 @@ async def list_collusion_results(
     排序沿用历史口径：按 detection_id 倒序，跨项目筛查（只有 screening_id）在旧实现里
     取到空串、排在末尾 —— 那是历史响应的一部分，本步不改行为，只做数据源迁移。
     """
-    rows = await list_findings(session, module=_MODULE, kind="detection_run", limit=500)
+    rows = await list_findings(session, module=_MODULE, kind=ENVELOPE_KIND, limit=500)
     items = [legacy_payload(r) for r in rows]
     items.sort(key=lambda x: x.get("detection_id", ""), reverse=True)
     start = (page - 1) * page_size
@@ -441,11 +462,16 @@ async def create_collusion_record(
 async def delete_collusion_record(
     request: Request,
     record_id: str = FPath(...),
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_action(Resource.DATA, Action.DELETE)),
     session: AsyncSession = Depends(get_db_transaction),
 ):
     """硬删除（与历史 API 行为一致）。已落库的审计结论被无痕删除是合规隐患，
     正解是 Task 5 的 reviewed/审批流程，见 docs/KNOWN_GAPS.md N43。
+
+    鉴权（评审 FIX-R2c）：本路由原先只靠 router 上的 `Depends(get_current_user)`，
+    等于任何登录用户都能删掉已落库的审计结论。权限矩阵里 `(DATA, DELETE)` 只给
+    admin/superadmin（`app/core/permissions.py`），这里按矩阵收口，姿势与
+    `app/api/data_collection.py:226` 一致。这是一处**行为变化**，已记 N44。
     """
     await delete_findings_by_ref(session, module=_MODULE, ref=record_id, kinds=_RUN_KINDS + ("collusion",))
     return _ok(id=record_id, deleted=True)
@@ -463,7 +489,7 @@ async def collusion_similarity_matrix(
     如果指定detection_id则返回对应检测结果的矩阵，否则返回空结构。
     """
     rows = (
-        await find_findings_by_ref(session, module=_MODULE, ref=detection_id, kinds=("detection_run",))
+        await find_findings_by_ref(session, module=_MODULE, ref=detection_id, kinds=(ENVELOPE_KIND,))
         if detection_id
         else []
     )
@@ -677,10 +703,10 @@ async def get_compliance_record(
 async def delete_compliance_record(
     request: Request,
     record_id: str = FPath(...),
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_action(Resource.DATA, Action.DELETE)),
     session: AsyncSession = Depends(get_db_transaction),
 ):
-    """硬删除，同 /collusion/records/{id}（合规隐患见 N43）。"""
+    """硬删除，同 /collusion/records/{id}（合规隐患见 N43，鉴权按矩阵收口见 FIX-R2c/N44）。"""
     await delete_findings_by_ref(session, module=_MODULE, ref=record_id, kinds=("compliance",))
     return _ok(id=record_id, deleted=True)
 
@@ -854,7 +880,7 @@ async def get_record(
 ):
     """查找顺序与历史一致：检测运行 → 串标记录 → 合规记录 → 全流程记录（内存）→ unknown。"""
     rows = await find_findings_by_ref(
-        session, module=_MODULE, ref=record_id, kinds=("detection_run", "collusion", "compliance")
+        session, module=_MODULE, ref=record_id, kinds=(ENVELOPE_KIND, *_RECORD_KINDS)
     )
     if rows:
         rec = legacy_payload(rows[0])
@@ -867,10 +893,14 @@ async def get_record(
 async def delete_record(
     request: Request,
     record_id: str = FPath(...),
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_action(Resource.DATA, Action.DELETE)),
     session: AsyncSession = Depends(get_db_transaction),
 ):
-    """删除该编号对应的信封行与其全部结论行（硬删除，隐患见 N43）。"""
+    """删除该编号对应的信封行与其全部结论行（硬删除，隐患见 N43）。
+
+    鉴权同另外两个 DELETE 路由：`require_action(Resource.DATA, Action.DELETE)`，
+    只给 admin/superadmin（评审 FIX-R2c，行为变化记 N44）。
+    """
     await delete_findings_by_ref(
         session, module=_MODULE, ref=record_id, kinds=_RUN_KINDS + _RECORD_KINDS
     )

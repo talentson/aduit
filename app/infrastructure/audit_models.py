@@ -59,7 +59,9 @@ class AuditFinding(Base):
     # 真实来源：rule_engine / llm / hybrid / mock / unknown，取值由 finding_service
     # 的 ALLOWED_SOURCES 白名单把关，白名单外一律按 unknown 存（评审 FIX-5 / R6）
     source: Mapped[str] = mapped_column(String(20), default="rule_engine")
-    # 同理走 ALLOWED_LLM_PROVIDERS（none / mock / openai / ollama / deepseek / unknown）
+    # provider 名是运维可配的（manager 会给 fallback，settings 可以是 auto/自定义名），
+    # 所以不按词表放行而是按形状校验：非空、≤本列宽度、只含 [A-Za-z0-9_.:-]，
+    # 不合格才降级 unknown（修复轮 FIX-R2f）。列宽 20 就是形状校验的上限，两处必须一致。
     llm_provider: Mapped[str] = mapped_column(String(20), default="none")
     reviewed: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     created_by: Mapped[str | None] = mapped_column(String(36), nullable=True)

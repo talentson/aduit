@@ -29,7 +29,12 @@ from app.api.deps import get_db
 from app.api.response import api_success
 from app.core.permissions import Action, Resource, require_action
 from app.infrastructure.audit_models import AuditFinding
-from app.services.finding_service import ENVELOPE_KINDS, finding_detail, list_findings
+from app.services.finding_service import (
+    ENVELOPE_KINDS,
+    finding_detail,
+    list_findings,
+    normalize_filter,
+)
 
 router = APIRouter()
 
@@ -76,21 +81,29 @@ async def list_audit_findings(
     想看那条形如"检测 {项目名}"的信封行（含 summary / risk_score 的原始响应），
     传 `include_runs=true`，或直接 `kind=detection_run`。生效口径在响应 `meta`
     里也写了一份（`envelopes_excluded` / `excluded_kinds` / `kind_filter`）。
+
+    过滤值先 strip（评审 FIX-R2d）：写入侧 `_normalize_project_id()` 是 strip 后入库的，
+    过去只有读取侧不 strip，带空格的 project_id 就永远查不到自己的行。纯空白的过滤
+    条件按"没有这个过滤"处理 —— 它不该报错，也不该被当成"过滤出一个空结果"。
+    `meta.kind_filter` 回显的是**生效**的那个值，不是客户端原样送回来的串。
     """
+    clean_project_id = normalize_filter(project_id)
+    clean_module = normalize_filter(module)
+    clean_kind = normalize_filter(kind)
     rows = await list_findings(
         session,
-        project_id=project_id,
-        module=module,
-        kind=kind,
+        project_id=clean_project_id,
+        module=clean_module,
+        kind=clean_kind,
         limit=limit,
         include_envelopes=include_runs,
     )
     items = [_serialize(row) for row in rows]
-    envelopes_excluded = kind is None and not include_runs
+    envelopes_excluded = clean_kind is None and not include_runs
     meta = {
         "envelopes_excluded": envelopes_excluded,
         "excluded_kinds": sorted(ENVELOPE_KINDS) if envelopes_excluded else [],
-        "kind_filter": kind,
+        "kind_filter": clean_kind,
         "include_runs": include_runs,
     }
     return api_success(data={"items": items, "total": len(items)}, meta=meta)

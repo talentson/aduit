@@ -11,19 +11,30 @@ Phase 2 拆出 `run_id` 之后它应当被删掉。该列是 String(36)：超长
 截断并留警告（两后端行为一致）；空白值一律 ValueError，因为一个空句柄等于把结论
 归档到谁也查不回来的键上。
 
-来源标记（R6 / 评审 FIX-5）：`source` 描述结论**实际**出自哪里。规则引擎产出必须是
-`rule_engine` + `llm_provider="none"`，绝不允许伪造成 llm/hybrid。白名单之外的值不洗白、
-也不回退到别的取值，一律降级成 `unknown` 并 `logger.warning` —— 服务不替调用方圆场。
+来源标记（R6 / 评审 FIX-5 / 修复轮 FIX-R2f）：`source` 描述结论**实际**出自哪里，
+它是闭集词表，所以继续用白名单把守 —— 白名单外的值不洗白、也不回退到别的取值，
+一律降级成 `unknown` 并 `logger.warning`（服务不替调用方圆场）。
+`llm_provider` 反过来：provider 名是运维可配的（`manager.py` 会给出 `fallback`，
+`settings.llm_provider` 可以是 `auto` 或自定义名），把它压成固定词表会在 LLM 结论
+落库那天把真实 provider 说成 `unknown`，所以这里只校验**形状**（非空、≤列宽 20、
+`^[A-Za-z0-9_.:-]+$`），形状不合的才警告后存 `unknown`。
 
 信封行（R5 / 评审 FIX-2）：`kind="detection_run"` 的那一行**不是审计结论**，而是一次
 检测运行的历史响应载体（summary / risk_score 靠它原样还原）。`ENVELOPE_KINDS` 是判定
 "什么算信封"的唯一口径；`list_findings()` 默认把它排除在外，否则一次检测会被数成
 N+1 条结论，`/api/v1/findings` 的合计也就和一直按 kind 过滤的 bid_review 对不上。
 显式传 `kind` 时以调用方的过滤为准（bid_review 全部读取点都显式给 kind，行为不变）。
+
+删除与读取同判据（修复轮 FIX-R2a）：`detail_json` 上的 LIKE 只能当**候选预筛**，
+命中与否一律交给 `_row_carries_ref()` 精确复核。修复轮 1 把删除谓词改成无上限的
+并集（为了不再被 200 页宽截断），却没有把读取侧的复核一起搬过去，于是
+`DELETE /records/completed` 会匹配每一条写着 `"status": "completed"` 的信封、
+`ref=medium/high` 会匹配别人家的结论行 —— 一次请求就毁掉无关运行的审计结论。
 """
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, cast
 
 from sqlalchemy import delete, or_, select
@@ -38,24 +49,30 @@ logger = get_logger("audit.finding_service")
 # 历史响应里携带"运行/记录编号"的字段名（按优先级），用于 N42 那套退化查找
 _REF_DETAIL_KEYS = ("detection_id", "screening_id", "record_id", "check_id", "run_id", "id")
 
-# 信封 kind：一次运行的元数据行，不是审计结论本身（R5）。判定口径只有这一处。
-ENVELOPE_KINDS: frozenset[str] = frozenset({"detection_run"})
+# 信封 kind：一次运行的元数据行，不是审计结论本身（R5）。判定口径只有这一处，
+# bid_review 里的 `_RUN_KINDS` 与各处 `kind=` 都从 `ENVELOPE_KIND` 派生（FIX-R2e），
+# 两个文件对"什么算信封"不可能再各说各话。
+ENVELOPE_KIND: str = "detection_run"
+ENVELOPE_KINDS: frozenset[str] = frozenset({ENVELOPE_KIND})
 
 # 结论来源白名单（R6 / 评审 FIX-5）：只承认应用里真实存在过的取值。
 # "unknown" 不是新造的词 —— 它是 analyze_document() 在模型服务之前的初始取值。
 ALLOWED_SOURCES: frozenset[str] = frozenset({"rule_engine", "llm", "hybrid", "mock", "unknown"})
-# provider 词表同样取自既有实现：app/infrastructure/llm/manager.py 的 last_provider
-# 只会是 none / mock / openai / ollama / deepseek / unknown（getattr 兜底即 unknown）。
-ALLOWED_LLM_PROVIDERS: frozenset[str] = frozenset(
-    {"none", "mock", "openai", "ollama", "deepseek", "unknown"}
-)
+# provider 不建词表（FIX-R2f）：它是运维可配的，词表会把 `fallback` / `auto` /
+# 自定义名洗成 unknown，等于把真实来源说成不明。改为按形状校验 ——
+# 长度上限取列宽 String(20)，字符集限定为 provider 名实际会用到的 ASCII 形状。
+LLM_PROVIDER_MAX_LEN = 20
+_PROVIDER_SHAPE_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
 
 # 读取分页的硬上限（评审 FIX-3：做成可单测的纯函数，而不是只在端到端里"顺便"验证）
 MAX_LIST_LIMIT = 500
-# 按编号查找时的默认页宽；删除走无上限的谓词删除，不受这个数影响（评审 FIX-1）
+# 按编号查找时的默认页宽；删除走无上限的候选集 + 按 ID 分批，不受这个数影响（评审 FIX-1）
 DEFAULT_REF_LIMIT = 200
 # audit_findings.project_id 的列宽（与模型、迁移一致）
 PROJECT_ID_MAX_LEN = 36
+# 按 ID 分批删除时的块大小：一次 `IN (...)` 的变量数有上限（SQLite 旧版本 999），
+#  PostgreSQL 的占位符数量也会随块大小线性增长，所以分块而不是一条巨型 IN。
+DELETE_CHUNK_SIZE = 500
 
 
 def _clamp_limit(limit: int) -> int:
@@ -86,6 +103,23 @@ def _normalize_project_id(project_id: str | None) -> str:
     return raw
 
 
+def normalize_filter(value: str | None) -> str | None:
+    """把读取侧的过滤值收成与写入侧同口径的形式（FIX-R2d）。
+
+    写入走 `_normalize_project_id()`（strip 后入库），过滤值过去原样比较，
+    于是 `"  <uuid>  "` 存得进去却查不到自己。这里 strip；**空白等于不过滤**，
+    绝不抛错 —— 过滤条件是可选的，一个手抖的空格不该让查询失败，
+    更不该让调用方以为"这个库是空的"。
+
+    端点侧（`app/api/findings.py`）与本模块的 `list_findings()` 共用它，
+    保证"生效的过滤"和"响应 meta 里回显的过滤"是同一个值。
+    """
+    if value is None:
+        return None
+    cleaned = str(value).strip()
+    return cleaned or None
+
+
 def _clean_source(value: Any, *, default: str = "rule_engine") -> str:
     """来源必须落在白名单里；编出来的值降级为 unknown，绝不写成 rule_engine。"""
     v = str(value or "").strip().lower()
@@ -98,14 +132,25 @@ def _clean_source(value: Any, *, default: str = "rule_engine") -> str:
 
 
 def _clean_llm_provider(value: Any, *, default: str = "none") -> str:
-    """provider 同理：不认识的字符串原样存等于替调用方背书。"""
-    v = str(value or "").strip().lower()
-    if not v:
+    """provider 按**形状**校验，不按词表（FIX-R2f）。
+
+    `source` 是闭集（结论实际出自哪一类引擎），继续走白名单；provider 名却是运维
+    可配的：`manager.py:196` 在走 fallback 时给出 `"fallback"`，`settings.llm_provider`
+    可以是 `"auto"` 或任意自定义名。用白名单卡它，LLM 结论接入 `audit_findings` 那天
+    就会把真实 provider 洗成 `"unknown"` —— 那是把来源说错，不是保守。
+    形状不合格（空、超列宽、含空格/中文等）仍然警告后存 unknown：那种值确实是垃圾。
+    """
+    if value is None:
         return default
-    if v in ALLOWED_LLM_PROVIDERS:
-        return v
-    logger.warning("未知 LLM provider %r，按 unknown 存储", value)
-    return "unknown"
+    v = str(value).strip()
+    if not v or len(v) > LLM_PROVIDER_MAX_LEN or not _PROVIDER_SHAPE_RE.fullmatch(v):
+        logger.warning(
+            "未知 LLM provider %r（不符合命名形状：非空、≤%d 字符、只含 [A-Za-z0-9_.:-]），按 unknown 存储",
+            value,
+            LLM_PROVIDER_MAX_LEN,
+        )
+        return "unknown"
+    return v
 
 
 def _dumps(value: Any) -> str:
@@ -147,6 +192,25 @@ def finding_detail(row: AuditFinding) -> dict[str, Any]:
         )
         return {}
     return parsed
+
+
+def _row_carries_ref(row: AuditFinding, ref: str) -> bool:
+    """这一行是否**真的**写着这个编号 —— 读取与删除共用的唯一判据（FIX-R2a）。
+
+    编号只有两种存在形式：
+      1. 它就是归档键（`project_id`，无项目上下文时等于运行/记录自身的 ID，N42）；
+      2. 它写在 detail 的某个编号字段（`_REF_DETAIL_KEYS`）上。
+
+    `detail_json` 上的 LIKE 只是把候选集缩小（文本列没法索引），命中与否一律以
+    解析后的精确比对为准。把 LIKE 的预筛结果直接当成删除依据会出事：每条信封都写
+    `"status": "completed"`、每条结论都写 `"severity": "medium"`，于是
+    `DELETE /records/completed` 一次就毁掉无关运行的整批结论（修复轮 1 的 Critical，
+    re-review 已用真接口复现）。删除和读取必须走这同一个函数，两条路不会再漂移。
+    """
+    if ref and row.project_id == ref:
+        return True
+    detail = finding_detail(row)
+    return any(detail.get(key) == ref for key in _REF_DETAIL_KEYS)
 
 
 def legacy_payload(row: AuditFinding) -> dict[str, Any]:
@@ -298,18 +362,26 @@ async def list_findings(
     信封行（`ENVELOPE_KINDS`）不进列表，这样"一次检测"不会被数成 N+1 条结论。
     显式传 `kind` 时以该过滤为准（哪怕点的是信封 kind），bid_review 的读取点
     全部显式给 kind，行为与改造前一致。要一次拿到全部行请传 `include_envelopes=True`。
+
+    过滤值一律先 strip（FIX-R2d）：写入侧的 `_normalize_project_id()` 会 strip，
+    读取侧过去不 strip，于是带空格的 project_id 存得进去却查不到自己的行。
+    strip 后为空（含纯空白）等于**没给这个过滤条件**，不抛错、也不查空。
+    超长值仍按写入侧口径处理：库里存的是截断后的 36 字符，过滤时也要传那个形式。
     """
+    clean_project_id = normalize_filter(project_id)
+    clean_module = normalize_filter(module)
+    clean_kind = normalize_filter(kind)
     stmt = (
         select(AuditFinding)
         .order_by(AuditFinding.created_at.desc(), AuditFinding.id.desc())
         .limit(_clamp_limit(limit))
     )
-    if project_id:
-        stmt = stmt.where(AuditFinding.project_id == project_id)
-    if module:
-        stmt = stmt.where(AuditFinding.module == module)
-    if kind:
-        stmt = stmt.where(AuditFinding.kind == kind)
+    if clean_project_id:
+        stmt = stmt.where(AuditFinding.project_id == clean_project_id)
+    if clean_module:
+        stmt = stmt.where(AuditFinding.module == clean_module)
+    if clean_kind:
+        stmt = stmt.where(AuditFinding.kind == clean_kind)
     elif not include_envelopes:
         stmt = stmt.where(AuditFinding.kind.not_in(tuple(ENVELOPE_KINDS)))
     return list((await session.scalars(stmt)).all())
@@ -353,12 +425,8 @@ async def find_findings_by_ref(
     if kind_set:
         stmt = stmt.where(AuditFinding.kind.in_(kind_set))
     rows = list((await session.scalars(stmt)).all())
-    hits: list[AuditFinding] = []
-    for row in rows:
-        detail = finding_detail(row)
-        if any(detail.get(key) == ref for key in _REF_DETAIL_KEYS):
-            hits.append(row)
-    return hits
+    # LIKE 只是预筛，是否真属于这个编号由 _row_carries_ref() 说了算（与删除侧同一个判据）
+    return [row for row in rows if _row_carries_ref(row, ref)]
 
 
 async def delete_findings_by_ref(
@@ -370,27 +438,43 @@ async def delete_findings_by_ref(
 ) -> int:
     """按编号硬删除该运行的全部行，返回真正删除的条数。
 
-    删除**不**走 `find_findings_by_ref()` 的分页（评审 FIX-1）：旧实现继承了
-    查找侧的 `limit=200`，一次运行超过 200 条结论时只删掉一页，而信封行已经没了
-    —— 剩下的行再也查不回来，成了库里的孤儿。这里改成一条无上限的谓词删除，
-    谓词就是那两步查找的并集：
+    两步走，两步都缺一不可（评审 FIX-1 + 修复轮 FIX-R2a）：
 
-        module = :module AND (project_id = :ref OR detail_json LIKE '%"ref"%')
-        [AND kind IN (:kinds)]
+    1. **取候选集，不带 limit**。谓词是那两步查找的并集：
 
-    用并集而不是"先精确命中就短路"，正是为了让"按真实 project_id 归档、
-    detail 里带运行编号"的那些结论也一起被清掉。LIKE 模式转义了 `%`/`_`，
-    一个编号只会删掉写着它自己的行。
+           module = :module AND (project_id = :ref OR detail_json LIKE '%"ref"%')
+           [AND kind IN (:kinds)]
+
+       必须有 `project_id = :ref` 之外的 LIKE 分支，才能清掉"按真实 project_id 归档、
+       detail 里写着运行编号"的结论行；必须**没有** limit，才不会再像旧实现那样
+       只删掉一页、把剩下的行变成再也查不回来的孤儿（一次运行 200+ 条结论是常态）。
+
+    2. **在 Python 里按编号键复核**。LIKE 匹配的是整份 detail 文档，而信封都写
+       `"status": "completed"`、结论都写 `"severity": "medium"`/`"high"`，
+       `project_id` 那一支又能拿一个真实项目 UUID 抹掉整个项目的行 —— 所以候选集
+       只是"可能相关"，真正删不删由 `_row_carries_ref()` 判断（与读取侧同一个函数，
+       两条路不会漂移），命中的行 ID 攒成显式列表后按 `DELETE_CHUNK_SIZE` 分批删除。
+
+    修复轮 1 在这一步只做了第 1 步，于是
+    `DELETE /api/v1/bid-review/records/completed` 返回 200 并毁掉了两次无关检测的
+    信封行（re-review 对活接口复现）。别再往这里加"整份文档的子串匹配即删除"的短路。
+
+    候选集会随 ref 的通用程度膨胀（一个 `%` 都不带的常见词能命中全模块），
+    所以只 select 出待删的 ID、并且同一事务里就删掉；LIKE 前缀 `%...%` 无法用索引，
+    这跟读取侧是同一笔已知开销（N42 拆分 project_id/run_id 后才可能消掉）。
+
+    空 / None / 纯空白 ref → 记警告并返回 0，绝不退化成"删掉整个 module"。
 
     硬删除一条已落库的审计结论且不留痕迹，是合规隐患（R5 / KNOWN_GAPS.md N43）：
     正解是 Task 5 的 reviewed/审批流程，这里刻意不新增软删除列，只保持今天的 API 行为。
+    授权侧本轮已收紧：bid_review 的三个 DELETE 端点改为 `require_action(DATA, DELETE)`。
     """
     if not ref or not str(ref).strip():
         logger.warning("拒绝按空编号删除结论行: module=%s kinds=%s", module, kinds)
         return 0
     ref = str(ref).strip()
     stmt = (
-        delete(AuditFinding)
+        select(AuditFinding)
         .where(AuditFinding.module == module)
         .where(
             or_(
@@ -398,12 +482,39 @@ async def delete_findings_by_ref(
                 AuditFinding.detail_json.like(_like_pattern(ref), escape="\\"),
             )
         )
+        .order_by(AuditFinding.id)
     )
     if kinds:
         stmt = stmt.where(AuditFinding.kind.in_({str(k) for k in kinds}))
-    # fetch：先按同一谓词把主键捞出来做会话同步，不让 evaluate 去猜 LIKE 语义
-    result = cast("CursorResult[Any]", await session.execute(stmt, execution_options={"synchronize_session": "fetch"}))
+    # 一次 select 就够：复核要读 detail，取出行再拿 ID，不需要第二趟查询
+    candidates = list((await session.scalars(stmt)).all())
+    ids = [row.id for row in candidates if _row_carries_ref(row, ref)]
+
+    deleted = 0
+    for start in range(0, len(ids), DELETE_CHUNK_SIZE):
+        chunk = ids[start : start + DELETE_CHUNK_SIZE]
+        result = cast(
+            "CursorResult[Any]",
+            await session.execute(
+                delete(AuditFinding).where(AuditFinding.id.in_(chunk)),
+                execution_options={"synchronize_session": "fetch"},
+            ),
+        )
+        # 有些驱动不支持 rowcount（未知时给 -1）；SQLite 不受影响，但计数不能变成负数
+        deleted += max(0, int(result.rowcount or 0))
     await session.flush()
-    deleted = int(result.rowcount or 0)
-    logger.info("按编号删除结论行: module=%s ref=%s kinds=%s deleted=%s", module, ref, kinds, deleted)
+    if len(ids) != len(candidates):
+        logger.info(
+            "按编号删除：候选 %d 行中 %d 行确实写着该编号，其余只是文档里提到了这个串（未删除）",
+            len(candidates),
+            len(ids),
+        )
+    logger.info(
+        "按编号删除结论行: module=%s ref=%s kinds=%s candidates=%s deleted=%s",
+        module,
+        ref,
+        kinds,
+        len(candidates),
+        deleted,
+    )
     return deleted
