@@ -20,6 +20,15 @@ downgrade 只 drop_table：索引随表一起消失（SQLite 与 PostgreSQL 都�
 ix_findings_created_at），重复纯属写放大。因为这张表还没有任何已部署实例
 （无远端、未发版），按 controller 裁定直接编辑本修订使其与模型一致，
 而不是再叠一层 drop_index 修订。建成对象共 6 个索引。
+
+**又一处就地改写（Task 5 修复轮 FIX-1）**：加 `reviewed_by` / `reviewed_at` 两列
+（都可空）。理由与上面那次相同 —— `audit_findings` 仍未发版（无远端、开发库 0 行），
+叠一层 `add_column` 修订只会让这张表的历史变成两次迁移的合成物；`alembic check`
+必须继续 exit 0，所以这两列的定义与
+`app/infrastructure/audit_models.AuditFinding` 逐字对齐（String(36) / DateTime，
+均 nullable=True，**不加索引**）。`reviewed` 一列不动：门禁与既有
+`COUNT(*) FILTER (WHERE reviewed IS TRUE)` 的形状都依赖它。
+downgrade 依旧只 drop_table（索引随表消失，见上文）。
 """
 from collections.abc import Sequence
 from typing import Union
@@ -47,6 +56,10 @@ def upgrade() -> None:
         sa.Column("source", sa.String(length=20), nullable=False),
         sa.Column("llm_provider", sa.String(length=20), nullable=False),
         sa.Column("reviewed", sa.Boolean(), nullable=False),
+        # FIX-1：复核的可归因凭据（谁批的 / 什么时候批的）。都可空 ——
+        # 未复核的行两列都是 NULL，历史/DBA 手工置位的行只有 reviewed。
+        sa.Column("reviewed_by", sa.String(length=36), nullable=True),
+        sa.Column("reviewed_at", sa.DateTime(), nullable=True),
         sa.Column("created_by", sa.String(length=36), nullable=True),
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.PrimaryKeyConstraint("id"),

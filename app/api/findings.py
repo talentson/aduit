@@ -17,16 +17,33 @@ N 条 `detection` 结论"。信封是历史响应的还原载体，不是审计�
 "全部结论"时每次检测都会被多算一条，合计也与一直按 kind 过滤的 bid_review 对不上。
 要看信封请显式 `include_runs=true` 或 `kind=detection_run`；实际生效的口径同时
 写在响应的 `meta` 里，不靠调用方猜。
+
+复核（Phase 1 Task 5 修复轮 FIX-1）：`POST /api/v1/findings/{finding_id}/review`
+把一条结论登记为"已人工复核"，并写下 `reviewed_by` / `reviewed_at`。这是
+`app/services/report_gate.py` 那道门禁**唯一的产品内钥匙** —— 在它出现之前，
+`reviewed` 在 `app/` 里没有任何置真的写入路径，一条高危结论会永久拦住该项目的
+正式文书，只能靠 DBA 手写 UPDATE（评审 Critical #1 / 原 N51）。
+
+授权只走权限矩阵：`(Resource.DATA, Action.APPROVE)` = {reviewer, admin, superadmin}，
+**不含 auditor**（给出结论的人不能批准它被印成对外文书）。两条如实的局限写在
+`app/core/permissions.py` 那一行的注释里并记在 N51：`admin/superadmin` 在
+`has_permission()` 里短路放行，且 `AuditFinding.created_by` 不参与鉴权，所以
+"产出者不得批准自己的结论"今天只是角色层面的近似；`reviewer` 角色还没有授予入口。
 """
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Body, Depends, Query, Request
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db
+from app.api.deps import get_db, get_db_transaction
 from app.api.response import api_success
+from app.core.audit_log import get_chain_logger
+from app.core.errors import bad_request, conflict, not_found
+from app.core.logging import get_logger
 from app.core.permissions import Action, Resource, require_action
 from app.infrastructure.audit_models import AuditFinding
 from app.services.finding_service import (
@@ -36,7 +53,24 @@ from app.services.finding_service import (
     normalize_filter,
 )
 
+logger = get_logger("audit.api.findings")
+
 router = APIRouter()
+
+
+class ReviewFindingRequest(BaseModel):
+    """复核请求体（FIX-1）。
+
+    只有 `reviewed=true` 这一条路：本轮没有"复核不通过/改判"的端点，所以
+    `reviewed=false` 一律由 `bad_request()` 拒绝（422 `validation_error`），
+    而不是把一条已经存在的批准悄悄擦掉 —— 擦掉批准在审计产品里等于改写历史，
+    必须由一次显式的改判动作来做（Phase 2，见 N51）。
+    """
+
+    reviewed: bool = Field(
+        ...,
+        description="true 表示登记『已人工复核』；本项目的高危结论因此可进入正式文书",
+    )
 
 
 def _serialize(row: AuditFinding) -> dict[str, Any]:
@@ -51,6 +85,10 @@ def _serialize(row: AuditFinding) -> dict[str, Any]:
         "source": row.source,
         "llm_provider": row.llm_provider,
         "reviewed": bool(row.reviewed),
+        # FIX-1：复核凭据要说得出"谁/何时"，否则一个布尔不是可采信的证据。
+        # `created_by` 一并在这里，客户端才能自己比对产出者与批准者。
+        "reviewed_by": row.reviewed_by,
+        "reviewed_at": row.reviewed_at.isoformat() if row.reviewed_at else None,
         "created_by": row.created_by,
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "detail": finding_detail(row),
@@ -107,3 +145,109 @@ async def list_audit_findings(
         "include_runs": include_runs,
     }
     return api_success(data={"items": items, "total": len(items)}, meta=meta)
+
+
+@router.post("/{finding_id}/review", summary="人工复核一条审计结论（Phase 1 Task 5 / FIX-1）")
+async def review_finding(
+    request: Request,
+    finding_id: str,
+    body: ReviewFindingRequest = Body(...),
+    user: dict = Depends(require_action(Resource.DATA, Action.APPROVE)),
+    session: AsyncSession = Depends(get_db_transaction),
+):
+    """把一条审计结论登记为"已人工复核"，并留下可归因的凭据。
+
+    为什么必须有这条端点：`app/services/report_gate.py` 那道门禁只认
+    `audit_findings.reviewed`，而在它出现之前这一列在 `app/` 里**没有任何置真的
+    写入路径** —— 一条高危结论就永久拦住那个项目的正式文书与定稿，只能靠 DBA
+    手写 UPDATE（评审 Critical #1）。锁必须有钥匙，而且钥匙要能被审计。
+
+    口径（都在代码里，不靠注释）：
+
+    * 授权：`require_action(Resource.DATA, Action.APPROVE)`，即 {reviewer, admin,
+      superadmin}；`auditor` 被排除在外。没有新的 ad-hoc 角色判断。
+    * `reviewed_by` = 当前用户 ID，`reviewed_at` = 现在的 UTC 时刻。
+    * **不覆盖别人的批准**：这一行如果已由**另一个人**批过，返回 409。第二次批准
+      必须是一次显式的改判动作，而"改判/复核不通过"今天还没有端点（N51）。
+      同一位复核人重复提交是幂等的（更新 `reviewed_at`，批注人不变），否则一个
+      手抖就会把自己锁在项目外面。
+    * `reviewed=True` 而 `reviewed_by IS NULL` 的行（迁移前/DBA 手工置位的老形状）
+      允许被有权角色**补齐归因**：那不是覆盖别人的批准，而是把缺失的 provenance
+      补上。
+    * 留痕：批准这件事写进 Task 4 的哈希链（`audit_events`，action
+      `finding_reviewed`），用的就是本请求的 session，所以"这一行被批了"与
+      "这次批准的留痕"在同一次提交里，要么都在、要么都不在。为什么用
+      `ChainAuditLogger` 而不是 `AuditLogger.log_in_transaction`：后者的
+      `action` 是 `ActionType` 闭集（`app/core/audit_log.py:50`），今天没有
+      `finding_reviewed` 这个词，而扩那个 Literal 不在本轮允许改的文件里；
+      `log_action()` 那条缓冲路径更要避免 —— 它自取第二个连接提交，
+      会把本事务打成 `database is locked`（Task 4 报告发现 A）。
+      代价如实说明：链写失败会让本次批准一起回滚（请求 500），
+      这是"批准必须留痕"的直接后果，不是缺陷。
+    * 不拦的两侧：这条端点不改 `reviewed` 之外的任何字段，也不动信封行的语义；
+      门禁那边仍然只看结论行（FIX-4）。
+    """
+    if not body.reviewed:
+        raise bad_request(
+            "复核端点只登记『已复核』：撤销或改判（复核不通过）今天还没有实现，"
+            "把一条已经存在的批准擦成『从未发生』等于改写审计历史"
+        )
+    row = await session.get(AuditFinding, finding_id)
+    if row is None:
+        raise not_found("审计结论", finding_id)
+
+    actor = str(user.get("id") or "").strip()
+    if not actor:
+        # 拿不到身份就不能写 reviewed_by：一条"已复核但没人批"的行正是本轮要消灭的形状
+        raise conflict("当前会话缺少用户 ID，无法登记复核归属")
+    if row.reviewed and row.reviewed_by and row.reviewed_by != actor:
+        raise conflict(
+            f"该结论已由 {row.reviewed_by} 于 {row.reviewed_at.isoformat() if row.reviewed_at else '未知时间'} 复核，"
+            "不能由他人覆盖；如需变更判定请走显式的改判/撤销流程（尚未实现，见 docs/KNOWN_GAPS.md N51）",
+            details={
+                "finding_id": row.id,
+                "reviewed_by": row.reviewed_by,
+                "reviewed_at": row.reviewed_at.isoformat() if row.reviewed_at else None,
+            },
+        )
+
+    previously_reviewed = bool(row.reviewed)
+    row.reviewed = True
+    row.reviewed_by = actor
+    row.reviewed_at = datetime.now(UTC)
+    await session.flush()
+    # 回读一次再序列化：`reviewed_at` 是 `DateTime`（不带时区）列，写进去的是 tz-aware
+    # 的 UTC、读回来是 naive。不 refresh 的话，本端点的响应会带着 `+00:00`
+    # 而 `GET /api/v1/findings` 同一行不带 —— 客户端会以为复核时间被改过。
+    # （`created_at` 有同样的形状，只是它从来没有"写完立刻回显"的端点。）
+    await session.refresh(row)
+
+    await get_chain_logger().log(
+        session,
+        action="finding_reviewed",
+        user_id=actor,
+        username=user.get("username"),
+        resource=f"finding:{row.id}",
+        path=request.url.path,
+        method="POST",
+        status_code=200,
+        payload={
+            "finding_id": row.id,
+            "reviewed": True,
+            "project_id": row.project_id,
+            "module": row.module,
+            "kind": row.kind,
+            "severity": row.severity,
+            "already_reviewed": previously_reviewed,
+            "actor": {"id": actor, "username": user.get("username"), "role": user.get("role")},
+        },
+    )
+    logger.info(
+        "审计结论已复核: finding_id=%s project_id=%s severity=%s actor=%s role=%s",
+        row.id,
+        row.project_id,
+        row.severity,
+        actor,
+        user.get("role"),
+    )
+    return api_success(data=_serialize(row))

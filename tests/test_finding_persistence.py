@@ -665,6 +665,11 @@ async def test_findings_endpoint_serializes_detail(client: TestClient, auth_head
         "source",
         "llm_provider",
         "reviewed",
+        # Task 5 修复轮 FIX-1：复核凭据必须说得出"谁批的/何时批的"，
+        # 所以显式投影里多了这两列（本用例守的是"只给投影、不漏 ORM 对象"，
+        # 键集合随投影一起更新，不是回归）。
+        "reviewed_by",
+        "reviewed_at",
         "created_by",
         "created_at",
         "detail",
@@ -672,7 +677,7 @@ async def test_findings_endpoint_serializes_detail(client: TestClient, auth_head
     assert item["title"] == "三家投标人 MAC 地址相同"
     assert item["source"] == "rule_engine"
     assert item["llm_provider"] == "none"
-    assert item["reviewed"] is False
+    assert item["reviewed"] is False and item["reviewed_by"] is None and item["reviewed_at"] is None
     # SQLite 的 DATETIME 不落 tzinfo，回读是朴素时间；这里只校验序列化成了 ISO 串
     assert isinstance(item["created_at"], str) and len(item["created_at"]) >= 19
     assert item["detail"]["severity"] == "high"

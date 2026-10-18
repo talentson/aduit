@@ -61,12 +61,61 @@ async def _seed_findings(project_id: str, count: int = 1, severity: str = "high"
 
 
 async def _mark_reviewed(finding_ids: list[str]) -> None:
+    """裸 UPDATE —— **只**给"门禁怎么数行"那一组用例用（FIX-1 的裁定）。
+
+    复核流程本身必须走 `POST /api/v1/findings/{id}/review`（见下面的 FIX-1 用例组）；
+    这里保留一条 raw-UPDATE 通道，是因为 `test_gate_counts_mixed_reviewed_and_unreviewed_rows`
+    要钉的是 `COUNT(*) FILTER` 的计数形状，而不是"谁能批准"。
+    """
     from sqlalchemy import update
 
     async with get_container().database().transaction() as session:
         await session.execute(
             update(AuditFinding).where(AuditFinding.id.in_(finding_ids)).values(reviewed=True)
         )
+
+
+async def _headers_for_role(client: TestClient, role: str) -> dict[str, str]:
+    """按角色铸一个可用的 token。
+
+    姿势沿用 `tests/test_finding_persistence.py:1084`：直接建 `User` 行而不是走
+    `/auth/register`（那条有 5/minute 限流，套件里多跑几次就随机 429），而
+    `get_current_user` 是查库的（P1-2），库里没有这个用户就只会拿到 401。
+    """
+    from app.api.deps import get_settings
+    from app.core.security import create_access_token, hash_password
+    from app.infrastructure.models import User
+
+    settings = get_settings()
+    uid = str(uuid.uuid4())
+    async with get_container().database().transaction() as session:
+        session.add(
+            User(
+                id=uid,
+                username=f"{role}_{uid[:8]}",
+                email=f"{uid[:8]}@example.test",
+                hashed_password=hash_password("Regresst!Passw0rd"),
+                role=role,
+                is_active=True,
+            )
+        )
+    token = create_access_token({"sub": uid, "role": role}, settings.secret_key)
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _review(client: TestClient, headers: dict[str, str], finding_id: str):
+    """产品里唯一的"标记复核"动作（FIX-1）。"""
+    return client.post(
+        f"/api/v1/findings/{finding_id}/review",
+        json={"reviewed": True},
+        headers=headers,
+    )
+
+
+async def _approve_all(client: TestClient, headers: dict[str, str], finding_ids: list[str]) -> None:
+    for fid in finding_ids:
+        r = _review(client, headers, fid)
+        assert r.status_code == 200, r.text[:300]
 
 
 async def _seed_draft_report(project_id: str) -> str:
@@ -110,11 +159,15 @@ async def test_report_blocked_until_findings_reviewed(isolated_settings) -> None
     assert exc.value.details == {"high_total": 1, "high_reviewed": 0}
 
 
-async def test_report_allowed_after_review(isolated_settings) -> None:
-    """brief Step 5：标记复核后必须放行（不抛异常即为放行）。"""
+async def test_report_allowed_after_review(client: TestClient, auth_headers) -> None:
+    """brief Step 5：标记复核后必须放行（不抛异常即为放行）。
+
+    FIX-1：这里的"标记复核"走的是产品里那条端点，而不是裸 `UPDATE` —— 完成定义 #6
+    说的是一条工作流，用 UPDATE 证明它等于绕过被验收的东西。
+    """
     project = "33333333-3333-3333-3333-333333333333"
     ids = await _seed_findings(project)
-    await _mark_reviewed(ids)
+    await _approve_all(client, auth_headers, ids)
 
     async with get_container().database().session() as session:
         await assert_reportable(session, project_id=project)
@@ -211,7 +264,7 @@ async def test_from_project_endpoint_blocks_until_reviewed(
     listing = client.get(f"{REPORTS}/", params={"project_id": project}, headers=auth_headers)
     assert listing.json()["data"]["total"] == 0
 
-    await _mark_reviewed(ids)
+    await _approve_all(client, auth_headers, ids)
     allowed = client.post(f"{REPORTS}/from-project/{project}", headers=auth_headers)
     assert allowed.status_code == 200, allowed.text[:300]
     assert allowed.json()["code"] == 0
@@ -236,7 +289,7 @@ async def test_finalize_endpoint_blocks_until_reviewed(client: TestClient, auth_
     # 拒绝必须是"无副作用"的：报告还停在 draft，不能被写成 final
     assert await _report_status(report_id) == "draft"
 
-    await _mark_reviewed(ids)
+    await _approve_all(client, auth_headers, ids)
     allowed = client.post(f"{REPORTS}/{report_id}/finalize", headers=auth_headers)
     assert allowed.status_code == 200, allowed.text[:300]
     assert allowed.json()["data"]["status"] == "final"
@@ -258,7 +311,7 @@ async def test_manual_report_create_endpoint_is_gated(client: TestClient, auth_h
     assert blocked.status_code == 409, blocked.text[:300]
     assert "未经复核" in blocked.json()["message"]
 
-    await _mark_reviewed(ids)
+    await _approve_all(client, auth_headers, ids)
     allowed = client.post(f"{REPORTS}/", json=payload, headers=auth_headers)
     assert allowed.status_code == 200, allowed.text[:300]
     assert allowed.json()["data"]["project_id"] == project
@@ -303,7 +356,7 @@ async def test_read_and_download_stay_open_for_blocked_projects(
     assert downloaded.status_code == 200
 
     # 复核之后才谈得上定稿
-    await _mark_reviewed(ids)
+    await _approve_all(client, auth_headers, ids)
     assert client.post(f"{REPORTS}/{report_id}/finalize", headers=auth_headers).status_code == 200
 
 
@@ -336,7 +389,7 @@ async def test_gate_does_not_consult_workpaper_state(client: TestClient, auth_he
     project = "18888888-8888-8888-8888-888888888888"
     await _seed_project(project)
     ids = await _seed_findings(project)
-    await _mark_reviewed(ids)
+    await _approve_all(client, auth_headers, ids)
     report_id = await _seed_draft_report(project)
 
     wp = client.post(
@@ -348,6 +401,180 @@ async def test_gate_does_not_consult_workpaper_state(client: TestClient, auth_he
 
     r = client.post(f"{REPORTS}/{report_id}/finalize", headers=auth_headers)
     assert r.status_code == 200, r.text[:300]
+
+
+# ══════════════════════════════════════════════════════════════════
+# FIX-1（评审 Critical #1）：锁必须有钥匙 —— 真实的复核端点
+#
+# 门禁本身在 Task 5 就交付了，但 `audit_findings.reviewed` 在 `app/` 里没有任何
+# 置真的写入路径，于是它是一把**再也打不开的锁**：一条高危结论永久拦住该项目的
+# 文书与定稿，唯一出路是让 DBA 手写 UPDATE（评审 [proved]）。这一组用例钉住：
+#   1. 复核端点能把锁打开（409 → 200），且只此一条路；
+#   2. 授权来自权限矩阵新增的 `(DATA, APPROVE)`，**不含 auditor** —— 给出结论的
+#      人不能批准它被印成对外文书；
+#   3. 批准是**可归因**的：reviewed_by / reviewed_at 落库并暴露给客户端；
+#   4. 别人批过的行不能被覆盖（409），必须是一次显式的改判（本轮还没有改判）；
+#   5. 这次批准本身进 Task 4 的哈希链，否则"写了 reviewed_at 却无痕"是自相矛盾。
+# ══════════════════════════════════════════════════════════════════
+
+FINDINGS = "/api/v1/findings"
+
+
+async def test_review_endpoint_opens_the_gate(client: TestClient, auth_headers) -> None:
+    """完成定义 #6 的工作流版本：未经复核 409 → 调复核端点 → 200。"""
+    project = "21111111-1111-1111-1111-111111111111"
+    await _seed_project(project)
+    ids = await _seed_findings(project, count=2)
+
+    blocked = client.post(f"{REPORTS}/from-project/{project}", headers=auth_headers)
+    assert blocked.status_code == 409, blocked.text[:300]
+
+    r = _review(client, auth_headers, ids[0])
+    assert r.status_code == 200, r.text[:300]
+    data = r.json()["data"]
+    assert data["id"] == ids[0]
+    assert data["reviewed"] is True
+    assert data["reviewed_by"], "批准必须说清是谁批的（裸布尔在审计产品里不是证据）"
+    assert data["reviewed_at"], "批准必须说清是什么时候批的"
+
+    # 只批了一条，另一条仍然拦着：门禁不会因一次批准就整体放行
+    still = client.post(f"{REPORTS}/from-project/{project}", headers=auth_headers)
+    assert still.status_code == 409, still.text[:300]
+    assert still.json()["data"]["high_reviewed"] == 1
+
+    await _approve_all(client, auth_headers, ids[1:])
+    allowed = client.post(f"{REPORTS}/from-project/{project}", headers=auth_headers)
+    assert allowed.status_code == 200, allowed.text[:300]
+
+
+async def test_review_endpoint_exposes_the_trail_to_the_findings_api(
+    client: TestClient, auth_headers
+) -> None:
+    """复核凭据要能被别人复核：`GET /api/v1/findings` 必须带上 reviewed_by/reviewed_at。"""
+    project = "22222222-3333-3333-3333-333333333333"
+    ids = await _seed_findings(project)
+    r = _review(client, auth_headers, ids[0])
+    assert r.status_code == 200, r.text[:300]
+    approved = r.json()["data"]
+
+    listed = client.get(FINDINGS, params={"project_id": project}, headers=auth_headers)
+    assert listed.status_code == 200, listed.text[:200]
+    row = next(i for i in listed.json()["data"]["items"] if i["id"] == ids[0])
+    assert row["reviewed"] is True
+    assert row["reviewed_by"] == approved["reviewed_by"]
+    assert row["reviewed_at"], row
+    assert row["created_by"], "同时给出产出者与批准者，才谈得上事后核对"
+
+
+@pytest.mark.parametrize("role", ["user", "auditor", "guest"])
+async def test_review_endpoint_denies_roles_without_approve(
+    client: TestClient, auth_headers, role: str
+) -> None:
+    """`(DATA, APPROVE)` = {reviewer, admin, superadmin}：auditor 不能批准自己给出的结论。
+
+    这条是 FIX-1 的红灯核心（评审 [proved]：Task 5 交付时任何登录用户都能靠
+    bid_review 铸出 high 结论，却没有人能在产品内解开）。
+    """
+    project = "23333333-3333-3333-3333-333333333333"
+    ids = await _seed_findings(project)
+    headers = await _headers_for_role(client, role)
+
+    r = _review(client, headers, ids[0])
+    assert r.status_code == 403, f"{role} 不该有复核权：{r.text[:300]}"
+    # 拒绝不能留下半个状态
+    row = client.get(FINDINGS, params={"project_id": project}, headers=auth_headers).json()["data"]["items"][0]
+    assert row["reviewed"] is False and row["reviewed_by"] is None
+
+
+async def test_review_endpoint_allows_reviewer_role(client: TestClient, auth_headers) -> None:
+    """reviewer 在矩阵里（今天还没有授予它的端点，但角色语义必须先钉住）。"""
+    project = "24444444-4444-4444-4444-444444444444"
+    ids = await _seed_findings(project)
+    headers = await _headers_for_role(client, "reviewer")
+
+    r = _review(client, headers, ids[0])
+    assert r.status_code == 200, r.text[:300]
+    assert r.json()["data"]["reviewed"] is True
+
+
+async def test_review_endpoint_refuses_to_overwrite_another_reviewer(
+    client: TestClient, auth_headers
+) -> None:
+    """别人批过的行不能被覆盖：第二次批准必须是一次显式改判（本轮还没有改判端点）。"""
+    project = "25555555-5555-5555-5555-555555555555"
+    ids = await _seed_findings(project)
+    first = _review(client, auth_headers, ids[0])
+    assert first.status_code == 200, first.text[:300]
+    reviewer_a = first.json()["data"]["reviewed_by"]
+
+    other = await _headers_for_role(client, "reviewer")
+    conflict_r = _review(client, other, ids[0])
+    assert conflict_r.status_code == 409, conflict_r.text[:300]
+    assert conflict_r.json()["code"] == "conflict"
+
+    # 覆盖被拒之后，原来的批准凭据一个字都没变
+    after = client.get(FINDINGS, params={"project_id": project}, headers=auth_headers).json()["data"]["items"][0]
+    assert after["reviewed_by"] == reviewer_a
+    assert after["reviewed_at"] == first.json()["data"]["reviewed_at"]
+
+    # 同一个人重复批准不是"覆盖别人"，幂等放行（否则复核人被自己的手抖锁死）
+    again = _review(client, auth_headers, ids[0])
+    assert again.status_code == 200, again.text[:300]
+    assert again.json()["data"]["reviewed_by"] == reviewer_a
+
+
+async def test_review_endpoint_rejects_an_unreview_request(client: TestClient, auth_headers) -> None:
+    """本端点只登记"已复核"。撤销/改判（复核不通过）是另一件事，没有实现就不许假装能撤销。"""
+    project = "26666666-6666-6666-6666-666666666666"
+    ids = await _seed_findings(project)
+
+    r = client.post(
+        f"{FINDINGS}/{ids[0]}/review", json={"reviewed": False}, headers=auth_headers
+    )
+    # 422 = 本项目的 `bad_request()` 工厂（`ValidationError`）的状态码，信封仍然是 code=validation_error
+    assert r.status_code == 422, r.text[:300]
+    assert r.json()["code"] == "validation_error"
+    row = client.get(FINDINGS, params={"project_id": project}, headers=auth_headers).json()["data"]["items"][0]
+    assert row["reviewed"] is False
+
+
+async def test_review_endpoint_unknown_finding_is_404(client: TestClient, auth_headers) -> None:
+    r = _review(client, auth_headers, str(uuid.uuid4()))
+    assert r.status_code == 404, r.text[:200]
+
+
+async def test_review_endpoint_writes_the_approval_into_the_chain(
+    client: TestClient, auth_headers
+) -> None:
+    """写了 reviewed_at 却不留痕是自相矛盾（FIX-1 第 3 项）：批准必须进 audit_events 链。"""
+    from sqlalchemy import select
+
+    from app.infrastructure.audit_models import AuditEvent
+    from app.services.chain_audit import verify_chain
+
+    project = "27777777-7777-7777-7777-777777777777"
+    ids = await _seed_findings(project)
+    r = _review(client, auth_headers, ids[0])
+    assert r.status_code == 200, r.text[:300]
+
+    async with get_container().database().session() as session:
+        rows = list(
+            (
+                await session.scalars(
+                    select(AuditEvent).where(AuditEvent.action == "finding_reviewed")
+                )
+            ).all()
+        )
+        report = await verify_chain(session)
+    assert report.ok, f"链必须仍然完整：{report.to_dict()}"
+    assert len(rows) == 1, [row.action for row in rows]
+    import json as _json
+
+    payload = _json.loads(rows[0].payload_json)
+    assert payload["finding_id"] == ids[0]
+    assert payload["reviewed"] is True
+    assert payload["actor"]["id"], payload
+    assert rows[0].resource.startswith("finding")
 
 
 # ══════════════════════════════════════════════════════════════════

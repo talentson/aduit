@@ -82,6 +82,19 @@ class AuditFinding(Base):
     # 不合格才降级 unknown（修复轮 FIX-R2f）。列宽 20 就是形状校验的上限，两处必须一致。
     llm_provider: Mapped[str] = mapped_column(String(20), default="none")
     reviewed: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    # 复核的"谁/何时"（Task 5 修复轮 FIX-1）。为什么一个布尔不够：
+    #   1. 审计产品里"已复核"是**证据**，证据必须说得出是谁在什么时候批的；
+    #      只有 `reviewed=True` 时，N51 的复核流连"该找谁问责"都答不上来。
+    #   2. 将来要表达"复核不通过/被改判"（reviewer 不同意一条 AI 结论时，
+    #      今天只有"永远拦着"或"硬删行"两条路，而删除是 N43 说的无痕路径）。
+    # 两列都可空：库里既允许存在"迁移前/DBA 手工置位"的行（`reviewed=True` 而
+    # `reviewed_by IS NULL`），也允许从未复核的行；`reviewed_by` 用 String(36)
+    # 与本表所有 ID 列同宽（超长值按 finding_service 的口径会截断，这里直接
+    # 存 `user["id"]`，它就是 36 字符的 UUID）。
+    # 注意没有加 index=True：查询门禁按 project_id + severity + reviewed 走，
+    # 这两列只用于展示与留痕，加索引纯属写放大。
+    reviewed_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
 

@@ -100,6 +100,16 @@ _PERMISSION_MATRIX: dict[tuple[Resource, Action], set[str]] = {
     (Resource.DATA, Action.EXECUTE): {ROLE_AUDITOR, ROLE_ADMIN, ROLE_SUPERADMIN},
     (Resource.DATA, Action.EXPORT): {ROLE_AUDITOR, ROLE_ADMIN, ROLE_SUPERADMIN},
     (Resource.DATA, Action.DELETE): {ROLE_ADMIN, ROLE_SUPERADMIN},
+    # Phase 1 Task 5 修复轮 FIX-1：`POST /api/v1/findings/{id}/review`（把一条审计结论
+    # 标为"已人工复核"，从而解开正式报告门禁 `app/services/report_gate.py`）。
+    # 刻意**不含 auditor**：给出结论的人不能批准自己的结论被印成对外文书，这与
+    # (WORKPAPER, APPROVE) / (REPORT, APPROVE) / (PROJECT, APPROVE) 三行的口径一致。
+    # 两个如实的局限（详见 docs/KNOWN_GAPS.md N51）：`admin/superadmin` 在
+    # `has_permission()` 里短路放行，所以"谁不能批自己产出的结论"今天靠角色而不是
+    # 归属比对（`AuditFinding.created_by` 未参与鉴权）；而 `reviewer` 这个角色今天
+    # 没有授予入口（`register` 硬编码 `role=user`，也没有成员管理端点），
+    # 所以这一档实际生效的是 {admin, superadmin}。
+    (Resource.DATA, Action.APPROVE): {ROLE_REVIEWER, ROLE_ADMIN, ROLE_SUPERADMIN},
 
     # ─── 知识库 ───
     (Resource.KNOWLEDGE, Action.READ): {ROLE_USER, ROLE_AUDITOR, ROLE_REVIEWER, ROLE_ADMIN, ROLE_SUPERADMIN, ROLE_GUEST},
