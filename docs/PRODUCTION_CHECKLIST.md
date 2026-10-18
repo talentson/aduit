@@ -5,7 +5,15 @@
 ### 配置
 - [ ] `SECRET_KEY` 已生成强随机(>= 32 字节)
 - [ ] `DATABASE_URL` 指向生产数据库(推荐 Postgres)
-- [ ] `LLM_PROVIDER` + `OPENAI_API_KEY` 已配置
+- [ ] `LLM_PROVIDER` + **`DEEPSEEK_API_KEY`** 已配置（注意变量名：本项过去写作
+      `OPENAI_API_KEY`，而代码读的是 `settings.deepseek_api_key`
+      （`app/infrastructure/llm/manager.py:449,480`），照旧文档填的那个名字没人读）
+- [ ] `DEEPSEEK_API_KEY` 是真实值：去空白后非空且长度 > 10。不满足时后端**拒绝启动**
+      并点名该变量与 `LLM_PROVIDER`（Phase 1 完成定义 #5）。这是刻意的：空 key 过去
+      照常起服务、每次调用失败后静默退回 mock，canned 文本冒充 AI 审计结论（N16/N37）
+- [ ] **没有**把开发机的 `.env` 或 `.env.example` 原样搬到生产（N37）：示例里的
+      `SECRET_KEY` 是公开占位值，且示例可能带 `LLM_AUTO_FALLBACK_TO_MOCK=true`，
+      那会重新打开静默降级。生产密钥用 Docker secrets / K8s secrets 注入
 - [ ] `CORS_ORIGINS` 限制为生产域名
 - [ ] `RATE_LIMIT_REQUESTS` 根据业务调整
 - [ ] `LOAD_TEST_BYPASS=0`
@@ -18,7 +26,13 @@
 - [ ] HTTPS 证书已配置(Let's Encrypt / 企业 CA)
 - [ ] 数据库连接使用 SSL
 - [ ] 敏感环境变量使用 Docker secrets / K8s secrets
-- [ ] 审计日志已开启
+- [ ] 审计留痕已落库并可校验：`audit_events` 表带 HMAC 哈希链（Phase 1 Task 4）。
+      部署后跑一次 `python scripts/verify_audit_chain.py`，退出码 0 = 链连续完整；
+      **空表退出码 3**（"没有可验证的轨迹"不等于"合规"），只有刻意的新装环境才用
+      `--allow-empty`。注意 `logs/audit.log.jsonl` 默认**不再写**（镜像开关
+      `AUDIT_LOG_JSONL_MIRROR`，默认 false）：若有 ELK/采集脚本在读那个文件，
+      它现在断流了（KNOWN_GAPS.md N47/ADR-0003 待补 superseded 说明）
+- [ ] `alembic upgrade head` 已执行（生产禁用 `create_all`），`alembic check` 退出码 0
 
 ### 基础设施
 - [ ] 数据库已迁移/初始化

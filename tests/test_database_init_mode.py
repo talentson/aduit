@@ -23,6 +23,7 @@ def _make_settings(env: str, database_url: str) -> Settings:
     换台机器（或 CI 上没有 .env）就会假红 —— 见 docs/KNOWN_GAPS.md N37/N38。
     """
     return Settings(
+        _env_file=None,  # N38：不写这行，其余字段仍从仓库根 .env 读，测试就依赖开发机配置
         env=env,
         database_url=database_url,
         secret_key="x" * 64,  # 显式强密钥,跳过 model_post_init 重新生成

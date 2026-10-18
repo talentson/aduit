@@ -12,11 +12,18 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.deps import get_current_user
-from app.main import app
 
 
 @pytest.fixture
 def client():
+    # `app.main` 在 import 时就执行 create_app()，因此这里刻意做成函数级导入：
+    #   1) 顶层导入发生在 pytest collection 阶段，早于 tests/conftest.py 设
+    #      `LLM_PROVIDER=mock`（conftest.py:35）。在 ENV=production 的机器上，
+    #      Phase 1 完成定义 #5 的那道守卫会让整个会话 collection 直接报错。
+    #   2) 模块级 create_app() 里的 setup_logging() 会摘掉 root handler，
+    #      同会话里靠 caplog 的断言会静默捕不到东西（Task 4 评审记录的仓库级陷阱）。
+    from app.main import app
+
     app.dependency_overrides[get_current_user] = lambda: {"id": "test-user", "username": "tester"}
     with TestClient(app) as c:
         yield c

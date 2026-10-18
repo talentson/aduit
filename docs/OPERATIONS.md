@@ -135,8 +135,23 @@ python -c "import secrets; print(secrets.token_urlsafe(43))"
 
 ### 6.2 审计日志
 
-- 自动哈希链校验(R116 已验证)
-- 导出:`GET /api/v1/audit/export`
+- 留痕落在数据库表 `audit_events`，每行带 HMAC-SHA256 链（`prev_hash` 指向
+  `seq-1` 的 hash），密钥来自 `SECRET_KEY`；空密钥直接拒绝构造（Phase 1 Task 4）。
+- 离线校验：`python scripts/verify_audit_chain.py`
+  - 退出码 `0` = 链连续且逐行 HMAC 对得上
+  - 退出码 `1` = 有行被改过/删过，输出点名断裂的 `seq`（含 `seq` 空洞 = 尾部被删后重写）
+  - 退出码 `3` = 表是空的。**没有轨迹不等于合规**；确认是全新部署才用 `--allow-empty`
+  - 全部行 HMAC 失败而链号连续时，输出提示"可能是密钥轮换"（`reason=suspected_key_change`），
+    但这只是推断：逐行改写全部内容也会是这个形状（KNOWN_GAPS.md N49）
+- ⚠️ 本段过去写作"自动哈希链校验(R116 已验证)"：那条指的是 `app/security/audit.py`
+  里的实现，而它的 `AuditLogger.default()` 用 `secret=""`、`verify_hash_chain`
+  在全仓 0 调用点 —— 等于从未生效（KNOWN_GAPS.md N45）。上面这条才是现在真的在跑的路径。
+- `logs/audit.log.jsonl` 自 Phase 1 Task 4 起默认**停写**（`AUDIT_LOG_JSONL_MIRROR=false`）。
+  需要文件镜像临时打开；依赖该文件的采集/ELK 管道需要改读库表。
+  另注：登录/MFA 的留痕走 `log_in_transaction`，**不经过** `flush()`，因此即使打开镜像
+  也不会包含这些事件（KNOWN_GAPS.md N47/Task 4 评审 Minor #12）。
+- 导出:`GET /api/v1/audit/export`；查询：`GET /api/v1/audit-events`、
+  `POST /api/v1/audit-events/verify`（均需 `Resource.SYSTEM` 权限，即 admin/superadmin）
 
 ## 7. 灾难恢复
 
