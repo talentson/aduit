@@ -1,0 +1,59 @@
+"""audit trust tables：新建 audit_findings（审计结论表）
+
+Revision ID: 2026_10_18_audit_trust_tables
+Revises: 2026_07_26_project_audit_type
+Create Date: 2026-10-18
+
+Phase 1 Task 3（终结"重启即失效"）。围标串标 / 合规 / 检测结论此前只存在于
+app/api/bid_review.py 的模块级 dict 里，进程重启即静默清零，而审计结论必须可追溯。
+本迁移把 `app/infrastructure/audit_models.AuditFinding` 建成真实表。
+
+本修订**只建 audit_findings**：审计轨迹表 audit_events 由 Task 4 在自己的修订里加
+（R2）。模型必须由 alembic/env.py 显式 import 才会进迁移元数据，env.py 已补上。
+
+downgrade 只 drop_table：索引随表一起消失（SQLite 与 PostgreSQL 都是这个行为），
+"先 drop_index 再 drop_table"会在索引已不存在时抛
+`no such index: ...` —— 本项目在 baseline 迁移上就被这条坑过（R2 / N12 记录）。
+"""
+from collections.abc import Sequence
+from typing import Union
+
+import sqlalchemy as sa
+
+from alembic import op
+
+revision: str = "2026_10_18_audit_trust_tables"
+down_revision: Union[str, None] = "2026_07_26_project_audit_type"
+branch_labels: Union[str, Sequence[str], None] = None
+depends_on: Union[str, Sequence[str], None] = None
+
+
+def upgrade() -> None:
+    op.create_table(
+        "audit_findings",
+        sa.Column("id", sa.String(length=36), nullable=False),
+        sa.Column("project_id", sa.String(length=36), nullable=False),
+        sa.Column("module", sa.String(length=40), nullable=False),
+        sa.Column("kind", sa.String(length=40), nullable=False),
+        sa.Column("title", sa.String(length=300), nullable=False),
+        sa.Column("severity", sa.String(length=10), nullable=False),
+        sa.Column("detail_json", sa.Text(), nullable=False),
+        sa.Column("source", sa.String(length=20), nullable=False),
+        sa.Column("llm_provider", sa.String(length=20), nullable=False),
+        sa.Column("reviewed", sa.Boolean(), nullable=False),
+        sa.Column("created_by", sa.String(length=36), nullable=True),
+        sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    op.create_index(op.f("ix_audit_findings_created_at"), "audit_findings", ["created_at"], unique=False)
+    op.create_index(op.f("ix_audit_findings_module"), "audit_findings", ["module"], unique=False)
+    op.create_index(op.f("ix_audit_findings_project_id"), "audit_findings", ["project_id"], unique=False)
+    op.create_index(op.f("ix_audit_findings_reviewed"), "audit_findings", ["reviewed"], unique=False)
+    op.create_index(op.f("ix_audit_findings_severity"), "audit_findings", ["severity"], unique=False)
+    op.create_index("ix_findings_created_at", "audit_findings", ["created_at"], unique=False)
+    op.create_index("ix_findings_project_module", "audit_findings", ["project_id", "module"], unique=False)
+
+
+def downgrade() -> None:
+    # 只 drop_table：索引随表一起删除，逐条 drop_index 会抛 no such index（见 docstring）。
+    op.drop_table("audit_findings")

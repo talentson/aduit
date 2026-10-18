@@ -24,6 +24,8 @@ _route_modules: list[tuple[str, str, str | None, str | None]] = [
     ("app.api.knowledge_bulk", "router", "/knowledge/bulk", "知识库批量"),
     ("app.api.document", "router", "/documents", "文档管理"),
     ("app.api.analysis", "router", "/analysis", "AI分析"),
+    # Phase 1 Task 3: 审计结论查询（结论落库后可追溯，重启不再失效）
+    ("app.api.findings", "router", "/findings", "审计结论"),
     ("app.api.report_v2", "router", "/reports", "报告生成"),
     ("app.api.system", "router", "/system", "系统配置"),
     # R18-R20 业务辅助
