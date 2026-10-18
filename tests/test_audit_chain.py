@@ -1675,3 +1675,93 @@ def test_audit_log_module_issues_no_pragma() -> None:
     ).upper()
     assert "PRAGMA" not in code, "审计路径不再对连接下 PRAGMA：它会泄漏到整个连接池"
     assert "BUSY_TIMEOUT" not in code, "等待上限只许在引擎级配置，不许出现在审计写入路径里"
+
+
+# ─── 批 2b G7（终审 T4-10）：JSONL 镜像必须覆盖两条写入路径 ───
+
+
+def _point_mirror_at(monkeypatch, tmp_path):
+    """把可选镜像打开并指向 tmp_path，绝不碰仓库里的 logs/。"""
+    from app.core import audit_log as al
+
+    target = tmp_path / "mirror.jsonl"
+    monkeypatch.setattr(al, "_jsonl_mirror_enabled", lambda: True)
+    monkeypatch.setattr(al, "_jsonl_mirror_path", lambda: target)
+    return target
+
+
+async def test_mirror_covers_the_in_transaction_path_even_when_the_chain_fails(
+    monkeypatch, tmp_path
+) -> None:
+    """登录/MFA 走 `log_in_transaction()`，过去这条路一条都不进镜像。
+
+    而 `docs/OPERATIONS.md` 与本模块注释都把这份文件说成"库不可用时剩下的那份证据" ——
+    那份承诺当时只对 `flush()` 那一支成立。这里用真的写库失败来钉两件事：
+    (1) 镜像在碰数据库**之前**就写了，所以库挂了它照样有这一行；
+    (2) 覆盖哪些事件与内部走了哪条写路径无关。
+    """
+    from sqlalchemy.exc import IntegrityError
+
+    from app.infrastructure.audit_models import AuditEvent
+    from app.services.chain_audit import ChainAuditLogger
+
+    target = _point_mirror_at(monkeypatch, tmp_path)
+
+    async def _boom(self, session, **kwargs):  # noqa: ANN001 - 替身：真实的库级失败
+        session.add(AuditEvent(action=None, username="t"))
+        await session.flush()
+        return 1
+
+    monkeypatch.setattr(ChainAuditLogger, "log", _boom)
+    audit = AuditLogger(buffer_size=999, flush_interval=3600.0)
+    async with get_container().database().transaction() as session:
+        with pytest.raises(IntegrityError):
+            await audit.log_in_transaction(session, action="login", username="alice")
+
+    lines = target.read_text(encoding="utf-8").strip().splitlines()
+    assert len(lines) == 1, f"链写失败时镜像必须已经写下这一行：{lines}"
+    import json as _json
+
+    row = _json.loads(lines[0])
+    assert row["action"] == "login"
+    assert row["username"] == "alice"
+    async with get_container().database().session() as session:
+        assert list(await session.scalars(select(AuditEvent))) == [], "链里不该有半行"
+
+
+async def test_mirror_covers_the_in_transaction_path_on_success(monkeypatch, tmp_path) -> None:
+    """成功路径同样要进镜像 —— 不能只在失败时才"看起来覆盖了"。"""
+    target = _point_mirror_at(monkeypatch, tmp_path)
+    audit = AuditLogger(buffer_size=999, flush_interval=3600.0)
+    async with get_container().database().transaction() as session:
+        await audit.log_in_transaction(session, action="mfa_verify", username="bob")
+
+    import json as _json
+
+    lines = target.read_text(encoding="utf-8").strip().splitlines()
+    assert len(lines) == 1, lines
+    assert _json.loads(lines[0])["action"] == "mfa_verify"
+    async with get_container().database().session() as session:
+        rows = list((await session.scalars(select(AuditEvent).order_by(AuditEvent.seq))).all())
+    assert [r.action for r in rows] == ["mfa_verify"], "镜像不该取代库里的链"
+
+
+async def test_mirror_stays_off_when_the_switch_is_off(monkeypatch, tmp_path) -> None:
+    """默认关仍然是默认：两份真相的问题没有因为 G7 被重新打开。
+
+    两条写入路径都要试 —— 关掉的开关在 `log_in_transaction()` 上被忽略、只在
+    `flush()` 上生效，同样算缺陷（一个用户看不见的事件来源）。
+    """
+    from app.core import audit_log as al
+
+    target = tmp_path / "should_not_exist.jsonl"
+    monkeypatch.setattr(al, "_jsonl_mirror_enabled", lambda: False)
+    monkeypatch.setattr(al, "_jsonl_mirror_path", lambda: target)
+
+    audit = AuditLogger(buffer_size=999, flush_interval=3600.0)
+    async with get_container().database().transaction() as session:
+        await audit.log_in_transaction(session, action="login", username="carol")
+    await audit.log_action(action="buffered", username="carol")
+    assert await audit.flush() == 1, "缓冲那条要真的落库，否则这条用例什么都没测"
+
+    assert not target.exists(), "开关关闭时两条路径都不许写镜像文件"

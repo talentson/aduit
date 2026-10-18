@@ -13,6 +13,11 @@ Phase 1 Task 4 改了"持久化"的**去处与性质**（docs/KNOWN_GAPS.md P1-1
     （写算法与约定见 `app/services/chain_audit.py`），因为明文 JSONL 谁都能改而不留痕迹。
   - `./logs/audit.log.jsonl` 退化为**可选镜像**（`settings.audit_log_jsonl_mirror`，默认关），
     避免同一事件两份真相。
+  - 批 2b G7（终审 §(F) T4-10）：镜像改由**一个** `_write_jsonl()` 出口写，`flush()` 与
+    `log_in_transaction()` **两条**写入路径都调它。过去只有 `flush()` 调，于是
+    登录/MFA（走 `log_in_transaction`）从来进不了这份文件，而 `docs/OPERATIONS.md`
+    与这里的注释把它说成"库不可用时剩下的那份证据" —— 那份承诺当时是假的。
+    现在镜像覆盖的事件集合与内部走了哪条写路径无关。
   - 名字提醒（R11）：本模块的 `AuditLogger` 是**活的**那个；`app/security/audit.py` 里还有
     一个同名 `AuditLogger`（链内存事件列表、`secret=""`、`verify_hash_chain` 零调用点）。
     要区分就靠显式的模块路径，别 `from app.security.audit import *`。
@@ -24,6 +29,7 @@ import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -291,6 +297,12 @@ class AuditLogger:
 
         这里**不**进 buffer：buffer 是"调用方没有 session"时的退路，两份真相会让人
         搞不清某条事件到底落在哪一边。
+
+        JSONL 镜像（批 2b G7）在这条路径上**也写**，而且写在碰数据库之前：
+        这份文件的用途就是"库不可用时还剩什么"，如果只有链写成功才落镜像，
+        它就在唯一需要它的时刻缺席。与 `flush()` 那一条完全同口径 ——
+        镜像记的是"尝试记录的全集"，与本次落库成没成无关；镜像本身失败只
+        `logger.error` + `_mirror_failures`，绝不改变本方法的返回值，也绝不静默。
         """
         entry = _make_entry(
             action,
@@ -307,6 +319,9 @@ class AuditLogger:
             extra=extra,
         )
         self._total_logged += 1
+        # JSONL 镜像写在碰数据库之前（批 2b G7）：这份文件的用途就是"库不可用时还剩什么"，
+        # 只有链写成功才落镜像，它就在唯一需要它的时刻缺席。开关判断收在出口里。
+        self._write_jsonl([entry])
         await session.flush()          # 见上面约定 1
         async with session.begin_nested():
             return await get_chain_logger().log(session, **chain_kwargs_for(entry))
@@ -358,9 +373,10 @@ class AuditLogger:
                 len(entries),
                 exc_info=True,
             )
-        if _jsonl_mirror_enabled():
-            # 镜像永远按"尝试写入的全集"来写：DB 挂掉的时候，这份文件反而是唯一留下的证据。
-            self._write_jsonl(entries)
+        # 镜像永远按"尝试写入的全集"来写：DB 挂掉的时候，这份文件反而是唯一留下的证据。
+        # 这条口径与 `log_in_transaction()` 那一支完全一致（批 2b G7）—— 覆盖哪些事件不能
+        # 取决于内部走了哪条写路径。开关判断只在 `_write_jsonl()` 里做一次。
+        self._write_jsonl(entries)
         return written
 
     def _requeue(self, entries: list[AuditEntry]) -> None:
@@ -378,14 +394,25 @@ class AuditLogger:
         self._buffer = pending
 
     def _write_jsonl(self, entries: list[AuditEntry]) -> None:
-        """可选镜像（`settings.audit_log_jsonl_mirror`）：追加 JSONL，便于 grep/jq 取证。
+        """可选镜像（`settings.audit_log_jsonl_mirror`）：**两条**写入路径共用的唯一出口。
 
-        权威记录是数据库里的链，所以这里的失败不改变 `flush()` 的返回值；但也绝不静默。
+        批 2b G7 之前这里只被 `flush()` 调用，于是 `log_in_transaction()` 那条路径
+        （登录/MFA 走的就是它）一条都不进这份文件，而 `docs/OPERATIONS.md` 与这里的
+        注释都把它说成"库不可用时剩下的那份证据" —— 那份承诺只对一半的事件成立。
+        现在覆盖哪些事件与内部走了哪条写路径无关，`_jsonl_mirror_enabled()` 也收进
+        这个出口里：调用点不再有"忘记判断"或"判断口径不一致"的可能。
+
+        记的是**尝试记录的全集**（与 `flush()` 一贯的口径一致）：权威记录是数据库里的链，
+        所以这里的失败不改变任何一条写入路径的返回值；但也绝不静默 ——
+        `logger.error` + `exc_info` + `_mirror_failures`（经 `stats()` 暴露给
+        /api/v1/dashboard/v2）。代价如实说：这份文件里可能出现最终没有落库的行
+        （留痕写在调用方事务的 SAVEPOINT 里，请求回滚它就一起没了），
+        反过来库挂了的时候它是唯一还在长的那份 —— 两个方向都不该被读成"链"。
         """
+        if not _jsonl_mirror_enabled():
+            return
         try:
-            from pathlib import Path
-
-            log_path = Path("./logs/audit.log.jsonl")
+            log_path = _jsonl_mirror_path()
             log_path.parent.mkdir(parents=True, exist_ok=True)
             with log_path.open("a", encoding="utf-8") as f:
                 for e in entries:
@@ -402,6 +429,16 @@ class AuditLogger:
             "mirror_failures": self._mirror_failures,
             "buffer_size": len(self._buffer),
         }
+
+
+def _jsonl_mirror_path() -> Path:
+    """镜像文件落在哪里，只有这一个地方说得上话（批 2b G7 抽出来的 seam）。
+
+    仍是 Task 4 定的那个相对路径 `./logs/audit.log.jsonl`：本函数不引入新的配置项
+    （`Settings` 里没有路径字段，`config.py` 也不在本轮允许改动的文件里），
+    存在的意义是让"写到哪"与"要不要写"这两个判断都有单一的出处、都可被用例指着。
+    """
+    return Path("./logs/audit.log.jsonl")
 
 
 def _jsonl_mirror_enabled() -> bool:

@@ -148,8 +148,11 @@ python -c "import secrets; print(secrets.token_urlsafe(43))"
   在全仓 0 调用点 —— 等于从未生效（KNOWN_GAPS.md N45）。上面这条才是现在真的在跑的路径。
 - `logs/audit.log.jsonl` 自 Phase 1 Task 4 起默认**停写**（`AUDIT_LOG_JSONL_MIRROR=false`）。
   需要文件镜像临时打开；依赖该文件的采集/ELK 管道需要改读库表。
-  另注：登录/MFA 的留痕走 `log_in_transaction`，**不经过** `flush()`，因此即使打开镜像
-  也不会包含这些事件（KNOWN_GAPS.md N47/Task 4 评审 Minor #12）。
+  打开后覆盖的事件集合与内部写路径无关（批 2b G7）：`flush()` 与 `log_in_transaction()`
+  （登录/MFA 走后者）都写同一份镜像，且都**在碰数据库之前**写 —— 这份文件的用途正是
+  "库不可用时还剩什么"。代价如实说：镜像记的是"尝试记录的全集"，因此里面可能出现最终
+  没落库的行（留痕在调用方事务的 SAVEPOINT 里，请求回滚它就一起没了）；两个方向都不要
+  被读成"链"。权威记录始终是 `audit_events`。
 - 导出:`GET /api/v1/audit/export`；查询：`GET /api/v1/audit-events`、
   `POST /api/v1/audit-events/verify`（均需 `Resource.SYSTEM` 权限，即 admin/superadmin）
 
