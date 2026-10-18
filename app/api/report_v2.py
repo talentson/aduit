@@ -12,6 +12,11 @@
   - GET  /templates              列出模板
   - POST /templates              创建自定义模板
   - POST /templates/{id}/preview 预览模板
+
+门禁（Phase 1 Task 5 / 完成定义 #6）：`POST /`、`POST /from-project/{project_id}`、
+`POST /{report_id}/finalize` 三条正式报告路径都要求本项目的高危结论已被人工复核
+（判据在 `app/services/report_gate.py`，凭据是 `audit_findings.reviewed`），
+未复核即 409。底稿类文书（`/api/v1/workpapers`）与报告的读取/下载/列表/删除不拦。
 """
 from __future__ import annotations
 
@@ -40,6 +45,7 @@ from app.core.task_progress import (
 )
 from app.core.utils import to_uuid_str
 from app.infrastructure.models import Project, Report
+from app.services.report_gate import assert_reportable
 from app.services.report_generation_service import ReportGenerationService
 
 logger = get_logger("audit.report_v2_api")
@@ -169,9 +175,13 @@ async def generate_report(
     session: AsyncSession = Depends(get_db_transaction),
     svc: ReportGenerationService = Depends(get_report_service),
 ):
+    pid = to_uuid_str(body.project_id)
+    # 门禁（完成定义 #6 / R2）：这个请求体带 project_id，所以它也在正式报告路径里，
+    # 结论未经人工复核就不能出文书。底稿类文书不在本模块，不受影响。
+    await assert_reportable(session, project_id=pid)
     report = await svc.generate_report(
         session,
-        project_id=to_uuid_str(body.project_id),
+        project_id=pid,
         project_name=body.project_name,
         issues=body.issues,
         total_amount=body.total_amount,
@@ -205,6 +215,7 @@ async def generate_from_project(
 
     R103 幂等性: 若传入 idempotency_key,相同键的重复请求将返回同一份报告。
     R188 实时进度: 通过 SSE 推送任务进度(订阅 task:{id} 频道)。
+    Phase 1 Task 5: 本项目有未复核的 high 结论时返回 409,不生成报告。
     """
     pid = to_uuid_str(project_id)
     user_id = user.get("id", "")
@@ -249,6 +260,19 @@ async def generate_from_project(
             if cache_key:
                 idem_store.abort(cache_key)
             raise not_found("项目", project_id)
+
+        # 门禁（Phase 1 Task 5 / 完成定义 #6）：本项目存在未复核的 high 结论时，
+        # 自动生成的正式报告直接 409，一条报告都不落。
+        # 放在项目存在性检查之后：项目不存在应当说"项目不存在"（404），
+        # 而不是把审计员引到"结论没复核"上去。
+        # 放在汇总与生成之前：门禁失败要先把幂等预留释放掉，否则同一个
+        # idempotency_key 会一直卡在"处理中"，复核完之后带同一个键重试只能拿到 400。
+        try:
+            await assert_reportable(session, project_id=pid)
+        except AppError:
+            if cache_key:
+                idem_store.abort(cache_key)
+            raise
 
         # 步骤 2: 汇总证据
         await tracker.update(2, "汇总证据材料")
@@ -504,7 +528,20 @@ async def finalize_report(
     session: AsyncSession = Depends(get_db_transaction),
     svc: ReportGenerationService = Depends(get_report_service),
 ):
-    """报告定稿(draft → final)。"""
+    """报告定稿(draft → final)。
+
+    定稿就是草稿变成对外文书的那一刻，所以这里必须再判一次门禁（R2）：
+    报告可能在结论被复核之前就已生成，而库里也可能在那之后追加新的高危结论，
+    只拦生成路径会留下这条时间窗。
+    报告没有项目归属（project_id 为空）时不设门禁：结论按项目句柄归档，
+    没有句柄就无从判断，不能因为"查不到"而拦住一份本来合法的定稿。
+    """
+    existing = await svc.get_report(session, str(report_id))
+    if not existing:
+        raise not_found("报告", report_id)
+    report_project_id = str(existing.project_id or "").strip()
+    if report_project_id:
+        await assert_reportable(session, project_id=report_project_id)
     r = await svc.finalize_report(session, report_id)
     if not r:
         raise not_found("报告", report_id)
