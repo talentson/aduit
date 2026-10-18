@@ -25,10 +25,12 @@ N 条 `detection` 结论"。信封是历史响应的还原载体，不是审计�
 正式文书，只能靠 DBA 手写 UPDATE（评审 Critical #1 / 原 N51）。
 
 授权只走权限矩阵：`(Resource.DATA, Action.APPROVE)` = {reviewer, admin, superadmin}，
-**不含 auditor**（给出结论的人不能批准它被印成对外文书）。两条如实的局限写在
-`app/core/permissions.py` 那一行的注释里并记在 N51：`admin/superadmin` 在
-`has_permission()` 里短路放行，且 `AuditFinding.created_by` 不参与鉴权，所以
-"产出者不得批准自己的结论"今天只是角色层面的近似；`reviewer` 角色还没有授予入口。
+**不含 auditor**（给出结论的人不能批准它被印成对外文书）。矩阵之外还有一条它给不了的
+分离（批 2b G6 / 终审 §(F) "T5" / N51 残余 (b)）：**产出者不得批准自己产出的结论**，
+`admin/superadmin` 在 `has_permission()` 里无条件短路放行，所以这条只能由端点自己比对
+`AuditFinding.created_by` 来实现，今天也就是端点里那一个 `forbidden()`。
+剩下的如实局限：`reviewer` 角色还没有授予入口（`register` 硬编码 `role=user`），
+所以可当批准人的实际是 {admin, superadmin}；单人部署因此必须有第二个账户。
 """
 from __future__ import annotations
 
@@ -42,7 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_db, get_db_transaction
 from app.api.response import api_success
 from app.core.audit_log import get_chain_logger
-from app.core.errors import bad_request, conflict, not_found
+from app.core.errors import bad_request, conflict, forbidden, not_found
 from app.core.logging import get_logger
 from app.core.permissions import Action, Resource, require_action
 from app.infrastructure.audit_models import AuditFinding
@@ -166,6 +168,12 @@ async def review_finding(
 
     * 授权：`require_action(Resource.DATA, Action.APPROVE)`，即 {reviewer, admin,
       superadmin}；`auditor` 被排除在外。没有新的 ad-hoc 角色判断。
+    * **产出者 ≠ 批准者**（批 2b G6）：`row.created_by` 等于当前用户时 `forbidden()`
+      （403，信封 `code=forbidden`），并 `logger.warning` 记账。这条不能交给权限矩阵——
+      `has_permission()` 对 admin/superadmin 无条件短路放行，而 `(DATA, APPROVE)` 今天
+      实际生效的就是这两个角色，所以矩阵在这里没有答案。`created_by` 为空的老行
+      （迁移前/DBA 手写）不拦：没有产出者可比对，把它当作"已经分离过"同样是假的。
+      代价如实说：单人部署从此必须有第二个账户才能出正式文书 —— 这是本条要的形状。
     * `reviewed_by` = 当前用户 ID，`reviewed_at` = 现在的 UTC 时刻。
     * **不覆盖别人的批准**：这一行如果已由**另一个人**批过，返回 409。第二次批准
       必须是一次显式的改判动作，而"改判/复核不通过"今天还没有端点（N51）。
@@ -200,6 +208,24 @@ async def review_finding(
     if not actor:
         # 拿不到身份就不能写 reviewed_by：一条"已复核但没人批"的行正是本轮要消灭的形状
         raise conflict("当前会话缺少用户 ID，无法登记复核归属")
+    creator = str(row.created_by or "").strip()
+    if creator and creator == actor:
+        # 批 2b G6（终审 §(F) "T5" / N51 残余 (b)）：产出者不得批准自己产出的结论。
+        # 这件事**不能**交给权限矩阵：`has_permission()` 对 admin/superadmin 无条件短路放行，
+        # 而 `(DATA, APPROVE)` 今天实际生效的正好就是这两个角色，所以矩阵在这里没有答案。
+        # 403 而不是 409：这不是"和别人的批准撞了"，是"你没有这个权利，换人来批"。
+        # `created_by` 为空的老行（迁移前/DBA 手写）不拦 —— 没有产出者可比对，
+        # 拦它只会让那些行永久出不了文书，而把它当作免检同样是假的分离。
+        logger.warning(
+            "复核被拒：产出者批准自己产出的结论 finding_id=%s project_id=%s actor=%s role=%s",
+            row.id, row.project_id, actor, user.get("role"),
+        )
+        raise forbidden(
+            f"不能批准自己产出的结论：这条结论的产出者 created_by={creator} 就是当前登录用户，"
+            "而「产出者≠批准者」是正式报告门禁的前提（docs/KNOWN_GAPS.md N51、终审 §(F) T5）。"
+            "请让**另一个**具备 (DATA, APPROVE) 权限的主体（reviewer/admin/superadmin）来复核；"
+            "单人部署请为复核人另开一个账户 —— 需要第二个账户正是这套门禁要的形状，不是配置缺陷。"
+        )
     if row.reviewed and row.reviewed_by and row.reviewed_by != actor:
         raise conflict(
             f"该结论已由 {row.reviewed_by} 于 {row.reviewed_at.isoformat() if row.reviewed_at else '未知时间'} 复核，"

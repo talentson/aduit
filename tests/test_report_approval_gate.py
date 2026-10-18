@@ -44,7 +44,10 @@ async def _seed_project(project_id: str, name: str = "城中村改造项目审�
         session.add(Project(id=project_id, name=name, created_by=USER))
 
 
-async def _seed_findings(project_id: str, count: int = 1, severity: str = "high") -> list[str]:
+async def _seed_findings(
+    project_id: str, count: int = 1, severity: str = "high", user_id: str = USER
+) -> list[str]:
+    """`user_id` 就是落库的 `created_by`（G6 要用它把"产出者自己来批"这个形状造出来）。"""
     async with get_container().database().transaction() as session:
         return await record_findings(
             session,
@@ -56,8 +59,26 @@ async def _seed_findings(project_id: str, count: int = 1, severity: str = "high"
                 for i in range(count)
             ],
             source_meta=RULE_META,
-            user_id=USER,
+            user_id=user_id,
         )
+
+
+async def _admin_principal_id(client: TestClient) -> str:
+    """默认管理员在库里的真实 id。
+
+    `auth_headers` 是**登录进来**的，token 里的 `sub` 就是这个 id（`get_current_user`
+    查库，P1-2）；G6 要钉的正是"同一个人既产出又批准"，所以必须先拿到他的真身 id
+    去当 `created_by`，不能拿一个没人能登录的合成常量。
+    """
+    from sqlalchemy import select
+
+    from app.api.deps import get_settings
+    from app.infrastructure.models import User
+
+    async with get_container().database().session() as session:
+        return (await session.execute(
+            select(User.id).where(User.username == get_settings().default_admin_username)
+        )).scalar_one()
 
 
 async def _mark_reviewed(finding_ids: list[str]) -> None:
@@ -1914,3 +1935,114 @@ async def test_writing_skill_without_a_db_handle_says_it_could_not_check(
     assert "没有数据库句柄" in content, content[-300:]
     # 查不了 ≠ 干净：依据块必须把"这张表没被读过"与"读到 0 条"分开印
     assert "根本没被读过" in content, content[-600:]
+
+
+# ══════════════════════════════════════════════════════════════════
+# 批 2b G6（终审 §(F) "T5" / KNOWN_GAPS N51 残余 (b)）：产出者 ≠ 批准者，写进代码
+#
+# 权限矩阵给不了这件事：`has_permission()` 对 admin/superadmin 无条件短路放行，
+# 而 `(DATA, APPROVE)` 今天实际生效的就是这两个角色 —— 于是"自己产出的结论自己批"
+# 一路绿灯。现在端点自己比对 `AuditFinding.created_by`，命中即 403。
+# 保持原样的一支：别人批过的行不能被覆盖（409）。
+# ══════════════════════════════════════════════════════════════════
+
+
+async def test_review_endpoint_refuses_self_approval_even_for_admin(
+    client: TestClient, auth_headers
+) -> None:
+    """管理员批准**自己**产出的结论：矩阵放行，本端点不放行（G6 的红灯核心）。"""
+    project = str(uuid.uuid4())
+    await _seed_project(project)
+    admin_id = await _admin_principal_id(client)
+    ids = await _seed_findings(project, count=1, severity="重大", user_id=admin_id)
+
+    r = _review(client, auth_headers, ids[0])
+    assert r.status_code == 403, f"自批必须被拒：{r.text[:300]}"
+    assert r.json()["code"] == "forbidden", r.json()
+    body = r.json()["message"]
+    assert "自己产出的结论" in body, body
+    assert admin_id in body, "拒绝要说清是哪一列拦下的，别让人去猜"
+    assert "另一个" in body and "第二个账户" in body, f"消息要给出路：{body}"
+
+    # 拒绝之后一个状态都没动，门禁照旧拦着这个项目
+    row = client.get(
+        FINDINGS, params={"project_id": project}, headers=auth_headers
+    ).json()["data"]["items"][0]
+    assert row["reviewed"] is False and row["reviewed_by"] is None, row
+    blocked = client.post(f"{REPORTS}/from-project/{project}", headers=auth_headers)
+    assert blocked.status_code == 409, blocked.text[:300]
+
+
+async def test_review_endpoint_accepts_a_different_principal(
+    client: TestClient, auth_headers
+) -> None:
+    """同一行结论：产出者被拒，**另一个主体**照批 —— 分离要绕得过去才有意义。"""
+    project = str(uuid.uuid4())
+    await _seed_project(project)
+    admin_id = await _admin_principal_id(client)
+    ids = await _seed_findings(project, count=1, severity="重大", user_id=admin_id)
+
+    self_approval = _review(client, auth_headers, ids[0])
+    assert self_approval.status_code == 403, self_approval.text[:300]
+
+    other = await _headers_for_role(client, "reviewer")
+    ok = _review(client, other, ids[0])
+    assert ok.status_code == 200, ok.text[:300]
+    approved = ok.json()["data"]
+    assert approved["reviewed"] is True
+    assert approved["reviewed_by"] != admin_id, "批准人必须是另一个人，不是产出者的另一个别名"
+
+    allowed = client.post(f"{REPORTS}/from-project/{project}", headers=auth_headers)
+    assert allowed.status_code == 200, allowed.text[:300]
+
+
+async def test_review_endpoint_still_denies_an_auditor_who_created_the_row(
+    client: TestClient, auth_headers
+) -> None:
+    """真实写入路径（`POST /bid-review/collusion/records`）给出的行也在同一条规则下。
+
+    auditor 本来就没有 `(DATA, APPROVE)`，403 由矩阵给出；这条钉的是"加了 `created_by`
+    比对之后矩阵那一支没有被绕过或改写"，两支 403 都是拒绝、都不留状态。
+    """
+    project = str(uuid.uuid4())
+    await _seed_project(project)
+    auditor = await _headers_for_role(client, "auditor")
+    created = client.post(
+        f"{BR}/collusion/records", json={"project_id": project, "severity": "high"}, headers=auditor
+    )
+    assert created.status_code == 200, created.text[:300]
+    rows = client.get(
+        FINDINGS, params={"project_id": project}, headers=auth_headers
+    ).json()["data"]["items"]
+    assert rows, rows
+
+    r = client.post(
+        f"{FINDINGS}/{rows[0]['id']}/review", json={"reviewed": True}, headers=auditor
+    )
+    assert r.status_code == 403, r.text[:300]
+    after = client.get(
+        FINDINGS, params={"project_id": project}, headers=auth_headers
+    ).json()["data"]["items"][0]
+    assert after["reviewed"] is False and after["reviewed_by"] is None, after
+
+
+async def test_review_endpoint_allows_a_finding_with_no_creator(
+    client: TestClient, auth_headers
+) -> None:
+    """`created_by` 为空的老行（迁移前/DBA 手写）仍可被有权角色补齐归因。
+
+    没有产出者可比对 —— 把这种行永久锁死不是分离，而是一条没人能解释的 403。
+    """
+    from sqlalchemy import update
+
+    project = str(uuid.uuid4())
+    await _seed_project(project)
+    ids = await _seed_findings(project, count=1, severity="重大")
+    async with get_container().database().transaction() as session:
+        await session.execute(
+            update(AuditFinding).where(AuditFinding.id.in_(ids)).values(created_by=None)
+        )
+
+    r = _review(client, auth_headers, ids[0])
+    assert r.status_code == 200, r.text[:300]
+    assert r.json()["data"]["reviewed_by"], "补齐的归因要写下是谁批的"
