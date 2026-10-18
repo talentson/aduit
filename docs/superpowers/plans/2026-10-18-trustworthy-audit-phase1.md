@@ -937,3 +937,27 @@ Expected: PASS（两条用例）
 5. 在无 API key 的 `ENV=production` 下启动，`LLM_PROVIDER=openai` 时**拒绝启动并给出可读原因**（不再静默 mock）。
 6. 未复核的 high 结论存在时，正式报告端点返回 409；标记复核后返回 200。
 7. `docs/KNOWN_GAPS.md` 中 N16、P1-1、内存态存储三项状态更新为 ✅ 并附上述实测证据。
+
+---
+
+## Phase 1 完成状态（2026-10-19 实测）
+
+五个任务全部落地并各自经过一次实现评审 + 一轮以上修复；整枝终审又给出 20 条
+MUST-FIX，分两批（批1 F1–F6 / 批2 G1–G7）全部关闭。区间 `f69c4b4..535b158` 共 44 条提交。
+
+控制器本人复核（不是转录 agent 的话）：
+
+| 完成定义 | 结果 | 实测数字 |
+|---|---|---|
+| 1 全绿且新增 ≥25 条 | 达成 | `pytest -m "not slow"` **1095 passed / 7 deselected / 0 failed**（起点 790 → +305） |
+| 2 ruff 0 / mypy exit 0 | 达成 | ruff `All checks passed!`；mypy `no issues in 269 source files` |
+| 3 空库 upgrade head ≥15 表 / check 0 / downgrade base 可用 | 达成 | 15 张域表 + `alembic_version`，54 索引；`downgrade base` 回到空库；往返重复一次 |
+| 4 CLI 正常 0 / 篡改非 0 并点名 seq | 达成 | 四种状态实测 `0/1/2/3`，`--allow-empty` → 0；新增"链必须从 seq=1 起"，擦库重长不再被读成完整 |
+| 5 生产缺 key 拒绝启动 | 达成 | 实测 `python -m uvicorn app.main:app` 在**绑端口之前**退出（非 0），原因点名 `DEEPSEEK_API_KEY`/`LLM_PROVIDER`；空白值与过短值同样拒 |
+| 6 未复核高危 409，复核后 200 | 达成 | `from-project` 与 `finalize` 各测；批准走 `POST /api/v1/findings/{id}/review`（`auditor` 403，不许自批，admin 也不例外），并落 `reviewed_by`/`reviewed_at` + 链上一行 |
+| 7 KNOWN_GAPS 三项标 ✅ 附证据 | 部分 | N16 ✅、P1-1 ✅ 与实测一致；原计划点名的"内存态存储"这一行当时**根本不存在**（终审查出，现已补：只迁走 3 个 dict，`_compliance_results`/`_full_review_records`/`_reports`/`_bid_documents`/`_batch_results` 仍以内存为准，状态 ⏳ Phase 2） |
+
+本阶段刻意没有做的事，都记在 KNOWN_GAPS：PostgreSQL 全程未实测（本机无实例，链号/截断/
+`COUNT(*) FILTER` 在 PG 上的行为是推理）；报告正文仍不引用 `audit_findings`（门禁与文书读两套
+事实，N52/N55）；`reviewer` 角色没有授予入口，所以 `(DATA, APPROVE)` 实际只有 admin/superadmin
+能用（N51c）；按底稿/证据状态建门禁需要 `reports.work_paper_id` 的写入方，属 Phase 2。
