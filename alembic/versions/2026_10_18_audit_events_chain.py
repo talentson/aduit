@@ -15,9 +15,20 @@ Phase 1 Task 4（终结"日志可以被悄悄改"，docs/KNOWN_GAPS.md P1-1）�
 `seq` 就是链的顺序本身，所以这里只给它主键；`ts / action / user_id` 三个索引是给
 查询端点（按时间/动作/用户过滤）用的，由模型列上的 `index=True` 声明。
 
+`sqlite_autoincrement=True`（修复轮 FIX-C，直接改这一版而不是再叠一个新迁移：本修订
+尚未发布，无远端、开发库里这张表 0 行，改前和 Task 3 的修订同样是"就地改"）：
+默认的 `INTEGER PRIMARY KEY` 是 rowid，"当前最大值 +1"，删掉尾部一行后那个 seq 会被
+下一条事件重新用出去 —— 于是"删尾行 + 继续写"是**悄悄替换最近一段轨迹**，链还能回到
+`total=N / ok=True`（评审篡改矩阵第 11 场景，实测复现）。AUTOINCREMENT 让计数器只增
+不减，被删的 seq 变成 `verify_chain` 能报出来的空洞。PG 侧 `serial`/identity 本来就
+只增不减，语义与之一致（同一条推理写进 chain_audit 的 docstring）。
+
 downgrade 只 drop_table：索引随表一起消失（SQLite 与 PostgreSQL 都是这个行为），
 "先 drop_index 再 drop_table"会在索引已不存在时抛 `no such index: ...` —— 本项目
 在 baseline 迁移上就被这条坑过（R2 / N12 记录，Task 3 的修订同样如此）。
+SQLite 为 AUTOINCREMENT 自动维护的 `sqlite_sequence` 不需要（也不能）手动清理：
+表被 drop 时它的行一起消失，而 SQLAlchemy 的 SQLite 检视器本来就按 `sqlite_` 前缀
+过滤掉这张内部表，`alembic check` 不会因此报漂移。
 """
 from collections.abc import Sequence
 from typing import Union
@@ -48,6 +59,10 @@ def upgrade() -> None:
         sa.Column("prev_hash", sa.String(length=64), nullable=False),
         sa.Column("hash", sa.String(length=64), nullable=False),
         sa.PrimaryKeyConstraint("seq"),
+        # FIX-C：真 AUTOINCREMENT（计数器只增不减），删尾行后续写会留下可报的空洞。
+        # 这个方言选项必须与模型 `AuditEvent.__table_args__` 保持一致，否则
+        # `alembic check` 之外的 DDL 与模型就不是一张表了。
+        sqlite_autoincrement=True,
     )
     op.create_index(op.f("ix_audit_events_action"), "audit_events", ["action"], unique=False)
     op.create_index(op.f("ix_audit_events_ts"), "audit_events", ["ts"], unique=False)

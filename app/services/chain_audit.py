@@ -123,6 +123,13 @@ def _clip(value: str | None, field: str) -> str | None:
     return value[:width]
 
 
+# `ChainReport.reason` 的取值（只用于把断链的原因说清楚，不改变 ok 的含义）。
+REASON_SEQ_GAP = "seq_gap"                        # seq 不连续：有行被删掉后又被续写
+REASON_PREV_MISMATCH = "prev_hash_mismatch"       # prev_hash 接不上（含被截头）
+REASON_HASH_MISMATCH = "hash_mismatch"            # 这一行的 HMAC 与内容不符
+REASON_SUSPECTED_KEY_CHANGE = "suspected_key_change"  # 每行 HMAC 都不符而链是连续的
+
+
 @dataclass(frozen=True)
 class ChainReport:
     """一次全量重算的结论。
@@ -140,11 +147,15 @@ class ChainReport:
     为什么不顺手把 `ok` 在空表时翻成 False：`ok=False` 在别处意味着"验出了断点"，
     而空表**什么都没验出来**——把"没有证据"和"有罪证据"塞进同一个布尔，运维读不出
     区别，`broken_at` 也无处可指。诚实的做法是多给一个状态，而不是改老状态的含义。
+
+    `reason` 是断链那一态的细分（`seq_gap` / `prev_hash_mismatch` / `hash_mismatch` /
+    `suspected_key_change`），只用于把话说明白，不改变 `ok`。
     """
 
     ok: bool
     broken_at: int | None
     total: int
+    reason: str | None = None
 
     @property
     def empty(self) -> bool:
@@ -157,6 +168,7 @@ class ChainReport:
             "broken_at": self.broken_at,
             "total": self.total,
             "empty": self.empty,
+            "reason": self.reason,
         }
 
 
@@ -235,7 +247,7 @@ async def _prev_hash_for(session: AsyncSession, seq: int) -> str:
 
 
 async def verify_chain(session: AsyncSession, secret: str | None = None) -> ChainReport:
-    """全量重算校验：prev_hash 连续性 + 每行 HMAC。
+    """全量重算校验：seq 连续性 + prev_hash 连续性 + 每行 HMAC。
 
     只依赖从库里读出来的行，不碰任何写会话的 identity map —— 否则"重启后再也验不过"
     这类问题根本测不出来。成本是 O(全表)，见 docs/KNOWN_GAPS.md（要上 checkpoint）。
@@ -243,22 +255,73 @@ async def verify_chain(session: AsyncSession, secret: str | None = None) -> Chai
     空表：`ok=True / total=0 / empty=True`。库里没有行就没有"被破坏的痕迹"，所以 ok
     不翻 False；但**结论不能当成合规**，"没有留痕"这件事由 `empty` 承载，CLI 与 API
     都必须把它单独显示、单独给非零退出码（FIX-B）。
+
+    seq 空洞 = 断链（修复轮 FIX-C）。以前这里对不连续是"宽容"的（`expected_prev` 直接
+    退化成空串），于是"删掉最新一行、应用接着往下写"能把最近一段轨迹换掉而整条链仍然
+    `ok=True`（评审篡改矩阵第 11 场景）：`seq` 是普通 rowid 时那个号会被下一条复用。
+    现在 `seq` 是真 AUTOINCREMENT，`verify_chain` 见洞就报断，`broken_at` 指向**前驱
+    缺失的那一行**（洞在它前面）。
+
+    为什么这样不会造出"永久误报"——合法的空洞来源，逐个查过（SQLite 侧全部实测，
+    探针 `C:/Users/admin/backups/task4_fix1/probe1_sqlite_autoincrement.py`）：
+
+      * **回滚掉的 INSERT 不吃 seq**：`sqlite_sequence` 和普通数据一样是事务性的，
+        整笔事务回滚、或 FIX-A 那种审计 SAVEPOINT 回滚，计数器一起退回去，下一条
+        复用同一个号 → 没有洞（实测：`after tx-rollback + insert: [(1,…),(2,…)]`、
+        `after savepoint rollback: [(3,'after-savepoint-rollback')]` 顶掉了被回滚的 3）。
+      * **失败/中断的请求**：登录留痕与业务写同事务，请求回滚 → 留痕也回滚 → 同样不吃号
+        （`test_request_rollback_takes_the_audit_row_and_leaves_no_seq_gap` 钉住这条）。
+      * **`SQLITE_BUSY` 之类写失败**：整批 INSERT 回滚 → 不产生洞。
+      * 唯一的"非人为"来源是**有人绕过应用直接 `DELETE`**，那正是要报的东西。
+      * 反过来，`DELETE FROM audit_events`（不带 WHERE，触发 SQLite 的 truncate 优化）
+        会把计数器一起清零 —— 那种"整表删空后重新长出一条干净链"仍然只能靠外部锚点发现，
+        见 N47(a)，本条规则不假装能抓它。
+
+    PostgreSQL 侧**只有推理、没有实测**（本机无 PG 实例，见 task-4-report.md 未验证项）：
+    `serial`/identity 分配出的号同样只增不减，所以"洞 = 有行被删掉"这条推理成立。但 PG
+    上有一条 SQLite 没有的合法来源：**回滚掉的事务照样消耗 identity 号**（这是
+    identity/serial 的定义行为，不随事务回滚而回收）。也就是说，只要有一条留痕写在
+    了后来回滚的事务里，PG 上就会留下一个不是删除造成的洞，本规则会把它报成断链。
+    这条差异和它需要的处置（写留痕要么用 advisory lock + 独立事务、要么接受洞并改用
+    外部锚点判定）已经记在 docs/KNOWN_GAPS.md 的 N46 里，**PG 上线前必须先解决**；
+    这里不把检查按方言放宽，因为"放宽后就没证据了"和"误报"同样糟。
     """
     key = resolve_secret(secret)
     rows = list((await session.scalars(
         select(AuditEvent).order_by(AuditEvent.seq.asc())
     )).all())
+    broken_at: int | None = None
+    reason: str | None = None
     last_seq: int | None = None
     last_hash = ""
     for row in rows:
-        expected_prev = last_hash if (last_seq is not None and row.seq == last_seq + 1) else ""
-        if row.prev_hash != expected_prev or _row_hash(row, key) != row.hash:
-            return ChainReport(ok=False, broken_at=row.seq, total=len(rows))
+        # 洞：上一行的 seq 不是 row.seq-1（首行没有前驱，谈不上洞）。
+        gap = last_seq is not None and row.seq != last_seq + 1
+        expected_prev = last_hash if (last_seq is not None and not gap) else ""
+        prev_ok = (not gap) and row.prev_hash == expected_prev
+        hash_ok = _row_hash(row, key) == row.hash
+        if broken_at is None and not (prev_ok and hash_ok):
+            broken_at = row.seq
+            if gap:
+                reason = REASON_SEQ_GAP
+            elif not prev_ok:
+                reason = REASON_PREV_MISMATCH
+            else:
+                reason = REASON_HASH_MISMATCH
         last_seq, last_hash = row.seq, row.hash
-    return ChainReport(ok=True, broken_at=None, total=len(rows))
+    return ChainReport(
+        ok=broken_at is None,
+        broken_at=broken_at,
+        total=len(rows),
+        reason=reason,
+    )
 
 
 __all__ = [
+    "REASON_HASH_MISMATCH",
+    "REASON_PREV_MISMATCH",
+    "REASON_SEQ_GAP",
+    "REASON_SUSPECTED_KEY_CHANGE",
     "ChainAuditLogger",
     "ChainReport",
     "resolve_secret",

@@ -283,7 +283,13 @@ async def test_verify_report_shape() -> None:
 
     async with get_container().database().session() as session:
         report = await verify_chain(session, secret=SECRET)
-    assert report.to_dict() == {"ok": True, "broken_at": None, "total": 1, "empty": False}
+    assert report.to_dict() == {
+        "ok": True,
+        "broken_at": None,
+        "total": 1,
+        "empty": False,
+        "reason": None,
+    }
     assert report.empty is False
     # frozen dataclass：报告构造完就不能再被就地改（否则"校验通过"可以被事后涂改）。
     assert "ok=True" in repr(report)
@@ -655,3 +661,67 @@ async def test_empty_chain_is_reported_as_empty_not_compliant() -> None:
     # 空表不是"被破坏"，所以 ok 不许被翻成 False —— 但 to_dict 里的 empty 让消费方
     # 不可能把这份结论当成合规（FIX-B 的取舍写在 ChainReport 的 docstring 里）。
     assert report.ok is True
+
+
+# ─── FIX-C：删尾行再续写 = 替换，不是单纯截断 ───
+
+
+def test_seq_column_is_real_autoincrement_on_sqlite() -> None:
+    """`seq` 必须是真 AUTOINCREMENT。
+
+    普通的 `INTEGER PRIMARY KEY` 用的是 rowid，删掉最大的一行后 SQLite 会把那个
+    rowid **重新分配**出去 —— 于是"删尾行 + 续写"能悄悄重写最近一段轨迹（评审矩阵
+    第 11 场景：total=3 依旧 ok=True）。AUTOINCREMENT 让计数器只增不减，被删掉的
+    seq 就成了看得见的空洞。
+    """
+    from sqlalchemy.dialects import sqlite
+    from sqlalchemy.schema import CreateTable
+
+    assert AuditEvent.__table__.dialect_options["sqlite"]["autoincrement"] is True
+    ddl = str(CreateTable(AuditEvent.__table__).compile(dialect=sqlite.dialect()))
+    assert "AUTOINCREMENT" in ddl.upper(), ddl
+
+
+async def test_deleting_the_newest_row_then_appending_is_a_detected_gap() -> None:
+    """删掉最新一行后应用继续写 → seq 空洞 → 必须报断，且点名是哪一行的前驱缺失。"""
+    log = ChainAuditLogger(secret=SECRET)
+    async with get_container().database().transaction() as session:
+        for i in range(3):
+            await log.log(session, action=f"job_{i}", username="t")
+
+    async with get_container().database().transaction() as session:
+        await session.execute(delete(AuditEvent).where(AuditEvent.seq == 3))
+
+    async with get_container().database().transaction() as session:
+        await log.log(session, action="job_3_replacement", username="attacker")
+
+    async with get_container().database().session() as session:
+        seqs = [
+            r.seq
+            for r in (await session.scalars(select(AuditEvent).order_by(AuditEvent.seq))).all()
+        ]
+        report = await verify_chain(session, secret=SECRET)
+    assert seqs == [1, 2, 4], f"AUTOINCREMENT 没生效，seq 被复用成了 {seqs}"
+    assert report.ok is False, report
+    assert report.broken_at == 4
+    assert report.reason == "seq_gap", report
+    assert "seq_gap" in report.to_dict().values() or report.to_dict()["reason"] == "seq_gap"
+
+
+async def test_contiguous_seq_is_not_reported_as_a_gap() -> None:
+    """正常写出来的链不能有"永久误报"：seq 连续时空洞规则不得触发。"""
+    audit = AuditLogger(buffer_size=999, flush_interval=3600.0)
+    for _ in range(4):
+        await audit.log_action(action="view", username="t")
+        assert await audit.flush() == 1
+
+    async with get_container().database().session() as session:
+        seqs = [
+            r.seq
+            for r in (await session.scalars(select(AuditEvent).order_by(AuditEvent.seq))).all()
+        ]
+        # 写侧走 get_chain_logger()（settings.secret_key），校验也必须用同一个来源。
+        report = await verify_chain(session)
+    assert seqs == [1, 2, 3, 4], seqs
+    assert report.ok is True, report
+    assert report.reason is None

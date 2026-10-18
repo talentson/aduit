@@ -91,11 +91,21 @@ class AuditEvent(Base):
 
     `seq` 就是链的顺序本身：`prev_hash` 指向"seq-1 那一行"，所以并发写不会把链分叉
     （SQLite 单写锁让"分配 seq"与"读上一行"天然串行；PG 侧需要数据库级建议锁，已记
-    docs/KNOWN_GAPS.md）。尾部截断——删掉最后一行——单看这张表验不出来，同一条清单
-    里也记了这条局限。
+    docs/KNOWN_GAPS.md）。
+
+    为什么 `sqlite_autoincrement=True`（修复轮 FIX-C）：普通的 `INTEGER PRIMARY KEY`
+    分配的是 rowid，"取当前最大值 +1"，所以**删掉尾部那一行后，那个 seq 会被下一条
+    事件重新用出去**。这就不只是 N47(a) 说的"尾部截断验不出来"，而是**悄悄替换**：
+    攻击者删掉最新几行，应用继续写，链回到 `total=3 / ok=True`，最近一段轨迹已经被
+    换掉了却毫无信号（评审篡改矩阵第 11 场景，实测）。AUTOINCREMENT 让计数器只增
+    不减（回滚掉的 INSERT 除外 —— 那样才会造的洞，见 chain_audit 的 docstring），
+    被删的 seq 就变成一个看得见的空洞，`verify_chain` 按断链处理。
+
+    尾部截断（删掉最新一行后不再写）单看这张表依旧验不出来，那条局限仍在 N47(a)。
     """
 
     __tablename__ = "audit_events"
+    __table_args__ = {"sqlite_autoincrement": True}
 
     seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     # naive UTC，理由见 _utcnow_naive()（R2 的时区陷阱）。

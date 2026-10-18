@@ -43,7 +43,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import get_settings
-from app.services.chain_audit import ChainReport, resolve_secret, verify_chain
+from app.services.chain_audit import (
+    REASON_SEQ_GAP,
+    ChainReport,
+    resolve_secret,
+    verify_chain,
+)
 
 EXIT_OK = 0
 EXIT_BROKEN = 1
@@ -158,7 +163,15 @@ async def _run(args: argparse.Namespace) -> int:
             print(f"结论        : 已校验 {report.total} 行，链完整，没有发现篡改痕迹。")
         else:
             hint = "（见下方明细）" if args.details else "（加 --details 看逐行明细）"
-            print(f"结论        : 链在 seq={report.broken_at} 处断开{hint}。")
+            if report.reason == REASON_SEQ_GAP:
+                # FIX-C：seq 是 AUTOINCREMENT 分配出来的，中间少一个号只能是"那一行被删了"。
+                print(
+                    f"结论        : 链在 seq={report.broken_at} 处断开 —— seq 不连续，"
+                    "它的前一行不在表里。这不是尾部截断那种「看不见」，而是删过之后"
+                    "又被续写：最近那段轨迹被替换过。" + hint
+                )
+            else:
+                print(f"结论        : 链在 seq={report.broken_at} 处断开{hint}。")
         if args.details:
             for item in details:
                 line = (
