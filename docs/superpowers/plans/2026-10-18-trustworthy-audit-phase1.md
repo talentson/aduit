@@ -223,7 +223,7 @@ Expected: 790+ passed，且 `docs/KNOWN_GAPS.md` 的 N16 状态改为 ✅（部�
 - Consumes: Task 1 的 `LLMManager.last_provider` / `provenance()`
 - Produces: `AIAnalysisPayload.model_validate_json(str) -> AIAnalysisPayload`；`payload.issues[i].severity ∈ {high,medium,low}`；`result["truncated"]: bool`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 # tests/test_llm_output_schema.py
@@ -255,12 +255,12 @@ def test_accepts_minimal_and_normalizes_case() -> None:
     assert p.risk_level == "medium"  # 缺省值
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `.venv/Scripts/python.exe -m pytest tests/test_llm_output_schema.py -q -p no:cacheprovider`
 Expected: FAIL — `ModuleNotFoundError: app.services.schemas_ai`
 
-- [ ] **Step 3: 定义 schema**
+- [x] **Step 3: 定义 schema**
 
 ```python
 # app/services/schemas_ai.py
@@ -305,7 +305,7 @@ class AIAnalysisPayload(BaseModel):
         return v.lower() if isinstance(v, str) else v
 ```
 
-- [ ] **Step 4: 接入 ai_service 并暴露截断**
+- [x] **Step 4: 接入 ai_service 并暴露截断**
 
 `ai_service.py` 解析段替换为：
 
@@ -342,7 +342,7 @@ class AIAnalysisPayload(BaseModel):
 同时把 Task 1 里 `result["provenance"]["truncated"]` 的字面量 `8000` 换成 `_MAX_LLM_CHARS`，
 并新增 `result["truncated"] = is_truncated` 供只读旧字段名的调用方使用。
 
-- [ ] **Step 5: 加一条端到端断言**
+- [x] **Step 5: 加一条端到端断言**
 
 ```python
 def test_ai_analysis_marks_truncation(client, auth_headers) -> None:
@@ -358,7 +358,7 @@ def test_ai_analysis_marks_truncation(client, auth_headers) -> None:
 Run: `.venv/Scripts/python.exe -m pytest tests/test_llm_output_schema.py tests/test_analysis_service.py -q -p no:cacheprovider`
 Expected: PASS（若端点名不同，以 `app/api/analysis.py` 实际路径为准，先 `grep -n "@router" app/api/analysis.py`）
 
-- [ ] **Step 6: 全量门禁 + 提交**
+- [x] **Step 6: 全量门禁 + 提交**
 
 同 Task 1 Step 8，提交信息 `fix(ai): LLM 输出结构契约与截断可见化`。
 

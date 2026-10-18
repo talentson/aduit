@@ -162,6 +162,9 @@
 | N34 | `alembic check` 报 7 处"应删除索引"（`ix_users_email`、`ix_knowledge_title_trgm` 等）：它们由后两个迁移直接建在库上、模型里没声明，导致漂移门禁永远非零 | `alembic/env.py` | ✅ 已在 env.py 用 `include_object` + 显式清单登记为"由迁移管理"，`alembic check` 现 exit 0。清单是可维护性负债：新增此类索引要么进清单，要么在模型里声明 |
 | N37 | 本机 `.env` 显式写了 `LLM_AUTO_FALLBACK_TO_MOCK=true`：新默认虽为"生产禁止静默降 mock"，但把这份 `.env` 原样带到生产就会重新打开静默降级 | `.env:11` | ⏳ 待处理：`PRODUCTION_CHECKLIST.md` 应加一条"生产不得复用开发 .env"，或让 config 在 `ENV=production` 且检测到该键为 true 时拒绝启动 |
 | N38 | `tests/conftest.py` 的 `isolated_settings` 只覆盖 DATABASE_URL/CHROMA/UPLOAD_DIR/LOG_LEVEL/ENV，**不隔离 `.env`**：其余所有 Settings 字段仍从仓库根 `.env` 读取，因此测试隐式依赖开发机配置（本任务写新测试时就得用 `Settings(_env_file=None)` 才能验证默认规则） | `tests/conftest.py:63-80` | ⏳ 待处理：给 isolated_settings 统一注入 `_env_file=None` 或清空 dotenv 源 |
+| N39 | Phase 1 Task 2 让 `analyze_document` 输出了 `truncated` 与 `provenance`，但三个对外端点把结果**重新投影时把这两个字段丢了**：`/forensics`（只取 issues/summary/chunks/duration）、`/workbench`（只取 source/risk_level/summary/counts，且会据此自动创建证据）、`/batch`（只取 counts/risk_level/source/summary/issues）。也就是说"结论可见性"在生产最常用的工作台路径上仍然是不可见的 | `app/api/analysis.py:184-190`、`:401-409`、`:459-470` | ⏳ 归入 Phase 1 Task 3 派发（该任务本就在改 `app/api/analysis.py`）：三处投影补 `truncated` + `provenance`，并补断言 |
+| N40 | Task 2 在 `ai_service` 关掉的两个泄漏点，在技能路径上原样存在：`json.loads` + `.get()` 无契约校验，且 `JSONDecodeError` 时 `llm_summary = content.strip()` 把模型原始散文当结论；另有两处硬编码 `full_text[:8000]` 截断但不标记 | `app/skills/audit_skills.py:400-425`、`:355`、`:411` | ⏳ 待处理（Phase 1 收尾或 Phase 2）：复用 `app/services/schemas_ai.py` 契约，截断常量收敛到 `_MAX_LLM_CHARS` |
+| N41 | `/stream` 端点为 SSE progress 帧自己算了一次 `[:8000]`，与 `ai_service._MAX_LLM_CHARS` 是两份字面量，今天"恰好一致" | `app/api/analysis.py:238` | ⏳ 小账：引用常量即可 |
 
 ### 角色分级（2026-10-17，P1-3 的第一步）
 
