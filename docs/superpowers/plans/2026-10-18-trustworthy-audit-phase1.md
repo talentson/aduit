@@ -586,7 +586,7 @@ Expected: PASS
   `await log.log(session, *, action, user_id=None, username=None, resource="", path="", method="", status_code=200, payload=None) -> int`（返回 seq）、
   `await verify_chain(session, secret: str | None = None) -> ChainReport`（`ok: bool, broken_at: int | None, total: int`，带 `.to_dict()`）
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 # tests/test_audit_chain.py
@@ -639,12 +639,12 @@ async def test_tampering_is_detected() -> None:
     assert report.broken_at is not None
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `.venv/Scripts/python.exe -m pytest tests/test_audit_chain.py -q -p no:cacheprovider`
 Expected: FAIL — `ModuleNotFoundError: app.services.chain_audit`
 
-- [ ] **Step 3: 模型与链实现**
+- [x] **Step 3: 模型与链实现**
 
 `audit_models.py` 追加：
 
@@ -774,17 +774,17 @@ async def verify_chain(session: AsyncSession, secret: str | None = None) -> Chai
 
 密钥来源是 `settings.secret_key`（生产已有 fail-close 长度与弱模式校验），**不再出现 `secret=""`**。测试与 CLI 可显式传 secret，避免依赖环境。
 
-- [ ] **Step 4: 把现有写入路径接上，并去掉吞异常**
+- [x] **Step 4: 把现有写入路径接上，并去掉吞异常**
 
 `app/core/audit_log.py` 的 `flush()` 改为委托 `ChainAuditLogger` 写库，JSONL 变成可选镜像（`settings.audit_log_jsonl_mirror: bool = False`，默认关，避免同一事件两份真相）。`app/api/auth.py` 中 4 处 `except Exception: pass` 的审计写入改为：失败记 `logger.error` 并在响应头加 `X-Audit-Warning: degraded`（不阻断登录，但绝不静默）。
 
-- [ ] **Step 5: 查询端点与 CLI**
+- [x] **Step 5: 查询端点与 CLI**
 
 `app/api/audit_events.py`：`GET /api/v1/audit-events?limit=&action=`（`require_action(Resource.SYSTEM, Action.READ)`）+ `POST /api/v1/audit-events/verify`（admin，返回 `ChainReport`）。在 `app/api/v1/router.py` 的 `_route_modules` 注册（注意注册失败是静默 fail-open，属 N-待修项，本任务顺带把它改成启动失败）。
 
 `scripts/verify_audit_chain.py`：连接 `settings.database_url`，打印 `total/ok/broken_at`，非零退出码表示校验失败——供合规检查与 CI 使用。
 
-- [ ] **Step 6: 迁移与端到端验证**
+- [x] **Step 6: 迁移与端到端验证**
 
 ```bash
 DATABASE_URL="sqlite+aiosqlite:///C:/Users/admin/backups/_mig_audit.db" .venv/Scripts/python.exe -X utf8 -m alembic revision --autogenerate -m "audit events chain"
@@ -793,7 +793,7 @@ DATABASE_URL="sqlite+aiosqlite:///C:/Users/admin/backups/_mig_audit.db" .venv/Sc
 ```
 Expected: 两条测试全绿；`verify_chain` 对未篡改链返回 ok=True。
 
-- [ ] **Step 7: 全量门禁 + 提交**
+- [x] **Step 7: 全量门禁 + 提交**
 
 提交信息 `feat(audit): 防篡改审计哈希链落库并提供离线校验（P1-1）`。
 
@@ -812,7 +812,7 @@ Expected: 两条测试全绿；`verify_chain` 对未篡改链返回 ok=True。
 - Consumes: Task 3 的 `AuditFinding.reviewed`、底稿状态
 - Produces: `assert_reportable(session, project_id) -> None`（不满足则抛 `AppError` 子类，HTTP 409）
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 # tests/test_report_approval_gate.py
@@ -840,12 +840,12 @@ async def test_report_blocked_until_findings_reviewed() -> None:
     assert exc.value.status_code == 409
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `.venv/Scripts/python.exe -m pytest tests/test_report_approval_gate.py -q -p no:cacheprovider`
 Expected: FAIL — `ModuleNotFoundError: app.services.report_gate`
 
-- [ ] **Step 3: 实现门禁**
+- [x] **Step 3: 实现门禁**
 
 ```python
 # app/services/report_gate.py
@@ -878,11 +878,11 @@ async def assert_reportable(session: AsyncSession, *, project_id: str) -> None:
 
 （已核对：`conflict()` 工厂在 `app/core/errors.py:42`，返回 `app/core/exceptions.py:68` 的 `ConflictError`，其 `status_code=409`；`AppError` 由 ErrorBoundary 统一转成 `{code,message,data}` 响应。）
 
-- [ ] **Step 4: 在生成路径调用**
+- [x] **Step 4: 在生成路径调用**
 
 `app/api/report_v2.py` 生成正式报告端点里，构造文档前 `await assert_reportable(session, project_id=project_id)`。底稿类文书不拦（审计过程中要能出草稿）。
 
-- [ ] **Step 5: 加正向用例并跑绿**
+- [x] **Step 5: 加正向用例并跑绿**
 
 ```python
 async def test_report_allowed_after_review() -> None:
@@ -909,7 +909,7 @@ async def test_report_allowed_after_review() -> None:
 Run: `.venv/Scripts/python.exe -m pytest tests/test_report_approval_gate.py -q -p no:cacheprovider`
 Expected: PASS（两条用例）
 
-- [ ] **Step 6: 全量门禁 + 提交**
+- [x] **Step 6: 全量门禁 + 提交**
 
 提交信息 `feat(report): 正式报告必须基于已复核的高危结论`。
 
