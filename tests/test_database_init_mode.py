@@ -15,13 +15,20 @@ pytestmark = pytest.mark.asyncio
 
 
 def _make_settings(env: str, database_url: str) -> Settings:
-    """构造测试用 Settings,绕开 .env 校验(避免强 SECRET_KEY 要求)。"""
+    """构造测试用 Settings,绕开 .env 校验(避免强 SECRET_KEY 要求)。
+
+    R7 之后 `ENV=production` + `LLM_PROVIDER=openai` + 无 key 会在构造时就抛
+    （完成定义 #5），所以这里显式选 mock：本文件测的是 Database.init() 的建表分流，
+    不该被 LLM 配置决定。不写这一行时它靠本机 .env 的 `LLM_PROVIDER=ollama` 才通过，
+    换台机器（或 CI 上没有 .env）就会假红 —— 见 docs/KNOWN_GAPS.md N37/N38。
+    """
     return Settings(
         env=env,
         database_url=database_url,
         secret_key="x" * 64,  # 显式强密钥,跳过 model_post_init 重新生成
         default_admin_password="Test@2026!",  # production 模式校验必需
         debug=False,
+        llm_provider="mock",
     )
 
 

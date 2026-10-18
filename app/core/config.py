@@ -467,6 +467,39 @@ class Settings(BaseSettings):
         if self.llm_auto_fallback_to_mock is None:
             self.llm_auto_fallback_to_mock = not self.is_production
 
+        # 1c-bis. Phase 1 完成定义 #5（R7）：生产环境选了真模型却没配 API key，
+        # 必须在**构造 Settings 时**拒绝启动，而不是等到第一次 LLM 调用。
+        # 此前 `LLM_PROVIDER=openai` + 无 key 在生产上一路能起来：
+        # `manager.py:449` 与 `provider.py:91` 只 `logger.warning`，于是响应 200、
+        # 结论却是 canned 文本 —— 正是 N16 的病灶，也是这份计划"诚实输出"的下限。
+        #
+        # 豁免集 `("mock", "ollama")` 与 `_create_provider_with_name()`
+        # （app/infrastructure/llm/manager.py:438-500）的实际取值口径一致：
+        #   - mock：显式选中的假数据模式，provider 不联网、本来就不要 key；
+        #   - ollama：只用 `settings.ollama_base_url`（默认 http://localhost:11434，
+        #     本机端点），`OllamaProvider` 根本没有 api_key 参数
+        #     （app/infrastructure/llm/provider.py:395），要求 key 反而会挡掉一个
+        #     完全可用的生产配置。
+        # 其余任何名字（openai / auto / 自定义 provider 名）都会落到
+        # OpenAICompatibleProvider，只认 `deepseek_api_key`，所以这里要求它非空。
+        #
+        # 两个要如实说明的边界：
+        #   - 判据是 `is_production`，它含 `not debug` —— 与既有的弱密钥/管理员密码/
+        #     CORS 三项生产校验同规（`ENV=production DEBUG=true` 时这些守卫都不生效）。
+        #   - `LLM_PROVIDER=auto` 也会被要求 key：过去它靠
+        #     `llm_auto_fallback_to_mock=true` 在没 key 时静默降到 mock
+        #     （N37 就是这条：开发 .env 里带了那个 true）。现在这条路在
+        #     `ENV=production` 下起不来了，属于完成定义 #5 要求的行为变化。
+        if self.is_production and self.llm_provider not in ("mock", "ollama"):
+            if not self.deepseek_api_key:
+                raise ValueError(
+                    f"生产环境 LLM_PROVIDER={self.llm_provider!r} 必须提供 API key："
+                    "该 provider 走 OpenAI 兼容接口，没有 key 时每次 LLM 调用都会失败，"
+                    "而系统过去只会记一行 warning 然后照常出结论（canned 文本冒充 AI 结论）。"
+                    "请设置环境变量 DEEPSEEK_API_KEY（或 .env 里的同名项），"
+                    "或把 LLM_PROVIDER 改为 mock / ollama。"
+                )
+
         # 1d. 生产环境强制收紧 CORS
         # P1 修复: cors_allow_origin_regex 的默认值是
         #   https?://(localhost|127\.0\.0\.1)(:\d+)?

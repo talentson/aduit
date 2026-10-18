@@ -78,6 +78,8 @@ def test_manager_marks_mock_after_auth_fallback(monkeypatch: pytest.MonkeyPatch)
 def test_production_disables_silent_mock_fallback() -> None:
     # `_env_file=None`：仓库根目录的 .env 显式写了 LLM_AUTO_FALLBACK_TO_MOCK=true，
     # 不隔离 dotenv 的话这里测的是"本机配置"而不是"生产默认规则"。
+    # R7 之后生产 + openai + 无 key 会在构造时就被拒绝（完成定义 #5），
+    # 所以这条用例给一个 key —— 它守的是"不许静默降 mock"，不是 key 校验本身。
     s = Settings(
         _env_file=None,
         env="production",
@@ -86,9 +88,27 @@ def test_production_disables_silent_mock_fallback() -> None:
         default_admin_password="ChangeMe!ProdPassw0rd123",
         cors_origins=["https://audit.example.gov.cn"],
         llm_provider="openai",
-        deepseek_api_key="",
+        deepseek_api_key="sk-production-placeholder-key-0123456789",
     )
     assert s.llm_auto_fallback_to_mock is False, "生产环境不得自动降到 mock"
+
+
+def test_production_rejects_openai_without_key() -> None:
+    """R7 / 完成定义 #5：无 key 的生产配置起不来（不再"活着但输出 canned 文本"）。
+
+    与上一条配对：那条例免了 key，这条把 key 撤掉，必须炸。
+    """
+    with pytest.raises(ValueError, match="DEEPSEEK_API_KEY"):
+        Settings(
+            _env_file=None,
+            env="production",
+            debug=False,
+            secret_key=_SECRET,
+            default_admin_password="ChangeMe!ProdPassw0rd123",
+            cors_origins=["https://audit.example.gov.cn"],
+            llm_provider="openai",
+            deepseek_api_key="",
+        )
 
 
 def test_dev_keeps_mock_fallback() -> None:

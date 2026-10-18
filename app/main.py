@@ -521,11 +521,9 @@ def run() -> None:
 
     # R12: Reuse module-level app singleton (already created at import time).
     # Avoids double initialization (container, settings, startup checks).
-    global app
-    if app is None:
-        # Fallback: module-level init failed, retry now for a clear error
-        app = create_app()
-
+    # Phase 1 Task 5（R7）：这里原来还有一段 "app is None 时重试 create_app()" 的兜底，
+    # 现在删掉是刻意的 —— 模块级创建失败已经改成"打印原因后重新抛出"，导入本身就失败，
+    # `app` 能存在就一定不是 None，留着那个分支只会读成"还有另一条静默续命的路"。
     uvicorn.run(
         app,
         host=host,
@@ -537,14 +535,20 @@ def run() -> None:
 
 # ─── R1: 模块级 app 单例 ───
 # 使 `uvicorn app.main:app` 能直接启动。
-# 使用 try-except 保护: 配置错误时不污染模块导入,让 uvicorn 报清晰错误。
+# Phase 1 Task 5（R7 / 完成定义 #5）：配置错误必须让**导入本身失败**。
+# 旧写法是 `except Exception: app = None` 加一行 stderr 打印，注释写着"让 uvicorn 报清晰
+# 错误"——实测并不成立：`python -m uvicorn app.main:app`（`docker-entrypoint.sh:47`、
+# `Dockerfile:116` 用的就是这条命令）照样把端口监听起来，此后每个请求都是
+# 500 `TypeError: 'NoneType' object is not callable`。那不是"拒绝启动"，是一个看起来
+# 活着、实则全盘失败的进程，而生产要能分辨这两件事。
+# 现在：先把可读原因打到 stderr（保留运维要看到的那句话），再把异常抛出去，
+# 加载阶段即退出非零 —— 缺 DEEPSEEK_API_KEY 这类配置错误从此起不来。
 try:
     app = create_app()
 except Exception as _app_init_exc:  # pragma: no cover - 启动失败路径
-    # 不抛出,让 uvicorn 加载时给出明确错误,而非 ImportError
-    app = None  # type: ignore[assignment]
     import sys
     print(f"[FATAL] 应用初始化失败: {_app_init_exc}", file=sys.stderr)
+    raise
 
 
 if __name__ == "__main__":

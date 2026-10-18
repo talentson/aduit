@@ -5,6 +5,9 @@ import pytest
 
 from app.main import create_app
 
+# 生产校验用例共用的强密钥（非弱模式、长度达标，见 config._is_weak_secret）
+_PROD_SECRET = "xK7v9Q3mP2nL8sR4tY6wZ1aB5cD0eF2gH4iJ6kM8nP0qS"
+
 
 class TestCreateApp:
     """Test application creation."""
@@ -56,11 +59,15 @@ class TestSettings:
         from app.core.config import Settings
         # R2: 必须使用非弱模式(不包含 change/dev/please/secret-key)
         # 生产环境强制要求显式设置 DEFAULT_ADMIN_PASSWORD(安全护栏,见 config.py)
+        # R7: 加 _env_file=None 后 .env 不再替测试决定 LLM_PROVIDER（默认值是 openai，
+        #     而生产 + openai + 无 key 现在会被启动守卫拒绝），所以这里显式选 mock。
         settings = Settings(
+            _env_file=None,
             env="production",
             debug=False,
             secret_key="xK7v9Q3mP2nL8sR4tY6wZ1aB5cD0eF2gH4iJ6kM8nP0qS",  # 44 字符随机
             default_admin_password="ChangeMe!ProdPassw0rd123",  # 生产必须显式设置
+            llm_provider="mock",
         )
         assert settings.is_production is True
 
@@ -68,6 +75,116 @@ class TestSettings:
         from app.core.config import Settings
         settings = Settings(env="development", debug=True, secret_key="")
         assert settings.secret_key != ""  # auto-generated
+
+    # ─── R7 / 完成定义 #5：生产环境缺 LLM key 必须拒绝启动（不再静默 mock）───
+    # 每条都显式 Settings(_env_file=None, ...)：仓库根 .env 写了 LLM_PROVIDER=ollama
+    # 和一个 DEEPSEEK_API_KEY（docs/KNOWN_GAPS.md N37/N38），不隔离 dotenv 的话
+    # 这里测的就不是规则而是这台开发机的配置文件。
+
+    @staticmethod
+    def _production(**overrides):
+        from app.core.config import Settings
+        base = {
+            "_env_file": None,
+            "env": "production",
+            "debug": False,
+            "secret_key": _PROD_SECRET,
+            "default_admin_password": "ChangeMe!ProdPassw0rd123",
+        }
+        base.update(overrides)
+        return Settings(**base)
+
+    def test_production_openai_without_key_refuses_to_start(self):
+        """生产 + LLM_PROVIDER=openai + 没有 key → 构造即失败（等价于拒绝启动）。"""
+        with pytest.raises(ValueError) as exc:
+            self._production(llm_provider="openai", deepseek_api_key="")
+        message = str(exc.value)
+        # (a) 消息点名运维要改的变量，不必读源码就能修
+        assert "DEEPSEEK_API_KEY" in message
+        assert "LLM_PROVIDER" in message
+        assert "openai" in message
+
+    def test_production_openai_with_key_constructs(self):
+        settings = self._production(llm_provider="openai", deepseek_api_key="sk-test-0123456789abcdef")
+        assert settings.is_production is True
+        assert settings.llm_provider == "openai"
+
+    def test_production_mock_without_key_constructs(self):
+        """mock 是显式选择的假数据模式，本来就允许无 key 运行（provider 不联网）。"""
+        settings = self._production(llm_provider="mock", deepseek_api_key="")
+        assert settings.llm_provider == "mock"
+
+    def test_production_ollama_without_key_constructs(self):
+        """ollama 只要 OLLAMA_BASE_URL（默认 http://localhost:11434，本地端点）：
+        OllamaProvider 根本没有 api_key 参数，要求 key 会挡掉一个可用的生产配置。"""
+        settings = self._production(llm_provider="ollama", deepseek_api_key="")
+        assert settings.llm_provider == "ollama"
+
+    def test_development_openai_without_key_still_constructs(self):
+        """守卫只管生产：ENV=development（以及 conftest 的 ENV=test）不受影响。"""
+        from app.core.config import Settings
+        settings = Settings(
+            _env_file=None,
+            env="development",
+            debug=True,
+            secret_key=_PROD_SECRET,
+            llm_provider="openai",
+            deepseek_api_key="",
+        )
+        assert settings.is_production is False
+        assert settings.llm_provider == "openai"
+
+
+class TestProductionStartup:
+    """完成定义 #5 的端到端那一半：生产配置坏了必须**起不来**，而不是起来后全部 500。
+
+    Task 5 之前 `app/main.py` 把 `create_app()` 的异常咽成 `app = None` + 一行 stderr
+    打印，注释写着"让 uvicorn 报清晰错误"。实测并不成立：生产入口用的正是
+    `python -m uvicorn app.main:app`（`docker-entrypoint.sh:47`、`Dockerfile:116`），
+    它会照常把端口监听起来，此后每个请求都是
+    `500 TypeError: 'NoneType' object is not callable` —— 进程看着活着，实则全盘失败。
+    现在模块级导入直接抛出，这条用例钉住两件事：非零退出 + 原因点名缺的变量。
+
+    子进程与干净环境变量是刻意的：本进程的 Settings 已被 conftest 的测试配置占住，
+    而"能否启动"这件事只能在一次真正的导入里证。
+    """
+
+    def test_uvicorn_entry_import_fails_without_llm_key(self):
+        import os
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        repo_root = Path(__file__).resolve().parents[1]
+        env = {
+            **os.environ,
+            "ENV": "production",
+            "DEBUG": "false",
+            "LLM_PROVIDER": "openai",
+            "DEEPSEEK_API_KEY": "",  # 就是要没有 key
+            "SECRET_KEY": _PROD_SECRET,
+            "DEFAULT_ADMIN_PASSWORD": "ChangeMe!ProdPassw0rd123",
+            "CORS_ORIGINS": "https://audit.example.gov.cn",
+            "CORS_ALLOW_ORIGIN_REGEX": "",
+            "PYTHONIOENCODING": "utf-8",
+        }
+        proc = subprocess.run(
+            [sys.executable, "-c", "import app.main"],
+            cwd=str(repo_root),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=180,
+        )
+        assert proc.returncode != 0, (
+            f"生产配置缺 key 却导入成功（退出码 0）：{proc.stdout[-400:]}"
+        )
+        combined = proc.stdout + proc.stderr
+        assert "[FATAL] 应用初始化失败" in combined
+        assert "DEEPSEEK_API_KEY" in combined, combined[-600:]
+        assert "LLM_PROVIDER" in combined, combined[-600:]
 
 
 class TestSecurity:
