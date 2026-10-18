@@ -118,12 +118,13 @@
 | N2 | `X-Load-Test: 1` 请求头即跳过全部 IP 限流，无环境开关 | `app/middleware/__init__.py:206-210`（修复前） | ✅ 已修：抽出 `load_test_bypass_enabled()`，只认 `LOAD_TEST_BYPASS=1` 且生产环境恒为 False；该请求头不再被读取（全仓含 performance-benchmark.yml 均无其他引用） |
 | N3 | `/backup/restore`、`DELETE /backup/{id}`、`/dbconn/*`、`/database/connect`、`/export/{table}`、`/knowledge/items/bulk-delete` 只需 `get_current_user` | `app/api/backup.py:118,175`、`app/api/dbconn.py:39-93`、`app/api/data_collection.py:321,382`、`app/api/knowledge.py:660` | ✅ 已修：上述全部升为 `require_admin`；`/backup/create|list|status` 仍对已认证用户开放（运维可见性需要） |
 | N4 | `/metrics` 与 `/system/metrics` 无鉴权；`docs_url/redoc_url/openapi_url` 未按 `is_production` 关闭 | `app/main.py:244-246,381-387`、`app/api/system.py:19,146-157` | ✅ 已修：新增 `require_metrics_access`（设了 `METRICS_TOKEN` 就必须带 Bearer；未设则只允许 loopback；生产未设直接拒）；文档三件套在生产置 `None`。⚠️ 跨机 Prometheus 需同步设置 `METRICS_TOKEN` 与 scrape 侧 `bearer_secret` |
+| N29 | 把 `get_current_user` 改为查库后，`get_current_user_optional` 仍直接调用 `get_current_user(request)`，`session` 形参落到 `Depends` 对象上 → 匿名访问聚合端点由放行变成 500 | `app/api/deps.py`（修复前） | ✅ 已修（透传 session）+ 回归测试 |
+| N30 | 审计日志里的用户名恒为 `None`：`admin.py:67`、`knowledge_bulk.py:63,102` 都写 `username=user.get("username")`，而旧版 `get_current_user` 返回的 dict 只有 `id`/`role` | 同三处 | ✅ 随查库化修好。说明 P1-1 的「留痕不可信」不只是缺哈希链，字段本身就是空的 |
+| N31 | `/api/v1/aggregate/dashboard` **对任何人恒返回 500**：路由声明 `response_model=DashboardData`（返回注解也是 `-> DashboardData`），但函数体返回统一信封 `{code,message,data}`，FastAPI 用 response_model 校验实际返回值 → `ResponseValidationError` | `app/api/aggregate.py:61-64`（修复前） | ✅ 已修：去掉 response_model 与返回注解，保持信封（与前端 `client.ts` 解包一致）。全仓 `app/api/*.py` 共 6 处 `response_model` 声明，逐一核对仅此一处与信封冲突。**根因是该端点此前没有任何测试**，本轮补上才暴露 |
 | N27 | **`.env.example` 带着真实样式的 SECRET_KEY 与 REDIS_PASSWORD**（43 位 urlsafe 串，不是占位符）。旧 HEAD 里该行是空的，值来自另一台机器上未提交的工作区编辑，由本次恢复性提交 `c2da1ae0a` **首次带入版本库** | `.env.example:20,29`（修复前） | ✅ 已改为 `CHANGE_ME` 占位并注明生成方式；⚠️ 值已在历史 `c2da1ae0a..HEAD` 中，须与 N7 同批在推送前清史；若那台机器用它跑过服务，应按已泄漏处理并轮换 |
 | N28 | `UniversalDataCollector` 是模块级单例，`db_dir` 只在 `__init__` 建过一次且 `mkdir` 未加 `parents=True`；运行期目录被清理后 `sqlite3.connect()` 抛 `OperationalError: unable to open database file` 并持续到重启 | `app/services/data_collector.py:184-190,219-231` | ✅ 已修：connect 前确保目录存在、init 三处改 `parents=True`。这条是被本轮新增的授权测试在**套件内**暴露的（单独跑不复现），再次说明"单例 + 全局状态"让测试结果依赖执行顺序 |
 
-### 本轮新增的回归测试
 
-`tests/test_security_authorization.py`（18 条）：非 admin 对 N3 端点必须 403，并反向确认 admin 未被误伤（不存在的备份返回 404）；6 种写入型 SQL 即使 admin 也被拒而 `SELECT 1` 仍可执行；限流逃生口三态（未设 / 仅 env / 生产）；metrics 的 loopback 与 Bearer 两条路径；非生产环境文档保持可用。
 | N5 | `cors_allow_origin_regex` 字段默认值是宽松 localhost 正则，而生产校验对"非空正则"直接 raise | `app/core/config.py:216-219,467-470`（修复前） | `ENV=production` 若未显式写 `CORS_ALLOW_ORIGIN_REGEX=`（三个 env 文件都没这个键）则**开机即崩**。✅ 已修：默认 None，非生产模式再补回；`tests/test_core.py::test_settings_production` 由必失败转为通过 |
 | N6 | `docker-compose.prod.yml` 注入 `SECURITY_SECRET_KEY` / `SECURITY_CORS_ORIGINS` / `MONITORING_LOG_LEVEL`，但 `Settings` 无 `env_prefix` 且 `extra="ignore"` | `docker-compose.prod.yml:188-191,251-254,305-308`（修复前） | 三个变量被静默丢弃，同时 `${SECRET_KEY:-dev-secret-key-...}`、`${DB_PASSWORD:-audit}`、Grafana `admin/admin` 把"已修复"的弱默认重新带回。✅ 已修：改用真实键名 + `${VAR:?}` 必填 |
 | N7 | `data/.secret_key`（`config.py:20` 的 SECRET_KEY 落盘文件）此前被 git 跟踪 | `.gitignore:211` 有规则，但入库早于规则、规则对已跟踪文件无效 | ✅ 已 `rm --cached`（磁盘保留）。⚠️ **历史里仍有该值**：推送到任何远端前必须轮换密钥并 `git filter-repo`/BFG 清史 |
@@ -157,6 +158,19 @@
 | N25 | 依赖声明双源：`requirements.txt`(49 条，含 paddle 与 pytest) 与 `pyproject [project].dependencies`(44 条) 手工同步，实测重叠部分约束完全一致；无 lockfile | ⏳ 版本区间而非精确锁定，`pip-audit` 的判定因此不稳定 |
 | N26 | `资源收集/` 有 **7,108 个被跟踪文件（占全仓 7,885 的 90%）**，为含真实企业与个人名称的审计报告语料 | ⏳ **推送前置阻断项**：需迁出 git 或转加密存储；本轮按用户决定维持跟踪状态不变 |
 
+### 角色分级（2026-10-17，P1-3 的第一步）
+
+`app/core/permissions.py` 里本来就有完整的 `Resource × Action → 角色` 矩阵（含 `auditor`/`reviewer`/`guest`），但**全仓 0 处引用**，实际鉴权只有一句 `role in (admin, superadmin)`。本轮把矩阵接上，而不是再写第四套授权逻辑：
+
+- `Resource` 增加 `DATA`，补 5 行分级：查询/导数允许 `auditor`，删数据集只给 admin。
+- 接入点：`/sql/execute`→`DATA/EXECUTE`、`/export/{table}`→`DATA/EXPORT`、`/database/connect`→`SYSTEM/EXECUTE`；`dbconn` 四个端点→`SYSTEM/READ` 或 `SYSTEM/EXECUTE`；`backup` 的 restore/delete→`SYSTEM/UPDATE`；`knowledge` 的 bulk-delete→`KNOWLEDGE/DELETE`。
+- 分级理由写进矩阵注释：审计员天天要用分析工作台，压到 admin 会挡掉正常业务；而注册外部数据库连接、删全局知识库属于服务器侧出站与数据生命周期，留给 admin。
+
+⏳ **未完成**：系统里没有任何改角色的入口 —— `register` 硬编码 `role=user`，bootstrap 只建 admin，`auditor`/`reviewer` 今天只能由 DBA 手工置位。要么补一个 admin 用的成员管理端点，要么删掉这些用不上的角色（留着会造成分级已就绪的错觉）。此外 `is_owner_or_admin` / `assert_owner_or_admin` 仍未被任何端点使用，即**数据归属隔离（A 用户看不到 B 用户的项目）尚未真正实现**。
+
+### 本轮新增的回归测试
+
+`tests/test_security_authorization.py`（38 条）覆盖：非 admin 对 N3 端点必须 403；反向确认 admin 未被误伤（不存在的备份返回 404）；`auditor` 可用分析工作台但碰不到备份恢复与外部连接配置；6 种写入型 SQL 即使 admin 也被拒而 `SELECT 1` 可执行；限流逃生口三态（未设 / 仅 env / 生产）；metrics 的 loopback 与 Bearer 两条路径；非生产环境文档可用；权限矩阵分级本身；P1-2 的三条核心回归（降权后旧 token 立刻 403、禁用账号 401、虚构 sub 不再被当合法用户）；以及 N31 那个恒 500 的聚合端点。
 ---
 
 ## 实测基线（2026-10-17，`.venv` 重建后首次可运行）
@@ -168,7 +182,7 @@
 | `ruff format --check app/` | 254/262 文件需重排（未阻断） |
 | `mypy app/`（CI 同款参数） | 修复前 352 errors / 74 files → 修复后 **exit 0** |
 | `pytest tests/ --collect-only` | 758 项，2.8s |
-| `pytest tests/ -m "not slow"` | **770 passed / 0 failed / 6 deselected，244.79s**（含本轮新增的 18 条授权回归） |
+| `pytest tests/ -m "not slow"` | **790 passed / 0 failed / 6 deselected，358.83s**（含本轮新增的 18 条授权回归） |
 | `python scripts/check_type_debt.py` | 606/2856 (21.2%) |
 | `tsc --noEmit`（frontend） | 通过；`vitest run` 16 failed / 55 passed / 1 skipped |
 
@@ -177,7 +191,7 @@
 ## 修复顺序建议
 
 1. **推送前置**：轮换 `data/.secret_key` 与 `.env.example` 泄漏的密钥并清理历史（N7/N27）；决定 `资源收集/` 7,108 份真实审计报告的去留（N26）。做完这些才可能有 remote。
-2. ~~安全 N1–N4~~ ✅ 2026-10-17 已完成（含 18 条回归测试）。下一步做 **P1 剩余**：审计哈希链真正接入写入路径并落库、`get_current_user` 改查库校验 `is_active`/role（否则降权后 token 在窗口内仍保权）、把 `require_admin` 覆盖率从约 13% 按风险分级提升。
+2. ~~安全 N1–N4~~ ✅ 2026-10-17 已完成（含 38 条回归测试）。下一步做 **P1 剩余**：审计哈希链真正接入写入路径并落库、`get_current_user` 改查库校验 `is_active`/role（否则降权后 token 在窗口内仍保权）、把 `require_admin` 覆盖率从约 13% 按风险分级提升。
 3. **N12/N13 生产 schema**：生成真实 alembic baseline（现 4 个迁移 `create_table` 数为 0，而 production 禁 `create_all` → 新库无表），entrypoint 去掉 `|| echo` 并加迁移锁。
 4. **N15/N16 业务可信度**：重建向量索引、embedding/检索失败改为显式报错、禁止生产降级 mock、输出标注真实 provenance。
 5. **P2-1 事件循环**：`document_service` 走 `asyncio.to_thread` 或独立 worker，`workers` 依 `settings.is_sqlite` 决定。

@@ -38,6 +38,7 @@ from app.api.schemas import (
 from app.core.errors import bad_request, not_found, service_error
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
+from app.core.permissions import Action, Resource, require_action
 from app.services.knowledge_service import KnowledgeService
 
 logger = get_logger("audit.knowledge_api")
@@ -663,11 +664,12 @@ async def bulk_delete_items(
     body: KnowledgeBulkDeleteRequest,
     session: AsyncSession = Depends(get_db_transaction),
     svc: KnowledgeService = Depends(get_knowledge_service),
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_action(Resource.KNOWLEDGE, Action.DELETE)),
 ):
     """批量删除知识库条目,返回每条结果。
 
-    需要 admin：全局知识库是所有审计项目的共用底料，此前任意登录用户可清空。
+    仅 admin（权限矩阵 KNOWLEDGE/DELETE）：全局知识库是所有审计项目共用的底料，
+    此前任意登录用户可清空。
     """
     failed_ids: list[str] = []
     deleted = 0

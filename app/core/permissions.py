@@ -21,6 +21,7 @@ class Resource(StrEnum):
     REPORT = "report"
     EVIDENCE = "evidence"
     DOCUMENT = "document"
+    DATA = "data"
     KNOWLEDGE = "knowledge"
     USER = "user"
     SYSTEM = "system"
@@ -89,6 +90,16 @@ _PERMISSION_MATRIX: dict[tuple[Resource, Action], set[str]] = {
     (Resource.DOCUMENT, Action.CREATE): {ROLE_USER, ROLE_AUDITOR, ROLE_ADMIN, ROLE_SUPERADMIN},
     (Resource.DOCUMENT, Action.UPDATE): {ROLE_USER, ROLE_AUDITOR, ROLE_ADMIN, ROLE_SUPERADMIN},
     (Resource.DOCUMENT, Action.DELETE): {ROLE_AUDITOR, ROLE_ADMIN, ROLE_SUPERADMIN},
+
+    # ─── 数据采集 / SQL 分析工作台 ───
+    # 分级依据（docs/KNOWN_GAPS.md N3）：审计员日常要用工作台跑查询和导数，
+    # 把这些一律压到 admin 会挡掉正常业务；而"注册任意外部数据库连接""删数据集"
+    # 属于服务器侧出站连接与数据生命周期，保留给 admin。
+    (Resource.DATA, Action.READ): {ROLE_USER, ROLE_AUDITOR, ROLE_REVIEWER, ROLE_ADMIN, ROLE_SUPERADMIN},
+    (Resource.DATA, Action.CREATE): {ROLE_AUDITOR, ROLE_ADMIN, ROLE_SUPERADMIN},
+    (Resource.DATA, Action.EXECUTE): {ROLE_AUDITOR, ROLE_ADMIN, ROLE_SUPERADMIN},
+    (Resource.DATA, Action.EXPORT): {ROLE_AUDITOR, ROLE_ADMIN, ROLE_SUPERADMIN},
+    (Resource.DATA, Action.DELETE): {ROLE_ADMIN, ROLE_SUPERADMIN},
 
     # ─── 知识库 ───
     (Resource.KNOWLEDGE, Action.READ): {ROLE_USER, ROLE_AUDITOR, ROLE_REVIEWER, ROLE_ADMIN, ROLE_SUPERADMIN, ROLE_GUEST},

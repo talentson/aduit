@@ -58,10 +58,17 @@ async def _safe_call(coro, default=None):
 # ────────────── 端点 ──────────────
 
 
-@router.get("/dashboard", response_model=DashboardData)
+# 不要给这个端点声明 response_model=DashboardData，也不要把返回注解写成
+# -> DashboardData：本函数返回的是统一信封 {code,message,data}（与 api_success
+# 及前端 client.ts 的解包逻辑一致），而 FastAPI 会用 response_model/返回注解去
+# 校验**实际返回值**，于是每次调用都抛 ResponseValidationError → 稳定 500。
+# 全仓扫描 (app/api/*.py 共 6 处 response_model 声明) 只有这一处与信封冲突，
+# 且此前没有任何测试覆盖该端点，所以一直没被发现。
+# 真实的 payload 形状仍以 DashboardData 为文档，见下方构造处。
+@router.get("/dashboard")
 async def get_dashboard(
     user: dict | None = Depends(get_current_user_optional),
-) -> DashboardData:
+) -> dict[str, Any]:
     """仪表盘数据聚合(并发获取多源数据)。"""
     from app.core.container import get_container
     container = get_container()

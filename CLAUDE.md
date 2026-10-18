@@ -179,12 +179,23 @@ logger = get_logger("audit.模块名")
 ## 安全注意事项
 
 - SECRET_KEY 配置优先级: 环境变量 > 持久化文件 > 自动生成
+  （`data/.secret_key` 只允许本地存在，绝不入库）
 - 生产环境 SECRET_KEY 必须 >= 32 字符且非弱模式
 - 密码哈希: bcrypt cost=12
-- JWT: HS256, 含 jti + 过期, 支持黑名单注销
+- JWT: HS256, 含 jti + 过期, 支持黑名单注销；黑名单查询失败按 fail-closed 处理
+- **鉴权以数据库为准**: `get_current_user` 会查 `users` 表，`role` 与 `is_active`
+  都取自库，JWT 里的 role 只是 `token_role` 对照值。改权限/禁用账号立即生效，
+  不依赖 token 过期。因此任何"绕过 get_current_user 直接解 JWT"的代码都是缺陷。
+- **授权用矩阵，不要再写 if role==...**: `app/core/permissions.py` 的
+  `require_action(Resource.X, Action.Y)` 是唯一入口；新端点必须显式声明
+  (resource, action)，破坏性/出站连接类操作归 `SYSTEM`（仅 admin）。
+- 指标端点: `METRICS_TOKEN` 设置后必须带 Bearer；未设置时只允许 loopback；
+  生产未设置直接拒绝。Swagger/ReDoc/OpenAPI 在 `ENV=production` 下关闭。
+- 限流: 三层 (slowapi + 中间件 + 用户级别)。压测逃生口只认 `LOAD_TEST_BYPASS=1`
+  环境变量，**不认任何请求头**，且生产恒无效（见 `load_test_bypass_enabled`）。
 - PII 脱敏: 姓名/手机/身份证/银行卡 自动检测 + 掩码
 - 日志脱敏: Bearer Token / password / secret 自动擦除
-- 限流: 三层 (slowapi + 中间件 + 用户级别)
+- 已知未闭合的安全缺口全部登记在 `docs/KNOWN_GAPS.md`（N1–N30），改动前先看它。
 
 ## 配置文件
 

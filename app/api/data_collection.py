@@ -36,10 +36,11 @@ from pathlib import Path
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 
-from app.api.deps import get_current_user, require_admin
+from app.api.deps import get_current_user
 from app.api.response import api_success
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
+from app.core.permissions import Action, Resource, require_action
 from app.services.data_collector import get_data_collector
 
 logger = get_logger("audit.api.data_collection")
@@ -222,7 +223,7 @@ async def global_profile(user: dict = Depends(get_current_user)):
 @router.post("/sql/execute", summary="执行SQL查询")
 async def execute_sql(
     body: dict = Body(default_factory=dict),
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_action(Resource.DATA, Action.EXECUTE)),
 ):
     dc = get_data_collector()
     sql = body.get("sql", "").strip()
@@ -340,7 +341,7 @@ async def export_table(
     table_name: str,
     format: str = Query(default="csv", pattern="^(csv|json|sql|xlsx)$"),
     limit: int = Query(default=100000, ge=1, le=1000000),
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_action(Resource.DATA, Action.EXPORT)),
 ):
     dc = get_data_collector()
     try:
@@ -399,11 +400,11 @@ async def get_statistics(user: dict = Depends(get_current_user)):
 @router.post("/database/connect", summary="连接到外部数据库")
 async def connect_database(
     body: dict = Body(default_factory=dict),
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_action(Resource.SYSTEM, Action.EXECUTE)),
 ):
     """连接到外部数据库并导入表结构。
 
-    需要 admin：参数是任意外部 host/port/凭据，由服务端发起出站连接（SSRF 面）。
+    仅 admin：参数是任意外部 host/port/凭据，由服务端发起出站连接（SSRF 面）。
     """
     db_type = body.get("db_type", "sqlite")
     dc = get_data_collector()

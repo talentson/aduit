@@ -75,13 +75,22 @@ def _normalize_user_id(value) -> str:
     return to_uuid_str(value)
 
 
-async def get_current_user(request: Request):
-    """从 Bearer Token 解析当前用户信息 (轻量级, 不查 DB)。
+async def get_current_user(
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+):
+    """解析 Bearer Token，并**以数据库为准**返回当前用户。
 
     修复要点:
       - token 提取使用 removeprefix 代替 replace,避免重复替换
       - token 解析逻辑与 auth.py 的 logout 端点保持一致
-      - 黑名单检查失败不阻塞主流程
+      - 黑名单检查 fail-closed
+
+    P1 修复（docs/KNOWN_GAPS.md P1-2）: 原实现只解 JWT、完全不查库，`role` 直接
+    取自 payload。后果是管理员被降权或被禁用之后，对方手里已签发的 token 在过期前
+    （默认 30 分钟）仍然保留 admin 权限；`is_active=False` 也拦不住任何请求。
+    现在 role 与 is_active 都取自数据库，JWT 里的 role 仅作为对照值保留在
+    `token_role`，便于发现"改库不改 token"的会话。
     """
     if hasattr(request.state, "current_user"):
         return request.state.current_user
@@ -125,30 +134,40 @@ async def get_current_user(request: Request):
             raise HTTPException(401, "Token has been revoked")
 
     user_id = payload.get("sub")
-    role = payload.get("role", "user")
     if not user_id:
         raise HTTPException(401, "Invalid credentials")
 
-    user_info = {"id": _normalize_user_id(user_id), "role": role}
-    request.state.current_user = user_info
-    return user_info
-
-
-async def get_active_user(
-    request: Request,
-    session: AsyncSession = Depends(get_db),
-):
-    """验证 token 并从数据库获取完整用户对象。"""
-    from sqlalchemy import select
-
     from app.infrastructure.models import User
 
-    user_info = await get_current_user(request)
-    result = await session.execute(select(User).where(User.id == user_info["id"]))
-    user = result.scalar_one_or_none()
-    if not user or not user.is_active:
-        raise HTTPException(401, "User not found or disabled")
-    return user
+    normalized_id = _normalize_user_id(user_id)
+    try:
+        user = await session.get(User, normalized_id)
+    except Exception as e:
+        # 查不到就不放行：与黑名单检查一致，采用 fail-closed
+        logger.error("用户状态查询失败 (sub=%s): %s", normalized_id, e, exc_info=True)
+        raise HTTPException(503, "账号状态校验服务暂时不可用，请稍后重试") from e
+
+    if user is None:
+        raise HTTPException(401, "账号不存在或已被删除")
+    if not user.is_active:
+        raise HTTPException(401, "账号已被禁用，请联系管理员")
+
+    token_role = payload.get("role", "user")
+    if token_role != user.role:
+        # 权限在签发后被变更：以数据库为准，并留痕便于排查
+        logger.info(
+            "token role 与库中不一致，按数据库处理: sub=%s token_role=%s db_role=%s",
+            normalized_id, token_role, user.role,
+        )
+
+    user_info = {
+        "id": user.id,
+        "username": user.username,
+        "role": user.role,
+        "token_role": token_role,
+    }
+    request.state.current_user = user_info
+    return user_info
 
 
 async def require_admin(user: dict = Depends(get_current_user)) -> dict:
@@ -189,10 +208,18 @@ async def require_metrics_access(request: Request) -> None:
     raise HTTPException(403, "指标端点仅允许本机访问；远程抓取请设置 METRICS_TOKEN")
 
 
-async def get_current_user_optional(request: Request) -> dict | None:
-    """获取当前用户(可选,无 token 时返回 None,用于聚合 API 等允许匿名的端点)。"""
+async def get_current_user_optional(
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+) -> dict | None:
+    """获取当前用户(可选,无 token 时返回 None,用于聚合 API 等允许匿名的端点)。
+
+    必须把 session 透传给 get_current_user：自 2026-10-17 起后者要查库，
+    若沿用 `get_current_user(request)` 的写法，默认参数位置会落进 Depends 对象，
+    匿名请求会得到一个 500 而不是 None。
+    """
     try:
-        return await get_current_user(request)
+        return await get_current_user(request, session)
     except HTTPException:
         return None
 
@@ -286,7 +313,6 @@ __all__ = [
     "get_db_health",
     "get_current_user",
     "get_current_user_optional",
-    "get_active_user",
     "require_admin",
     "require_metrics_access",
     "get_ai_service",

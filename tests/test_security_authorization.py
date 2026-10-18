@@ -1,57 +1,106 @@
-"""授权粒度与端点暴露的回归测试。
+"""认证授权链路的回归测试。
 
-对应 docs/KNOWN_GAPS.md 的 N1–N4：这些端点此前只要求"已登录"，
-于是任意普通用户可执行 SQL、清空知识库、回滚数据库、抓取外部数据库连接，
-而 /metrics 与 Swagger 则完全对外敞开。
+覆盖 docs/KNOWN_GAPS.md 的 P1-2（鉴权不查库）与 N1–N4（授权粒度 / 端点暴露）。
+这些用例刻意**不靠"随便铸一个 token"**：自 2026-10-17 起 get_current_user 以
+数据库为准，虚构 sub 只会得到 401，那样测到的是认证而不是授权。
 """
 from __future__ import annotations
+
+import uuid
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app.core.config import get_settings
-from app.core.security import create_access_token
+from app.api.deps import get_settings
+from app.core.permissions import Action, Resource, has_permission
+from app.core.security import create_access_token, hash_password
 
 
-@pytest.fixture
-def user_headers() -> dict[str, str]:
-    """合法但非 admin 的 token —— 用来证明"已认证但无权限"确实被拒。"""
+async def _make_headers(client: TestClient, role: str, *, is_active: bool = True) -> dict[str, str]:
+    """直接在库里建用户，再按该用户签发 token。
+
+    走库而不是 /auth/register，是因为 register 带 5/minute 限流，多个测试共用
+    同一个 limiter storage 会随机 429（全局单例架构的副作用之一）。
+    """
+    from app.core.container import get_container
+    from app.infrastructure.models import User
+
     settings = get_settings()
-    token = create_access_token({"sub": "900001", "role": "user"}, settings.secret_key)
+    uid = str(uuid.uuid4())
+    async with get_container().database().transaction() as session:
+        session.add(
+            User(
+                id=uid,
+                username=f"{role}_{uid[:8]}",
+                email=f"{uid[:8]}@example.test",
+                hashed_password=hash_password("Regresst!Passw0rd"),
+                role=role,
+                is_active=is_active,
+            )
+        )
+
+    token = create_access_token({"sub": uid, "role": role}, settings.secret_key)
     return {"Authorization": f"Bearer {token}"}
 
 
-# 只需要认证、不需要请求体即可判定权限的路径
-ADMIN_ONLY_NO_BODY = [
-    ("get", "/api/v1/dbconn/"),
-    ("delete", "/api/v1/backup/does_not_exist.gz"),
-    ("get", "/api/v1/data-collection/export/some_table"),
+@pytest.fixture
+async def user_headers(client: TestClient) -> dict[str, str]:
+    return await _make_headers(client, "user")
+
+
+@pytest.fixture
+async def auditor_headers(client: TestClient) -> dict[str, str]:
+    return await _make_headers(client, "auditor")
+
+
+# 仅 admin 可做（数据生命周期 / 全局库破坏性操作）
+ADMIN_ONLY = [
+    ("get", "/api/v1/dbconn/", None),
+    ("post", "/api/v1/dbconn/test", None),
+    ("post", "/api/v1/backup/restore", {"backup_id": "nope.gz"}),
+    ("delete", "/api/v1/backup/nope.gz", None),
+    ("post", "/api/v1/knowledge/items/bulk-delete", {"ids": ["00000000-0000-0000-0000-000000000000"]}),
+    ("post", "/api/v1/data-collection/database/connect", {"db_type": "sqlite"}),
+]
+
+# admin 与 auditor 都可做（分析工作台）
+ANALYST_ALLOWED = [
+    ("post", "/api/v1/data-collection/sql/execute", {"sql": "SELECT 1 AS one"}),
+    ("get", "/api/v1/data-collection/export/some_table", None),
 ]
 
 
-@pytest.mark.parametrize("method,path", ADMIN_ONLY_NO_BODY)
+@pytest.mark.parametrize("method,path,body", ADMIN_ONLY)
 def test_admin_only_endpoints_reject_ordinary_user(
-    client: TestClient, user_headers: dict[str, str], method: str, path: str
-) -> None:
-    r = client.request(method, path, headers=user_headers)
-    assert r.status_code == 403, f"{method} {path} 对非 admin 返回了 {r.status_code}"
-    assert "Admin" in r.text or "权限" in r.text
-
-
-@pytest.mark.parametrize(
-    "method,path,body",
-    [
-        ("post", "/api/v1/backup/restore", {"backup_id": "does_not_exist.gz"}),
-        ("post", "/api/v1/knowledge/items/bulk-delete", {"ids": ["00000000-0000-0000-0000-000000000000"]}),
-        ("post", "/api/v1/data-collection/sql/execute", {"sql": "SELECT 1"}),
-    ],
-)
-def test_admin_only_body_endpoints_reject_ordinary_user(
-    client: TestClient, user_headers: dict[str, str], method: str, path: str, body: dict
+    client: TestClient, user_headers: dict[str, str], method: str, path: str, body: dict | None
 ) -> None:
     r = client.request(method, path, json=body, headers=user_headers)
-    # 权限依赖必须先于业务处理生效；若落到 422/404 说明请求已被放行
-    assert r.status_code == 403, f"{method} {path} 对非 admin 返回了 {r.status_code}: {r.text[:200]}"
+    assert r.status_code == 403, f"{method} {path} 对 user 返回了 {r.status_code}: {r.text[:200]}"
+
+
+@pytest.mark.parametrize("method,path,body", ADMIN_ONLY[:4])
+def test_admin_only_endpoints_reject_auditor(
+    client: TestClient, auditor_headers: dict[str, str], method: str, path: str, body: dict | None
+) -> None:
+    """auditor 能用分析工作台，但仍碰不到备份恢复与外部连接配置。"""
+    r = client.request(method, path, json=body, headers=auditor_headers)
+    assert r.status_code == 403, f"{method} {path} 对 auditor 返回了 {r.status_code}: {r.text[:200]}"
+
+
+@pytest.mark.parametrize("method,path,body", ANALYST_ALLOWED)
+def test_auditor_not_blocked_on_analyst_workbench(
+    client: TestClient, auditor_headers: dict[str, str], method: str, path: str, body: dict | None
+) -> None:
+    r = client.request(method, path, json=body, headers=auditor_headers)
+    assert r.status_code != 403, f"分析工作台对 auditor 被误挡: {method} {path}"
+
+
+@pytest.mark.parametrize("method,path,body", ANALYST_ALLOWED)
+def test_ordinary_user_blocked_on_analyst_workbench(
+    client: TestClient, user_headers: dict[str, str], method: str, path: str, body: dict | None
+) -> None:
+    r = client.request(method, path, json=body, headers=user_headers)
+    assert r.status_code == 403, f"{method} {path} 对 user 返回了 {r.status_code}"
 
 
 def test_admin_is_not_blocked_by_the_new_guards(
@@ -60,6 +109,100 @@ def test_admin_is_not_blocked_by_the_new_guards(
     """反向确认：门禁不是把所有人都挡住。备份不存在应是 404，而非 403。"""
     r = client.delete("/api/v1/backup/does_not_exist.gz", headers=auth_headers)
     assert r.status_code == 404, r.text[:200]
+
+
+# ─── P1-2: 授权必须以数据库为准 ───
+async def test_role_downgrade_takes_effect_immediately(client: TestClient) -> None:
+    """核心回归：先按 admin 签发 token，再把库里的角色降为 user。
+
+    修复前 get_current_user 不查库，降权后的 token 在过期前（默认 30 分钟）仍是
+    admin；现在必须立刻失效。
+    """
+    from sqlalchemy import update
+
+    from app.core.container import get_container
+    from app.core.security import create_access_token
+    from app.infrastructure.models import User
+
+    settings = get_settings()
+    uid = str(uuid.uuid4())
+    async with get_container().database().transaction() as session:
+        session.add(
+            User(
+                id=uid,
+                username=f"demote_{uid[:8]}",
+                email=f"demote_{uid[:8]}@example.test",
+                hashed_password=hash_password("Regresst!Passw0rd"),
+                role="admin",
+                is_active=True,
+            )
+        )
+
+    # token 里写 admin；降权只改库，不改已签发的 token
+    headers = {"Authorization": f"Bearer {create_access_token({'sub': uid, 'role': 'admin'}, settings.secret_key)}"}
+    assert client.delete("/api/v1/backup/nope.gz", headers=headers).status_code == 404
+
+    async with get_container().database().transaction() as session:
+        await session.execute(update(User).where(User.id == uid).values(role="user"))
+
+    r = client.delete("/api/v1/backup/nope.gz", headers=headers)
+    assert r.status_code == 403, "降权后旧 token 仍保留 admin —— 鉴权又变成只信 JWT 了"
+
+
+async def test_disabled_account_rejected_despite_valid_token(client: TestClient) -> None:
+    """is_active=False 必须立刻挡住已签发的 token。"""
+    from sqlalchemy import update
+
+    from app.core.container import get_container
+    from app.core.security import create_access_token
+    from app.infrastructure.models import User
+
+    settings = get_settings()
+    uid = str(uuid.uuid4())
+    async with get_container().database().transaction() as session:
+        session.add(
+            User(
+                id=uid,
+                username=f"disabled_{uid[:8]}",
+                email=f"disabled_{uid[:8]}@example.test",
+                hashed_password=hash_password("Regresst!Passw0rd"),
+                role="admin",
+                is_active=True,
+            )
+        )
+    headers = {"Authorization": f"Bearer {create_access_token({'sub': uid, 'role': 'admin'}, settings.secret_key)}"}
+    assert client.get("/api/v1/dbconn/", headers=headers).status_code == 200
+
+    async with get_container().database().transaction() as session:
+        await session.execute(update(User).where(User.id == uid).values(is_active=False))
+
+    r = client.get("/api/v1/dbconn/", headers=headers)
+    assert r.status_code == 401, r.text[:200]
+
+
+def test_unknown_token_subject_is_rejected(client: TestClient) -> None:
+    """库里不存在的 sub 不再被当作合法用户放行（修复前只看 JWT 签名）。"""
+    settings = get_settings()
+    token = create_access_token({"sub": str(uuid.uuid4()), "role": "admin"}, settings.secret_key)
+    r = client.delete("/api/v1/backup/nope.gz", headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 401, r.text[:200]
+
+
+def test_optional_auth_endpoint_still_allows_anonymous(client: TestClient) -> None:
+    """允许匿名的端点不能因为"鉴权改查库"而变成 500。
+
+    get_current_user_optional 以前直接调 get_current_user(request)；后者一旦需要
+    session，默认参数位置会落成 Depends 对象，匿名请求将抛 AttributeError → 500。
+
+    这条用例同时抓到一个更早就存在的问题：/aggregate/dashboard 声明了
+    response_model=DashboardData 却返回 {code,message,data} 信封，FastAPI 用
+    response_model 校验实际返回值 → 该端点对任何人都是 500（此前无测试覆盖）。
+    """
+    r = client.get("/api/v1/aggregate/dashboard")
+    assert r.status_code == 200, f"匿名访问聚合端点得到 {r.status_code}: {r.text[:300]}"
+    body = r.json()
+    assert body["code"] == 0, body
+    assert "metrics" in body["data"], list(body["data"].keys())
 
 
 # ─── N1: SQL 工作台只读收口 ───
@@ -137,3 +280,21 @@ def test_metrics_accepts_bearer_token_when_configured(
 def test_api_docs_available_in_non_production(client: TestClient) -> None:
     """开发/测试环境下文档保持可用（回归保护：别把 dev 也关掉）。"""
     assert client.get("/api/openapi.json").status_code == 200
+
+
+# ─── 权限矩阵本身（N3 分级依据）───
+@pytest.mark.parametrize(
+    "role,resource,action,expected",
+    [
+        ("user", Resource.DATA, Action.EXECUTE, False),
+        ("auditor", Resource.DATA, Action.EXECUTE, True),
+        ("auditor", Resource.DATA, Action.EXPORT, True),
+        ("auditor", Resource.SYSTEM, Action.EXECUTE, False),
+        ("auditor", Resource.KNOWLEDGE, Action.DELETE, False),
+        ("admin", Resource.SYSTEM, Action.UPDATE, True),
+        ("superadmin", Resource.SYSTEM, Action.DELETE, True),
+        ("", Resource.DATA, Action.READ, False),
+    ],
+)
+def test_permission_matrix_tiers(role: str, resource: Resource, action: Action, expected: bool) -> None:
+    assert has_permission(role, resource, action) is expected
