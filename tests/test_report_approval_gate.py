@@ -1614,3 +1614,111 @@ async def test_post_reports_rejects_a_non_numeric_amount_instead_of_a_500(
     for poison in (float("inf"), float("nan")):
         with pytest.raises(ValidationError):
             ReportIssueItem.model_validate({"issue": "虚列支出", "amount": poison})
+
+
+# ══════════════════════════════════════════════════════════════════
+# 批 2 G4（终审 §(B) 项 19）：一份词表，处处都用它
+# 门禁早就按 `HIGH_SEVERITY_VALUES` 把 重大 当高危，而文书与技能那几处
+# 还在各自 `== "high"` —— 于是"刚被门禁拦住的东西，一秒钟后在纸上被数成 0"。
+# 下面每个计数点各一条用例，断的都是**交付物里的数字**。
+# ══════════════════════════════════════════════════════════════════
+
+
+async def test_deliverable_counts_a_zhongda_item_as_high(isolated_settings) -> None:
+    """`generate_report` 的落库计数 + 抬头 + 排序打印，三处必须同一个数。"""
+    from app.services.report_generation_service import ReportGenerationService
+
+    pid = str(uuid.uuid4())
+    await _seed_project(pid)
+    async with get_container().database().transaction() as session:
+        report = await ReportGenerationService().generate_report(
+            session,
+            project_id=pid,
+            project_name="围标串标项目",
+            issues=[
+                {"issue": "不同投标人的保证金来自同一账户", "severity": "重大"},
+                {"issue": "签证手续不完备", "severity": "重要"},
+                {"issue": "台账登记不及时", "severity": "一般"},
+            ],
+        )
+    assert report.high_severity_count == 1, "重大 必须落进 high_severity_count"
+    assert report.medium_severity_count == 1
+    assert "高风险 1" in report.content and "中风险 1" in report.content
+    assert "[HIGH]" in report.content, "印出来的档位必须就是判定用的那个 token"
+    assert "[重大]" not in report.content
+
+
+async def test_status_fallback_returns_canonical_tokens_only(isolated_settings) -> None:
+    """`_severity_from_status` 保留（证据没给 severity 时总得印个级别），
+    但判断依据收进唯一词表，返回值永远是 canonical token。"""
+    from app.services.report_generation_service import _severity_from_status
+
+    assert _severity_from_status("重大") == "high"
+    assert _severity_from_status("重要") == "medium"
+    assert _severity_from_status("较大") == "medium"
+    # 判断顺序是 high → medium（`_severity_from_status` 里那个 for 的顺序）：
+    # 一个既含"高"又含"较大"的词必须按高危算，宁可标重了让人去复核，
+    # 不可标轻了让文书低估风险 —— 这正是 N56/FIX2-7 那一批洞的方向。
+    assert _severity_from_status("较高") == "high"
+    for not_a_severity in ("", "draft", "pending", "confirmed", "priority", "critical"):
+        assert _severity_from_status(not_a_severity) == "low", (
+            f"{not_a_severity!r} 不是严重度，不许被造出级别来"
+        )
+
+
+async def test_status_fallback_in_the_documented_place(isolated_settings) -> None:
+    """同一批证据：有 severity 以 severity 为准，没有才按 status 兜一次。"""
+    from app.services.report_generation_service import ReportGenerationService
+
+    pid = str(uuid.uuid4())
+    await _seed_project(pid)
+    async with get_container().database().transaction() as session:
+        report = await ReportGenerationService().generate_from_project(
+            session,
+            project_id=pid,
+            project_name="市政道路工程审计",
+            evidences=[
+                {"id": "g4-1", "issue": "截留专项资金", "severity": "严重", "status": "confirmed"},
+                {"id": "g4-2", "issue": "档案移交不及时", "severity": "", "status": "较大"},
+            ],
+        )
+    assert report.high_severity_count == 1
+    assert report.medium_severity_count == 1
+    assert report.risk_level == "high"
+
+
+async def test_report_draft_skill_counts_a_zhongda_item_as_high(isolated_settings) -> None:
+    """草拟的"审计报告"正文里那句"其中高风险 N 个"不能再靠英文字面量。"""
+    from app.skills.audit_skills import ReportDraftSkill
+    from app.skills.base import SkillContext
+
+    result = await ReportDraftSkill().execute(SkillContext(
+        query="生成审计报告",
+        metadata={
+            "doc_type": "audit_report",
+            "project_name": "没有项目归属的一次草拟",
+            "issues": [
+                {"issue": "串通投标", "severity": "重大"},
+                {"issue": "超概算", "severity": "high"},
+            ],
+        },
+    ))
+    assert result.success, result.error
+    content = result.data["content"]
+    assert "其中高风险 2 个" in content, f"中文档位没被数进去：{content[:200]}"
+    assert "[high]" in content, "印出来的档位与判定用的是同一个 canonical token"
+
+
+async def test_document_analysis_skill_risk_level_sees_chinese_severity(isolated_settings) -> None:
+    """规则引擎之外，技能通道的 `_calculate_risk_level` 也是同一个词表。"""
+    from app.skills.audit_skills import DocumentAnalysisSkill
+
+    issues = [
+        {"issue": "保证金同源", "severity": "重大"},
+        {"issue": "签证不规范", "severity": "重要"},
+    ]
+    skill = DocumentAnalysisSkill()
+    risk_level, high_count, medium_count = skill._calculate_risk_level(issues)
+    assert (risk_level, high_count, medium_count) == ("high", 1, 1)
+    rendered = skill._format_issues_response("摘要", issues)
+    assert "🔴" in rendered, "中文高危条目必须显示成高危标记"

@@ -27,10 +27,27 @@ from app.infrastructure.models import Report, ReportTemplate
 from app.services.finding_service import (
     ENVELOPE_KINDS,
     SEVERITY_HIGH,
+    SEVERITY_LOW,
+    SEVERITY_MEDIUM,
+    SEVERITY_VALUES_BY_LEVEL,
     normalize_severity,
 )
 
 logger = get_logger("audit.report_gen")
+
+
+def _severity_of(value: Any) -> str:
+    """任何来源的严重度 → canonical token。**唯一**词表就是 `finding_service.SEVERITY_ALIASES`。
+
+    批 2 G4（终审 §(B) 矛盾 1/2，项 19）：这份文书里过去有三套各自为政的判断 ——
+    抬头 `sev_count` 与 `high_severity_count` 只比英文字面量 `"high"`，
+    正文 `[{{severity}}]` 却把调用方/证据原文照印。于是评审量出来的那个形状：
+    纸上一边列着 `[重大]` 的条目，同一页一边写着 `高风险 0 个 / high_severity_count=0`
+    —— 门禁刚刚为同一条结论把人拦在门外，文书却在低估它。
+    现在所有计数与打印都过这一个函数，取值集合与门禁的 `HIGH_SEVERITY_VALUES`
+    由同一张表反查而来，两边不可能再各说各话（本组**不改**那张表，只消费它）。
+    """
+    return normalize_severity(value)
 
 
 # ──────────────────────────────────────────────────────────
@@ -243,9 +260,11 @@ def _render_markdown_report(
     sev_count = {"high": 0, "medium": 0, "low": 0}
     category_count: dict[str, int] = {}
     for iss in issues:
-        sev = str(iss.get("severity", "low")).lower()
-        if sev in sev_count:
-            sev_count[sev] += 1
+        # G4：计数一律过唯一词表。旧写法 `str(sev).lower() in sev_count` 只认
+        # 英文三个 token，于是 `[重大]` 的条目在这里既不 high 也不 medium，
+        # 抬头的"高风险 0 个"就是这么来的。
+        sev = _severity_of(iss.get("severity"))
+        sev_count[sev] = sev_count.get(sev, 0) + 1
         cat = str(iss.get("category", "未分类"))
         category_count[cat] = category_count.get(cat, 0) + 1
 
@@ -290,14 +309,17 @@ def _render_markdown_report(
     if not issues:
         lines.append("未发现明显问题,建议人工复核。")
     else:
-        # 按 severity 排序:high > medium > low
+        # 按 severity 排序:high > medium > low（排序键同样走唯一词表，G4）
         sev_order = {"high": 0, "medium": 1, "low": 2}
         sorted_issues = sorted(
             issues,
-            key=lambda x: (sev_order.get(str(x.get("severity", "low")).lower(), 3), -float(x.get("amount", 0) or 0)),
+            key=lambda x: (sev_order.get(_severity_of(x.get("severity")), 3), -float(x.get("amount", 0) or 0)),
         )
         for i, iss in enumerate(sorted_issues, 1):
-            sev = iss.get("severity", "unknown")
+            # G4：印出来的就是判定用的那个 canonical token。过去这里印原文
+            # （`iss.get("severity","unknown")`）而计数比的是英文，同一页两处
+            # 可以对同一条结论说两种话。
+            sev = _severity_of(iss.get("severity"))
             t = iss.get("issue", iss.get("title", f"问题 {i}"))
             amount = iss.get("amount")
             cat = iss.get("category", "未分类")
@@ -716,8 +738,11 @@ class ReportGenerationService:
         不给就等于"系统不知道"，纸面上印 `未知`，不会省略整行。
         """
         issues_count = len(issues)
-        high_count = sum(1 for i in issues if str(i.get("severity", "")).lower() == "high")
-        medium_count = sum(1 for i in issues if str(i.get("severity", "")).lower() == "medium")
+        # G4：这两个计数是**要落进 `reports.high_severity_count` 并被 API 原样吐出去的**
+        # 数字（终审 §(B) 矛盾 1 的另一半）。旧写法只比英文 `"high"`/`"medium"`，
+        # 于是同一条 重大 结论：门禁按 `HIGH_SEVERITY_VALUES` 拦人，这里数成 0。
+        high_count = sum(1 for i in issues if _severity_of(i.get("severity")) == SEVERITY_HIGH)
+        medium_count = sum(1 for i in issues if _severity_of(i.get("severity")) == SEVERITY_MEDIUM)
         report_title = title or f"{project_name} 审计报告"
 
         assurance = await compose_assurance(
@@ -848,7 +873,7 @@ class ReportGenerationService:
             total_amount += float(ev.get("amount", 0) or 0)
 
         # 风险等级
-        high_count = sum(1 for i in issues if i.get("severity") == "high")
+        high_count = sum(1 for i in issues if _severity_of(i.get("severity")) == SEVERITY_HIGH)
         risk_level = "high" if high_count > 0 or total_amount > 1_000_000 else (
             "medium" if total_amount > 100_000 or len(issues) > 5 else "low"
         )
@@ -951,13 +976,35 @@ class ReportGenerationService:
 
 
 def _severity_from_status(status: str) -> str:
-    """从 evidence status 推断 severity。"""
-    s = (status or "").lower()
-    if "high" in s or "重大" in s:
-        return "high"
-    if "medium" in s or "重要" in s or "priority" in s:
-        return "medium"
-    return "low"
+    """**只在证据自己没给 severity 时**用 status 兜一次（终审 §(B) 矛盾 2 的剩余半边）。
+
+    它存在的唯一理由：`evidences.severity` 可以为空（`app/api/analysis.py` 之外
+    还有手工录入的证据），此时 `generate_from_project` 总得印一个级别出来；
+    FIX2-7 已经把"有 severity 就必须用 severity"这条接上了，留下的就是这一支。
+
+    为什么它仍然危险（并且这一条必须写在纸上而不是藏在代码里）：真实 status 取值是
+    `draft/pending/confirmed`（`app/api/audit.py:1075-1106`），它们**不是**严重度，
+    所以按 status 推断出来的级别是"猜的"，永远不可能推出 high
+    —— 换句话说这一支只会把没标注的证据印成 `[LOW]`，属于系统性低估。
+    Phase 2 的正解是要求录入 severity，或让文书把"未标注"印出来；本轮先把
+    **猜的依据**收进唯一词表：判断用的取值集合直接取
+    `finding_service.SEVERITY_VALUES_BY_LEVEL`（由 `SEVERITY_ALIASES` 反查），
+    不再在这里另写一份 `high|重大|priority|medium|重要` 的字面量清单。
+
+    与旧行为唯一可见的差别：`priority` 这种不在词表里的 status 词，
+    旧代码在这里判成 medium，现在按"词表外=没给"落 `low`（保守方向不变，
+    但不再靠一个仓库里没人认识的词造级别）。`"critical"` 同理。
+
+    循环顺序是 **high 先于 medium**：`"较高"` 同时含高危别名 `高` 与
+    中危别名 `较大`，宁可把它数成高危（逼人去看一眼），不可数成中危放过去。
+    """
+    raw = str(status or "").strip().lower()
+    if not raw:
+        return SEVERITY_LOW
+    for level in (SEVERITY_HIGH, SEVERITY_MEDIUM):
+        if any(token.lower() in raw for token in SEVERITY_VALUES_BY_LEVEL[level]):
+            return level
+    return SEVERITY_LOW
 
 
 def _category_from_issue(issue: str) -> str:

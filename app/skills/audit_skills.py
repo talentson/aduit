@@ -28,6 +28,21 @@ def _logger():
     return get_logger("audit.skills")
 
 
+def _canonical_severity(value: Any) -> str:
+    """严重度判断的**唯一**入口：`finding_service.normalize_severity`（批 2 G4 / 项 19）。
+
+    技能通道里原本有三处只比英文字面量 `== "high"`（`_calculate_risk_level`、
+    `_format_issues_response` 的标记、`ReportDraftSkill._generate_report` 的
+    "其中高风险 N 个"）。它们喂进的是同一份会被门禁拦下来的结论：
+    `bid_collusion` 与 `app/api/analysis.py:382` 产出的都是中文（重大/重要/一般），
+    于是草拟出来的"审计报告"能一边列着 重大 条目、一边写着"其中高风险 0 个"。
+    取值集合由 `SEVERITY_ALIASES` 那一张表决定，本函数不另写词表。
+    """
+    from app.services.finding_service import normalize_severity
+
+    return normalize_severity(value)
+
+
 def _max_llm_chars() -> int:
     """喂给模型的最大字符数，**只有这一个来源**：`ai_service._MAX_LLM_CHARS`。
 
@@ -499,8 +514,8 @@ class DocumentAnalysisSkill(BaseSkill):
         return llm_issues, parsed.summary, True, provider
 
     def _calculate_risk_level(self, issues: list[dict]) -> tuple[str, int, int]:
-        high_count = sum(1 for i in issues if (i.get("severity") or "").lower() == "high")
-        medium_count = sum(1 for i in issues if (i.get("severity") or "").lower() == "medium")
+        high_count = sum(1 for i in issues if _canonical_severity(i.get("severity")) == "high")
+        medium_count = sum(1 for i in issues if _canonical_severity(i.get("severity")) == "medium")
         if high_count > 0:
             return "high", high_count, medium_count
         if medium_count > 0:
@@ -523,7 +538,8 @@ class DocumentAnalysisSkill(BaseSkill):
             return response
         response += "问题清单:\n"
         for idx, issue in enumerate(issues, 1):
-            sev = issue.get("severity")
+            # G4：展示用的档位也必须来自唯一词表，否则中文条目一律显示成 🟢
+            sev = _canonical_severity(issue.get("severity"))
             sev_marker = "🔴" if sev == "high" else "🟡" if sev == "medium" else "🟢"
             response += f"{idx}. {sev_marker} [{issue.get('category', '其他')}] {issue.get('issue', '')}\n"
             reg_basis = issue.get("regulation_basis")
@@ -838,8 +854,11 @@ class ReportDraftSkill(BaseSkill):
         return None
 
     def _generate_report(self, issues: list[dict], project_name: str, doc_type: str) -> str:
-        high_count = sum(1 for i in issues if (i.get("severity") or "").lower() == "high")
-        medium_count = sum(1 for i in issues if (i.get("severity") or "").lower() == "medium")
+        # G4（终审 §(B) 矛盾 3）：计数与印出来的档位是**同一个判断**，
+        # 过去这里数英文 `"high"` 而下一行照印 `issue["severity"]` 原文，
+        # 于是一份草拟的"审计报告"可以一边列着 重大 条目、一边写"其中高风险 0 个"。
+        high_count = sum(1 for i in issues if _canonical_severity(i.get("severity")) == "high")
+        medium_count = sum(1 for i in issues if _canonical_severity(i.get("severity")) == "medium")
         if doc_type == "evidence":
             content = f"审计取证单\n\n被审计单位: {project_name}\n\n"
             for idx, issue in enumerate(issues[:5], 1):
@@ -859,7 +878,7 @@ class ReportDraftSkill(BaseSkill):
             content += f"本次审计共发现 {len(issues)} 个问题，其中高风险 {high_count} 个，中风险 {medium_count} 个。\n\n"
             content += "二、审计发现\n"
             for idx, issue in enumerate(issues, 1):
-                sev = issue.get("severity", "")
+                sev = _canonical_severity(issue.get("severity"))
                 content += f"{idx}. [{sev}] {issue.get('issue', '')}\n"
                 if issue.get("regulation_basis"):
                     content += f"   依据: {issue['regulation_basis']}\n"
