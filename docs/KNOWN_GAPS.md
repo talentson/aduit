@@ -121,13 +121,13 @@
 | N29 | 把 `get_current_user` 改为查库后，`get_current_user_optional` 仍直接调用 `get_current_user(request)`，`session` 形参落到 `Depends` 对象上 → 匿名访问聚合端点由放行变成 500 | `app/api/deps.py`（修复前） | ✅ 已修（透传 session）+ 回归测试 |
 | N30 | 审计日志里的用户名恒为 `None`：`admin.py:67`、`knowledge_bulk.py:63,102` 都写 `username=user.get("username")`，而旧版 `get_current_user` 返回的 dict 只有 `id`/`role` | 同三处 | ✅ 随查库化修好。说明 P1-1 的「留痕不可信」不只是缺哈希链，字段本身就是空的 |
 | N31 | `/api/v1/aggregate/dashboard` **对任何人恒返回 500**：路由声明 `response_model=DashboardData`（返回注解也是 `-> DashboardData`），但函数体返回统一信封 `{code,message,data}`，FastAPI 用 response_model 校验实际返回值 → `ResponseValidationError` | `app/api/aggregate.py:61-64`（修复前） | ✅ 已修：去掉 response_model 与返回注解，保持信封（与前端 `client.ts` 解包一致）。全仓 `app/api/*.py` 共 6 处 `response_model` 声明，逐一核对仅此一处与信封冲突。**根因是该端点此前没有任何测试**，本轮补上才暴露 |
-| N27 | **`.env.example` 带着真实样式的 SECRET_KEY 与 REDIS_PASSWORD**（43 位 urlsafe 串，不是占位符）。旧 HEAD 里该行是空的，值来自另一台机器上未提交的工作区编辑，由本次恢复性提交 `c2da1ae0a` **首次带入版本库** | `.env.example:20,29`（修复前） | ✅ 已改为 `CHANGE_ME` 占位并注明生成方式；⚠️ 值已在历史 `c2da1ae0a..HEAD` 中，须与 N7 同批在推送前清史；若那台机器用它跑过服务，应按已泄漏处理并轮换 |
+| N27 | **`.env.example` 带着真实样式的 SECRET_KEY 与 REDIS_PASSWORD**（43 位 urlsafe 串，不是占位符）。旧 HEAD 里该行是空的，值来自另一台机器上未提交的工作区编辑，由恢复性提交 `c2da1ae0a` 首次带入版本库 | `.env.example:20,29`（修复前） | ✅ 已改为 `CHANGE_ME` 占位；2026-10-18 再用 `git filter-repo --replace-text` 把这两个值从全部历史中替换掉，`git log --all -S<value>` 现为空。**注意**：清史前的备份（`all-refs.bundle` / `pre-scrub-full.bundle` / `working-tree.patch`）仍含这两串，但它们对应的密钥已轮换失效，可按需保留或销毁 |
 | N28 | `UniversalDataCollector` 是模块级单例，`db_dir` 只在 `__init__` 建过一次且 `mkdir` 未加 `parents=True`；运行期目录被清理后 `sqlite3.connect()` 抛 `OperationalError: unable to open database file` 并持续到重启 | `app/services/data_collector.py:184-190,219-231` | ✅ 已修：connect 前确保目录存在、init 三处改 `parents=True`。这条是被本轮新增的授权测试在**套件内**暴露的（单独跑不复现），再次说明"单例 + 全局状态"让测试结果依赖执行顺序 |
 
 
 | N5 | `cors_allow_origin_regex` 字段默认值是宽松 localhost 正则，而生产校验对"非空正则"直接 raise | `app/core/config.py:216-219,467-470`（修复前） | `ENV=production` 若未显式写 `CORS_ALLOW_ORIGIN_REGEX=`（三个 env 文件都没这个键）则**开机即崩**。✅ 已修：默认 None，非生产模式再补回；`tests/test_core.py::test_settings_production` 由必失败转为通过 |
 | N6 | `docker-compose.prod.yml` 注入 `SECURITY_SECRET_KEY` / `SECURITY_CORS_ORIGINS` / `MONITORING_LOG_LEVEL`，但 `Settings` 无 `env_prefix` 且 `extra="ignore"` | `docker-compose.prod.yml:188-191,251-254,305-308`（修复前） | 三个变量被静默丢弃，同时 `${SECRET_KEY:-dev-secret-key-...}`、`${DB_PASSWORD:-audit}`、Grafana `admin/admin` 把"已修复"的弱默认重新带回。✅ 已修：改用真实键名 + `${VAR:?}` 必填 |
-| N7 | `data/.secret_key`（`config.py:20` 的 SECRET_KEY 落盘文件）此前被 git 跟踪 | `.gitignore:211` 有规则，但入库早于规则、规则对已跟踪文件无效 | ✅ 已 `rm --cached`（磁盘保留）。⚠️ **历史里仍有该值**：推送到任何远端前必须轮换密钥并 `git filter-repo`/BFG 清史 |
+| N7 | `data/.secret_key`（`config.py:20` 的 SECRET_KEY 落盘文件）此前被 git 跟踪 | `.gitignore:211` 有规则，但入库早于规则、规则对已跟踪文件无效 | ✅ 2026-10-18 已彻底闭合：`git filter-repo --invert-paths` 把该路径从全部 91 个提交中移除，并删除本地文件让 config 重新生成密钥；实测新密钥 43 位、旧密钥签发的 token 现在解为 `JWTError`（即所有既有会话失效，需重新登录）。`git log --all -S` 与 `.git` pack 内均查不到残留 |
 | N8 | `kubernetes/deployment.yaml`、`full-deployment.yaml` 提交了带占位口令的明文 Secret/ConfigMap | 两文件的 `stringData` | ✅ 已清空为空值，使 `kubectl apply` 后由 config.py 的 fail-close 拒绝启动，而非带着"看似已配置"的弱凭据静默上线 |
 
 ### 运行与可部署性
@@ -196,7 +196,7 @@
 
 ## 修复顺序建议
 
-1. **推送前置**：轮换 `data/.secret_key` 与 `.env.example` 泄漏的密钥并清理历史（N7/N27）；决定 `资源收集/` 7,108 份真实审计报告的去留（N26）。做完这些才可能有 remote。
+1. ~~推送前置~~ ✅ 2026-10-18 已完成：历史重写（`git filter-repo`，91 个提交全部改写、`data/.secret_key` 整条路径与两个泄漏值已从历史清除）+ JWT 签名密钥轮换（旧 token 全部失效）。剩 `资源收集/` 语料的处置仍待决定 —— 它决定这个仓库能不能推到任何外部服务。
 2. ~~安全 N1–N4~~ ✅ 2026-10-17 已完成（含 38 条回归测试）。下一步做 **P1 剩余**：审计哈希链真正接入写入路径并落库、`get_current_user` 改查库校验 `is_active`/role（否则降权后 token 在窗口内仍保权）、把 `require_admin` 覆盖率从约 13% 按风险分级提升。
 3. **N12/N13 生产 schema**：生成真实 alembic baseline（现 4 个迁移 `create_table` 数为 0，而 production 禁 `create_all` → 新库无表），entrypoint 去掉 `|| echo` 并加迁移锁。
 4. **N15/N16 业务可信度**：重建向量索引、embedding/检索失败改为显式报错、禁止生产降级 mock、输出标注真实 provenance。
