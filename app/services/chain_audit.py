@@ -231,9 +231,28 @@ class ChainAuditLogger:
 
 
 async def _prev_hash_for(session: AsyncSession, seq: int) -> str:
-    """本行的 prev_hash := `seq-1` 那一行的 hash；上一行不存在就是空串。
+    """本行的 prev_hash := `seq-1` 那一行的 hash；上一行不在库里就记空串**并告警**。
 
     与 `verify_chain()` 里的连续性规则是同一件事的两种写法，两处必须一致。
+
+    `seq > 1` 而 `seq-1` 读不到，只有两种可能，两种都要说出来（修复轮 FIX-E）：
+
+      1. **SQLite**：那一行被人删了（带 WHERE 的 DELETE 不会清 `sqlite_sequence`，
+         所以计数器已经走到 seq-1，而那一行不在了）。本行按"新链头"写 prev_hash=""，
+         `verify_chain` 会用 `seq_gap` 报出来。
+      2. **PostgreSQL**：READ COMMITTED 下"上一行还没提交"就看不见它 —— 于是本行与
+         它的前驱**在 seq 上是连续的**，`prev_hash` 却记了空串。
+
+    第 2 种必须说清楚：它**不是"一次假告警"，而是把这段链写坏了，且不可恢复**
+    （Task 4 报告原先把它记成"假告警，不是数据损坏"，评估在修复轮里更正）。
+    空串一旦提交进库，只有改这一行及其后每一行的 prev_hash/hash 才能"修好"，而那正是
+    伪造。后果比红灯更糟：这条链从这一刻起永远验不过，真出篡改时也没有基线可对比，
+    证据属性已经没了。
+
+    根治不是"再宽容一点"，而是把"读 seq-1 + 写本行"这一对动作放进数据库级的串行化里：
+    PG 用 `pg_advisory_lock`（本仓库已有先例：`alembic/env.py:79`）或 `SELECT … FOR UPDATE`
+    锁住前驱行；SQLite 侧今天由单写锁天然串行化，所以只是推理、没有实测（本机无 PG 实例）。
+    这条账挂在 docs/KNOWN_GAPS.md **N46**，PG 上线前必须先解决。
     """
     if seq <= 1:
         return ""
@@ -241,7 +260,14 @@ async def _prev_hash_for(session: AsyncSession, seq: int) -> str:
         select(AuditEvent).where(AuditEvent.seq == seq - 1)
     )).one_or_none()
     if prev is None:
-        # 中间被删过洞（或首行不是 1）：按"上一行不存在"处理，校验侧同样如此。
+        logger.warning(
+            "审计链写入：本行 seq=%d 的前一行 seq=%d 不在库里，prev_hash 只能记空串。"
+            "SQLite 上这意味着那一行被删过（校验会以 seq_gap 报断）；PostgreSQL 上是"
+            "读不到尚未提交的前一行，这段链将从此永远验不过、不可恢复 —— 见 "
+            "docs/KNOWN_GAPS.md N46。",
+            seq,
+            seq - 1,
+        )
         return ""
     return prev.hash or ""
 

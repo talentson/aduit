@@ -779,3 +779,35 @@ async def test_contiguous_seq_is_not_reported_as_a_gap() -> None:
     assert seqs == [1, 2, 3, 4], seqs
     assert report.ok is True, report
     assert report.reason is None
+
+
+# ─── FIX-E：前一行读不到必须说出来（那是永久损伤，不是"假告警"）───
+
+
+async def test_missing_previous_row_is_warned_not_silent(caplog: pytest.LogCaptureFixture) -> None:
+    """`_prev_hash_for` 找不到 seq-1 时不得静默返回空串：必须 logger.warning 点出两个 seq。
+
+    评审把 PG 那条（READ COMMITTED 读不到未提交的 seq-1）定性成"假告警，不是数据损坏"，
+    低估了后果：空串一旦提交，这段链**永远**验不过，真篡改来了也没有基线可比。
+    SQLite 侧用"删掉尾行再续写"造出同一条件，顺带钉住校验端确实报断。
+    """
+    log = ChainAuditLogger(secret=SECRET)
+    async with get_container().database().transaction() as session:
+        for i in range(3):
+            await log.log(session, action=f"job_{i}", username="t")
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="audit.chain"):
+        async with get_container().database().transaction() as session:
+            await session.execute(delete(AuditEvent).where(AuditEvent.seq == 3))
+        async with get_container().database().transaction() as session:
+            await log.log(session, action="after_tail_delete", username="t")  # 拿到 seq=4
+
+    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert any("seq=4" in m and "seq=3" in m for m in warnings), warnings
+    assert any("不可恢复" in m or "永远验不过" in m for m in warnings), warnings
+
+    async with get_container().database().session() as session:
+        report = await verify_chain(session, secret=SECRET)
+    assert report.ok is False, "prev_hash 记了空串的那一段必须验不过"
+    assert report.broken_at == 4
