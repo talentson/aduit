@@ -1476,3 +1476,96 @@ async def test_real_llm_provider_survives_persistence_r2(isolated_settings) -> N
     assert len(rows) == 1
     assert rows[0].source == "llm"
     assert rows[0].llm_provider == "fallback"
+
+
+# ══════════════════════════════════════════════════════════════════
+# Task 5 修复轮 FIX-2：结论表不是"登录了就能写"的信箱
+#
+# `POST /bid-review/collusion/records`、`/compliance/records` 直接把请求体里的
+# `severity` 原文写进 `audit_findings`，而这两条路由此前只有 router 级的
+# `Depends(get_current_user)`。评审 [proved] 一个自注册的 role=user 账号
+# POST `{"project_id": 别人的项目, "severity": "high"}` 拿到 200，随后该项目对管理员
+# 的 `POST /reports/from-project/...` 永久 409 —— 结论表成了任何人都能投书的信箱，
+# 而投进去的东西会拦住整条文书流水线。
+#
+# 两件事一起收：授权按矩阵 `(DATA, CREATE)`（与 FIX-R2c 收紧 DELETE 的姿势一致），
+# severity 按词表归一（词表本身与门禁侧的用法见 FIX-3 一节）。
+# ══════════════════════════════════════════════════════════════════
+
+_RECORD_POST_PATHS = ("/collusion/records", "/compliance/records")
+
+
+@pytest.mark.parametrize("path", _RECORD_POST_PATHS)
+@pytest.mark.parametrize("role", ["user", "guest"])
+async def test_record_post_requires_data_create_fix2(client: TestClient, auth_headers, path, role) -> None:
+    """创建"可被复核的审计结论"需要 `(DATA, CREATE)` = {auditor, admin, superadmin}。"""
+    headers = await _headers_for_role(client, role)
+    before = len(_findings_for(client, auth_headers, include_runs="true"))
+
+    r = client.post(f"{BR}{path}", json={"project_id": PROJECT, "severity": "high"}, headers=headers)
+    assert r.status_code == 403, f"{role} 竟然能往结论表写 high（{path}）：{r.text[:300]}"
+    assert r.json()["code"] == "forbidden"
+    # 拒绝不能留下半个状态
+    assert len(_findings_for(client, auth_headers, include_runs="true")) == before
+
+
+@pytest.mark.parametrize("path", _RECORD_POST_PATHS)
+async def test_record_post_allowed_for_auditor_fix2(client: TestClient, auth_headers, path) -> None:
+    """审计员是结论的正常产出者，收紧不能把正常业务一起挡掉。"""
+    headers = await _headers_for_role(client, "auditor")
+    r = client.post(f"{BR}{path}", json={"project_id": PROJECT, "severity": "medium"}, headers=headers)
+    assert r.status_code == 200, r.text[:300]
+    rows = _findings_for(client, auth_headers, project_id=PROJECT)
+    assert len(rows) == 1 and rows[0]["severity"] == "medium"
+
+
+async def test_detect_endpoints_keep_their_current_gate_fix2(client: TestClient, auth_headers) -> None:
+    """如实钉住**本轮没有**收紧的地方：detect/screen 是从上传的数据算结论的，
+    本轮按裁定保持原授权（只有登录）。写出来是为了不让后来人以为已全覆盖。"""
+    headers = await _headers_for_role(client, "user")
+    r = client.post(
+        f"{BR}/collusion/detect",
+        json={"project_name": "普通用户跑检测", "control_price": 200.0, "bidders": RIGGED_BIDDERS},
+        headers=headers,
+    )
+    assert r.status_code == 200, r.text[:300]
+    assert r.json()["data"]["detection_id"]
+
+
+@pytest.mark.parametrize(
+    ("sent", "stored"),
+    [
+        ("high", "high"),
+        ("High", "high"),
+        ("  HIGH  ", "high"),
+        ("medium", "medium"),
+        ("low", "low"),
+        ("灭顶之灾级", "medium"),
+        ("critical", "medium"),
+        ("高风险!!", "medium"),
+    ],
+)
+def test_severity_is_normalised_at_the_write_boundary_fix2(caplog, sent, stored) -> None:
+    """severity 不是调用方的心愿：词表外的值一律 medium 并 warning（FIX-2）。
+
+    归一放在 `_new_finding()` —— `record_findings()` 与 `record_raw_finding()` 唯一的
+    共同构造路径，所以两条写路径不会各说一套（评审 FIX-4 立这条 helper 就是为了这个）。
+    """
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger=SERVICE_LOGGER):
+        row = finding_service._new_finding(
+            project_id=PROJECT,
+            module="bid_review",
+            kind="collusion",
+            title="越权 severity 检查",
+            severity=sent,
+            detail={"severity": sent},
+            source="rule_engine",
+            llm_provider="none",
+            created_by=USER,
+        )
+    assert row.severity == stored, (sent, row.severity)
+    warnings = [rec.getMessage() for rec in caplog.records if rec.levelname == "WARNING"]
+    if stored == "medium" and sent.strip().lower() not in ("medium", "low"):
+        assert any("severity" in m or sent in m for m in warnings), warnings

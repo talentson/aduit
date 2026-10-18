@@ -17,13 +17,21 @@
   - 来源标记（R6）：本模块全部结论出自规则引擎，落库时恒为
     source="rule_engine" / llm_provider="none"，绝不伪造成 llm/hybrid/mock。
 
-授权（Phase 1 修复轮 2 / FIX-R2c）:
+授权（Phase 1 修复轮 2 / FIX-R2c + Task 5 修复轮 FIX-2）:
   - 三个 DELETE 端点（`/collusion/records/{id}`、`/compliance/records/{id}`、
     `/records/{id}`）不再只认"已登录"，改为 `require_action(Resource.DATA, Action.DELETE)`
     —— 权限矩阵里这一档只给 admin/superadmin。已落库的审计结论谁能删是 Phase 1 的
     硬指标，不是回归而是补漏，已记 docs/KNOWN_GAPS.md N44。
-  - 其余路由维持原状（只有 router 级 `Depends(get_current_user)`）：再往读/写两侧
-    扩面属于 Phase 3，本步不动。
+  - 两个 record **创建**端点（`POST /collusion/records`、`POST /compliance/records`）
+    改为 `require_action(Resource.DATA, Action.CREATE)`（auditor/admin/superadmin）。
+    它们把请求体里的 `severity` 直接写成结论行的严重度，而 Task 5 的门禁正是按这一列
+    拦正式文书：登录即能写 意味着任何人都能 jam 别人家的项目（评审 Critical #2，
+    已 [proved]）。同一列在落库前还要过 `finding_service.normalize_severity()`，
+    词表外的值一律 medium + warning —— 授权挡住"谁能写"，词表挡住"写成什么"。
+  - **本轮没有收紧**的：`/collusion/detect`、`/collusion/screen-cross-project` 这类
+    "从调用方给的数据里算结论"的端点仍按原样只要求登录（裁定明确：它们是计算，不是
+    人工登记的结论；有用例 `test_detect_endpoints_keep_their_current_gate_fix2` 钉住
+    今天的行为，免得后来人以为已全覆盖）。其余读路由同样维持原状，扩面属 Phase 3。
 """
 from __future__ import annotations
 
@@ -111,6 +119,13 @@ def _record_title(record: dict, record_id: str) -> str:
 
 
 def _record_severity(record: dict) -> str:
+    """取记录里的严重度**原文**（缺省 medium）。
+
+    这里刻意不做校验：真正的收口在 `finding_service._new_finding()` →
+    `normalize_severity()`（修复轮 FIX-2），`record_findings()` 与
+    `record_raw_finding()` 两条写路径共用同一个词表，端点侧再判一次只会分裂口径。
+    原文仍然留在 `detail_json` 与响应负载里（那是调用方说的话，不是结论的级别）。
+    """
     return str(record.get("severity") or "medium")
 
 
@@ -439,9 +454,19 @@ async def list_collusion_review_records(
 async def create_collusion_record(
     request: Request,
     body: dict = Body(default_factory=dict),
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_action(Resource.DATA, Action.CREATE)),
     session: AsyncSession = Depends(get_db_transaction),
 ):
+    """落一条可被复核的串标审查结论，需要 `(DATA, CREATE)`（修复轮 FIX-2）。
+
+    这条路由原先只靠 router 级的 `Depends(get_current_user)`，而 `severity` 取自请求体
+    （`_record_severity`）—— 评审 [proved] 一个新注册的 role=user 账号 POST
+    `{"project_id": 别人的项目, "severity": "high"}` 拿到 200，此后该项目对管理员的
+    每一条正式文书都 409。结论表不能是"登录了就能投书"的信箱，姿势与
+    FIX-R2c 收紧三个 DELETE 端点一致（`app/api/data_collection.py:226` 同形）。
+    severity 本身另有一层：落库前由 `finding_service.normalize_severity()` 按词表归一，
+    词表外的值只能是 medium（见该模块 docstring）。
+    """
     record_id = f"cr-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
     record = {"id": record_id, "status": "pending", "created_by": user.get("id"), "created_at": datetime.utcnow().isoformat() + "Z", **body}
     await record_raw_finding(
@@ -668,9 +693,14 @@ async def list_compliance_review_records(
 async def create_compliance_record(
     request: Request,
     body: dict = Body(default_factory=dict),
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_action(Resource.DATA, Action.CREATE)),
     session: AsyncSession = Depends(get_db_transaction),
 ):
+    """落一条可被复核的合规审查结论，需要 `(DATA, CREATE)`（修复轮 FIX-2）。
+
+    与 `/collusion/records` 同一个洞、同一味药：`severity` 来自请求体、路由只认"已登录"，
+    任何人都能凭一个词把某个项目的文书流水线拦住。
+    """
     record_id = f"cpr-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
     record = {"id": record_id, "status": "pending", "created_at": datetime.utcnow().isoformat() + "Z", **body}
     await record_raw_finding(

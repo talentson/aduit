@@ -30,6 +30,15 @@ N+1 条结论，`/api/v1/findings` 的合计也就和一直按 kind 过滤的 bi
 并集（为了不再被 200 页宽截断），却没有把读取侧的复核一起搬过去，于是
 `DELETE /records/completed` 会匹配每一条写着 `"status": "completed"` 的信封、
 `ref=medium/high` 会匹配别人家的结论行 —— 一次请求就毁掉无关运行的审计结论。
+
+严重度词表（Task 5 修复轮 FIX-2 / FIX-3）：`SEVERITY_ALIASES` 是本仓库里**唯一**一份
+"什么算 high"的口径，写入侧 `normalize_severity()` 与读取/门禁侧
+`HIGH_SEVERITY_VALUES` 都从它派生。背景是仓库里同时存在两种方言 ——
+`app/services/bid_collusion.py` 产出中文（重大/重要/一般），而正式报告门禁只认字面量
+`"high"`，于是**中文的高危结论一路放行、英文的 medium 都能把人拦半天**；
+`app/api/analysis.py:382` 与 `report_generation_service.py:711-718` 早就把 重大 当 high，
+这里只是把三处各自理解的同一件事收敛成一份表。库里存的永远是 canonical 英文 token
+（`severity` 列与 `/api/v1/findings` 的过滤、展示都按它走），中文只作为**入参**被接受。
 """
 from __future__ import annotations
 
@@ -73,6 +82,75 @@ PROJECT_ID_MAX_LEN = 36
 # 按 ID 分批删除时的块大小：一次 `IN (...)` 的变量数有上限（SQLite 旧版本 999），
 #  PostgreSQL 的占位符数量也会随块大小线性增长，所以分块而不是一条巨型 IN。
 DELETE_CHUNK_SIZE = 500
+
+# ─── 严重度词表（Task 5 修复轮 FIX-2 / FIX-3：**唯一**一份）───
+# 为什么必须只有一份：本仓库今天同时存在两种方言 —— `bid_collusion.py` 产出
+# **中文**（重大/重要/一般，如 :328/:341/:354/:367/:403/:431），而
+# `report_gate.py` 只认字面量 `"high"`。评审 [proved]：两条串标结论（"IP 相同"=重大、
+# "保证金同源"=重要）的项目**照样能出正式报告**，而一条英文 high 却把人拦死 ——
+# 门禁拦错了东西、放出了危险的东西。仓库里另有两处早就把 重大 当 high
+# （`app/api/analysis.py:382`、`app/services/report_generation_service.py:711-718`），
+# 所以这不是新口径，是把已经存在的口径收敛成一份。
+#
+# 取值一律**存成 canonical 英文 token**：`audit_findings.severity` 是 Task 3 的列，
+# 门禁与 `/api/v1/findings` 的过滤/展示都读它；把中文原样存进去等于再造一次方言。
+SEVERITY_HIGH: str = "high"
+SEVERITY_MEDIUM: str = "medium"
+SEVERITY_LOW: str = "low"
+DEFAULT_SEVERITY: str = SEVERITY_MEDIUM
+
+SEVERITY_ALIASES: dict[str, str] = {
+    SEVERITY_HIGH: SEVERITY_HIGH,
+    "高": SEVERITY_HIGH,
+    "重大": SEVERITY_HIGH,
+    "严重": SEVERITY_HIGH,
+    SEVERITY_MEDIUM: SEVERITY_MEDIUM,
+    "中": SEVERITY_MEDIUM,
+    "重要": SEVERITY_MEDIUM,
+    "较大": SEVERITY_MEDIUM,
+    SEVERITY_LOW: SEVERITY_LOW,
+    "低": SEVERITY_LOW,
+    "一般": SEVERITY_LOW,
+    "轻微": SEVERITY_LOW,
+}
+
+# 一个 canonical 级别对应哪些字面量。**门禁读的是库里已经存在的行**，所以它按这张
+# 表反查（`severity IN (...)`）而不是 `== "high"`：老形状的行（写在归一化之前、
+# 或绕过本服务直接落库的行）存的就是中文原文，只比 `"high"` 会把它们放过去。
+SEVERITY_VALUES_BY_LEVEL: dict[str, frozenset[str]] = {
+    level: frozenset(raw for raw, canon in SEVERITY_ALIASES.items() if canon == level)
+    for level in (SEVERITY_HIGH, SEVERITY_MEDIUM, SEVERITY_LOW)
+}
+HIGH_SEVERITY_VALUES: frozenset[str] = SEVERITY_VALUES_BY_LEVEL[SEVERITY_HIGH]
+
+
+def normalize_severity(value: Any) -> str:
+    """把任何来源的严重度收成 canonical token（FIX-2 + FIX-3 的写入口径）。
+
+    规则，一条都不含糊：
+
+    * **大小写与首尾空白**不参与判断：`"High"`、`"  HIGH  "` 都是 `high`。
+    * 空值（None / ""）＝ 没给，落 `medium`，**不 warning**：这与改造前
+      `str(severity or "medium")` 的行为一致，一个可选字段的缺省值不是异常。
+    * 词表外的值（`"critical"`、`"灭顶之灾级"`、`"高风险!!"`）落 `medium` **并 warning**。
+      为什么不放行原文：`severity` 是门禁的判据，而调用方能决定它 ——
+      评审 Critical #2 说的正是"锁是能被铸出来的"。这里也**不**把它升格成 high：
+      一个客户端想要拦人，写 `"high"` 就够了，升格等于把猜测当证据。
+    * 返回值一定来自 `SEVERITY_ALIASES` 的值集，长度 ≤ 6，落在列宽 String(10) 内。
+    """
+    raw = str(value if value is not None else "").strip()
+    if not raw:
+        return DEFAULT_SEVERITY
+    canonical = SEVERITY_ALIASES.get(raw.lower())
+    if canonical is None:
+        logger.warning(
+            "未知严重度 %r 不在词表里，按 %r 存储；可识别的取值：%s",
+            value,
+            DEFAULT_SEVERITY,
+            "/".join(sorted(SEVERITY_ALIASES)),
+        )
+        return DEFAULT_SEVERITY
+    return canonical
 
 
 def _clamp_limit(limit: int) -> int:
@@ -244,16 +322,20 @@ def _new_finding(
 ) -> AuditFinding:
     """`AuditFinding` 的唯一构造路径（评审 FIX-4）。
 
-    列宽裁剪、project_id 规范化、来源白名单都只在这里做一次，
+    列宽裁剪、project_id 规范化、来源白名单、严重度归一都只在这里做一次，
     `record_findings()` 与 `record_raw_finding()` 共用，避免两条写路径的校验
     口径随时间分叉。
+
+    `severity` 走 `normalize_severity()`（修复轮 FIX-2）：这一列是 Task 5 门禁的判据，
+    而它的值今天来自请求体（`bid_review._record_severity` 读 `body["severity"]`）。
+    原样存下去 = 任何调用方都能凭一个词把某个项目的正式文书拦住（评审 Critical #2）。
     """
     return AuditFinding(
         project_id=_normalize_project_id(project_id),
         module=str(module)[:40],
         kind=str(kind)[:40],
         title=str(title)[:300],
-        severity=str(severity or "medium").lower()[:10],
+        severity=normalize_severity(severity),
         detail_json=_dumps(detail),
         source=_clean_source(source),
         llm_provider=_clean_llm_provider(llm_provider),

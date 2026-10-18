@@ -578,6 +578,105 @@ async def test_review_endpoint_writes_the_approval_into_the_chain(
 
 
 # ══════════════════════════════════════════════════════════════════
+# FIX-2（评审 Critical #2）：这把锁今天能被**任何登录用户**铸出来
+#
+# `POST /bid-review/collusion/records` 与 `/compliance/records` 此前只靠 router 级
+# `Depends(get_current_user)`，而 severity 是**请求体里的原话**（`_record_severity`），
+# 落库时还统一盖章 `source="rule_engine"`。评审 [proved]：一个新注册的 role=user
+# 账号 POST `{"project_id": <别人家项目>, "severity": "high"}` → 200，之后管理员对
+# 该项目的所有正式文书都 409。配合 FIX-1 之前的"没有钥匙"，交付物的实际含义是
+# "任何人都能 jam 别人的文书流水线，没人能解开"。
+#
+# 这一组用例钉两件事：
+#   1. 创建可被复核的审计结论需要 `(DATA, CREATE)`（auditor/admin/superadmin），
+#      不是"登录了就行"；
+#   2. severity 不是调用方的心愿：词表外的值一律收成 medium 并 warning，
+#      于是也铸不出拦得住门禁的 high。
+# ══════════════════════════════════════════════════════════════════
+
+BR = "/api/v1/bid-review"
+_RECORD_ENDPOINTS = ("/collusion/records", "/compliance/records")
+
+
+@pytest.mark.parametrize("path", _RECORD_ENDPOINTS)
+@pytest.mark.parametrize("role", ["user", "guest"])
+async def test_logged_in_roles_cannot_create_reviewable_conclusions(
+    client: TestClient, auth_headers, path: str, role: str
+) -> None:
+    """登录 ≠ 能往结论表里写东西：两个 record POST 都要过 `(DATA, CREATE)`。"""
+    project = "3a111111-1111-1111-1111-111111111111"
+    await _seed_project(project)
+    headers = await _headers_for_role(client, role)
+
+    r = client.post(f"{BR}{path}", json={"project_id": project, "severity": "high"}, headers=headers)
+    assert r.status_code == 403, f"{role} 不该能建结论（{path}）：{r.text[:300]}"
+    assert r.json()["code"] == "forbidden"
+
+    # 拒绝之后项目里一行结论都没有，文书流水线也没被 jam
+    rows = client.get(FINDINGS, params={"project_id": project}, headers=auth_headers).json()["data"]["items"]
+    assert rows == [], rows
+    allowed = client.post(f"{REPORTS}/from-project/{project}", headers=auth_headers)
+    assert allowed.status_code == 200, allowed.text[:300]
+
+
+@pytest.mark.parametrize("path", _RECORD_ENDPOINTS)
+async def test_auditor_can_create_conclusions(client: TestClient, auth_headers, path: str) -> None:
+    """`(DATA, CREATE)` = {auditor, admin, superadmin}：审计员正常业务不能被这次收紧挡掉。"""
+    project = "3a222222-2222-2222-2222-222222222222"
+    await _seed_project(project)
+    headers = await _headers_for_role(client, "auditor")
+
+    r = client.post(f"{BR}{path}", json={"project_id": project, "severity": "medium"}, headers=headers)
+    assert r.status_code == 200, r.text[:300]
+    rows = client.get(FINDINGS, params={"project_id": project}, headers=auth_headers).json()["data"]["items"]
+    assert len(rows) == 1 and rows[0]["severity"] == "medium"
+
+
+async def test_body_supplied_high_is_still_a_blocker_for_an_auditor(
+    client: TestClient, auth_headers
+) -> None:
+    """如实钉住"收紧了什么、没收紧什么"：auditor 有 CREATE 权，它写的 high **仍然**拦得住。
+
+    本轮修的是"任何登录用户都能 jam"，不是"审计员不能给出高危结论"——
+    后者要的是行级归属与产出/批准分离（N51），不在这一轮。
+    """
+    project = "3a333333-3333-3333-3333-333333333333"
+    await _seed_project(project)
+    headers = await _headers_for_role(client, "auditor")
+    r = client.post(f"{BR}/collusion/records", json={"project_id": project, "severity": "high"}, headers=headers)
+    assert r.status_code == 200, r.text[:300]
+    blocked = client.post(f"{REPORTS}/from-project/{project}", headers=auth_headers)
+    assert blocked.status_code == 409, blocked.text[:300]
+
+
+async def test_unrecognised_severity_falls_back_to_medium_and_cannot_jam(
+    client: TestClient, auth_headers, caplog
+) -> None:
+    """词表外的 severity 不能变成 high：写进去的是 medium，并且留一条 warning。"""
+    import logging
+
+    project = "3a444444-4444-4444-4444-444444444444"
+    await _seed_project(project)
+    headers = await _headers_for_role(client, "auditor")
+
+    with caplog.at_level(logging.WARNING, logger="audit.finding_service"):
+        r = client.post(
+            f"{BR}/collusion/records",
+            json={"project_id": project, "severity": "灭顶之灾级"},
+            headers=headers,
+        )
+    assert r.status_code == 200, r.text[:300]
+    rows = client.get(FINDINGS, params={"project_id": project}, headers=auth_headers).json()["data"]["items"]
+    assert rows[0]["severity"] == "medium", rows[0]
+    assert any("灭顶之灾级" in rec.message or "severity" in rec.getMessage() for rec in caplog.records), [
+        rec.getMessage() for rec in caplog.records
+    ]
+    # 词表外的值既然落不到 high，就拦不住门禁
+    allowed = client.post(f"{REPORTS}/from-project/{project}", headers=auth_headers)
+    assert allowed.status_code == 200, allowed.text[:300]
+
+
+# ══════════════════════════════════════════════════════════════════
 # R7（完成定义 #5：生产环境缺 LLM key 必须拒绝启动）的用例不在本文件：
 # 它守的是 `Settings` 的构造规则，与报告门禁无关，同类的生产校验用例
 # （弱密钥 / 管理员密码 / CORS）都在 tests/test_core.py::TestSettings，
