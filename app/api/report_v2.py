@@ -183,6 +183,20 @@ async def generate_report(
     svc: ReportGenerationService = Depends(get_report_service),
 ):
     pid = to_uuid_str(body.project_id)
+    # FIX2-1（评审 Important #5）：门禁的判据是"**本项目**的高危结论复核了没有"，
+    # 所以这个句柄必须先真的指向一个项目。过去这里拿调用方自报的 project_id 直接判门禁，
+    # 而 `svc.generate_report()` 不查项目是否存在（`from-project` 那条查），于是
+    # `project_id="PROJ-71e7b4"` 这种库里没有的句柄能拿到 200 草稿、再 200 定稿，
+    # 同一个库里被拦着的真项目等于没有门禁（评审 [proved]）。
+    # 这件事只在 SQLite 上成立：`reports.project_id` 的 ForeignKey 在 PG 上会直接拒掉，
+    # 而 `app/infrastructure/database.py:52-82` 的连接 PRAGMA 清单里没有
+    # `foreign_keys=ON`，所以那份 FK 今天在整个 schema 里都是装饰（docs/KNOWN_GAPS.md N54）。
+    # 顺序也必须是"先认项目、再过门禁、最后写行"：拒绝不许留下任何报告行。
+    project_row = (await session.execute(
+        select(Project).where(Project.id == pid)
+    )).scalar_one_or_none()
+    if project_row is None:
+        raise not_found("项目", body.project_id)
     # 门禁（完成定义 #6 / R2）：这个请求体带 project_id，所以它也在正式报告路径里，
     # 结论未经人工复核就不能出文书。底稿类文书不在本模块，不受影响。
     await assert_reportable(session, project_id=pid)

@@ -918,6 +918,82 @@ async def test_gate_payload_states_what_it_counted(client: TestClient, auth_head
 
 
 # ══════════════════════════════════════════════════════════════════
+# 修复轮 2 / FIX2-1（评审 Important #5）：`POST /` 的门禁判的是一个**没人校验过的句柄**
+#
+# 评审 [proved]：`project_id="PROJ-71e7b4"`（库里没有这个项目）→ 200 草稿，随后
+# `POST /reports/{id}/finalize` → 200 `status="final"`，而同一个库里另一个真项目因一条
+# 未复核的高危结论被拦着。根因是 SQLite 侧根本不强制外键
+# （`app/infrastructure/database.py:52-82` 的 PRAGMA 清单里没有 `foreign_keys=ON`，
+# 记 docs/KNOWN_GAPS.md N54），所以 `reports.project_id` 那个 ForeignKey 今天只是装饰。
+# 门禁的判据是"本项目的高危结论复核了没有"，句柄不存在就等于没有门禁。
+# ══════════════════════════════════════════════════════════════════
+
+
+async def test_manual_create_refuses_a_fabricated_project_handle(
+    client: TestClient, auth_headers
+) -> None:
+    """凭空的 project_id 不能出文书：先认项目，再谈门禁，且拒绝不得留下任何行。"""
+    blocked_real = "8f111111-1111-1111-1111-111111111111"
+    await _seed_project(blocked_real, name="真的被拦着的项目")
+    await _seed_findings(blocked_real, count=1, severity="重大")
+
+    bogus = f"PROJ-{uuid.uuid4().hex[:6]}"
+    payload = {
+        "project_id": bogus,
+        "project_name": "别名项目",
+        "risk_level": "high",
+        "issues": [{"issue": "未经复核的高危结论", "severity": "high", "amount": 100}],
+    }
+    r = client.post(f"{REPORTS}/", json=payload, headers=auth_headers)
+    assert r.status_code == 404, f"不存在的项目句柄不该能出文书：{r.status_code} {r.text[:300]}"
+    assert r.json()["code"] == "not_found", r.text[:300]
+    # 拒绝必须发生在写行之前：库里一行报告都不能多
+    listing = client.get(f"{REPORTS}/", params={"project_id": bogus}, headers=auth_headers)
+    assert listing.json()["data"]["total"] == 0, listing.text[:300]
+    # 对照：真项目仍然走门禁（409），说明这次收紧没有把句柄检查变成放行
+    blocked = client.post(f"{REPORTS}/from-project/{blocked_real}", headers=auth_headers)
+    assert blocked.status_code == 409, blocked.text[:300]
+
+
+@pytest.mark.parametrize("bad_handle", ["PROJ-71e7b4", "not-a-uuid-at-all", "0000000000000000"])
+async def test_manual_create_refuses_handles_that_are_not_projects(
+    client: TestClient, auth_headers, bad_handle: str
+) -> None:
+    """三种形状的凭空句柄都要被拒（`to_uuid_str` 对非 UUID 是原样放行，不是校验）。"""
+    r = client.post(
+        f"{REPORTS}/",
+        json={
+            "project_id": bad_handle,
+            "project_name": "别名项目",
+            "issues": [{"issue": "未批先建", "severity": "high"}],
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 404, f"{bad_handle!r} 不该被当成项目：{r.status_code} {r.text[:200]}"
+    listing = client.get(f"{REPORTS}/", params={"project_id": bad_handle}, headers=auth_headers)
+    assert listing.json()["data"]["total"] == 0
+
+
+async def test_manual_create_still_works_for_a_real_project_without_findings(
+    client: TestClient, auth_headers
+) -> None:
+    """真项目 + 零结论 → 照常 200：这次收紧不许伤到正常业务（同 N51 的局限 (i)）。"""
+    project = "8f222222-2222-2222-2222-222222222222"
+    await _seed_project(project, name="干净项目")
+    r = client.post(
+        f"{REPORTS}/",
+        json={
+            "project_id": project,
+            "project_name": "干净项目",
+            "issues": [{"issue": "台账不及时", "severity": "low"}],
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text[:300]
+    assert r.json()["data"]["project_id"] == project
+
+
+# ══════════════════════════════════════════════════════════════════
 # R7（完成定义 #5：生产环境缺 LLM key 必须拒绝启动）的用例不在本文件：
 # 它守的是 `Settings` 的构造规则，与报告门禁无关，同类的生产校验用例
 # （弱密钥 / 管理员密码 / CORS）都在 tests/test_core.py::TestSettings，
