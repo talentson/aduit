@@ -638,6 +638,51 @@ def test_audit_events_endpoints_are_admin_only(
     assert v.status_code == 403, f"POST /audit-events/verify 对 user 返回了 {v.status_code}"
 
 
+# ─── F4（批1）：匿名到这两条端点的边界（评审 T4-9，只补覆盖，不改任何授权规则）───
+
+
+def test_audit_events_endpoints_are_not_reachable_anonymously(client: TestClient) -> None:
+    """没有任何凭据时，读整条留痕与重算整条链都必须停在 401，且不吐出一行数据。
+
+    补的是 T4-9 指出的空白：`GET /api/v1/audit-events` 与 `POST /api/v1/audit-events/verify`
+    此前只有"非 admin → 403"的用例，也就是**授权链路的另一半从来没被钉过** ——
+    "已登录但没权限"是 403，"根本没登录"必须是 401；写反了（403/200）就意味着
+    匿名请求已经进到 `require_action` 之后，而 `require_action` 依赖 `get_current_user`
+    先把身份判出来。这条端点读得到每一次敏感操作的 actor、IP 与 request_id，
+    匿名能不能读是合规边界，不是实现细节。
+
+    授权规则本轮**一个字都没改**（`Resource.SYSTEM` 的 READ / EXECUTE 两行照旧），
+    这里只把已经成立的行为固定下来。
+    """
+    cases = (
+        ("GET", "/api/v1/audit-events", client.get("/api/v1/audit-events")),
+        ("POST", "/api/v1/audit-events/verify", client.post("/api/v1/audit-events/verify")),
+    )
+    for method, path, r in cases:
+        assert r.status_code == 401, f"{method} {path} 对匿名请求返回了 {r.status_code}: {r.text[:200]}"
+        assert r.status_code != 403, f"{method} {path}：匿名应是 401（未认证），不是 403（已认证无权限）"
+        body = r.json()
+        assert body.get("data") in (None, {}), f"{method} {path} 的 401 响应里带了数据：{body}"
+        # 具体到这两条：一条轨迹、一个链结论都不许出现在匿名响应里。
+        assert "items" not in str(body), body
+        assert '"ok"' not in r.text and "broken_at" not in r.text, r.text[:200]
+
+
+def test_audit_events_endpoints_reject_a_forged_token(client: TestClient) -> None:
+    """带一个**签名不对**的 Bearer 仍然是 401，不许因为"有 Authorization 头"就当成已认证。
+
+    与上一条是同一个边界的两半：匿名 = 没凭据，伪造凭据 = 凭据不成立。两者都必须在
+    进入权限矩阵之前被 `get_current_user` 挡掉，否则后面的 role 判断读的是攻击者自报的值。
+    """
+    headers = {"Authorization": "Bearer not.a.real.jwt"}
+    g = client.get("/api/v1/audit-events", headers=headers)
+    assert g.status_code == 401, f"伪造 token 的 GET 返回了 {g.status_code}: {g.text[:200]}"
+    v = client.post("/api/v1/audit-events/verify", headers=headers)
+    assert v.status_code == 401, f"伪造 token 的 POST 返回了 {v.status_code}: {v.text[:200]}"
+    assert "items" not in g.text, g.text[:200]
+    assert "broken_at" not in v.text, v.text[:200]
+
+
 # ─── FIX-B：空链不是"合规"（报告对象 / CLI 三态 / API）───
 
 
