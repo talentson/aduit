@@ -24,6 +24,13 @@
 三条必须一起读的局限：
 (a) 门禁判的是 `audit_findings`，而**文书正文**汇总的是 `evidences`/`work_papers`，
     今天一行结论都不会被印出来（docs/KNOWN_GAPS.md N52）；
+    批 2 G1 之后这句话在**纸上**也不再是暗账：每份生成的文书末尾都带一节
+    "文书依据与局限"，把正文来源、结论表计数、复核人、门禁状态与截断与否印出来；
+(a-bis) `POST /` 的 `issues` 从批 2 G2 起走 `ReportIssueItem` 契约（必须有 issue
+    文本；severity 必须落在 `finding_service.SEVERITY_ALIASES` 里，词表外 422，
+    缺省落 medium），所以调用方不能再往正式文书里塞任意严重度。
+    仍然成立的那一半是：这些条目**不进 `audit_findings`**，门禁依旧看不见它们，
+    纸上的"正文条目来自哪里"因此写的是"调用方自报的文本"；
 (b) `POST /` 的 `project_id` 在 FIX2-1 之前**从不校验存在性**（凭空的句柄等于没有
     门禁），现在先查项目、不存在即 404；外键本身在 SQLite 上仍不被强制（N54）；
 (c) `定稿` 从 FIX2-2 起要求 `(Resource.REPORT, Action.APPROVE)`
@@ -39,7 +46,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -58,6 +65,11 @@ from app.core.task_progress import (
 )
 from app.core.utils import to_uuid_str
 from app.infrastructure.models import Project, Report
+from app.services.finding_service import (
+    DEFAULT_SEVERITY,
+    SEVERITY_ALIASES,
+    normalize_severity,
+)
 from app.services.report_gate import assert_reportable
 from app.services.report_generation_service import ReportGenerationService
 
@@ -80,12 +92,82 @@ _GATE_STATE_PASSED = (
 # Pydantic schemas
 # ──────────────────────────────────────────────────────────
 
+class ReportIssueItem(BaseModel):
+    """`POST /` 里调用方自报的一条问题（批 2 G2 / 终审 §(C) N17）。
+
+    为什么要契约：这个端点过去把 `body.issues` 原样印进正式文书 —— 一条
+    `severity` 随你写的对象既进得了纸，也进不了 `audit_findings`，所以门禁
+    对它一无所知（评审 N17："unvalidated model field as a finding"）。
+
+    口径（裁定写在这里，不在实现里含糊）：
+
+    * **必须有 issue 文本**（`title` 可以作为来源，两个都为空即 422）。
+      一条没有正文的"问题"印在纸上什么都不是，却会被 `issues_count` 数进去。
+    * **严重度只认唯一词表** `finding_service.SEVERITY_ALIASES`，收成 canonical
+      token 后才进文书。这里**不**做"未知值静默降级成 medium"：
+      `normalize_severity` 那个降级是写入侧的保守策略，而调用方打出来的字要被
+      印成对外文书，把人家写的 `critical`/`特别重大` 悄悄改成 `MEDIUM` 就是
+      在纸上说谎（比 422 更贵）。所以词表外一律 422，让客户端看见。
+    * **没给严重度**才落 `medium` —— 缺省不是异常，与写入侧同一条规则
+      （`normalize_severity("")` → `DEFAULT_SEVERITY`，不 warning）。
+    * 没有发明第四种严重度方言：可接受取值就是那张表的键集（high/高/重大/严重/
+      medium/中/重要/较大/low/低/一般/轻微，大小写与首尾空白不参与判断）。
+    * `extra="allow"`：调用方多写的键照原样跟着进文书，本轮**不**偷偷丢数据；
+      收紧哪些键属于 Phase 2 的模板工作。
+    * 响应体形状一字未改（`ReportResponse`），`frontend/src/api/report.ts` 的
+      `ReportIssue` 仍然是 `severity?: string` —— 服务端只是不再照单全收。
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    issue: str = Field(default="", max_length=5000)
+    title: str | None = Field(default=None, max_length=5000)
+    severity: str = Field(default=DEFAULT_SEVERITY)
+    # 与 AIIssue 同一条理由：Infinity/NaN 进不了 JSONResponse，布尔不是金额。
+    amount: float | None = Field(default=None, allow_inf_nan=False)
+    regulation_basis: str | None = None
+    category: str | None = None
+    description: str | None = None
+    evidence_id: str | None = None
+
+    @field_validator("amount", mode="before")
+    @classmethod
+    def _reject_bool_amount(cls, v: object) -> object:
+        # 与 `schemas_ai.AIIssue` 同一条规则：pydantic 宽松模式会把 True 静默转成
+        # 1.0，凭空在正式文书里造出一笔"涉及金额 1 元"。布尔不是金额。
+        if isinstance(v, bool):
+            raise ValueError("amount 不接受布尔值")
+        return v
+
+    @field_validator("severity", mode="before")
+    @classmethod
+    def _canonicalise_severity(cls, v: object) -> str:
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return DEFAULT_SEVERITY
+        raw = str(v).strip()
+        if raw.lower() not in SEVERITY_ALIASES:
+            raise ValueError(
+                f"severity={raw!r} 不在唯一词表里；可接受的取值："
+                + "/".join(sorted(SEVERITY_ALIASES))
+                + "。正式文书不会把一个没人认识的严重度悄悄改成 medium。"
+            )
+        return normalize_severity(raw)
+
+    @model_validator(mode="after")
+    def _require_issue_text(self) -> ReportIssueItem:
+        text = (self.issue or "").strip() or (self.title or "").strip()
+        if not text:
+            raise ValueError("issues 每一项都必须有 issue（或 title）文本，空白项不会进正式文书")
+        self.issue = text
+        return self
+
+
 class GenerateReportRequest(BaseModel):
     """生成报告请求"""
 
     project_id: str = Field(..., min_length=1, description="项目 ID")
     project_name: str = Field(..., min_length=1, description="项目名称")
-    issues: list[dict] = Field(default_factory=list)
+    issues: list[ReportIssueItem] = Field(default_factory=list)
     total_amount: float = Field(default=0.0, ge=0)
     risk_level: str = Field(default="low", pattern="^(low|medium|high)$")
     summary: str = Field(default="", max_length=10000)
@@ -94,6 +176,11 @@ class GenerateReportRequest(BaseModel):
     template_id: str | None = None
     format: str = Field(default="markdown", pattern="^(markdown|html|json)$")
     title: str | None = Field(default=None, max_length=200)
+
+    @property
+    def issue_dicts(self) -> list[dict[str, Any]]:
+        """给服务层的仍然是 dict 列表（响应与落库形状一字未改），只是每一行都过了契约。"""
+        return [item.model_dump() for item in self.issues]
 
 
 class CreateTemplateRequest(BaseModel):
@@ -220,7 +307,7 @@ async def generate_report(
         session,
         project_id=pid,
         project_name=body.project_name,
-        issues=body.issues,
+        issues=body.issue_dicts,
         total_amount=body.total_amount,
         risk_level=body.risk_level,
         summary=body.summary,
@@ -234,8 +321,10 @@ async def generate_report(
         # 分析来源与截断这里无从得知，所以是 未知（不是"否"）。
         gate_state=_GATE_STATE_PASSED,
         item_origin=(
-            "调用方在请求体 issues 里自报的文本（不是从 evidences/work_papers 汇总来的，"
-            "也没有对应的 audit_findings 行）"
+            "调用方在请求体 issues 里自报的文本（已过 ReportIssueItem 契约："
+            "必须有 issue 文本、severity 必须落在唯一词表里并被收成 canonical token；"
+            "但注意这些条目**不来自 evidences/work_papers，也没有对应的 audit_findings 行**，"
+            "所以门禁看不见它们）"
         ),
     )
     return api_success(data=_to_report_response(report).model_dump())

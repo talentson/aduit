@@ -1463,3 +1463,154 @@ async def test_assurance_block_survives_html_json_and_template(isolated_settings
             template_id=tpl.id,
         )
     assert _ASSURANCE_TITLE in report.content, "自定义模板里没有 assurance 变量，所以这一节必须补在模板之外"
+
+
+# ══════════════════════════════════════════════════════════════════
+# 批 2 G2（终审 §(C) N17）：POST /api/v1/reports/ 不再把调用方自报的
+# issues 原样印进正式文书。旧形状：`issues: list[dict]` 照单全收，
+# 任意文本 + 任意 severity 都能进文书，而门禁看不见它们（那些条目
+# 从不落 audit_findings）。
+# 裁定：**词表外的严重度是 422，不是"归一化成 medium 再 warn"** ——
+# 把人家写在正式文书里的 critical 悄悄改成 MEDIUM 是在纸上说谎。
+# ══════════════════════════════════════════════════════════════════
+
+
+async def _report_row_count(project_id: str) -> int:
+    from sqlalchemy import func, select
+
+    async with get_container().database().session() as session:
+        return int((await session.execute(
+            select(func.count()).select_from(Report).where(Report.project_id == project_id)
+        )).scalar_one())
+
+
+async def test_post_reports_refuses_a_severity_outside_the_vocabulary(
+    client: TestClient, auth_headers
+) -> None:
+    """词表外的 severity → 422，且一条报告都不许落库。"""
+    project = "a2a2a2a2-0000-0000-0000-000000000001"
+    await _seed_project(project, name="严重度契约验证")
+    before = await _report_row_count(project)
+
+    r = client.post(f"{REPORTS}/", headers=auth_headers, json={
+        "project_id": project,
+        "project_name": "严重度契约验证",
+        "issues": [{"issue": "围标串标", "severity": "灭顶之灾级"}],
+    })
+    assert r.status_code == 422, r.text[:300]
+    assert "唯一词表" in r.text, "422 必须说清楚是哪个契约拦的、可接受取值在哪"
+    assert await _report_row_count(project) == before, "被拒的请求不许留下报告行"
+
+
+async def test_post_reports_refuses_an_item_without_text(client: TestClient, auth_headers) -> None:
+    """没有 issue 文本的条目：印在纸上什么都不是，却会被 issues_count 数进去。"""
+    project = "a2a2a2a2-0000-0000-0000-000000000002"
+    await _seed_project(project, name="空条目契约验证")
+
+    for bad in ([{"severity": "high"}], [{"issue": "   ", "severity": "high"}], [{}]):
+        r = client.post(f"{REPORTS}/", headers=auth_headers, json={
+            "project_id": project, "project_name": "空条目契约验证", "issues": bad,
+        })
+        assert r.status_code == 422, f"{bad} 本该被拒：{r.text[:200]}"
+
+
+async def test_post_reports_counts_a_chinese_severity_as_high_in_the_document(
+    client: TestClient, auth_headers
+) -> None:
+    """简报要求的那条交付物用例：`重大` 必须在文书里被数成高危。
+
+    旧形状是文书正文印着 `[重大]`、同一页的 `high_severity_count` 却是 0
+    （终审 §(B) 矛盾 1）。现在 severity 在入口就被收成 canonical token，
+    计数与正文因此不可能再各说各话。
+    """
+    project = "a2a2a2a2-0000-0000-0000-000000000003"
+    await _seed_project(project, name="中文严重度文书验证")
+
+    r = client.post(f"{REPORTS}/", headers=auth_headers, json={
+        "project_id": project,
+        "project_name": "中文严重度文书验证",
+        "issues": [
+            {"issue": "保证金来自同一账户", "severity": "重大"},
+            {"issue": "签证手续不完备", "severity": "重要"},
+            {"issue": "台账登记不及时", "severity": "一般"},
+        ],
+    })
+    assert r.status_code == 200, r.text[:300]
+    data = r.json()["data"]
+    assert data["high_severity_count"] == 1, "重大 必须算进 high_severity_count"
+    assert data["medium_severity_count"] == 1, "重要 必须算进 medium_severity_count"
+
+    got = client.get(f"{REPORTS}/{data['id']}", headers=auth_headers)
+    content = got.json()["data"]["content"]
+    assert "[HIGH]" in content and "[重大]" not in content
+    assert "高风险 1" in content, "文书抬头的高风险个数必须与正文条目一致"
+    assert "调用方在请求体 issues 里自报的文本" in content, "G1 那一节要说清正文不是从表里汇总的"
+
+
+async def test_post_reports_keeps_backward_compatible_shape_and_extra_keys(
+    client: TestClient, auth_headers
+) -> None:
+    """响应形状一字未改；调用方多写的键也不许被契约悄悄吃掉（`extra="allow"`）。
+
+    这条断的是"**没有静默丢数据**"：markdown 渲染器只认得那几个已知字段，
+    所以拿 json 格式来验 —— 多写的键必须原样还在文书里。
+    """
+    project = "a2a2a2a2-0000-0000-0000-000000000004"
+    await _seed_project(project, name="形状兼容验证")
+
+    r = client.post(f"{REPORTS}/", headers=auth_headers, json={
+        "project_id": project,
+        "project_name": "形状兼容验证",
+        "format": "json",
+        "issues": [{"issue": "超概算", "severity": "high", "penalty": "责令整改", "custom": 7}],
+    })
+    assert r.status_code == 200, r.text[:300]
+    data = r.json()["data"]
+    assert {
+        "id", "project_id", "title", "summary", "risk_level", "format", "byte_size",
+        "issues_count", "high_severity_count", "medium_severity_count", "total_amount",
+        "status", "version", "generated_by", "created_at", "updated_at",
+    } <= set(data), "响应字段集是前端 report.ts 依赖的契约，本轮只收紧入口，不改出口"
+    assert data["issues_count"] == 1
+
+    content = client.get(f"{REPORTS}/{data['id']}", headers=auth_headers).json()["data"]["content"]
+    assert "责令整改" in content and '"custom": 7' in content, "extra=allow：多写的键不得被契约静默丢掉"
+    assert "文书依据与局限" in content, "json 格式同样必须带着依据走（G1）"
+
+
+async def test_post_reports_rejects_a_non_numeric_amount_instead_of_a_500(
+    client: TestClient, auth_headers
+) -> None:
+    """旧形状：amount 是 "1,000,000.00" 这种字符串时，渲染器里
+    `f"{amount:,.2f}"` 直接 ValueError → 500；布尔则被静默当成 1.0 凭空造出一笔钱。
+    契约之后两者都在入口被拒（422），不再污染文书，也不再打成服务端错误。
+    """
+    project = "a2a2a2a2-0000-0000-0000-000000000005"
+    await _seed_project(project, name="金额形状验证")
+
+    for bad in (
+        {"issue": "虚列支出", "amount": "1,000,000.00"},
+        {"issue": "虚列支出", "amount": True},
+    ):
+        r = client.post(f"{REPORTS}/", headers=auth_headers, json={
+            "project_id": project, "project_name": "金额形状验证", "issues": [bad],
+        })
+        assert r.status_code == 422, f"{bad} 本该 422 而不是 500：{r.text[:200]}"
+
+    ok = client.post(f"{REPORTS}/", headers=auth_headers, json={
+        "project_id": project,
+        "project_name": "金额形状验证",
+        "issues": [{"issue": "虚列支出", "amount": "1000000.00"}],
+    })
+    assert ok.status_code == 200, ok.text[:300]
+
+    # Infinity 走不了 HTTP 传输（httpx 自己就拒绝序列化非有限浮点），
+    # 所以这一半只能在模型层验：allow_inf_nan=False 与 AIIssue 同一条规则，
+    # 否则 JSONResponse(allow_nan=False) 会在序列化时把请求打成 500。
+    from pydantic import ValidationError
+
+    from app.api.report_v2 import ReportIssueItem
+
+    for poison in (float("inf"), float("nan")):
+        with pytest.raises(ValidationError):
+            ReportIssueItem.model_validate({"issue": "虚列支出", "amount": poison})
