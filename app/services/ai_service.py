@@ -812,13 +812,37 @@ class AIService:
             except Exception as e:
                 logger.warning("Skills执行失败，回退到普通chat: %s", e)
 
-        llm_response = await self.chat([{"role": "user", "content": query}])
+        messages = [{"role": "user", "content": query}]
+        provider = "none"
+        llm_answered = False
+        llm_response = ""
+        if self.llm:
+            try:
+                llm_response = await self.llm.chat(messages, temperature=0.1)
+                provider = str(getattr(self.llm, "last_provider", "none") or "none")
+                llm_answered = bool(llm_response)
+            except Exception as e:
+                logger.warning("skill_chat 的兜底对话失败，改用离线降级文本: %s", e)
+        if not llm_answered:
+            llm_response = self._chat_fallback(messages)
+        # 批 2 G3（终审 §(A) N18 / KNOWN_GAPS N40 的第二处）：这里的旧写法是
+        # `"source": "llm" if self.llm else "fallback"` —— 拿"manager 存在"当证据，
+        # 于是 MockProvider 服务出来的文本、以及 `chat()` 内部吞掉异常后的离线降级
+        # 文本，都被标成 llm。标签必须来自**真正服务了这次请求的 provider**，
+        # 不知道就写 fallback，绝不写成 llm（N16 的规矩在第二条路上同样成立）。
+        if llm_answered and provider != "mock":
+            source = "llm"
+        elif llm_answered:
+            source = "mock"
+        else:
+            source = "fallback"
         return {
             "success": True,
             "response": llm_response,
             "data": {},
             "skills_used": [],
-            "source": "llm" if self.llm else "fallback",
+            "source": source,
+            "provenance": {"llm_provider": provider, "used_mock": provider == "mock"},
         }
 
     async def skill_analyze_document(

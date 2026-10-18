@@ -27,6 +27,22 @@ def _logger():
 
     return get_logger("audit.skills")
 
+
+def _max_llm_chars() -> int:
+    """喂给模型的最大字符数，**只有这一个来源**：`ai_service._MAX_LLM_CHARS`。
+
+    批 2 G3 之前这里和 `ai_service.py:32` 各写了一份字面量 `[:8000]`，
+    而且截断了却不标记（KNOWN_GAPS N40）：只读了前半段的文档被呈现成
+    "已分析全文"的结论。常量收敛到一个地方，调用方还要把 truncated 带出去
+    （`SkillResult.data`），G1 的文书依据块才印得出来。
+
+    惰性导入是刻意的：`app/services/ai_service.py` 在函数里才 import `app.skills`，
+    这里反过来在模块顶层 import 它会形成导入环。
+    """
+    from app.services.ai_service import _MAX_LLM_CHARS
+
+    return int(_MAX_LLM_CHARS)
+
 AUDIT_PATTERNS: list[dict[str, str]] = [
     # ─── 工程审计 ───
     {
@@ -363,12 +379,27 @@ class DocumentAnalysisSkill(BaseSkill):
         full_text = self._extract_text_from_context(context)
         if not full_text.strip():
             return SkillResult.fail("未提供待分析的文档内容")
-        rule_issues = _rule_based_analyze(full_text[:8000])
-        llm_issues, llm_summary, llm_used = await self._try_llm_analysis(context, full_text)
-        merged_issues = self._merge_issues(llm_issues, rule_issues) if llm_used else rule_issues
+        limit = _max_llm_chars()
+        is_truncated = len(full_text) > limit
+        analysis_text = full_text[:limit]
+        if is_truncated:
+            # 长文档只喂了前 limit 字，结论不能声称"已分析全文"（与 ai_service 同一条规则）
+            _logger().info("技能通道输入被截断: %d → %d 字符", len(full_text), limit)
+        rule_issues = _rule_based_analyze(analysis_text)
+        llm_issues, llm_summary, llm_used, provider = await self._try_llm_analysis(context, analysis_text)
+        # 结论不变式（终审 §(A) N18 / KNOWN_GAPS N16 的同一条）：`source` 描述的是
+        # issues 与 summary 这一组结论的**共同**来源。只有模型真的服务了这次请求
+        # （last_provider 不是 mock）、契约过了、且确实返回了 issues 时，才允许
+        # 标 llm/hybrid 并采纳模型的 summary；否则结论完全出自规则引擎，
+        # mock 或散文文本一律不进结论字段。
+        from_llm = bool(llm_used) and provider != "mock" and bool(llm_issues)
+        if not from_llm:
+            llm_summary = ""
+        merged_issues = self._merge_issues(llm_issues, rule_issues) if from_llm else rule_issues
         risk_level, high_count, medium_count = self._calculate_risk_level(merged_issues)
-        summary = self._build_summary_text(merged_issues, high_count, medium_count, llm_summary, llm_used)
+        summary = self._build_summary_text(merged_issues, high_count, medium_count, llm_summary, from_llm)
         response = self._format_issues_response(summary, merged_issues)
+        source = ("hybrid" if rule_issues else "llm") if from_llm else "rule_engine"
         return SkillResult.success(
             data={
                 "issues": merged_issues,
@@ -377,12 +408,22 @@ class DocumentAnalysisSkill(BaseSkill):
                 "total_issues": len(merged_issues),
                 "high_severity_count": high_count,
                 "medium_severity_count": medium_count,
-                "source": "hybrid" if llm_used and rule_issues else "llm" if llm_used else "rule_engine",
+                "source": source,
+                # G3：真实服务方与截断标记必须跟着结果走，下游（报告文书的依据块、
+                # 编排器的下一步）才不必再猜。`used_mock` 与 `provenance()` 同名同义。
+                "llm_provider": provider,
+                "truncated": is_truncated,
+                "max_llm_chars": limit,
+                "provenance": {
+                    "llm_provider": provider,
+                    "used_mock": provider == "mock",
+                    "truncated": is_truncated,
+                },
             },
             response=response,
             actions=["view_report", "export_pdf", "generate_workpaper"],
             suggestions=["建议对高风险问题进行重点核查", "可结合知识库查询相关法规详情"],
-            confidence=0.9 if llm_used else 0.7,
+            confidence=0.9 if from_llm else 0.7,
         )
 
     def _extract_text_from_context(self, context: SkillContext) -> str:
@@ -396,18 +437,34 @@ class DocumentAnalysisSkill(BaseSkill):
                 text_parts.append(doc)
         return "\n".join(text_parts)
 
-    async def _try_llm_analysis(self, context: SkillContext, full_text: str) -> tuple[list[dict], str, bool]:
-        llm_issues: list[dict[str, Any]] = []
-        llm_summary = ""
-        llm_used = False
+    async def _try_llm_analysis(
+        self, context: SkillContext, analysis_text: str,
+    ) -> tuple[list[dict], str, bool, str]:
+        """返回 (模型问题, 模型 summary, 是否真正可用, **实际服务了这个请求的 provider**)。
+
+        批 2 G3（终审 §(A) N18 / KNOWN_GAPS N40）改了三件事，逐条对应旧缺陷：
+
+        1. 解析改走 `AIAnalysisPayload.model_validate_json`（Task 2 在 `ai_service`
+           里就是这么做的）。旧写法 `json.loads(content)` + `.get("issues")` 对
+           形状毫无要求，非 JSON 时更是把**模型原始散文**直接塞进 `llm_summary`
+           —— 那是一段没人验证过的文本却被当成审计总结。现在不合契约的输出整次作废。
+        2. 服务方读 `llm.last_provider`（`app/infrastructure/llm/manager.py:51,153,182,196`
+           写的就是"上一次真正用了谁"），不再以"`ai_svc.llm` 存在"当证据。
+           旧写法 `llm_used = True`（:429）在 MockProvider 服务时同样为真，于是
+           canned 文本被标成 `source:"llm"` —— 这正是 N16 关掉又在这条路上重开的洞。
+        3. 截断上限与 truncated 标记由调用方统一处理（见 `_max_llm_chars`），
+           本函数只吃已经截好的文本，不再自己写一份 `[:8000]`。
+        """
         ai_svc = None
         if context.container:
             try:
                 ai_svc = context.container.ai_service()
-            except Exception:
-                pass
+            except Exception as e:
+                # 拿不到 AI 服务是事实，不是错误：要说出来，但不能假装分析过了
+                _logger().warning("技能通道取不到 ai_service，本次只用规则引擎: %s", e)
         if not (ai_svc and ai_svc.llm):
-            return llm_issues, llm_summary, llm_used
+            return [], "", False, "none"
+        provider = "none"
         try:
             system_prompt = (
                 "你是一位专业的审计专家。请分析以下文档内容,识别潜在的审计问题。\n"
@@ -419,21 +476,27 @@ class DocumentAnalysisSkill(BaseSkill):
             )
             content = await ai_svc.llm.chat([
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": f"请分析以下文档内容:\n\n{full_text[:8000]}"}
+                {"role": "user", "content": f"请分析以下文档内容:\n\n{analysis_text}"}
             ], temperature=0.1)
-            import json
-            try:
-                parsed = json.loads(content)
-                llm_issues = parsed.get("issues", []) or []
-                llm_summary = parsed.get("summary", "")
-                llm_used = True
-            except json.JSONDecodeError:
-                llm_summary = content.strip() if content else ""
+            provider = str(getattr(ai_svc.llm, "last_provider", "none") or "none")
         except Exception as e:
-            from app.core.logging import get_logger
-            logger = get_logger("audit.skills")
-            logger.warning(f"LLM分析失败，使用规则引擎: {e}")
-        return llm_issues, llm_summary, llm_used
+            _logger().warning("LLM分析失败，使用规则引擎: %s", e)
+            return [], "", False, provider
+
+        from pydantic import ValidationError
+
+        from app.services.schemas_ai import AIAnalysisPayload
+
+        try:
+            parsed = AIAnalysisPayload.model_validate_json(content)
+        except ValidationError as e:
+            # 非 JSON 与契约违规都从这里出来：原始散文**不许**变成审计总结。
+            _logger().warning("LLM 返回不符合契约，退回规则引擎: %s", e)
+            return [], "", False, provider
+        # exclude_none=True：模型没给的可选字段在 dict 里缺席，
+        # 下游 .get(key, "未分类") 兜底才能生效（见 schemas_ai）。
+        llm_issues = [i.model_dump(exclude_none=True) for i in parsed.issues]
+        return llm_issues, parsed.summary, True, provider
 
     def _calculate_risk_level(self, issues: list[dict]) -> tuple[str, int, int]:
         high_count = sum(1 for i in issues if (i.get("severity") or "").lower() == "high")
