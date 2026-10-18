@@ -15,13 +15,22 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import time
 from typing import Any
 
+from pydantic import ValidationError
+
 from app.core.logging import get_logger
+from app.services.schemas_ai import AIAnalysisPayload
 
 logger = get_logger("audit.ai")
+
+
+# 单次喂给 LLM 的最大字符数。超过即截断,且必须在结果里显式标记 truncated ——
+# 只读了前半段的文档不能被呈现成"已分析全文"的审计结论。
+_MAX_LLM_CHARS = 8000
 
 
 # ─── 规则引擎:常见审计问题关键词模式 ───
@@ -543,10 +552,16 @@ class AIService:
             "total_issues": int,
             "high_severity_count": int,
             "medium_severity_count": int,
+            "truncated": bool,          # 输入是否被截到 _MAX_LLM_CHARS 以内
+            "provenance": {...},        # Task 1: 真实服务方 + truncated 镜像
           }
         """
         start_time = time.time()
-        truncated = text[:8000] if len(text) > 8000 else text
+        is_truncated = len(text) > _MAX_LLM_CHARS
+        truncated = text[:_MAX_LLM_CHARS] if is_truncated else text
+        if is_truncated:
+            # 长文档只喂了前 _MAX_LLM_CHARS 字，结论不能声称"已分析全文"
+            logger.info("LLM 输入被截断: %d → %d 字符", len(text), _MAX_LLM_CHARS)
         result: dict[str, Any] = {
             "issues": [],
             "summary": "",
@@ -586,16 +601,16 @@ class AIService:
                     timeout=30.0
                 )
 
-                import json
                 try:
-                    parsed = json.loads(content)
-                    llm_issues = parsed.get("issues", []) or []
-                    llm_summary = parsed.get("summary", "")
-                    llm_risk_level = parsed.get("risk_level", "medium")
+                    parsed = AIAnalysisPayload.model_validate_json(content)
+                    llm_issues = [i.model_dump() for i in parsed.issues]
+                    llm_summary = parsed.summary
+                    llm_risk_level = parsed.risk_level
                     llm_succeeded = True
-                except json.JSONDecodeError:
-                    logger.warning("LLM 返回非 JSON 格式,使用规则引擎结果")
-                    llm_summary = content.strip() if content and content.strip() else ""
+                except (ValidationError, json.JSONDecodeError) as e:
+                    # 不合契约的模型输出（含非 JSON）整次作废：原始文本不得
+                    # 借 summary 变成审计结论。
+                    logger.warning("LLM 返回不符合契约，退回规则引擎: %s", e)
                     llm_succeeded = False
 
             except TimeoutError:
@@ -608,11 +623,11 @@ class AIService:
         # mock 兜底出来的文本必须是 rule_engine/mock，绝不能标成 llm/hybrid
         # （docs/KNOWN_GAPS.md N16）。
         provider = getattr(self.llm, "last_provider", "none") if self.llm else "none"
+        result["truncated"] = is_truncated
         result["provenance"] = {
             "llm_provider": provider,
             "used_mock": provider == "mock",
-            # Task 2 会把它收敛成 is_truncated 变量与 _MAX_LLM_CHARS 常量
-            "truncated": len(text) > 8000,
+            "truncated": is_truncated,
         }
         if llm_succeeded and provider != "mock" and llm_issues:
             # 真模型成功且有结果:去重合并 LLM + 规则引擎
