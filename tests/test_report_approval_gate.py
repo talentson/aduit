@@ -994,6 +994,85 @@ async def test_manual_create_still_works_for_a_real_project_without_findings(
 
 
 # ══════════════════════════════════════════════════════════════════
+# 修复轮 2 / FIX2-2（评审 Important #6）：被门禁拦住的那个动作，本身只要登录就能做
+#
+# `finalize` 就是"草稿变成对外文书"的那一刻，此前只挂 `Depends(get_current_user)`，
+# 而权限矩阵里 `(Resource.REPORT, Action.APPROVE)`（`app/core/permissions.py:78`，
+# = {reviewer, admin, superadmin}）在 `app/` 里 0 处引用。本轮把它接上。
+# 如实的局限（写在 docs/KNOWN_GAPS.md N51）：`reviewer` 今天仍然没有授予入口，
+# 所以这一档实际生效的是 {admin, superadmin}；`auditor`（能建报告的那一档）
+# 从此**不能**定稿 —— 这是矩阵本来的口径，与 (WORKPAPER, APPROVE)、
+# 修复轮 1 新增的 (DATA, APPROVE) 一致，不是本轮新发明的分离。
+# ══════════════════════════════════════════════════════════════════
+
+
+@pytest.mark.parametrize("role", ["user", "auditor", "guest"])
+async def test_finalize_requires_report_approve_fix22(
+    client: TestClient, auth_headers, role: str
+) -> None:
+    """定稿要的是 `(REPORT, APPROVE)`：登录 ≠ 能把草稿变成对外文书。"""
+    project = "9a111111-1111-1111-1111-111111111111"
+    await _seed_project(project)
+    report_id = await _seed_draft_report(project)
+    headers = await _headers_for_role(client, role)
+
+    r = client.post(f"{REPORTS}/{report_id}/finalize", headers=headers)
+    assert r.status_code == 403, f"{role} 不该能定稿：{r.status_code} {r.text[:300]}"
+    assert r.json()["code"] == "forbidden", r.text[:300]
+    # 拒绝必须没有副作用：草稿还是草稿
+    assert await _report_status(report_id) == "draft"
+
+
+async def test_finalize_allows_roles_with_report_approve_fix22(
+    client: TestClient, auth_headers
+) -> None:
+    """矩阵里那一档给的角色放行：admin（`auth_headers`）与 reviewer；项目干净、门禁不拦。"""
+    project = "9a222222-2222-2222-2222-222222222222"
+    await _seed_project(project)
+
+    admin_report = await _seed_draft_report(project)
+    r = client.post(f"{REPORTS}/{admin_report}/finalize", headers=auth_headers)
+    assert r.status_code == 200, r.text[:300]
+    assert r.json()["data"]["status"] == "final"
+
+    reviewer_headers = await _headers_for_role(client, "reviewer")
+    reviewer_report = await _seed_draft_report(project)
+    r2 = client.post(f"{REPORTS}/{reviewer_report}/finalize", headers=reviewer_headers)
+    assert r2.status_code == 200, r2.text[:300]
+    assert r2.json()["data"]["status"] == "final"
+
+
+async def test_finalize_authorization_precedes_the_gate_fix22(
+    client: TestClient, auth_headers
+) -> None:
+    """授权在门禁之前：无权角色拿到的是 403（"你不能定稿"），不是 409（"结论没复核"）。
+
+    反过来也会说清一件事 —— 403 这条路径不读结论表，所以无权者连"这个项目有没有
+    未复核高危结论"都探不出来。
+    """
+    project = "9a333333-3333-3333-3333-333333333333"
+    await _seed_project(project)
+    await _seed_findings(project, count=1, severity="重大")  # 门禁此刻会拦
+    report_id = await _seed_draft_report(project)
+    headers = await _headers_for_role(client, "auditor")
+
+    r = client.post(f"{REPORTS}/{report_id}/finalize", headers=headers)
+    assert r.status_code == 403, r.text[:300]
+    assert await _report_status(report_id) == "draft"
+    # 有权角色在同一份报告上拿到的是 409，说明两条判断都在、只是顺序不同
+    blocked = client.post(f"{REPORTS}/{report_id}/finalize", headers=auth_headers)
+    assert blocked.status_code == 409, blocked.text[:300]
+
+
+async def test_unknown_report_is_still_404_for_an_authorized_user_fix22(
+    client: TestClient, auth_headers
+) -> None:
+    """接上授权之后，"报告不存在"仍然说"报告不存在"（404），不被 403/409 顶掉。"""
+    r = client.post(f"{REPORTS}/{uuid.uuid4()}/finalize", headers=auth_headers)
+    assert r.status_code == 404, r.text[:200]
+
+
+# ══════════════════════════════════════════════════════════════════
 # R7（完成定义 #5：生产环境缺 LLM key 必须拒绝启动）的用例不在本文件：
 # 它守的是 `Settings` 的构造规则，与报告门禁无关，同类的生产校验用例
 # （弱密钥 / 管理员密码 / CORS）都在 tests/test_core.py::TestSettings，

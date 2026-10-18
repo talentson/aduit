@@ -13,17 +13,22 @@
   - POST /templates              创建自定义模板
   - POST /templates/{id}/preview 预览模板
 
-门禁（Phase 1 Task 5 / 完成定义 #6，修复轮 1 补齐钥匙）：`POST /`、
-`POST /from-project/{project_id}`、`POST /{report_id}/finalize` 三条正式报告路径都要求
-本项目的高危结论已被人工复核，未复核即 409。判据在 `app/services/report_gate.py`，
-凭据是 `audit_findings.reviewed`（+ `reviewed_by`/`reviewed_at`），而**唯一**能置真它的
-产品内动作是 `POST /api/v1/findings/{finding_id}/review`，授权矩阵行
+门禁（Phase 1 Task 5 / 完成定义 #6，修复轮 1 补齐钥匙、修复轮 2 接上授权与句柄校验）：
+`POST /`、`POST /from-project/{project_id}`、`POST /{report_id}/finalize` 三条正式报告
+路径都要求本项目的高危结论已被人工复核，未复核即 409。判据在
+`app/services/report_gate.py`，凭据是 `audit_findings.reviewed`（+ `reviewed_by`/
+`reviewed_at`），而**唯一**能置真它的产品内动作是
+`POST /api/v1/findings/{finding_id}/review`，授权矩阵行
 `(Resource.DATA, Action.APPROVE)` = {reviewer, admin, superadmin}（不含 auditor）。
 底稿类文书（`/api/v1/workpapers`）与报告的读取/下载/列表/归档/删除不拦。
-两条必须一起读的局限：门禁判的是 `audit_findings`，而**文书正文**汇总的是
-`evidences`/`work_papers`，今天一行结论都不会被印出来（docs/KNOWN_GAPS.md N52）；
-`定稿` 这道动作本身今天仍只要求登录（`(REPORT, APPROVE)` 在矩阵里但没接上，
-属下一轮，见 task-5-fix-1.md 的"不在本轮"清单）。
+三条必须一起读的局限：
+(a) 门禁判的是 `audit_findings`，而**文书正文**汇总的是 `evidences`/`work_papers`，
+    今天一行结论都不会被印出来（docs/KNOWN_GAPS.md N52）；
+(b) `POST /` 的 `project_id` 在 FIX2-1 之前**从不校验存在性**（凭空的句柄等于没有
+    门禁），现在先查项目、不存在即 404；外键本身在 SQLite 上仍不被强制（N54）；
+(c) `定稿` 从 FIX2-2 起要求 `(Resource.REPORT, Action.APPROVE)`
+    = {reviewer, admin, superadmin}（矩阵里本来就有这一行，本轮之前 0 处引用），
+    不再"登录即可"；相邻的归档/删除仍只要求登录，属未做的授权决策（N51）。
 """
 from __future__ import annotations
 
@@ -43,6 +48,7 @@ from app.api.response import api_success
 from app.core.errors import bad_request, not_found
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
+from app.core.permissions import Action, Resource, require_action
 from app.core.resilience import (
     get_idempotency_store,
     make_idempotency_key,
@@ -545,7 +551,7 @@ async def download_report(
 async def finalize_report(
     request: Request,
     report_id: uuid.UUID,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_action(Resource.REPORT, Action.APPROVE)),
     session: AsyncSession = Depends(get_db_transaction),
     svc: ReportGenerationService = Depends(get_report_service),
 ):
@@ -556,6 +562,22 @@ async def finalize_report(
     只拦生成路径会留下这条时间窗。
     报告没有项目归属（project_id 为空）时不设门禁：结论按项目句柄归档，
     没有句柄就无从判断，不能因为"查不到"而拦住一份本来合法的定稿。
+
+    授权（FIX2-2 / 评审 Important #6）：`require_action(Resource.REPORT, Action.APPROVE)`
+    = {reviewer, admin, superadmin}（`app/core/permissions.py:78`，这一档在矩阵里本来就有，
+    本轮之前 0 处引用）。**不是** `get_current_user`：被门禁拦住的那个动作，本身
+    不该是"登录了就能做"的。次序是 FastAPI 依赖先行，所以无权角色拿到 403 而不是
+    409 —— 它连"这个项目有没有未复核高危结论"都探不出来。三条如实的局限：
+    (a) `reviewer` 今天没有授予入口（`register` 硬编码 `role=user`，也没有成员管理端点），
+        所以这一档实际生效的是 {admin, superadmin}（N51）；
+    (b) `admin/superadmin` 在 `has_permission()` 里短路放行，产出者批准自己的产出
+        没有被禁止（同一处 N51）；
+    (c) `auditor` 能建报告（`(REPORT, CREATE)`）却不能定稿 —— 这不是本轮新加的分离，
+        矩阵里 (WORKPAPER, APPROVE)/(PROJECT, APPROVE) 与修复轮 1 的 (DATA, APPROVE)
+        本来就是同一个口径，本轮只是让 `(REPORT, APPROVE)` 这行开始真的生效。
+    相邻的 `POST /{report_id}/archive`（归档）本轮**没有**收紧，仍只要求登录 ——
+    裁定点名的是"定稿即发出文书"这一步，归档是文书发出之后的事，改动它属于另一次
+    授权决策（记在 N51）。
     """
     existing = await svc.get_report(session, str(report_id))
     if not existing:
