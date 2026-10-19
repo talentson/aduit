@@ -284,6 +284,8 @@ class ChromaVectorStore:
 
         键固定为 {available, initialized, embedding, count, last_error}。
         `count` 为 -1 表示读不到（不可用或计数失败），与"空索引"的 0 区分开。
+        **`count` 是最近一次 `fresh_count()` 的读数**（写入/删除/初始化路径都会刷新），
+        要"此刻的条数"就调 `fresh_count()`，不要在别处再维护第二份新鲜度。
         """
         embedder_error = getattr(self._embedding_fn, "last_error", None)
         return {
@@ -378,7 +380,7 @@ class ChromaVectorStore:
                     self._persist_dir,
                     self._embedding_label(),
                 )
-                await self._refresh_count()
+                await self.fresh_count()
             except Exception as e:  # noqa: BLE001 - 永不抛：失败即显式不可用
                 self._initialized = True  # 标记已尝试,避免每次请求重建 client
                 self._available = False
@@ -412,16 +414,33 @@ class ChromaVectorStore:
                 f"向量索引{op}调用失败（{type(cause).__name__}: {cause}）", op=op
             ) from e
 
-    async def _refresh_count(self) -> int:
-        """把条数取回来；取不到就是 -1（坏），不是 0（空）。"""
+    async def fresh_count(self) -> int:
+        """**当场**读 collection 的条数（本仓库唯一的条数新鲜度来源）。
+
+        为什么这是一个公开方法而不是 `_refresh_count()` 这类私有钩子：
+        Phase 2 Task 4 修复轮 1 / F-1。核对函数过去用
+        `getattr(vs, "_refresh_count")` 去探私有实现细节，而同一份 diff 里
+        用户可见的 `index_state` 走的却是 `state()` 的缓存值 —— 于是"条数"这件事
+        在同一进程里有两种新鲜度：索引在无写入的情况下被外部掏空或损坏时，
+        搜索响应照样说 `healthy`。现在读写两侧都只经这一个口子，
+        `state()["count"]` 的含义收窄成"最近一次 `fresh_count()` 的读数"。
+
+        语义（与 `state()` 一致，不许塌成一个值）：
+          - 读成功 → 真实条数（0 = 索引空）；
+          - 读不出来 → **-1** 并把原因写进 `last_error`，**绝不返回 0 冒充空**；
+          - 索引不可用 → -1（同样不是 0）。
+        """
         if not (self._available and self._collection is not None):
             self._count = -1
             return -1
         try:
+            # 同步 chroma 调用一律经 run_blocking 出事件循环（Task 1/3 的规矩）。
             self._count = int(await self._chroma_call("count", self._collection.count))
         except VectorUnavailable:
             self._count = -1
         return self._count
+
+    # 旧私有名不再保留：留着就等于给"绕过公开读数口"留一条退路。
 
     # ─── 嵌入：只用仓库自己的嵌入器 ───
     async def _embed(self, texts: Sequence[str], *, op: str) -> list[list[float]]:
@@ -523,7 +542,7 @@ class ChromaVectorStore:
             metadatas=metadatas,
             embeddings=embeddings,
         )
-        await self._refresh_count()
+        await self.fresh_count()
         return len(ids)
 
     async def delete_documents(self, ids: list[str]) -> int:
@@ -539,7 +558,7 @@ class ChromaVectorStore:
             return 0
         str_ids = [str(i) for i in ids]
         await self._chroma_call("delete", self._collection.delete, ids=str_ids)
-        await self._refresh_count()
+        await self.fresh_count()
         logger.debug("Deleted %d documents from vector store", len(str_ids))
         return len(str_ids)
 

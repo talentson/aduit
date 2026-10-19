@@ -180,7 +180,10 @@ async def _do_search(
         mode="hybrid",
         took_ms=int((time.time() - t0) * 1000),
         # Task 4：调用方不必再轮询 /stats 就能看出"这个空结果值不值得信"。
-        index_state=svc.vector_index_state(),
+        # `vector_index_state()` 是 async 而且是刻意的（修复轮 1 / F-1）：它先经 store 的
+        # 公开读数口 `fresh_count()` 当场读一次条数，再贴标签 —— 否则索引被外部掏空后
+        # 这里会继续用写后缓存值说 `healthy`。
+        index_state=await svc.vector_index_state(),
         vector_used=(svc.last_search_vector_hits() or 0) > 0,
     )
 

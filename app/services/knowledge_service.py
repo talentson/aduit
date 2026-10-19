@@ -183,9 +183,53 @@ class KnowledgeService:
         self._last_vector_hits = len(hits)
         return hits
 
-    def vector_index_state(self) -> str:
-        """向量索引此刻的状态标签：`healthy|empty|degraded|unavailable`。"""
-        return self._vector_status_label(self._vector_state())
+    async def fresh_vector_state(self) -> dict[str, Any]:
+        """**当场读到的** `state()` —— 全仓库条数的唯一新鲜度来源（修复轮 1 / F-1）。
+
+        为什么必须有这一个口子：`state()["count"]` 是"最近一次写后刷新"的缓存值，
+        而一致性核对曾经靠 `getattr(vs, "_refresh_count")` 去探**私有**钩子。
+        同一个数字因此有两种说法：索引在无写入的情况下被外部掏空/损坏时，
+        用户可见的 `index_state` 与 `/stats` 照旧报 `healthy`。现在凡是"用条数做
+        用户可见判断"的地方都必须走这里，缓存值不再单独对外。
+
+        句柄不提供公开读数口时**不退回缓存值**：那等于"照缓存报一致"，
+        在核对里就是 `missing=0/extra=0/mismatch=0` 的假验收。此时把 `count`
+        记成 -1（= 不可核对），上层因此 mismatch 非零、`/reindex` 走 503。
+        """
+        vs = self.vector_store
+        if vs is None:
+            return self._vector_state()
+        reader = getattr(vs, "fresh_count", None)
+        if not callable(reader):
+            state = dict(self._vector_state())
+            reason = "向量库未提供公开的新鲜读数口 fresh_count()，条数无法当场核对"
+            state["count"] = -1
+            state["last_error"] = "; ".join(
+                str(x) for x in (state.get("last_error"), reason) if x
+            )
+            self._last_vector_error = state["last_error"]
+            logger.error("%s", reason)
+            return state
+        try:
+            await reader()
+        except Exception as e:  # noqa: BLE001 - 读数失败也要给出可读形状，但必须留痕
+            logger.error("当场读取 collection 条数失败: %s", e, exc_info=True)
+            self._last_vector_error = f"fresh_count() 失败: {type(e).__name__}: {e}"
+            state = dict(self._vector_state())
+            state["count"] = -1
+            return state
+        return self._vector_state()
+
+    async def vector_index_state(self) -> str:
+        """向量索引**此刻**的状态标签：`healthy|empty|degraded|unavailable`。
+
+        这条是 async 而且是刻意的（修复轮 1 / F-1）：它是用户可见的判断
+        （搜索响应的 `index_state`），必须先 `fresh_count()` 当场读一次条数再贴标签。
+        以前它是同步方法直读 `state()` 的缓存值，于是"索引被外部掏空"这件事
+        在响应里仍然长成 `healthy` —— 同一条数有两种新鲜度。
+        仓库里**不留**同步版本：留了就等于留了一条不需要接线新鲜度的退路。
+        """
+        return self._vector_status_label(await self.fresh_vector_state())
 
     def last_search_vector_hits(self) -> int | None:
         """最近一次检索里向量一路给出的候选条数（语义见 `_try_vector_search`）。"""
@@ -218,9 +262,12 @@ class KnowledgeService:
             "last_error": self._last_vector_error or f"{type(vs).__name__} 未提供 state()",
         }
 
-    def embedding_status(self) -> dict[str, Any]:
-        """嵌入/索引的真值快照（供 /stats、/init-status、health 消费）。"""
-        state = self._vector_state()
+    def _embedding_status(self, state: dict[str, Any]) -> dict[str, Any]:
+        """由**给定的一份** `state()` 生成嵌入/索引快照（供 /stats、/init-status、health 消费）。
+
+        `state` 由调用方决定新鲜度：`get_stats()` 传的是 `fresh_vector_state()`，
+        所以这里的 `count` 与响应里的 `vector_status` 永远来自同一次当场读数。
+        """
         embedder = self.get_embedder()
         label = getattr(embedder, "provider_label", None) or state.get("embedding") or "unknown"
         built = getattr(embedder, "built", None)
@@ -233,6 +280,15 @@ class KnowledgeService:
             "semantic": bool(semantic),
             "last_error": state.get("last_error") or self._last_vector_error,
         }
+
+    def embedding_status(self) -> dict[str, Any]:
+        """快照（**最近一次读数**的条数，不保证当场）。
+
+        要"此刻的条数"请 `await fresh_vector_state()` 后调 `_embedding_status()`；
+        这个同步版本留给后台/日志类读点（F-1 的口径：对外承诺新鲜度的只有
+        `get_stats()` 与搜索响应两处，它们都是 async 的）。
+        """
+        return self._embedding_status(self._vector_state())
 
     async def _db_search(
         self, session: AsyncSession, query: str, top_k: int, category: str | None
@@ -585,13 +641,23 @@ class KnowledgeService:
 
     async def get_stats(self, session: AsyncSession) -> dict:
         now = time.time()
-        if self._stats_cache and (now - self._stats_cache_time) < 300:
-            return self._stats_cache
 
-        # Task 3: 状态来自 state()（_available / 条数 / 最后错误），不是 _initialized 旗标。
-        state = self._vector_state()
-        detail = self.embedding_status()
+        # F-1：条数只有一种新鲜度。缓存的是 DB 侧聚合（total_items/categories），
+        # 向量侧的三项（vector_status / vector_detail / vector_count）每次调用都按
+        # 当场读到的 state() 重算 —— 否则 `/stats` 会把"5 分钟前索引里还有 3524 条"
+        # 当成现在的事实，而它正是运维判断"要不要重建"的依据。
+        state = await self.fresh_vector_state()
+        detail = self._embedding_status(state)
         vector_status = self._vector_status_label(state)
+        if self._stats_cache and (now - self._stats_cache_time) < 300:
+            return {
+                **self._stats_cache,
+                "vector_status": vector_status,
+                "vector_detail": detail,
+                "vector_count": detail["count"],
+                "embedding": detail["embedding"],
+                "semantic_embedding": detail["semantic"],
+            }
 
         if self.repo is None:
             return {
@@ -860,7 +926,8 @@ class KnowledgeService:
           - `written`：`add_documents()` 返回值之和 —— "存储侧承认收下几条"。
             旧实现这里是 `count += len(docs)`，于是"一条没写"和"全写完了"
             在 `/reindex` 的响应里长成同一个数字（brief 记录的 3524 条假报告）。
-          - `collection_count`：`state()["count"]`，collection 里的实际条数。
+          - `collection_count`：**当场**读的 collection 条数（`fresh_vector_state()`，
+            即 store 的公开读数口 `fresh_count()`）。
             **-1 = 条数读不出来（索引坏）**，0 = 索引空。这是两个不同答案，
             所以下面任何一处都不许写 `if not count`。
           - `mismatch`：**核对不上号的条数**，取两个方向里最坏的：
@@ -932,8 +999,9 @@ class KnowledgeService:
 
         self._invalidate_bm25_index()
         requested = len(items)
-        # 条数一律从 store 取真值；`count()` 读不出来时是 -1（坏），不是 0（空）。
-        collection_count = int(self._vector_state().get("count", -1))
+        # 条数一律**当场**读（F-1：`fresh_count()` 是唯一新鲜度，缓存值不再对外说话）。
+        # 读不出来时是 -1（坏），不是 0（空）。句柄没有公开读数口时同样记 -1。
+        collection_count = int((await self.fresh_vector_state()).get("count", -1))
         if collection_count < 0:
             # 一条都没核对上：索引里实际有几条根本读不出来。
             index_shortfall = max(requested, written)
@@ -970,25 +1038,66 @@ class KnowledgeService:
             "mismatch": mismatch,
         }
 
+    @staticmethod
+    def _spread_sample(rows: list[tuple[str, str]], sample_size: int) -> list[tuple[str, str]]:
+        """按**确定性步长**均匀跨全库取样（修复轮 1 / 评审 Minor 8）。
+
+        旧写法 `rows[:sample_size]` 恒取按 id 排序后的**前几条**：3524 条的真语料里
+        中段坏掉永远采不到，而抽样这一路存在的唯一理由就是条数级看不见的中段问题
+        （内容错位、写串 id、局部段丢失）。有 `test_sampling_reaches_the_middle_of_the_corpus`
+        证伪它。
+
+        不用随机数：核对结果必须可复现（同一份库跑两次给出同一批条目），
+        否则失败无法被复现、也无法被写成断言。
+        """
+        n = len(rows)
+        k = max(0, int(sample_size))
+        if n == 0 or k == 0:
+            return []
+        if k >= n:
+            return list(rows)
+        if k == 1:
+            return [rows[n // 2]]
+        return [rows[(i * (n - 1)) // (k - 1)] for i in range(k)]
+
     async def verify_vector_consistency(
         self, *, sample_size: int = 5, top_k: int = 5
     ) -> dict[str, int]:
-        """DB ↔ 向量索引 的一致性核对（Task 4 / N15）。
+        """DB ↔ 向量索引 的一致性核对（Task 4 / N15，修复轮 1 / F-1 收口）。
 
         返回 `{db_count, collection_count, missing, extra, sampled, sample_missing, mismatch}`：
 
           - `db_count`：`knowledge_items` 的实际条数；
-          - `collection_count`：collection 的条数，**当场读**（`state()["count"]` 是
-            写后刷新的缓存值，核对时信它就是把"上次写入时的样子"当成"现在"）；
-            -1 = 读不出来（索引坏），0 = 索引空，仍是两个不同答案；
+          - `collection_count`：collection 的条数，**当场读**（走 store 的公开读数口
+            `fresh_count()`；`state()["count"]` 是写后刷新的缓存值，核对时信它就是把
+            "上次写入时的样子"当成"现在"）。-1 = 读不出来（索引坏），0 = 索引空，
+            仍是两个不同答案；句柄**没有**公开读数口时同样记 -1 —— 那叫"不可核对"，
+            不叫"照缓存报一致"（旧实现 `getattr(vs, "_refresh_count")` 探私有钩子探不到时，
+            只往 `_last_vector_error` 写一句话、数字照旧交缓存值，于是 mismatch=0 而
+            `/reindex` 与响应体都不读那句警告）；
           - `missing`：DB 有而索引没有的条数；`collection_count < 0` 时 = `db_count`
             （条数都读不出来，没有任何一条核对得上，不许写成 0）；
           - `extra`：索引有而 DB 没有的条数（陈旧向量，方向与 missing 相反）；
-          - `sampled` / `sample_missing`：按 id 排序取前 `sample_size` 条，用**每条自己的
-            文本**去检索，看它自己有没有出现在结果里（自检索命中）。条数对得上但内容
-            错位/写串了 id 时，只有这一项能发现。取"自己的文本"而不是随机查询，是为了
-            让这条判断在哈希嵌入与语义嵌入下都成立：同一串文本的向量必然离自己最近。
-          - `mismatch`：`missing + extra + sample_missing`。
+          - `sampled` / `sample_missing`：按 id 排序后**均匀跨全库**取 `sample_size` 条
+            （确定性步长，不用随机数），用**每条自己的文本**去检索，看它自己有没有
+            出现在结果里（自检索命中）。条数对得上但内容错位/写串了 id 时，只有这一项
+            能发现。取"自己的文本"而不是随机查询，是为了让这条判断在哈希嵌入与语义嵌入
+            下都成立：同一串文本的向量必然离自己最近。
+            口径改过的理由：恒取**前** N 条在 3524 条的真语料里永远采不到中段。
+          - `mismatch`：**同一批条目只数一次**的不一致条数。口径写死在这里：
+              1. 条数级有缺口（`missing + extra > 0`）时 `mismatch = missing + extra`。
+                 `missing` 与 `extra` 互斥（一个 = max(0, db-col)，一个 = max(0, col-db)），
+                 所以这条本身不会双计；
+              2. 条数级没缺口时 `mismatch = sample_missing` —— 这时逐条抽样是唯一还能
+                 发现问题的信号，把它算进 `mismatch` 才有意义；
+              3. **任何情况下都不把 `sample_missing` 与 `missing` 相加**：抽样的那几条
+                 就是 `missing` 覆盖的同一批条目（`collection_count < 0` 时更是全部条目
+                 一起算），旧口径 `missing + extra + sample_missing` 会让 3 行的库报出
+                 "不一致 6 条" —— 大于 DB 总条数的不一致数在本任务的主题下不成立。
+            因此 `missing` 方向上恒有 `mismatch <= db_count`；`extra` 方向上
+            `mismatch = extra`（陈旧向量本来就比 DB 条数多出来）。
+            `sample_missing` 作为**独立信号**仍然原样返回，`scripts/reindex_only.py`
+            的退出码单独判它，所以把它从 `mismatch` 里摘出去不会让任何失败变得看不见。
 
         核对通过的判据是 **`mismatch == 0` 且 `collection_count >= 0`**，只看 `mismatch`
         会把"条数根本读不出来"当成"全对"。失败原因写进 `_last_vector_error`
@@ -1017,21 +1126,17 @@ class KnowledgeService:
             vs = None
             failures.append(f"向量库句柄不可得：{e.message}")
 
-        # ─── 索引条数：当场读，不用缓存 ───
-        if vs is not None:
-            refresh = getattr(vs, "_refresh_count", None)
-            if callable(refresh):
-                try:
-                    await refresh()
-                except Exception as e:  # noqa: BLE001 - 刷新失败也要继续核对，但必须留痕
-                    failures.append(f"条数刷新失败：{type(e).__name__}: {e}")
-                    logger.error(
-                        "一致性核对时 collection 条数刷新失败: %s", e, exc_info=True
-                    )
-            else:
-                failures.append("向量库未提供 _refresh_count()，条数取的是上次写入后的缓存值")
-                logger.warning("%s", failures[-1])
-            result["collection_count"] = int(self._vector_state().get("count", -1))
+        # ─── 索引条数：当场读（唯一新鲜度 = store 的公开读数口）───
+        # 旧代码在这里 `getattr(vs, "_refresh_count")` 探私有钩子，探不到就只记一句
+        # 警告、数字照旧交缓存值。现在探不到就是**不可核对**：count 记 -1，
+        # 下面 missing=db_count、mismatch 非零，`/reindex` 因此 503。
+        state = await self.fresh_vector_state() if vs is not None else self._vector_state()
+        result["collection_count"] = int(state.get("count", -1))
+        if vs is not None and not callable(getattr(vs, "fresh_count", None)):
+            failures.append(
+                "向量库未提供公开的新鲜读数口 fresh_count()：条数无法当场核对，本轮按"
+                "\"不可核对\"上报（collection_count=-1），不拿缓存值冒充一致"
+            )
 
         # ─── DB 条数与抽样 ───
         rows: list[tuple[str, str]] = []
@@ -1054,7 +1159,7 @@ class KnowledgeService:
             result["missing"] = max(0, result["db_count"] - result["collection_count"])
             result["extra"] = max(0, result["collection_count"] - result["db_count"])
 
-        for ki_id, text in rows[: max(0, int(sample_size))]:
+        for ki_id, text in self._spread_sample(rows, sample_size):
             if vs is None:
                 result["sampled"] += 1
                 result["sample_missing"] += 1
@@ -1077,9 +1182,10 @@ class KnowledgeService:
                 failures.append(f"抽样条目没被自己检索到（id={ki_id}）：索引里可能缺它或串了内容")
                 logger.error("%s", failures[-1])
 
-        result["mismatch"] = (
-            result["missing"] + result["extra"] + result["sample_missing"]
-        )
+        # 口径见本函数 docstring 的 `mismatch` 一节（修复轮 1 / F-1）：
+        # 条数级与逐条级覆盖的是同一批条目，永远只数一次。
+        count_gap = result["missing"] + result["extra"]
+        result["mismatch"] = count_gap if count_gap > 0 else result["sample_missing"]
         self._last_vector_error = "; ".join(failures) if failures else None
         logger.info(
             "向量索引一致性核对: db=%d collection=%d 缺=%d 多=%d 抽样=%d 抽样落空=%d → 不一致 %d 条",

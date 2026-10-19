@@ -374,7 +374,13 @@ async def test_verify_consistency_reports_missing_and_sample_gaps(
     assert result["missing"] == 3, result
     assert result["sampled"] == 3, result
     assert result["sample_missing"] == 3, result
-    assert result["mismatch"] > 0, result
+    # 上界断言（旧断言只有 `> 0`，双计也照样过）：`missing` 与 `sample_missing` 覆盖
+    # 的是同一批条目，加起来就是"3 行的库说出不一致 6 条"—— 大于 DB 总条数的不一致
+    # 在这个任务的主题下不成立。抽样落空作为独立信号仍然单独报（`sample_missing`）。
+    assert result["mismatch"] == 3, result
+    assert result["mismatch"] <= result["db_count"], (
+        f"mismatch 双计了：不一致 {result['mismatch']} 条 > DB {result['db_count']} 条"
+    )
 
 
 async def test_verify_consistency_is_clean_after_a_matching_sync(
@@ -418,7 +424,7 @@ async def test_verify_consistency_detects_stale_index_entries(
     )
     assert result["extra"] == 1, result
     assert result["missing"] == 0, result
-    assert result["mismatch"] > 0, result
+    assert result["mismatch"] == 1, result
 
 
 async def test_verify_consistency_reports_unreadable_count_as_broken(
@@ -434,8 +440,105 @@ async def test_verify_consistency_reports_unreadable_count_as_broken(
     result = await svc.verify_vector_consistency(sample_size=1)
     assert result["collection_count"] == -1, result
     assert result["missing"] == result["db_count"] == 2, result
-    assert result["mismatch"] > 0, result
+    assert result["mismatch"] == 2, result
+    assert result["mismatch"] <= result["db_count"], result
     assert svc._last_vector_error, "核对失败必须留在 _last_vector_error 里（/stats 读得到）"
+
+
+class _StateOnlyStore:
+    """老式句柄：只有 `state()`，没有任何公开的"当场读条数"口。
+
+    它故意把 `count` 报成与 DB 相同的 2 —— 如果核对允许退回缓存值，
+    `missing=0/extra=0/mismatch=0` 就是一场"照缓存报一致"的假验收。
+    """
+
+    def __init__(self, ids: list[str]) -> None:
+        self._ids = ids
+
+    def is_available(self) -> bool:
+        return True
+
+    def state(self) -> dict[str, Any]:
+        return {
+            "available": True, "initialized": True, "embedding": "legacy",
+            "count": len(self._ids), "last_error": None,
+        }
+
+    async def search(self, query: str, top_k: int = 10) -> list[dict]:
+        return [{"id": i, "content": "", "metadata": {}, "score": 0.0} for i in self._ids[:top_k]]
+
+    async def add_documents(self, documents: list[dict]) -> int:
+        return len(documents)
+
+
+async def test_a_store_without_a_public_count_reader_is_not_verifiable(
+    isolated_settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """探不到公开读数口时的形状必须是"不可核对"，不是"照缓存报一致"（F-1）。
+
+    旧实现用 `getattr(vs, "_refresh_count")` 探**私有**钩子，探不到就只往
+    `_last_vector_error` 写一句话、数字照旧交缓存值 —— 于是 mismatch=0，
+    `/reindex` 拿到 200，那句警告只有 `/stats`、`/health` 读得到。
+    """
+    await _seed_items(2)
+    svc = get_container().knowledge_service()
+    legacy = _StateOnlyStore([f"11111111-1111-1111-1111-11111111111{i}" for i in range(2)])
+    monkeypatch.setattr(svc, "vector_store", legacy)
+
+    result = await svc.verify_vector_consistency(sample_size=0)
+    assert result["db_count"] == 2, result
+    assert result["collection_count"] == -1, (
+        f"读不出条数时不许交缓存值冒充核对过：{result}"
+    )
+    assert result["missing"] == result["db_count"], result
+    assert result["mismatch"] > 0, f"不可核对 ≠ 一致：{result}"
+    assert result["mismatch"] <= result["db_count"], result
+    assert svc._last_vector_error, (
+        "不可核对这件事必须同时留在 _last_vector_error 里（/stats、/health 读得到）"
+    )
+
+    counts = await svc.sync_all_vectors()
+    assert counts["collection_count"] == -1, counts
+    assert counts["mismatch"] > 0, (
+        f"sync_all_vectors 同样不许照缓存报一致（/reindex 的 503 判据就靠它）：{counts}"
+    )
+
+
+async def test_sampling_reaches_the_middle_of_the_corpus(
+    stub_chroma: StubClient, hash_provider: Any
+) -> None:
+    """抽样必须**均匀跨全库**：恒取按 id 排序的前几条时，真 3524 条里中段坏掉永远采不到。
+
+    形状：9 条全建好（条数级完全对得上）→ 删掉**正中间**那条 + 塞一条陈旧的补上，
+    让 `db_count == collection_count`、`missing == extra == 0`。
+    这时候唯一还能发现问题的就是逐条自检索 —— 而它必须真的采到那一条。
+    """
+    await _seed_items(9)
+    await _ready_store(stub_chroma)
+    svc = get_container().knowledge_service()
+    counts = await svc.sync_all_vectors()
+    assert counts["mismatch"] == 0, counts
+
+    ids = sorted(stub_chroma.collection.records)  # 与核对一样的顺序：按 id 排序
+    assert len(ids) == 9, ids
+    mid = ids[4]
+    del stub_chroma.collection.records[mid]
+    stub_chroma.collection.records["99999999-9999-9999-9999-999999999999"] = {
+        "document": "补位的陈旧条目\nDB 里根本没有它",
+        "metadata": {"title": "补位的陈旧条目", "category": "regulation"},
+        "embedding": [0.0] * 383 + [1.0],
+    }
+
+    result = await svc.verify_vector_consistency(sample_size=3)
+    assert result["db_count"] == result["collection_count"] == 9, result
+    assert result["missing"] == 0 and result["extra"] == 0, (
+        f"条数级本该看不出问题，否则测的就不是抽样：{result}"
+    )
+    assert result["sampled"] == 3, result
+    assert result["sample_missing"] == 1, (
+        f"中段那一条（id={mid}）没被采到 —— 抽样还是从头取的：{result}"
+    )
+    assert result["mismatch"] == 1, result
 
 
 def test_reindex_only_script_exit_codes() -> None:
@@ -521,17 +624,25 @@ async def test_zero_results_say_whether_the_index_is_dead_or_just_empty(
     assert rr.status_code == 200, f"重建没通过核对：{rr.text[:400]}"
 
     # 1) 索引活着、里面没有内容 → empty
+    #    这里**刻意不**手动刷新条数：旧实现靠 `await vs._refresh_count()`（私有钩子）
+    #    才拿到 0，而用户可见的 `index_state` 走的是 `state()` 的缓存值 ——
+    #    索引被外部掏空时响应会说 healthy。条数只允许一种新鲜度（F-1）。
     stub_chroma.collection.records.clear()
-    await vs._refresh_count()
-    assert vs.state()["count"] == 0, vs.state()
     r_empty = client.get(
         "/api/v1/knowledge/search", headers=auth_headers, params={"query": query}
     )
     assert r_empty.status_code == 200, r_empty.text[:300]
     d_empty = r_empty.json()["data"]
     assert d_empty["total"] == 0, d_empty
-    assert d_empty["index_state"] == "empty", d_empty
+    assert d_empty["index_state"] == "empty", (
+        f"索引已被外部掏空，响应仍按写后缓存值说话：{d_empty}"
+    )
     assert d_empty["vector_used"] is False, d_empty
+
+    # /stats 是同一个数字的另一个用户可见读点，不许给出第二种说法。
+    s = client.get("/api/v1/knowledge/stats", headers=auth_headers)
+    assert s.status_code == 200, s.text[:300]
+    assert s.json()["data"]["vector_status"] == "empty", s.json()["data"]
 
     # 2) 索引死了（句柄还在但可用性为 False）→ unavailable
     await vs.aclose()
