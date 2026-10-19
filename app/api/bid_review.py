@@ -47,6 +47,7 @@
 from __future__ import annotations
 
 import asyncio
+import weakref
 from datetime import datetime
 from pathlib import Path
 
@@ -1068,7 +1069,7 @@ async def delete_report(
 _batch_results: dict[str, dict] = {}
 _bid_documents: dict[str, dict] = {}
 
-# 共享可变对象的串行化锁（P2-1 修复轮 B1）。
+# 共享可变对象的串行化锁（P2-1 修复轮 B1；锁本体见 F-5.3）。
 # 这**不是**防重入的装饰品：`BidBatchAnalyzer.analyze_batch()`
 # (app/services/bid_doc_parser.py:571) 在比对前会就地改写文档对象上的指纹
 # （`ei.fingerprint.bidder_name = doc.bidder_name`），而那些 `ParsedBidDocument`
@@ -1078,7 +1079,29 @@ _bid_documents: dict[str, dict] = {}
 # "一边改写共享指纹、一边拿它们算相似度"，结果取决于调度顺序。
 # 解析本身已经挪进线程池（见下面两个 _*_sync），循环里的 await 不再天然串行，
 # 所以这把锁是唯一的串行点。
-_batch_analysis_guard = asyncio.Lock()
+#
+# F-5.3：锁**不能**是模块级的 `asyncio.Lock()` 实例。3.12 的 `_LoopBoundMixin`
+# 是在第一次"需要等待"时（即真被争用、要走 `create_future()` 那条慢路径）才把
+# 锁绑到当时的 loop 上，此后换个 loop 再争用它就是
+# `RuntimeError: <asyncio.locks.Lock object ...> is bound to a different event loop`。
+# 单 worker 的生产进程只有一个 loop，所以这个坑今天只在测试面显形：
+# pytest-asyncio 每个用例一个新 loop，只要有两个用例先后争用同一把模块锁，
+# 第二个就 500（修复前实测正是如此）。改成**按当前运行 loop 惰性建锁**：
+# 同一个 loop 内仍然串行（这才是锁的职责），不同 loop 各拿各的锁。
+# WeakKeyDictionary 保证 loop 关闭后那把锁不会一直被字典强引用着。
+_BATCH_ANALYSIS_GUARDS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _batch_analysis_guard() -> asyncio.Lock:
+    """当前事件循环专属的串行锁（必须在运行中的循环里调用）。"""
+    loop = asyncio.get_running_loop()
+    lock = _BATCH_ANALYSIS_GUARDS.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _BATCH_ANALYSIS_GUARDS[loop] = lock
+    return lock
 
 
 def _save_bid_upload_sync(parser, fileobj, filename: str, bidder_name: str):
@@ -1169,7 +1192,7 @@ async def upload_bid_documents(
     # 共享可变对象必须串行：见 `_batch_analysis_guard` 的注释。锁要包住整个
     # analyze_batch（包括它对指纹 bidder_name 的就地改写与被它读取的进程级检测器），
     # 但不包括下面的 `_batch_to_dict`/记账——那部分只读，留在锁外以免无谓排队。
-    async with _batch_analysis_guard:
+    async with _batch_analysis_guard():
         batch_result = await run_blocking(
             _analyze_bid_batch_sync,
             analyzer,

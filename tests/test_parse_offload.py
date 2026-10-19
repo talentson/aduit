@@ -682,7 +682,7 @@ class _FakeOcrBackend:
     """最小可用的假后端：只实现 registry 真正会调的那几个方法。
 
     `prepare()` = `is_available()` + `initialize()`（见 `app/services/ocr/base.py`），
-    registry 侧只用到 `is_available` / `prepare` / `_recognize_sync`。
+    registry 侧只用到 `is_available` / `prepare` / `recognize_sync`（F-5.2 起的公开同步入口）。
     """
 
     def __init__(self, name: Any, text: str = "", error: str | None = None) -> None:
@@ -706,7 +706,14 @@ class _FakeOcrBackend:
             raise RuntimeError(self._error)
         return OcrResult(text=self._text, backend=self.name, confidence=0.9)
 
-    async def recognize(self, source: Any, **_kw: Any):  # pragma: no cover - 异步侧不用
+    def recognize_sync(self, source: Any, **_kw: Any):  # F-5.2 的公开同步入口
+        if not self.prepared:
+            raise RuntimeError(f"{self.name.value} 未初始化")
+        return self._recognize_sync(source)
+
+    async def recognize(self, source: Any, **_kw: Any):
+        if not self.prepared:
+            raise RuntimeError(f"{self.name.value} 未初始化")
         return self._recognize_sync(source)
 
 
@@ -929,6 +936,77 @@ async def test_registry_initialize_does_not_block_the_loop(
     assert not long_gaps, (
         f"OCR 初始化仍在事件循环上跑：{len(long_gaps)} 个 >200ms 空洞，"
         f"最长 {gaps[0] * 1000:.0f}ms"
+    )
+
+
+# ─── 修复轮 1 F-5.1：主后端失败后的热备降级也不许占事件循环 ───
+
+
+async def test_ocr_fallback_prepare_does_not_block_the_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`initialize()` 出了循环，但 async `_try_fallback()` 里还留着同一份同步工作。
+
+    病形与 B0.2 完全相同，只是触发条件不同：**只有主后端识别失败时**才走这条路，
+    所以本机没装任何 OCR 后端时它平时根本不执行 —— 一次 paddle 崩掉就是
+    `is_available()`（import）+ `prepare()`（加载模型）的秒级空洞，
+    正好落在"扫描件正在被逐页识别"那种最不该卡的时候。
+
+    判据沿用 `test_registry_initialize_does_not_block_the_loop` 的三条，一条都不能少：
+    热备的 `prepare()` 自报线程名必须是 `parse*`；0.3s 期间心跳不得出现 >200ms 空洞；
+    降级本身必须仍然工作（换后端成功 + `fallbacks` 计数），否则就是"为了不出循环
+    把降级删掉了"这种假绿。
+    """
+    from app.services.ocr.base import OcrBackend
+    from app.services.ocr.registry import OcrRegistry
+
+    prep_threads: list[str] = []
+
+    class _SlowStandby(_FakeOcrBackend):
+        def prepare(self) -> None:
+            prep_threads.append(threading.current_thread().name)
+            time.sleep(0.3)          # 真实的 import + 模型加载就是这个量级
+            self.prepared = True
+
+    monkeypatch.delenv("OCR_BACKEND", raising=False)
+    registry = OcrRegistry(priority=[OcrBackend.PADDLE, OcrBackend.EASY])
+    primary = _FakeOcrBackend(OcrBackend.PADDLE, error="paddle 主后端崩了")
+    standby = _SlowStandby(OcrBackend.EASY, text="截留挪用专项资金 1200 万元")
+    backends = {OcrBackend.PADDLE: primary, OcrBackend.EASY: standby}
+    monkeypatch.setattr(registry, "_create_backend", lambda name: backends[name])
+
+    stamps: list[float] = []
+    stop = asyncio.Event()
+
+    async def heartbeat() -> None:
+        while not stop.is_set():
+            await asyncio.sleep(0.01)
+            stamps.append(time.perf_counter())
+
+    task = asyncio.create_task(heartbeat())
+    try:
+        result = await registry.recognize(b"fake-image-bytes")
+    finally:
+        stop.set()
+        await task
+
+    assert result.is_success is True, f"降级链断了: {result.error!r}"
+    assert result.backend == OcrBackend.EASY
+    assert standby.calls == 1, "热备后端没有被重认"
+    assert registry.stats.fallbacks == 1, f"降级计数丢了: {registry.stats}"
+
+    assert prep_threads, "热备后端的 prepare() 根本没被执行，用例是空的"
+    assert prep_threads[0].startswith("parse"), (
+        f"热备后端的可用性检测/准备仍在事件循环线程上做，线程名: {prep_threads[0]}"
+    )
+    gaps = sorted(
+        (stamps[i] - stamps[i - 1] for i in range(1, len(stamps))), reverse=True
+    )
+    long_gaps = [g for g in gaps if g > 0.2]
+    assert len(stamps) >= 15, f"0.3s 的降级准备占死了循环：心跳只跳了 {len(stamps)} 次"
+    assert not long_gaps, (
+        f"async _try_fallback 仍在循环上跑同步 import/prepare："
+        f"{len(long_gaps)} 个 >200ms 空洞，最长 {gaps[0] * 1000:.0f}ms"
     )
 
 
@@ -1254,6 +1332,118 @@ async def test_bid_review_batch_analysis_is_offloaded_and_serialized(
         f"两次 analyze_batch 交叠了（最大并发 {max_depth}）：共享指纹对象被并发读写，"
         f"结果取决于调度顺序。事件序列: {events}"
     )
+
+
+# ─── 修复轮 1 F-5.3：模块级 asyncio.Lock 绑的是第一个被争用的 loop ───
+
+
+def test_bid_review_batch_guard_survives_a_second_contended_loop(
+    isolated_settings, admin_user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """第二个**被争用**的 loop 必须也能串行，而不是炸在 loop 绑定上。
+
+    `app/api/bid_review.py` 的 `_batch_analysis_guard = asyncio.Lock()` 写在模块级。
+    3.12 的 `asyncio.Lock` 由 `_LoopBoundMixin` 在**第一次需要等待**时才绑定当前 loop
+    （无争用的 `acquire()` 快路径根本不碰 `_get_loop()`），所以今天只有一条用例争用
+    它，这个缺陷就是隐形的；一旦出现第二个争用的 loop（第二个测试、第二个 app、
+    或任何在这个进程里另起 loop 的调用方），那一次 `await acquire()` 直接
+    `RuntimeError: ... is bound to a different event loop`，端点变 500。
+
+    所以这条用例刻意跑**两轮**：每轮两个并发请求（每次都让被桩慢化的 analyze 真的
+    排队），第一轮把锁绑到 loop#1，第二轮换新 loop 再来一次。断言两轮的响应都是
+    200，且**每一轮内部**串行度仍是 1（防止"把锁删掉"被读成修好了）。
+    """
+    from httpx import ASGITransport, AsyncClient
+
+    import app.api.bid_review as bid_api
+    from app.core.container import get_container, reset_container
+    from app.main import create_app
+    from app.services import bid_doc_parser
+
+    monkeypatch.setattr(bid_doc_parser, "_parser_instance", None, raising=False)
+    monkeypatch.setattr(bid_doc_parser, "_analyzer_instance", None, raising=False)
+
+    events: list[tuple[str, str]] = []
+    real_analyze = bid_api._analyze_bid_batch_sync
+
+    def traced(analyzer, project_name, documents):  # noqa: ANN001
+        events.append(("enter", threading.current_thread().name))
+        time.sleep(0.08)             # 两个并发请求必然在锁上排队
+        out = real_analyze(analyzer, project_name, documents)
+        events.append(("exit", threading.current_thread().name))
+        return out
+
+    monkeypatch.setattr(bid_api, "_analyze_bid_batch_sync", traced)
+
+    def _drop_container_between_loops() -> None:
+        """换一个 loop 之前先把上一轮的引擎拆掉（口径同 conftest 的收尾）。"""
+        container = get_container()
+        if container is not None and container.is_initialized("database"):
+            db = container.database()
+            engine = getattr(db, "_engine", None)
+            if engine is not None:
+                engine.sync_engine.dispose()
+                db._initialized = False
+                db._engine = None
+        reset_container()
+
+    async def one_round() -> list[int]:
+        events.clear()
+        app = create_app()
+        async with app.router.lifespan_context(app):
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test", timeout=60.0
+            ) as ac:
+                login = await ac.post("/api/v1/auth/login", json=admin_user)
+                assert login.status_code == 200, (
+                    f"登录失败，用例前提不成立: {login.status_code} {login.text[:200]}"
+                )
+                headers = {"Authorization": f"Bearer {login.json()['data']['access_token']}"}
+                responses = await asyncio.gather(
+                    *(
+                        ac.post(
+                            "/api/v1/bid-review/documents/upload",
+                            headers=headers,
+                            data={"project_name": f"串行第二轮-{i}"},
+                            files=[
+                                (
+                                    "files",
+                                    (f"乙公司{i}_标书.txt", f"投标人：乙公司{i}".encode(), "text/plain"),
+                                )
+                            ],
+                        )
+                        for i in range(2)
+                    )
+                )
+                codes = [r.status_code for r in responses]
+                if codes != [200, 200]:
+                    # 把响应体留下：修前这一轮炸的是 RuntimeError（bound to a different event loop）
+                    raise AssertionError(
+                        f"非 200 的响应: {list(zip(codes, [r.text[:200] for r in responses], strict=True))}"
+                    )
+                return codes
+
+    _drop_container_between_loops()
+    first = asyncio.run(one_round())
+    first_events = list(events)
+
+    _drop_container_between_loops()
+    second = asyncio.run(one_round())
+    second_events = list(events)
+
+    assert first == [200, 200] and second == [200, 200]
+    for label, evs in (("第一轮", first_events), ("第二轮", second_events)):
+        assert len([e for e in evs if e[0] == "enter"]) == 2, (
+            f"{label}：两个请求没有都走到被串行化的那段，用例是空的: {evs}"
+        )
+        depth = 0
+        max_depth = 0
+        for kind, _name in evs:
+            depth += 1 if kind == "enter" else -1
+            max_depth = max(max_depth, depth)
+        assert max_depth == 1, (
+            f"{label}：串行丢了（最大并发 {max_depth}）—— 换 per-loop 锁不许把锁本身换没: {evs}"
+        )
 
 
 # ─── Task 2 B2：workers 策略（SQLite 只能单进程，>1 是启动拒绝） ───

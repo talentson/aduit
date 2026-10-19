@@ -50,7 +50,7 @@ def _import_budget_seconds() -> float:
     return float(get_settings().bank_flow_import_timeout_seconds)
 
 
-async def _parse_in_non_pool_thread(fn, path: str, label: str) -> list:
+async def _parse_in_non_pool_thread(fn, path: str, label: str, budget: float) -> list:
     """把 `parse_pdf` / `parse_image` 挪出事件循环，但**外壳不占解析池槽位**。
 
     为什么这两个分支不能像 excel/csv 那样直接 `run_blocking`：
@@ -70,8 +70,13 @@ async def _parse_in_non_pool_thread(fn, path: str, label: str) -> list:
     进解析池：槽位不嵌套，超时照样生效，`_import_budget_seconds()` 到点仍是
     显式 503。Phase 3 把那两个 `asyncio.run` 拆掉之后，这条应该回归统一的
     `run_blocking`。
+
+    F-5.4：`budget` 由调用方读**一次**再传进来。原来这里是第二次读
+    （调用方 `app/api/bank_flow.py` 的 excel/csv 分支读第一次、这里读第二次），
+    两条分支上"这次导入的预算"就不是同一个数：`.env` 或配置在两次读取之间变了、
+    或者将来给调用方加"按文件规模算预算"的逻辑时，PDF/图片分支会静默地用一份
+    与 Excel/CSV 不同的预算去判 503 —— 而同一个导入端点的对外语义应当是同一个数。
     """
-    budget = _import_budget_seconds()
     try:
         return await asyncio.wait_for(asyncio.to_thread(fn, path), timeout=budget)
     except TimeoutError as e:
@@ -129,11 +134,11 @@ async def import_bank_flow(
                 )
             elif suffix == ".pdf":
                 transactions = await _parse_in_non_pool_thread(
-                    analyzer.parse_pdf, tmp_path, "bank_flow.parse_pdf"
+                    analyzer.parse_pdf, tmp_path, "bank_flow.parse_pdf", budget
                 )
             elif suffix in (".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".tif", ".webp"):
                 transactions = await _parse_in_non_pool_thread(
-                    analyzer.parse_image, tmp_path, "bank_flow.parse_image"
+                    analyzer.parse_image, tmp_path, "bank_flow.parse_image", budget
                 )
             else:
                 raise HTTPException(400, f"不支持的文件格式: {suffix}，支持的格式：Excel(.xlsx/.xls)、CSV、PDF、图片(.png/.jpg/.jpeg/.bmp/.tiff/.webp)")

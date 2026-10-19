@@ -80,8 +80,24 @@ class OcrBackendAdapter(abc.ABC):
 
     @abc.abstractmethod
     def _recognize_sync(self, source: OcrInput, **kwargs: Any) -> OcrResult:
-        """同步执行 OCR - 子类核心实现。"""
+        """同步执行 OCR - 子类核心实现（**私有**，调用方请走下面两个公开入口）。"""
         raise NotImplementedError
+
+    def recognize_sync(self, source: OcrInput, **kwargs: Any) -> OcrResult:
+        """**公开**的同步识别入口（Fix round 1 F-5.2）。
+
+        为什么要有它：`OcrRegistry` 的两条路径此前只能调 `backend._recognize_sync(...)`
+        —— 跨对象访问下划线成员，等于把"子类内部实现"变成注册表的依赖。
+        语义与 `recognize()` 完全一致：同样要求已 `prepare()`（否则抛 `RuntimeError`），
+        同样只是把子类核心实现交出去，不做任何降级（降级是 registry 的职责）。
+
+        给谁用：已经跑在线程里的调用方（`app/services/ocr/registry.py` 的
+        `recognize_sync()`/`_try_fallback_sync()`）。从事件循环上调它会阻塞循环，
+        那种调用方请用 `recognize()`。
+        """
+        if not self._initialized:
+            raise RuntimeError(f"{self.name.value} 未初始化")
+        return self._recognize_sync(source, **kwargs)
 
     async def recognize(self, source: OcrInput, **kwargs: Any) -> OcrResult:
         """异步执行 OCR - 通过 executor 包装同步调用。

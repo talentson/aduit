@@ -228,57 +228,94 @@ class OcrRegistry:
             error="所有 OCR 后端均失败",
         )
 
+    def _activate_standby_backend_sync(self, backend_name: OcrBackend) -> OcrBackendAdapter | None:
+        """热备后端的"检测 + 准备 + 登记"核心：**纯同步、两条调用路径共用**。
+
+        `recognize_sync()` 侧原来把这三步直接串在 `_try_fallback_sync()` 里，
+        `recognize()` 侧则串在协程里 —— 后者正是 F-5.1 要修的洞（见 `_try_fallback`）。
+        抽成一个同步核心之后，异步侧只能经 `run_blocking` 进来，
+        两侧的语义（含统计与日志）就不可能再各自漂移。
+
+        失败一律**内消化**成"这个后端不能用"（返回 `None` + 一条 warning），
+        不往外抛：`run_blocking` 会把线程里的异常统一翻成 503 形状的 `AppError`，
+        而"某个热备后端装不上"从来不是服务不可用，是降级链上的一次正常尝试。
+        """
+        try:
+            backend = self._create_backend(backend_name)
+            if backend is None or not backend.is_available():
+                return None
+            backend.prepare()
+        except Exception as e:
+            logger.warning("降级后端 %s 不可用: %s", backend_name.value, e)
+            return None
+        self._backends[backend_name] = backend
+        logger.info("OCR 降级到后端: %s", backend_name.value)
+        return backend
+
     def _try_fallback_sync(self, failed: OcrBackend, source: OcrInput, **kwargs: Any) -> OcrResult:
         """`_try_fallback()` 的同步孪生：热备后端的激活与识别都不碰事件循环。
 
         降级顺序按 `self._priority`（默认 `paddle → easy → tesseract`），
-        逐个跳过"刚刚失败的那一个"，其余按 `is_available()` → `prepare()` →
-        `_recognize_sync()` 尝试；任一后端识别成功即返回，全部失败返回
-        `error="所有 OCR 后端均失败"`。与异步侧一致：**热备成功只加 `fallbacks`，
-        不重复计入 `total_calls`**（那一次已经在主后端记过了）。
+        逐个跳过"刚刚失败的那一个"，其余交给 `_activate_standby_backend_sync()`
+        （`is_available()` → `prepare()` → 登记），再 `recognize_sync()` 重认；
+        任一后端识别成功即返回，全部失败返回 `error="所有 OCR 后端均失败"`。
+        与异步侧一致：**热备成功只加 `fallbacks`，不重复计入 `total_calls`**
+        （那一次已经在主后端记过了）。
         """
         for backend_name in self._priority:
             if backend_name == failed:
                 continue
-            backend = self._create_backend(backend_name)
-            if backend is None or not backend.is_available():
+            backend = self._activate_standby_backend_sync(backend_name)
+            if backend is None:
                 continue
+            self._count_fallback()
             try:
-                backend.prepare()
-                self._backends[backend_name] = backend
-                self._count_fallback()
-                logger.info("OCR 降级到后端: %s", backend_name.value)
-                result = backend._recognize_sync(source, **kwargs)
-                if result.is_success:
-                    return result
+                result = backend.recognize_sync(source, **kwargs)
             except Exception as e:
-                logger.warning("降级后端 %s 失败: %s", backend_name.value, e)
+                # 识别本身抛异常（真实后端的 `_recognize_sync` 会）：只作废这一个后端，
+                # 点名留下 warning 后继续往下一个热备试 —— 与异步侧 `_try_fallback` 同形状。
+                logger.warning("降级后端 %s 识别失败: %s", backend_name.value, e)
                 continue
+            if result.is_success:
+                return result
         # 全部失败
         return self._all_failed_result()
 
     async def _try_fallback(
         self, failed: OcrBackend, source: OcrInput, **kwargs: Any
     ) -> OcrResult:
-        """当前后端失败时,尝试其他后端。"""
-        # 找出未尝试过的后端
+        """当前后端失败时,尝试其他后端 —— **准备过程不占事件循环**（Fix round 1 F-5.1）。
+
+        `backend.is_available()` 与 `backend.prepare()` 是秒级的同步工作
+        （`import paddleocr/easyocr/tesseract` + 加载模型），旧实现把它们直接串在
+        协程里 —— 那与 B0.2 修掉的 `initialize()` 空洞是同一件事，只是触发条件换成
+        "主后端刚好失败"，于是本机平时跑不到、真出事时正好卡住整站心跳。
+        现在整体走 `_activate_standby_backend_sync()`：服务循环上 `run_blocking`，
+        已经在解析线程里的调用方直接跑同步核心（同 `initialize()` 的口径，
+        不去排第二个槽位）。识别本身仍用适配器的 `await recognize()`
+        （它在调用方那个 loop 的 executor 里跑），两条路径的形状不变。
+        """
         for backend_name in self._priority:
             if backend_name == failed:
                 continue
-            backend = self._create_backend(backend_name)
-            if backend is None or not backend.is_available():
+            if _caller_is_already_off_the_loop():
+                backend = self._activate_standby_backend_sync(backend_name)
+            else:
+                backend = await run_blocking(
+                    self._activate_standby_backend_sync,
+                    backend_name,
+                    label=f"ocr.fallback_prepare.{backend_name.value}",
+                )
+            if backend is None:
                 continue
+            self._count_fallback()
             try:
-                backend.prepare()
-                self._backends[backend_name] = backend
-                self._count_fallback()
-                logger.info("OCR 降级到后端: %s", backend_name.value)
                 result = await backend.recognize(source, **kwargs)
-                if result.is_success:
-                    return result
             except Exception as e:
-                logger.warning("降级后端 %s 失败: %s", backend_name.value, e)
+                logger.warning("降级后端 %s 识别失败: %s", backend_name.value, e)
                 continue
+            if result.is_success:
+                return result
         # 全部失败
         return self._all_failed_result()
 
@@ -315,7 +352,7 @@ class OcrRegistry:
             return self._no_backend_result()
 
         try:
-            result = active._recognize_sync(source, **kwargs)
+            result = active.recognize_sync(source, **kwargs)
         except Exception as e:
             logger.warning("OCR 后端 %s 调用异常: %s", active_name.value, e)
             result = OcrResult(
@@ -345,7 +382,13 @@ class OcrRegistry:
         if active_name is None:
             return self._no_backend_result()
 
-        active = self._backends[active_name]
+        # F-5.2：与 `recognize_sync()` 走同一条取值路径。旧写法是 `self._backends[active_name]`，
+        # 两条路径一旦漂移（`active_backend` 认"在 dict 里"、这里认"键一定在"），
+        # 异步侧就会 KeyError 而同步侧只会规规矩矩回"无可用后端"。
+        active = self._backends.get(active_name)
+        if active is None:
+            return self._no_backend_result()
+
         try:
             result = await active.recognize(source, **kwargs)
         except Exception as e:
