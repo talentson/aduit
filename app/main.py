@@ -33,7 +33,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from slowapi.errors import RateLimitExceeded
 
 from app.api.v1.router import router as v1_router
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.container import init_container
 from app.core.exceptions import AppError
 from app.core.logging import get_logger, setup_logging
@@ -258,6 +258,72 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await _shutdown_database(db)
 
 
+def resolve_worker_count(settings: Settings) -> int:
+    """进程数策略（Phase 2 Task 2 B2）：SQLite 只能 1 个进程，且 >1 是**启动拒绝**。
+
+    为什么不"允许但警告"，也不改成自动降级到 1：
+      1. SQLite 是单写者文件库，多进程只会互相抢同一把文件写锁（`busy_timeout=5000`
+         到点就是 `database is locked`），这是 `docker-entrypoint.sh:47-49` 与
+         `Dockerfile:18-21` 早就承认过的事实——原来 `--workers` 硬编码 2 而默认库是
+         SQLite，正是那条冲突。
+      2. 更要紧的是**证据链**：`app/services/chain_audit.py` 的审计哈希链靠**进程内**
+         锁串行化链号分配与追加。多 worker = 两个进程各自持一把互不可见的锁，
+         同 seq 双写/链断裂就回来了（Phase 1 清掉的那类缺陷）。
+         PostgreSQL 侧的 advisory lock 方案仍未落地（docs/KNOWN_GAPS.md **N46**），
+         所以这条限制今天是真的还在，不是历史包袱。
+      3. 静默降级到 1 更糟：运维在编排里写了 `WORKERS=4`，进程却只跑 1 个，
+         容量假设与故障域都错了还没人知道——必须让它起不来、看得见。
+
+    PostgreSQL 时按 `settings.workers` 走（N46 闭合之前不要把生产切到 >1）。
+
+    两个执行点：`run()` 无条件调用本函数；`create_app()` 经
+    `enforce_worker_policy_at_startup()` 只在生产形态调用（边界为什么这么画，
+    见那个函数的 docstring）。
+
+    Raises:
+        RuntimeError: SQLite + `workers > 1`。异常文本本身就是给运维看的处置说明。
+    """
+    requested = settings.workers
+    if not settings.is_sqlite:
+        return requested
+    if requested > 1:
+        raise RuntimeError(
+            f"SQLite 部署下拒绝启动多进程：WORKERS={requested} > 1，而 DATABASE_URL 指向 SQLite"
+            f"（{settings.database_url.split('://', 1)[0]}://…）。"
+            "原因不是性能而是证据：审计哈希链的串行化依赖 app/services/chain_audit.py 的"
+            "**进程内**锁，多进程会各自持锁并发追加同一条链（docs/KNOWN_GAPS.md N46，"
+            "PostgreSQL advisory lock 尚未实现）；SQLite 本身也只有单写者，"
+            "多个进程只会抢同一把文件写锁。"
+            "处置：单机 SQLite 请设 WORKERS=1；确需多进程先把 DATABASE_URL 切到 "
+            "postgresql+asyncpg:// 并等 N46 闭合。"
+        )
+    return 1
+
+
+def enforce_worker_policy_at_startup(settings: Settings) -> None:
+    """`create_app()` 侧的进程数守卫，**只在生产形态下拦**。
+
+    为什么不无条件拦（这一条是本机实测逼出来的，不是妥协）：
+    `python -m uvicorn app.main:app`（`Dockerfile:116-118`、`docker-entrypoint.sh:47-49`）
+    是把 `--workers ${WORKERS}` 交给 uvicorn 决定的，应用进程**看不到**那个数字，
+    只能读同一个 `WORKERS` 环境变量。而这个变量同时被开发机和测试装配读进
+    `Settings`（本机 `./.env` 就是 `WORKERS=2` + SQLite 的非法组合）。若在
+    `create_app()` 里无条件抛，`import app.main` 就会在收集阶段炸掉整个测试面
+    （实测：`tests/test_api.py`、`tests/test_core.py` 两条都成 collection error），
+    而 pytest-xdist 的 worker 进程本身也是 multiprocessing 子进程 —— 任何"从子进程
+    形态反推"的技巧都会在那儿再次误伤。
+
+    所以边界画在**部署形态**上：
+      - `run()`（console_scripts）：无条件执行策略，SQLite + WORKERS>1 直接拒绝；
+      - `create_app()`：`settings.is_production`（ENV=production 且非 debug）时执行同一策略
+        —— 这覆盖 compose/Dockerfile 那条 CLI 启动路径（它们的 ENV 就是 production）；
+      - 开发/测试形态：不拦启动，但 `resolve_worker_count()` 仍然会把非法值报出来，
+        所以显式跑 `python -m app.main` 依旧起不来（用例钉住了这两半）。
+    """
+    if settings.is_production:
+        resolve_worker_count(settings)
+
+
 def create_app() -> FastAPI:
     """应用工厂 - 单一入口,所有配置/容器在此绑定。
 
@@ -265,6 +331,10 @@ def create_app() -> FastAPI:
     """
     # 1. 配置
     settings = get_settings()
+    # 1a. 进程数策略必须在任何副作用之前：容器初始化会建目录、连库，
+    #     而"SQLite + WORKERS>1"根本不该被允许跑到那一步
+    #     （生产形态下拒绝，边界与理由见 enforce_worker_policy_at_startup）。
+    enforce_worker_policy_at_startup(settings)
     # 2. 日志
     setup_logging(level=settings.log_level)
     # 3. 容器 (基于 settings 单例)
@@ -524,12 +594,18 @@ def run() -> None:
     # Phase 1 Task 5（R7）：这里原来还有一段 "app is None 时重试 create_app()" 的兜底，
     # 现在删掉是刻意的 —— 模块级创建失败已经改成"打印原因后重新抛出"，导入本身就失败，
     # `app` 能存在就一定不是 None，留着那个分支只会读成"还有另一条静默续命的路"。
+    #
+    # Phase 2 Task 2 B2：这里原来是硬编码 `workers=1`（注释只写"避免 SQLite 锁"）。
+    # 现在按 `resolve_worker_count()` 决定：SQLite 必须 1 且 WORKERS>1 直接拒绝启动，
+    # PostgreSQL 才尊重 settings.workers。拒绝的理由是证据链而不是性能，
+    # 见该函数的 docstring（chain_audit 的进程内锁 + KNOWN_GAPS N46）。
+    workers = resolve_worker_count(settings)
     uvicorn.run(
         app,
         host=host,
         port=port,
         reload=False,  # R0: 禁用 reload 避免双重进程 SQLite 锁
-        workers=1,  # 单 worker 避免 SQLite 锁
+        workers=workers,
     )
 
 

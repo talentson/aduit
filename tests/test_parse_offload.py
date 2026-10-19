@@ -1128,5 +1128,245 @@ async def test_bid_review_batch_analysis_is_offloaded_and_serialized(
     )
 
 
+# ─── Task 2 B2：workers 策略（SQLite 只能单进程，>1 是启动拒绝） ───
+#
+# 本用例组放在 tests/test_parse_offload.py 而不是 tests/test_core.py：分派给的
+# 测试面只有这几个文件，而 B2 与 P2-1 同属"单进程约束"这一条线。
+#
+# **BLOCKED 说明（不许用推理代替实测）**：这里能测的是策略函数与 create_app 的
+# 拒绝路径，两者都不需要真的连库。"PostgreSQL 上 WORKERS>1 真的能跑"这一条
+# 本机没有 PG 实例（`where psql` 无、5432 未监听），属于 KNOWN_GAPS.md N46 的
+# 待验证项，报告里按 BLOCKED 记录，不在这里假装通过。
+
+
+_PG_URL = "postgresql+asyncpg://audit:audit@127.0.0.1:5432/audit"
+_FAKE_SECRET = "unit-test-secret-key-0123456789-0123456789-abcd"
+
+
+def _settings(tmp_path: Path | None = None, **overrides: Any):
+    """构造一份与本机和仓库 `.env` 无关的 Settings。
+
+    C1 复核时改过两处（都是**用例侧**缺陷，不是策略缺陷；策略本身在
+    `python -m app.main` 上实测确实拒绝）：
+
+    1. `_env_file=None`：仓库根的 `.env` 写着 `WORKERS=2`（本机实测
+       `grep '^WORKERS' .env` = 2），而 `Settings.model_config` 是
+       `env_file=".env"`，于是"默认就是 1 个进程"这类断言在一台开发机上必然红
+       —— 全量跑就是这么炸的（`assert 2 == 1`）。显式关掉 env_file 才是本仓
+       既有做法（`tests/test_database_init_mode.py` 的 `_env_file=None` 同规），
+       N57(b) 也记着"实例化 Settings 会带副作用"这类串味问题。
+    2. 三个会落盘的目录一律钉进临时树：`Settings` 的校验器在**构造期**就 mkdir
+       （`app/core/config.py:572-582`），不钉住就会写到 `./data` 与 `./output`
+       ——本任务硬约束是不写 `data/`。
+    """
+    from app.core.config import Settings
+
+    base: dict[str, Any] = {
+        "env": "development",
+        "debug": False,
+        "secret_key": _FAKE_SECRET,
+        "default_admin_password": "unit-admin-password",
+    }
+    if tmp_path is not None:
+        base.update({
+            "database_url": f"sqlite+aiosqlite:///{tmp_path / 'settings.db'}",
+            "upload_dir": str(tmp_path / "uploads"),
+            "chroma_persist_dir": str(tmp_path / "chroma"),
+        })
+    base.update(overrides)
+    return Settings(_env_file=None, **base)
+
+
+def test_sqlite_workers_gt1_is_refused_with_a_readable_reason(
+    tmp_path: Path,
+) -> None:
+    """SQLite + WORKERS=4 → 拒绝启动，并且原因要说清"为什么"和"怎么办"。"""
+    from app.main import resolve_worker_count
+
+    settings = _settings(
+        tmp_path,
+        database_url=f"sqlite+aiosqlite:///{tmp_path / 'w.db'}",
+        workers=4,
+        upload_dir=str(tmp_path / "uploads"),
+        chroma_persist_dir=str(tmp_path / "chroma"),
+    )
+    assert settings.is_sqlite is True
+    with pytest.raises(RuntimeError) as exc:
+        resolve_worker_count(settings)
+    reason = str(exc.value)
+    assert "WORKERS=4" in reason, f"拒绝原因没点名请求的进程数: {reason}"
+    assert "SQLite" in reason
+    assert "chain_audit" in reason, f"没说明真实原因是链式留痕的进程内锁: {reason}"
+    assert "N46" in reason, f"没把缺口编号交给运维去查: {reason}"
+    assert "WORKERS=1" in reason or "postgresql" in reason, (
+        f"只报错不给处置路径: {reason}"
+    )
+
+
+def test_sqlite_workers_gt1_refuses_production_create_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """生产形态下 `create_app()` 必须拒绝，而且要在任何副作用之前。
+
+    这条钉的是 compose/Dockerfile 那条真实启动路径
+    （`python -m uvicorn app.main:app --workers ${WORKERS}`，`Dockerfile:116-118`、
+    `docker-entrypoint.sh:47-49`）：`run()` 根本不在这条路上，只在 `run()` 里判
+    等于没判。
+    """
+    from app.core.config import get_settings
+    from app.main import create_app
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'w2.db'}")
+    monkeypatch.setenv("WORKERS", "4")
+    monkeypatch.setenv("ENV", "production")
+    monkeypatch.setenv("DEBUG", "false")
+    monkeypatch.setenv("SECRET_KEY", _FAKE_SECRET)
+    monkeypatch.setenv("DEFAULT_ADMIN_PASSWORD", "unit-admin-password")
+    monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setenv("CHROMA_PERSIST_DIR", str(tmp_path / "chroma"))
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(RuntimeError) as exc:
+            create_app()
+        assert "SQLite" in str(exc.value)
+        assert "WORKERS=4" in str(exc.value)
+        # 拒绝必须早于"碰数据库"这段副作用。C1 复核时这里写的是 `not
+        # (tmp_path/"uploads").exists()`，全量跑当场红 —— 那条断言在这套装配下**不可能
+        # 成立**：目录是 `Settings` 自己的校验器在构造期 mkdir 的
+        # （`app/core/config.py:572-582`），而 `create_app()` 必然先 `get_settings()`
+        # 才能拿到 settings 去过守卫。改钉真正要紧的那两件事：没建库、容器没初始化过
+        # database（连库/建表都在 `init_container()` 之后，非法配置不该留下库文件）。
+        assert not (tmp_path / "w2.db").exists(), (
+            "create_app 在拒绝之前已经建库/连库：非法 worker 配置不该留下任何库痕迹"
+        )
+        from app.core.container import get_container
+
+        container = get_container()
+        assert container is None or not container.is_initialized("database"), (
+            "拒绝启动之前容器的 database 已初始化：策略检查被排到了副作用之后"
+        )
+    finally:
+        get_settings.cache_clear()
+
+
+def test_development_create_app_is_not_blocked_but_run_refuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """边界钉two半：开发形态 `create_app()` 放行（否则整个测试面在收集阶段就炸），
+    但 `run()` 这个入口无论什么环境都拒绝。
+
+    背景是本机实测：仓库里的 `./.env` 带着 `WORKERS=2` + SQLite 的非法组合，
+    无条件在 `create_app()` 里抛会让 `import app.main` 直接失败
+    （`tests/test_api.py`、`tests/test_core.py` 都成 collection error）。
+    """
+    from app.core.config import get_settings
+    from app.main import create_app, run
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'w4.db'}")
+    monkeypatch.setenv("WORKERS", "2")
+    monkeypatch.setenv("ENV", "development")
+    monkeypatch.setenv("DEBUG", "true")
+    monkeypatch.setenv("SECRET_KEY", _FAKE_SECRET)
+    monkeypatch.setenv("DEFAULT_ADMIN_PASSWORD", "unit-admin-password")
+    monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setenv("CHROMA_PERSIST_DIR", str(tmp_path / "chroma"))
+    get_settings.cache_clear()
+
+    started: list[int] = []
+    import uvicorn
+
+    def fake_run(*args: Any, **kwargs: Any) -> None:
+        started.append(int(kwargs.get("workers", -1)))
+
+    monkeypatch.setattr(uvicorn, "run", fake_run)
+    monkeypatch.setattr("app.main._is_port_in_use", lambda *_a: (False, "not in use"))
+    monkeypatch.setattr("app.main._find_available_port", lambda *_a, **_k: 8000)
+    try:
+        assert create_app() is not None, "开发形态被误拦：测试装配将全部无法导入 app.main"
+        with pytest.raises(RuntimeError) as exc:
+            run()
+        assert "WORKERS=2" in str(exc.value)
+        assert not started, f"拒绝之前竟然已经把 uvicorn.run 叫起来了: {started}"
+    finally:
+        get_settings.cache_clear()
+
+
+def test_postgres_workers_gt1_is_passed_to_uvicorn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PostgreSQL 时 `run()` 尊重 settings.workers —— 不是永远 1。
+
+    这条同样只构造配置、不连库（`uvicorn.run` 被桩掉），所以不需要 PG 实例；
+    真机 PG 上的多进程启动仍是 BLOCKED，见本节开头的说明。
+    """
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("DATABASE_URL", _PG_URL)
+    monkeypatch.setenv("WORKERS", "3")
+    monkeypatch.setenv("ENV", "development")
+    monkeypatch.setenv("DEBUG", "true")
+    monkeypatch.setenv("SECRET_KEY", _FAKE_SECRET)
+    monkeypatch.setenv("DEFAULT_ADMIN_PASSWORD", "unit-admin-password")
+    monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setenv("CHROMA_PERSIST_DIR", str(tmp_path / "chroma"))
+    get_settings.cache_clear()
+
+    started: list[int] = []
+    import uvicorn
+
+    monkeypatch.setattr(
+        uvicorn, "run", lambda *a, **kw: started.append(int(kw.get("workers", -1)))
+    )
+    monkeypatch.setattr("app.main._is_port_in_use", lambda *_a: (False, "not in use"))
+    monkeypatch.setattr("app.main._find_available_port", lambda *_a, **_k: 8000)
+    try:
+        from app.main import run
+
+        run()
+    finally:
+        get_settings.cache_clear()
+
+    assert started == [3], f"PG 下 workers 没按配置传给 uvicorn: {started}"
+
+
+def test_sqlite_default_still_starts_with_one_worker(tmp_path: Path) -> None:
+    """默认配置（WORKERS 未设）必须还是 1 —— 不能把"拒绝 >1"做成"拒绝一切"。"""
+    from app.main import resolve_worker_count
+
+    settings = _settings(
+        tmp_path, database_url=f"sqlite+aiosqlite:///{tmp_path / 'w3.db'}"
+    )
+    assert settings.workers == 1, (
+        "这里测的是没设 WORKERS 时的字段默认值；若读到开发机 .env 里的 WORKERS=2，"
+        "测到的就是那台机器的配置而不是默认策略（_settings 已用 _env_file=None 断开）"
+    )
+    assert resolve_worker_count(settings) == 1
+
+
+def test_postgres_shaped_config_honours_workers(tmp_path: Path) -> None:
+    """PostgreSQL 时按 settings.workers 放行（**策略**层面，不需要 PG 实例）。
+
+    这条只构造 Settings、不连库：`resolve_worker_count` 读的是 `is_sqlite` 与
+    `workers` 两个字段，没有 IO。真机 PG 上的多进程启动是另一件事，本机没有实例，
+    见上面的 BLOCKED 说明与报告的 KNOWN_GAPS N46 待验证项。
+    """
+    from app.main import resolve_worker_count
+
+    settings = _settings(tmp_path, database_url=_PG_URL, workers=4)
+    assert settings.is_sqlite is False, "database_url 没被认成非 SQLite，策略分支就测错了"
+    assert resolve_worker_count(settings) == 4
+
+
+def test_workers_config_field_bounds(tmp_path: Path) -> None:
+    """`WORKERS` 必须是活旋钮：默认 1、下限 1（0/负数属配置故障，不许静默变 1）。"""
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    assert Settings.model_fields["workers"].default == 1
+    with pytest.raises(ValidationError):
+        _settings(tmp_path, workers=0)
+
+
 
 
