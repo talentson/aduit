@@ -1496,5 +1496,139 @@ def test_workers_config_field_bounds(tmp_path: Path) -> None:
         _settings(tmp_path, workers=0)
 
 
+# ─── 修复轮 1 F-3：验收证据本体不许在"探针从来没成功"时给出 PASS ───
+
+
+def _load_probe_script():
+    """按文件路径加载 `scripts/prove_event_loop_responsiveness.py`（scripts/ 不是包）。
+
+    做法沿用 `tests/test_audit_chain.py:691`。这条脚本是阶段验收 #3 唯一的证据本体，
+    所以它的判定逻辑也得有用例钉住 —— 否则"证据"本身仍然是人工读一遍的输出。
+    """
+    import importlib.util
+
+    script = Path(__file__).resolve().parent.parent / "scripts" / "prove_event_loop_responsiveness.py"
+    spec = importlib.util.spec_from_file_location("prove_event_loop_responsiveness", script)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+async def test_probe_non_200_voids_the_measurement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """每一次 `GET /healthz` 都回 500 时：样本不进百分位、整轮按 exit 2 作废。
+
+    红得很难看的那一面：修前这些 500 的往返时间照样进 `samples_ms`，
+    只有 `probe_errors` 计数 + 一行 `[WARN]`，于是 P99 很低、结论 **PASS、exit 0**。
+    一个能为"探针从来没成功过"发 PASS 的测量仪，量不出任何东西。
+    """
+    import asyncio as _asyncio
+
+    from fastapi import FastAPI
+    from fastapi.responses import JSONResponse
+
+    module = _load_probe_script()
+
+    fake = FastAPI()
+
+    @fake.get("/healthz")
+    async def _healthz() -> JSONResponse:   # pragma: no cover - 被测的就是这条
+        return JSONResponse({"detail": "boom"}, status_code=500)
+
+    @fake.post("/api/v1/documents/parse")
+    async def _parse() -> dict[str, str]:   # pragma: no cover
+        await _asyncio.sleep(0.25)          # 让采样协程真的攒够样本
+        return {"text": "ok"}
+
+    import app.main as app_main
+
+    monkeypatch.setattr(app_main, "create_app", lambda: fake, raising=False)
+
+    result, code = await module._measure(
+        requests=3,
+        slow_seconds=0.25,
+        interval=0.005,
+        probe="/healthz",
+        url=None,
+        token="fake-token",
+        username="u",
+        password="p",
+        calls=["a", "b", "c"],
+    )
+
+    assert code == 2, f"探针全程 500 却没有以 exit 2 作废这次测量: code={code} verdict={result['verdict']}"
+    assert result["verdict"] == "PROBE_FAILED"
+    assert result["probe_failures"] >= 1, f"非 200 的采样必须被记账: {result}"
+    first = result["probe_first_failure"]
+    assert first["status"] == 500, f"要能报出失败状态码: {first}"
+    assert "boom" in str(first["body"]), f"要能报出响应体前缀: {first}"
+    # 非 200 的样本绝不进百分位：这里 200 样本为 0，任何分位数都必须是 null
+    assert result["samples"] == 0, f"500 的往返被算进了百分位: {result['samples']}"
+    assert result["p99_ms"] is None and result["pass_p99_under_threshold"] is False
+
+
+def test_small_sample_count_is_printed_with_the_verdict(
+    capsys: pytest.CaptureManager[str],
+) -> None:
+    """结论必须与 `n` 一起印出来，且 `n < 200` 要明说"最近秩 P99 就是最大值"。
+
+    这条钉的是可读性缺陷的另一半：`/readyz` 那次单点 447ms 之所以被当成
+    "百分位结论"，就是因为小样本下 P99 与 max 是同一个数而输出没写明 n。
+    裁定要求的是**披露**，不是调阈值或调采样数 —— 本用例不引入任何开关。
+    """
+    module = _load_probe_script()
+
+    samples = [float(i) for i in range(1, 46)]           # n=45
+    stamps = [float(i) / 100.0 for i in range(1, 46)]
+    result: dict[str, object] = {
+        "mode": "in-process-asgi",
+        "probe": "/healthz",
+        "requests": 20,
+        "slow_seconds": 0.2,
+        "stubbed_parser": True,
+        "login_ok": True,
+        "parse_statuses_ok": 20,
+        "parse_statuses_nonok": [],
+        "threshold_ms": module.P99_THRESHOLD_MS,
+        "min_samples_required": module.MIN_SAMPLES,
+        "probe_failures": 0,
+        "verdict": "PASS",
+    }
+    result.update(module._describe(samples, stamps))
+    assert result["samples"] == 45 and result["p99_ms"] == 45.0, (
+        "前提：最近秩 P99 在 n=45 时**就是**最大值 45.0ms（这正是本用例要说清的事）"
+    )
+
+    module._print_human(result)   # type: ignore[arg-type]
+    printed = capsys.readouterr()
+    text = printed.out + printed.err
+    assert "n=45" in text, f"判定那行必须带上样本数: {text}"
+    assert "200" in text and "最大值" in text, (
+        f"n<200 时必须明说最近秩 P99 等于最大值: {text}"
+    )
+
+
+def test_probe_script_default_workdir_follows_the_temp_dir() -> None:
+    """复现性工件不能把某台开发机的目录写进源码（`C:/Users/admin/...`）。
+
+    判据是两条一起：`DEFAULT_WORKDIR` 的父目录必须是 `tempfile.gettempdir()`
+    （本机它恰好也在某个用户目录下 —— 那不是缺陷，写死才是），
+    且脚本源码里不再出现那台机器的字面路径。
+    """
+    import tempfile
+
+    module = _load_probe_script()
+    assert Path(module.DEFAULT_WORKDIR).parent == Path(tempfile.gettempdir()), (
+        f"DEFAULT_WORKDIR 必须由 tempfile.gettempdir() 推导，实际: {module.DEFAULT_WORKDIR}"
+    )
+    script = (
+        Path(__file__).resolve().parent.parent / "scripts" / "prove_event_loop_responsiveness.py"
+    )
+    source = script.read_text(encoding="utf-8")
+    assert "C:/Users/admin" not in source, "脚本源码里仍写着某台开发机的绝对路径"
+
+
 
 

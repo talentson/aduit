@@ -45,10 +45,18 @@ in-process ASGI 模式（默认，不需要起服务器）：
 ────────────────────────────────────────────────────────────────────────
 退出码
 ────────────────────────────────────────────────────────────────────────
-  0  样本充足、N 份解析全部 200、且 P99 < 200ms
+  0  每一次探针样本都是 200、样本充足、N 份解析全部 200、且 P99 < 200ms
   1  P99 ≥ 200ms —— 这就是验收条目 3 **没过**（不要去调阈值或样本数）
-  2  测量没能成立（异常/装配失败/探针非 200 的样本占比过高）
+  2  测量没能成立（异常/装配失败/**任何一次探针样本非 200 或抛异常**）
   3  空测：桩没被调到 N 次，或样本数不足 —— 数字没有意义，按失败处理
+
+F-3 的口径（为什么探针非 200 是 exit 2 而不是"一行 warning"）：本文件是阶段验收 #3
+唯一依赖的证据本体。修前非 200 的样本照样进百分位、只留一行 WARN，于是"`/healthz`
+每次都 500"（或路由改名后一律 404）也能报出一个很低的 P99 并 exit 0 —— 一个可以为
+"探针从来没成功过"发 PASS 的测量仪，量不出任何东西。现在非 200 的样本不进百分位，
+且任何一次都让整轮测量以 2 作废，同时把状态码与响应体前缀原样打出来。
+样本数 `n` 与结论一起印出；`n < 200` 时额外警告一句"最近秩 P99 在这个 n 下就是最大值"
+（这就是 `/readyz` 那次单点 447ms 被读成百分位结论的原因）。阈值与样本量都不给开关。
 
 用法：
     .venv/Scripts/python.exe -X utf8 scripts/prove_event_loop_responsiveness.py --requests 20
@@ -64,6 +72,7 @@ import os
 import shutil
 import statistics
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -76,17 +85,27 @@ DEFAULT_SAMPLE_INTERVAL = 0.005
 MIN_SAMPLES = 20
 
 # 仓库外的落盘位置：本脚本一律不许写 data/ 或 logs/。
-DEFAULT_WORKDIR = Path("C:/Users/admin/backups/phase2_t2c/asgi_probe")
+# F-3：这里原先硬编码了某台开发机的绝对备份路径 —— 一个"可复跑的证据"不能把
+# 某一台机器的目录结构写进源码，换个人/换台机器就跑不起来（还容易误写别人的盘）。
+DEFAULT_WORKDIR = Path(tempfile.gettempdir()) / "audit_phase2_loop_probe"
 
 _FAKE_SECRET = "loop-probe-secret-key-0123456789-0123456789-abcd"
 _ADMIN_USER = "loop_probe_admin"
 _ADMIN_PASSWORD = "LoopProbe-Adm1n-Pass!23456"
 
+# 样本量的诚实边界：最近秩（nearest-rank）分位在 n 很小的时候**就是**最大值。
+# 阈值不给（`--threshold` 等于把验收改掉），但样本数必须跟着结论一起印出来。
+SAMPLE_WARN_BELOW = 200
 
-def _percentile(values: list[float], q: float) -> float:
-    """最近秩（nearest-rank）分位数：小样本下不用插值，读数更保守也更可复现。"""
+
+def _percentile(values: list[float], q: float) -> float | None:
+    """最近秩（nearest-rank）分位数：小样本下不用插值，读数更保守也更可复现。
+
+    空集返回 `None`（不是 NaN）：`json.dumps` 会写出非法的 `NaN`，
+    而"一个 200 样本都没收到"本来就该是 `null` + 非零退出，不是一个数。
+    """
     if not values:
-        return float("nan")
+        return None
     ordered = sorted(values)
     rank = max(1, int(-(-q * len(ordered) // 1)))  # ceil(q*n)，不用 math.ceil
     return ordered[min(rank, len(ordered)) - 1]
@@ -94,11 +113,14 @@ def _percentile(values: list[float], q: float) -> float:
 
 def _describe(samples_ms: list[float], stamps: list[float]) -> dict[str, Any]:
     gaps_ms = [(b - a) * 1000.0 for a, b in zip(stamps, stamps[1:], strict=False)]
+    p50 = _percentile(samples_ms, 0.50)
+    p95 = _percentile(samples_ms, 0.95)
+    p99 = _percentile(samples_ms, 0.99)
     out: dict[str, Any] = {
         "samples": len(samples_ms),
-        "p50_ms": round(_percentile(samples_ms, 0.50), 3),
-        "p95_ms": round(_percentile(samples_ms, 0.95), 3),
-        "p99_ms": round(_percentile(samples_ms, 0.99), 3),
+        "p50_ms": round(p50, 3) if p50 is not None else None,
+        "p95_ms": round(p95, 3) if p95 is not None else None,
+        "p99_ms": round(p99, 3) if p99 is not None else None,
         "max_ms": round(max(samples_ms), 3) if samples_ms else None,
         "mean_ms": round(statistics.fmean(samples_ms), 3) if samples_ms else None,
         "worst_gap_ms": round(max(gaps_ms), 3) if gaps_ms else None,
@@ -181,24 +203,37 @@ async def _measure(
 
     samples_ms: list[float] = []
     stamps: list[float] = []
-    probe_errors = 0
+    probe_failures: list[dict[str, Any]] = []
     parse_status: list[int] = []
     login_ok = False
 
     async def sampler(ac: AsyncClient) -> None:
-        nonlocal probe_errors
+        """采样。**只有 200 才是一个样本**（Fix round 1 F-3）。
+
+        修前这里把非 200 与异常也计入 `samples_ms`，只把次数打成一行 warning：
+        于是"每一次 `GET /healthz` 都回 500"（或路由改名后一律 404）的整轮测量，
+        会拿着一堆连接级往返时间报出一个很低的 P99 并 **exit 0** —— 而这份文件正是
+        阶段验收 #3 的证据本体。非 200 的样本现在既不进百分位，也不允许被忽略：
+        任何一次失败都让整轮测量以 exit 2 作废，并原样报出状态码与响应体前缀。
+        """
         while not stop.is_set():
             t0 = time.perf_counter()
+            status: int | None = None
+            body: str | None = None
             try:
                 r = await ac.get(probe)
-                if r.status_code != 200:
-                    probe_errors += 1
+                t1 = time.perf_counter()
+                status = r.status_code
+                if status != 200:
+                    body = r.text[:200]
             except Exception as exc:  # noqa: BLE001 - 采样侧要如实记账，不许静默
-                probe_errors += 1
-                print(f"[WARN] 探针异常: {type(exc).__name__}: {exc}", file=sys.stderr)
-            t1 = time.perf_counter()
-            samples_ms.append((t1 - t0) * 1000.0)
-            stamps.append(t1)
+                t1 = time.perf_counter()
+                body = f"{type(exc).__name__}: {exc}"[:200]
+            if status is None or status != 200:
+                probe_failures.append({"status": status, "body": body})
+            else:
+                samples_ms.append((t1 - t0) * 1000.0)
+                stamps.append(t1)
             await asyncio.sleep(interval)
 
     stop = asyncio.Event()
@@ -230,9 +265,6 @@ async def _measure(
         print(f"[ERROR] 测量中止: {type(exc).__name__}: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
 
-    if probe_errors:
-        print(f"[WARN] 探针非 200/异常样本: {probe_errors}", file=sys.stderr)
-
     result: dict[str, Any] = {
         "mode": "in-process-asgi" if url is None else "real-server",
         "probe": probe,
@@ -244,8 +276,22 @@ async def _measure(
         "parse_statuses_nonok": [s for s in parse_status if s != 200],
         "threshold_ms": P99_THRESHOLD_MS,
         "min_samples_required": MIN_SAMPLES,
+        "probe_failures": len(probe_failures),
     }
     result.update(_describe(samples_ms, stamps))
+
+    if probe_failures:
+        # 验收本体不许在探针没成功过时给出结论：任何一次非 200 / 异常都让整轮测量作废。
+        first = probe_failures[0]
+        print(
+            f"[ERROR] 探针 {probe} 有 {len(probe_failures)} 次非 200/异常样本，"
+            f"第一次 status={first['status']} body={first['body']!r} —— "
+            "这些样本已从百分位里剔除，整轮测量按 exit 2 作废（不是 P99 的结论）。",
+            file=sys.stderr,
+        )
+        result["verdict"] = "PROBE_FAILED"
+        result["probe_first_failure"] = first
+        return result, 2
 
     vacuous = (
         len(samples_ms) < MIN_SAMPLES
@@ -333,10 +379,27 @@ def _print_human(result: dict[str, Any]) -> None:
         f"解析 200: {result['parse_statuses_ok']}/{result['requests']}"
         f"（非 200: {result['parse_statuses_nonok'] or '无'}）"
     )
+    if result.get("probe_failures"):
+        first = result.get("probe_first_failure") or {}
+        print(
+            f"探针非 200/异常: {result['probe_failures']} 次 —— "
+            f"第一次 status={first.get('status')} body={first.get('body')!r}",
+            file=sys.stderr,
+        )
+    # 结论必须与样本数一起印出来（F-3）：最近秩 P99 在小 n 下就是最大值本身，
+    # 不写明 n 就会把"一次抖动"读成"百分位结论"（/readyz 那个 447ms 单点正是这么被误读的）。
+    n = int(result["samples"])
     print(
         f"判定: {result['verdict']} —— P99 {result['p99_ms']} ms "
         f"{'<' if result['pass_p99_under_threshold'] else '>='} {P99_THRESHOLD_MS} ms"
+        f"（探针样本 n={n}）"
     )
+    if n < SAMPLE_WARN_BELOW:
+        print(
+            f"[WARN] 探针样本只有 {n} 个（< {SAMPLE_WARN_BELOW}）：最近秩 P99 在这个 n 下"
+            "就等于最大值，读不出尾部行为；这是样本量的事实，不是可以去调的阈值。",
+            file=sys.stderr,
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
