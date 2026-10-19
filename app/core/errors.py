@@ -19,6 +19,7 @@ from app.core.exceptions import (
     ForbiddenError,
     NotFoundError,
     ServiceError,
+    ServiceUnavailableError,
     ValidationError,
 )
 
@@ -51,6 +52,15 @@ def service_error(service: str, message: str = "服务错误", details: dict | N
     return ServiceError(message=message, service=service, details=details)
 
 
+def unavailable(service: str, message: str = "依赖服务不可用", details: dict | None = None) -> ServiceUnavailableError:
+    """依赖服务暂时不可用（HTTP 503，code="service_unavailable"）。
+
+    超时、解析失败、OCR 后端不可用这类"稍后可能恢复"的场景用它；
+    真正的代码 bug 仍用 `service_error(...)`（500）。
+    """
+    return ServiceUnavailableError(message=message, service=service, details=details)
+
+
 __all__ = [
     "not_found",
     "bad_request",
@@ -59,4 +69,5 @@ __all__ = [
     "conflict",
     "db_error",
     "service_error",
+    "unavailable",
 ]

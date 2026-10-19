@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from app.core.errors import ServiceError
+from app.core.errors import ServiceError, service_error
 from app.core.offload import run_blocking
 
 
@@ -44,7 +44,17 @@ async def test_run_blocking_raises_service_error_on_timeout() -> None:
     with pytest.raises(ServiceError) as exc:
         await run_blocking(hang, timeout=0.2, label="odf")
     assert exc.value.status_code == 503
+    # F1：真实 503 类型，`code` 必须可与 500 的 service_error 区分
+    assert exc.value.code == "service_unavailable"
     assert "odf" in str(exc.value.message)
+
+
+def test_service_error_factory_still_produces_500() -> None:
+    """F1 的加性证明：普通 `service_error(...)` 调用方不受 503 类型引入的影响。"""
+    err = service_error("some_service", "内部错误")
+    assert err.status_code == 500
+    assert err.code == "service_error"
+    assert isinstance(err, ServiceError)
 
 
 # ─── P2-1 副产物：PDF 无文本层时的 OCR 兜底（旧实现在同步函数里 new_event_loop） ───
@@ -89,6 +99,7 @@ async def test_ocr_failure_is_reported_not_swallowed(
     with pytest.raises(ServiceError) as exc:
         await service.extract_text(pdf)
     assert exc.value.status_code == 503
+    assert exc.value.code == "service_unavailable"
 
 
 # ─── 改动过的其它同步入口：留最小行为护栏 ───
@@ -104,19 +115,3 @@ async def test_save_upload_still_persists_content(tmp_path: Path) -> None:
     saved = Path(info["file_path"])
     assert saved.read_text(encoding="utf-8") == "审计报告正文"
     assert info["file_size"] == len(payload)
-
-
-def test_parse_pdf_compat_wrapper_delegates_to_sync_entry(tmp_path: Path) -> None:
-    """`_parse_pdf` 是旧名字，必须继续可用（外部代码与旧测试都在 monkeypatch 它）。"""
-    from app.services.document_service import DocumentService
-
-    service = DocumentService(upload_dir=str(tmp_path))
-    monkey_calls: list[str] = []
-
-    def fake_sync(file_path: str) -> str:
-        monkey_calls.append(file_path)
-        return "正文"
-
-    service._extract_pdf_text_sync = fake_sync  # type: ignore[method-assign]
-    assert service._parse_pdf("x.pdf") == "正文"
-    assert monkey_calls == ["x.pdf"]

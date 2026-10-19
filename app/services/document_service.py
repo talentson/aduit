@@ -18,9 +18,9 @@ from pathlib import Path
 from typing import BinaryIO, Union
 
 from app.core.config import get_settings
-from app.core.errors import ServiceError
+from app.core.errors import ServiceError, unavailable
 from app.core.logging import get_logger
-from app.core.offload import run_blocking, unavailable_error
+from app.core.offload import run_blocking
 from app.services.ocr import get_ocr_registry
 from app.services.ocr.base import OcrInput
 
@@ -162,7 +162,7 @@ class DocumentService:
                 "Text extraction failed for %s: %s（调用方会收到显式失败而不是空串）", source, e,
                 exc_info=True,
             )
-            raise unavailable_error(
+            raise unavailable(
                 "document_parse",
                 f"文档解析失败（{suffix or '未知格式'}）：{e}",
                 details={"label": suffix or "unknown"},
@@ -444,7 +444,7 @@ class DocumentService:
             logger.warning(
                 "OCR 识别失败 (backend=%s): %s", result.backend.value, result.error
             )
-            raise unavailable_error(
+            raise unavailable(
                 "document_ocr",
                 f"文档 OCR 识别失败（backend={result.backend.value}）：{result.error}",
                 details={"backend": result.backend.value},
@@ -464,7 +464,7 @@ class DocumentService:
             raise
         except Exception as e:
             logger.error("OCR 调用异常（%s）: %s", label, e, exc_info=True)
-            raise unavailable_error(
+            raise unavailable(
                 "document_ocr",
                 f"文档 OCR 调用失败（{label}）：{e}",
                 details={"label": label},
@@ -538,10 +538,6 @@ class DocumentService:
                 parts.append(page_text)
         return "\n--- Page Break ---\n".join(parts)
 
-    async def _parse_image_from_pil_async(self, img) -> str:
-        """向后兼容别名：PIL 图像直接走异步 OCR 入口。"""
-        return await self._ocr_or_fail(img, "pil_image")
-
     @staticmethod
     def _write_bytes_to_temp_sync(data: bytes, suffix: str) -> str:
         """把上传字节落到临时文件（同步 IO，只能经 run_blocking 调）。"""
@@ -612,7 +608,7 @@ class DocumentService:
         analysis["text_length"] = len(text)
         return analysis
 
-    # ─── PDF：同步提取入口（异步侧经 run_blocking 调）+ 旧名字兼容 ───
+    # ─── PDF：同步提取入口（异步侧只经 run_blocking 调它） ───
     def _extract_pdf_text_sync(self, file_path: str) -> str:
         """同步 PDF 文本提取：pdfplumber → PyMuPDF → pypdf。绝不做 OCR。
 
@@ -661,10 +657,6 @@ class DocumentService:
             except Exception as e:
                 logger.warning("pypdf 解析PDF失败: %s", e)
         return text
-
-    def _parse_pdf(self, file_path: str) -> str:
-        """旧名字保持可用（外部代码/测试仍在 monkeypatch 它）；OCR 兜底已移到异步侧。"""
-        return self._extract_pdf_text_sync(file_path)
 
     def _parse_docx(self, file_path: str) -> str:
         return self._extract_docx_text(Path(file_path))

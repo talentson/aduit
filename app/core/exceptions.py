@@ -4,7 +4,8 @@ R4 扩充:
   - ConflictError    资源冲突 (409)
   - RateLimitError   限流触发 (429)
   - DatabaseError    DB 操作失败 (500)
-  - ServiceError     内部服务错误 (500)
+  - ServiceError     内部服务错误 (500,可经 status_code 形参覆盖)
+  - ServiceUnavailableError 依赖服务不可用 (503, ServiceError 子类)
   - TimeoutError     超时 (504)
   - 已支持 AppError -> AuthError/ForbiddenError/NotFoundError/ValidationError/LLMError
 """
@@ -127,15 +128,33 @@ class DatabaseError(AppError):
 
 
 class ServiceError(AppError):
-    """通用内部服务错误。"""
+    """通用内部服务错误。
 
-    def __init__(self, message: str = "服务内部错误", service: str | None = None, details: dict | None = None):
+    `status_code` 默认 500 —— 既有 `service_error(...)` 调用方行为不变；
+    "依赖暂时不可用"请改用 `ServiceUnavailableError`（503）。
+    """
+
+    def __init__(self, message: str = "服务内部错误", service: str | None = None, details: dict | None = None, status_code: int = 500):
         merged: dict[str, Any] = {}
         if service:
             merged["service"] = service
         if details:
             merged.update(details)
-        super().__init__(message=message, code="service_error", status_code=500, details=merged)
+        super().__init__(message=message, code="service_error", status_code=status_code, details=merged)
+
+
+class ServiceUnavailableError(ServiceError):
+    """依赖服务暂时不可用 (503)。
+
+    继承 `ServiceError`，所以 `except ServiceError` 的调用点语义不变；
+    但 `code="service_unavailable"` 且 `status_code=503`，让日志/监控能把
+    "依赖不可用（稍后重试）"与"我们自己的 500 bug"区分开。
+    经 `app/api/error_handler.py` 的 `app_error_handler` 走统一 {code, message, data} 信封。
+    """
+
+    def __init__(self, message: str = "依赖服务不可用", service: str | None = None, details: dict | None = None):
+        super().__init__(message=message, service=service, details=details, status_code=503)
+        self.code = "service_unavailable"
 
 
 class TimeoutError_(AppError):  # noqa: A001 — 重命名避免与 builtin 冲突
@@ -165,5 +184,6 @@ __all__ = [
     "LLMConnectionError",
     "DatabaseError",
     "ServiceError",
+    "ServiceUnavailableError",
     "TimeoutError",
 ]
