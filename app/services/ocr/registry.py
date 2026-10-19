@@ -8,15 +8,32 @@
 """
 from __future__ import annotations
 
-import asyncio
 import os
+import threading
 from dataclasses import dataclass
 from typing import Any
 
 from app.core.logging import get_logger
+from app.core.offload import run_blocking
 from app.services.ocr.base import OcrBackend, OcrBackendAdapter, OcrInput, OcrResult
 
 logger = get_logger("audit.ocr.registry")
+
+# `app/core/offload.py` 的专用线程池 thread_name_prefix="parse"（见该文件 `_get_pool`）。
+_PARSE_THREAD_PREFIX = "parse"
+
+
+def _caller_is_already_off_the_loop() -> bool:
+    """当前线程是否已经不在事件循环线程上（具体地：已在解析池线程里）。
+
+    为什么要单独判这一条：解析池线程里可能存在**自己** `asyncio.run()` 出来的临时
+    loop（既有写法见 `app/services/bank_flow_analyzer.py` 的 OCR 分支与
+    `app/services/bid_doc_parser.py`）。从那种 loop 里再调 `run_blocking`，等于
+    让一个已经占着解析池槽位的线程去排队等第二个槽位——4 个并发就把自己锁死。
+    已经在线程里了，就直接把同步核心跑完：阻塞的是这个线程，不是服务循环，
+    这正是 P2-1 想要的结果。
+    """
+    return threading.current_thread().name.startswith(_PARSE_THREAD_PREFIX)
 
 
 # 后端优先级顺序 - PaddleOCR 最高优先级
@@ -60,10 +77,21 @@ class OcrRegistry:
     def __init__(self, priority: list[OcrBackend] | None = None) -> None:
         self._priority: list[OcrBackend] = list(priority or DEFAULT_PRIORITY)
         self._backends: dict[OcrBackend, OcrBackendAdapter] = {}
-        self._lock = asyncio.Lock()
+        # 后端准备与统计的互斥量必须是**线程锁**而不是 asyncio.Lock：
+        # 同步入口 `recognize_sync()` 跑在解析池线程里，那里没有、也不该有
+        # `async with`。两条路径（异步 `recognize()` / 同步 `recognize_sync()`）
+        # 共用同一份 `_stats`，所以只能有一把锁。锁内只做纯 Python 记账
+        # （dataclass 重建 + 字典赋值），无 IO、无 await，持有时间是微秒级。
+        #
+        # 这里**不再**放 asyncio.Lock：旧版 initialize 用 `async with self._lock`
+        # 串行化，而本类的初始化现在既可能在服务循环上、也可能在解析线程自建的
+        # 临时 loop 上发生（见 `_caller_is_already_off_the_loop`），一把
+        # asyncio.Lock 跨两个 loop 用正是它不该存在的理由。`threading.Lock`
+        # 对两种调用方都成立。
+        self._prepare_lock = threading.Lock()
+        self._stats_lock = threading.Lock()
         self._initialized = False
         self._stats = OcrStats()
-        self._stats_lock = asyncio.Lock()
         # 强制指定后端(环境变量 OCR_BACKEND=paddle|easy|tesseract)
         forced = os.environ.get("OCR_BACKEND", "").strip().lower()
         if forced:
@@ -88,12 +116,32 @@ class OcrRegistry:
         return self._stats
 
     async def initialize(self) -> None:
-        """初始化所有可用后端(按优先级)。
+        """初始化所有可用后端(按优先级)——**不在事件循环上做**。
+
+        为什么这条属于 P2-1：`_create_backend` 的模块 import 与 `prepare()`
+        （`is_available()` 里 `import paddleocr/easyocr/tesseract`，
+        `initialize()` 里加载模型）全是秒级的同步工作，旧实现直接串在协程里
+        跑完，分派 A 实测第一次 OCR 调用给事件循环留下 **534ms** 的单次空洞
+        —— 和"一份 PDF 把整站心跳拖死"是同一个病，只是形状更短。
+        现在把它整体交给解析线程池；已在解析线程里的调用方走同步核心，
+        不去排第二个槽位（见 `_caller_is_already_off_the_loop`）。
+        """
+        if self._initialized:
+            return
+        if _caller_is_already_off_the_loop():
+            self._ensure_backends_sync()
+            return
+        await run_blocking(self._ensure_backends_sync, label="ocr.initialize")
+
+    def _ensure_backends_sync(self) -> None:
+        """后端准备核心：纯同步、幂等、线程安全。
 
         - 仅初始化第一个可用的后端(节省资源)
-        - 其余作为热备,在当前后端失败时动态激活
+        - 其余作为热备,在 `recognize()` / `recognize_sync()` 失败时动态激活
         """
-        async with self._lock:
+        if self._initialized:
+            return
+        with self._prepare_lock:
             if self._initialized:
                 return
             self._initialized = True
@@ -133,74 +181,9 @@ class OcrRegistry:
             return TesseractBackend()
         return None
 
-    async def _try_fallback(
-        self, failed: OcrBackend, source: OcrInput, **kwargs: Any
-    ) -> OcrResult:
-        """当前后端失败时,尝试其他后端。"""
-        # 找出未尝试过的后端
-        for backend_name in self._priority:
-            if backend_name == failed:
-                continue
-            backend = self._create_backend(backend_name)
-            if backend is None or not backend.is_available():
-                continue
-            try:
-                backend.prepare()
-                self._backends[backend_name] = backend
-                async with self._stats_lock:
-                    self._stats = OcrStats(
-                        total_calls=self._stats.total_calls,
-                        success_calls=self._stats.success_calls,
-                        failed_calls=self._stats.failed_calls,
-                        fallbacks=self._stats.fallbacks + 1,
-                        avg_duration_ms=self._stats.avg_duration_ms,
-                        by_backend=dict(self._stats.by_backend),
-                    )
-                logger.info("OCR 降级到后端: %s", backend_name.value)
-                result = await backend.recognize(source, **kwargs)
-                if result.is_success:
-                    return result
-            except Exception as e:
-                logger.warning("降级后端 %s 失败: %s", backend_name.value, e)
-                continue
-        # 全部失败
-        return OcrResult(
-            text="",
-            backend=OcrBackend.NONE,
-            error="所有 OCR 后端均失败",
-        )
-
-    async def recognize(self, source: OcrInput, **kwargs: Any) -> OcrResult:
-        """识别输入,自动选择最优后端并处理降级。
-
-        Returns:
-            OcrResult - 始终返回,失败时 text="" 且 error 非空
-        """
-        if not self._initialized:
-            await self.initialize()
-
-        # 按优先级尝试已激活的后端
-        active_name = self.active_backend
-        if active_name is None:
-            return OcrResult(
-                text="",
-                backend=OcrBackend.NONE,
-                error="无可用 OCR 后端",
-            )
-
-        active = self._backends[active_name]
-        try:
-            result = await active.recognize(source, **kwargs)
-        except Exception as e:
-            logger.warning("OCR 后端 %s 调用异常: %s", active_name.value, e)
-            result = OcrResult(
-                text="",
-                backend=active_name,
-                error=str(e),
-            )
-
-        # 更新统计
-        async with self._stats_lock:
+    def _record_stats(self, result: OcrResult) -> None:
+        """把一次识别结果计入统计（同步/异步两条路径共用同一口径）。"""
+        with self._stats_lock:
             total = self._stats.total_calls + 1
             success = self._stats.success_calls + (1 if result.is_success else 0)
             failed = self._stats.failed_calls + (0 if result.is_success else 1)
@@ -219,6 +202,163 @@ class OcrRegistry:
                 by_backend=by_b,
             )
 
+    def _count_fallback(self) -> None:
+        """热备后端被激活一次就计一次（与异步侧旧写法同口径）。"""
+        with self._stats_lock:
+            self._stats = OcrStats(
+                total_calls=self._stats.total_calls,
+                success_calls=self._stats.success_calls,
+                failed_calls=self._stats.failed_calls,
+                fallbacks=self._stats.fallbacks + 1,
+                avg_duration_ms=self._stats.avg_duration_ms,
+                by_backend=dict(self._stats.by_backend),
+            )
+
+    def _no_backend_result(self) -> OcrResult:
+        return OcrResult(
+            text="",
+            backend=OcrBackend.NONE,
+            error="无可用 OCR 后端",
+        )
+
+    def _all_failed_result(self) -> OcrResult:
+        return OcrResult(
+            text="",
+            backend=OcrBackend.NONE,
+            error="所有 OCR 后端均失败",
+        )
+
+    def _try_fallback_sync(self, failed: OcrBackend, source: OcrInput, **kwargs: Any) -> OcrResult:
+        """`_try_fallback()` 的同步孪生：热备后端的激活与识别都不碰事件循环。
+
+        降级顺序按 `self._priority`（默认 `paddle → easy → tesseract`），
+        逐个跳过"刚刚失败的那一个"，其余按 `is_available()` → `prepare()` →
+        `_recognize_sync()` 尝试；任一后端识别成功即返回，全部失败返回
+        `error="所有 OCR 后端均失败"`。与异步侧一致：**热备成功只加 `fallbacks`，
+        不重复计入 `total_calls`**（那一次已经在主后端记过了）。
+        """
+        for backend_name in self._priority:
+            if backend_name == failed:
+                continue
+            backend = self._create_backend(backend_name)
+            if backend is None or not backend.is_available():
+                continue
+            try:
+                backend.prepare()
+                self._backends[backend_name] = backend
+                self._count_fallback()
+                logger.info("OCR 降级到后端: %s", backend_name.value)
+                result = backend._recognize_sync(source, **kwargs)
+                if result.is_success:
+                    return result
+            except Exception as e:
+                logger.warning("降级后端 %s 失败: %s", backend_name.value, e)
+                continue
+        # 全部失败
+        return self._all_failed_result()
+
+    async def _try_fallback(
+        self, failed: OcrBackend, source: OcrInput, **kwargs: Any
+    ) -> OcrResult:
+        """当前后端失败时,尝试其他后端。"""
+        # 找出未尝试过的后端
+        for backend_name in self._priority:
+            if backend_name == failed:
+                continue
+            backend = self._create_backend(backend_name)
+            if backend is None or not backend.is_available():
+                continue
+            try:
+                backend.prepare()
+                self._backends[backend_name] = backend
+                self._count_fallback()
+                logger.info("OCR 降级到后端: %s", backend_name.value)
+                result = await backend.recognize(source, **kwargs)
+                if result.is_success:
+                    return result
+            except Exception as e:
+                logger.warning("降级后端 %s 失败: %s", backend_name.value, e)
+                continue
+        # 全部失败
+        return self._all_failed_result()
+
+    def recognize_sync(self, source: OcrInput, **kwargs: Any) -> OcrResult:
+        """**公开**的同步识别入口：语义与 `recognize()` 完全一致，含热备降级。
+
+        给谁用：已经跑在线程里的调用方（`app/api/document.py` 的扫描件 PDF 兜底
+        整体在解析线程池里，那里不能 `await`）。这类调用方此前只能读
+        `registry._backends` 再调 `backend._recognize_sync`——私有访问版本丢掉的是
+        **热备降级**：主后端失败时异步侧会按 `paddle → easy → tesseract`
+        （`DEFAULT_PRIORITY`，可被环境变量 `OCR_BACKEND` 强制成单后端）依次惰性
+        `prepare()` 其它后端并重认，而私有访问版本是"这一页作废、整篇继续"。
+        对审计产品来说这两种行为的差别就是"证据少了一页"，所以这里复刻完整语义。
+
+        失败语义（与 `recognize()` 一致，永远返回 `OcrResult`，不抛）:
+          - 无任何可用后端 → `backend=NONE`, `error="无可用 OCR 后端"`
+          - 主后端异常/空结果 → 依次尝试其它后端；全部失败
+            → `backend=NONE`, `error="所有 OCR 后端均失败"`
+          - 统计口径：主后端那次计入 `total_calls`/`success|failed_calls`/`by_backend`，
+            热备激活另计 `fallbacks`（不重复计 `total_calls`）。
+
+        本函数**会阻塞调用线程**（首次使用的 import + `prepare()` 是秒级的，
+        识别本身是 CPU 密集），因此只允许在线程内调用；从事件循环上调它就是
+        把 P2-1 又请回来。异步调用方请用 `recognize()`。
+        """
+        self._ensure_backends_sync()
+
+        active_name = self.active_backend
+        if active_name is None:
+            return self._no_backend_result()
+
+        active = self._backends.get(active_name)
+        if active is None:
+            return self._no_backend_result()
+
+        try:
+            result = active._recognize_sync(source, **kwargs)
+        except Exception as e:
+            logger.warning("OCR 后端 %s 调用异常: %s", active_name.value, e)
+            result = OcrResult(
+                text="",
+                backend=active_name,
+                error=str(e),
+            )
+
+        self._record_stats(result)
+
+        if not result.is_success and len(self._priority) > 1:
+            return self._try_fallback_sync(active_name, source, **kwargs)
+
+        return result
+
+    async def recognize(self, source: OcrInput, **kwargs: Any) -> OcrResult:
+        """识别输入,自动选择最优后端并处理降级。
+
+        Returns:
+            OcrResult - 始终返回,失败时 text="" 且 error 非空
+        """
+        if not self._initialized:
+            await self.initialize()
+
+        # 按优先级尝试已激活的后端
+        active_name = self.active_backend
+        if active_name is None:
+            return self._no_backend_result()
+
+        active = self._backends[active_name]
+        try:
+            result = await active.recognize(source, **kwargs)
+        except Exception as e:
+            logger.warning("OCR 后端 %s 调用异常: %s", active_name.value, e)
+            result = OcrResult(
+                text="",
+                backend=active_name,
+                error=str(e),
+            )
+
+        # 更新统计
+        self._record_stats(result)
+
         # 失败时尝试降级
         if not result.is_success and len(self._priority) > 1:
             return await self._try_fallback(active_name, source, **kwargs)
@@ -233,18 +373,23 @@ class OcrRegistry:
 
 # ─── 全局单例 ───
 _REGISTRY: OcrRegistry | None = None
-_REGISTRY_LOCK = asyncio.Lock()
+# 同样是线程锁而不是 asyncio.Lock：`get_ocr_registry()` 既可能在服务循环上被
+# await，也可能在解析线程自建的临时 loop 上被 await（`app/services/bid_doc_parser.py`
+# 的 OCR 分支）。一把 asyncio.Lock 跨两个 loop 等待会直接炸。锁内只构造对象
+# （读环境变量、建锁），真正的秒级准备工作在锁**外**由 `initialize()` 完成。
+_REGISTRY_LOCK = threading.Lock()
 
 
 async def get_ocr_registry() -> OcrRegistry:
     """获取全局 OCR 注册表(单例,惰性初始化)。"""
     global _REGISTRY
-    if _REGISTRY is not None:
-        return _REGISTRY
-    async with _REGISTRY_LOCK:
-        if _REGISTRY is None:
-            _REGISTRY = OcrRegistry()
-            await _REGISTRY.initialize()
+    if _REGISTRY is None:
+        with _REGISTRY_LOCK:
+            if _REGISTRY is None:
+                _REGISTRY = OcrRegistry()
+    # initialize() 幂等，且已经把 import + prepare() 挪进解析线程池；
+    # 不在锁内 await 它，避免"初始化排队 90s"把单例创建一起卡住。
+    await _REGISTRY.initialize()
     return _REGISTRY
 
 

@@ -105,15 +105,15 @@ def _pdf_ocr_pages_sync(
     一份扫描版 PDF 就能把整站心跳一起拖死。而"拆页 → 逐页 OCR"又是一个整体：
     拆开各挪一次线程，预算（`ocr_timeout_seconds + 30`）就盖不住全流程了。
 
-    逐页识别直接调后端的同步核心 `_recognize_sync`（`OcrBackendAdapter.recognize()`
-    在 executor 里包的就是它）。本函数已经跑在解析线程里，再 `await` 一次等于把活儿
-    甩回事件循环的默认 executor——那个池同进程还服务 embeddings/同步任务，与 offload
-    用专用池隔离阻塞工作的初衷相反；registry 至今只有 async 门面（`recognize` /
-    `recognize_text`），没有公开的同步入口，所以这里读它的 `_backends`。
+    逐页识别走 `OcrRegistry.recognize_sync()`（B0.1 加的**公开**同步入口）。
+    这里以前直接读 `registry._backends`、调 `backend._recognize_sync`——私有访问
+    没有热备降级，于是"主后端这一页识别失败"变成了"这一页作废"；异步侧
+    `recognize()` 的语义是按 paddle → easy → tesseract 换后端再试一次。
+    对审计产品来说这两者的差别就是少一页证据，现在两者一致了。
 
-    刻意没有复刻的行为：单页失败时的热备降级（`OcrRegistry._try_fallback`）——它会
-    惰性创建并 `prepare()` 其它后端、改 registry 的共享状态，把这套动作搬进解析线程
-    正是本任务要避免的共享可变对象问题。识别不出来的页与今天一致：跳过该页、整篇继续。
+    行为要点：`recognize_sync()` 永远返回 `OcrResult`（不抛），识别不出来的页
+    （所有后端都失败）仍然跳过、整篇继续——与逐文件容错同一口径，一页空白
+    不该否决整份文档；`error` 已在 registry 内部进 warning 日志。
     """
     from pdf2image import convert_from_path
 
@@ -122,28 +122,23 @@ def _pdf_ocr_pages_sync(
         first_page=1,
         last_page=max_pages,
     )
-    active_name = registry.active_backend
-    if active_name is None:
-        # 与 registry.recognize 的"无可用后端"分支一致：不识别、也不算 used_ocr
-        logger.warning("无可用 OCR 后端，跳过 PDF 逐页识别: %s", file_path)
-        return [], None
-    backend = registry._backends.get(active_name)
-    if backend is None:
-        logger.warning("OCR 后端 %s 未初始化，跳过 PDF 逐页识别", active_name.value)
-        return [], None
-
     page_texts: list[str] = []
     backend_label: str | None = None
     for img in images:
-        try:
-            r = backend._recognize_sync(img)
-        except Exception as e:
-            # 与 registry.recognize 的异常分支一致：这一页作废，整篇继续
-            logger.warning("OCR 后端 %s 调用异常: %s", active_name.value, e)
-            continue
+        r = registry.recognize_sync(img)
         if r.is_success:
             page_texts.append(r.text)
             backend_label = r.backend.value
+        elif r.error == "无可用 OCR 后端":
+            # 与 registry.recognize 的"无可用后端"分支一致：不识别、也不算 used_ocr
+            logger.warning("无可用 OCR 后端，跳过 PDF 逐页识别: %s", file_path)
+            return [], None
+        else:
+            logger.warning(
+                "PDF 第 %d 页 OCR 全部后端失败，跳过该页: %s",
+                len(page_texts) + 1,
+                r.error,
+            )
     return page_texts, backend_label
 
 

@@ -436,13 +436,19 @@ async def test_twenty_concurrent_parses_do_not_starve_the_loop(
             token = login.json()["data"]["access_token"]
             headers = {"Authorization": f"Bearer {token}"}
 
-            # 先把 OCR registry 的惰性初始化做掉：`get_ocr_registry()` 第一次会在
-            # 事件循环上 import paddleocr/easyocr/tesseract（秒级的同步导入，
-            # app/services/ocr/registry.py:90 的事，不在本任务文件范围）。
-            # 它与被测对象（"端点批量循环有没有占死 loop"）无关，不该混进测量。
-            from app.services.ocr import get_ocr_registry
+            # B0.2：这里**不再**预热 OCR registry。
+            # 旧写法要先 `await get_ocr_registry()` 把首次初始化做掉，因为
+            # `OcrRegistry.initialize()` 会在事件循环上同步 import
+            # paddleocr/easyocr/tesseract（分派 A 实测 534ms 的单次空洞），
+            # 不预热就会把一次性的装配成本算进"端点批量循环"的测量里。
+            # 现在那份同步 import 已经挪进解析线程池（见
+            # app/services/ocr/registry.py 的 initialize/_ensure_backends_sync），
+            # workaround 随之删除；反过来还要**主动**重置单例，让首次初始化真的落在
+            # 测量窗口内 —— 全量跑时 registry 很可能已被前面的用例初始化过，
+            # 不重置就等于这条断言从没覆盖过 OCR 初始化。
+            from app.services.ocr import reset_ocr_registry
 
-            await get_ocr_registry()
+            reset_ocr_registry()
 
             hb = asyncio.create_task(heartbeat())
             try:
@@ -539,6 +545,320 @@ def test_upload_batch_zip_branch_keeps_per_member_accounting(
     assert len(saved) == 1, f"落盘结果不对: {saved}"
     assert saved[0].read_text(encoding="utf-8") == "多支付工程款 1.2 万元"
     assert not list(project_dir.rglob("*恶意.exe")), "白名单外条目在磁盘上留了文件"
+
+
+# ─── Task 2 B0.1：公开的同步 OCR 入口必须带回热备降级 ───
+
+
+class _FakeOcrBackend:
+    """最小可用的假后端：只实现 registry 真正会调的那几个方法。
+
+    `prepare()` = `is_available()` + `initialize()`（见 `app/services/ocr/base.py`），
+    registry 侧只用到 `is_available` / `prepare` / `_recognize_sync`。
+    """
+
+    def __init__(self, name: Any, text: str = "", error: str | None = None) -> None:
+        self.name = name
+        self._text = text
+        self._error = error
+        self.prepared = False
+        self.calls = 0
+
+    def is_available(self) -> bool:
+        return True
+
+    def prepare(self) -> None:
+        self.prepared = True
+
+    def _recognize_sync(self, source: Any, **_kw: Any):
+        from app.services.ocr.base import OcrResult
+
+        self.calls += 1
+        if self._error:
+            raise RuntimeError(self._error)
+        return OcrResult(text=self._text, backend=self.name, confidence=0.9)
+
+    async def recognize(self, source: Any, **_kw: Any):  # pragma: no cover - 异步侧不用
+        return self._recognize_sync(source)
+
+
+def _make_registry_with_backends(
+    monkeypatch: pytest.MonkeyPatch, backends: dict[Any, _FakeOcrBackend]
+):
+    """造一个后端全部替换成假对象的 registry（不依赖本机装没装 paddleocr）。"""
+    from app.services.ocr.registry import OcrRegistry
+
+    monkeypatch.delenv("OCR_BACKEND", raising=False)
+    registry = OcrRegistry()
+    monkeypatch.setattr(registry, "_create_backend", lambda name: backends[name])
+    return registry
+
+
+def test_recognize_sync_falls_back_to_standbed_backend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B0.1：主后端失败必须**换后端重认**，不是"这一页作废"。
+
+    这是分派 A 留下的语义差：`app/api/document.py` 当时的权宜实现直接读
+    `registry._backends` 调 `backend._recognize_sync`，于是扫描件某一页识别失败
+    时那一页文本直接消失；异步侧 `recognize()` 走的是 `_try_fallback`，会按
+    paddle → easy → tesseract 激活热备再试。对审计产品而言这个差别就是
+    "少一页证据"，公开同步入口必须复刻完整语义。
+
+    本机没有装任何 OCR 后端，所以这里用假后端把降级路径真的跑一遍
+    （分派 A 关注点 4 说的"这条差异无法用现有用例覆盖"到此结束）。
+    """
+    from app.services.ocr.base import OcrBackend
+
+    primary = _FakeOcrBackend(OcrBackend.PADDLE, error="paddle 模型缺失")
+    standby = _FakeOcrBackend(OcrBackend.EASY, text="截留挪用专项资金 1200 万元")
+    last = _FakeOcrBackend(OcrBackend.TESSERACT, text="")
+    registry = _make_registry_with_backends(
+        monkeypatch,
+        {OcrBackend.PADDLE: primary, OcrBackend.EASY: standby, OcrBackend.TESSERACT: last},
+    )
+
+    result = registry.recognize_sync(b"fake-image-bytes")
+
+    assert primary.calls == 1, "主后端没有被调用，用例没测到东西"
+    assert standby.prepared is True, (
+        "主后端失败后没有惰性激活热备后端 —— 退回了分派 A 权宜实现的'作废'语义"
+    )
+    assert standby.calls == 1, f"热备后端没有被重认，降级链断了：{result.error!r}"
+    assert result.is_success is True, f"降级后仍失败: {result.error!r}"
+    assert result.text == "截留挪用专项资金 1200 万元"
+    assert result.backend == OcrBackend.EASY
+    # 统计口径与异步侧一致：主后端那次计 total，热备只加 fallbacks
+    assert registry.stats.total_calls == 1
+    assert registry.stats.failed_calls == 1
+    assert registry.stats.fallbacks == 1
+
+
+def test_recognize_sync_reports_all_backends_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """热备也救不回来时：显式 error，绝不返回"空文本 = 这一页没问题"的假成功。"""
+    from app.services.ocr.base import OcrBackend
+
+    primary = _FakeOcrBackend(OcrBackend.PADDLE, error="paddle 崩了")
+    standby = _FakeOcrBackend(OcrBackend.EASY, error="easy 也崩了")
+    last = _FakeOcrBackend(OcrBackend.TESSERACT, error="tesseract 没装")
+    registry = _make_registry_with_backends(
+        monkeypatch,
+        {OcrBackend.PADDLE: primary, OcrBackend.EASY: standby, OcrBackend.TESSERACT: last},
+    )
+
+    result = registry.recognize_sync(b"fake-image-bytes")
+
+    assert result.is_success is False
+    assert result.text == ""
+    assert result.error == "所有 OCR 后端均失败"
+    assert (primary.calls, standby.calls, last.calls) == (1, 1, 1), "降级链没走到底"
+
+
+def test_pdf_ocr_pages_sync_uses_public_recognize_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B0.1 的收口证明：`_pdf_ocr_pages_sync` 只准走公开同步入口。
+
+    假 registry 只暴露 `recognize_sync`，**没有** `_backends` / `active_backend`
+    之外的私有成员，所以权宜版实现（读 `registry._backends`、调
+    `backend._recognize_sync`）在这里直接 AttributeError —— 这条用例在修复前是红的。
+    """
+    import sys
+    import types as _types
+
+    from app.api.document import _pdf_ocr_pages_sync
+    from app.services.ocr.base import OcrBackend, OcrResult
+
+    pages = ["第一页：多计工程款", "第二页：虚列支出"]
+    seen: list[object] = []
+
+    class _PublicOnlyRegistry:
+        def recognize_sync(self, source: object, **_kw: Any) -> OcrResult:
+            seen.append(source)
+            return OcrResult(
+                text=pages[len(seen) - 1],
+                backend=OcrBackend.PADDLE,
+                confidence=0.9,
+            )
+
+    monkeypatch.setitem(
+        sys.modules,
+        "pdf2image",
+        _types.SimpleNamespace(
+            convert_from_path=lambda *_a, **_k: ["<page-1>", "<page-2>"]
+        ),
+    )
+
+    texts, backend_label = _pdf_ocr_pages_sync(
+        _PublicOnlyRegistry(), str(tmp_path / "scan.pdf"), max_pages=2
+    )
+
+    assert seen == ["<page-1>", "<page-2>"], f"逐页识别没走公开入口: {seen}"
+    assert texts == pages
+    assert backend_label == "paddle"
+
+
+def test_pdf_ocr_pages_sync_keeps_document_when_a_page_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """一页识别失败只作废那一页，其余页与整篇结果都要保住（逐文件容错的同一条线）。"""
+    import sys
+    import types as _types
+
+    from app.api.document import _pdf_ocr_pages_sync
+    from app.services.ocr.base import OcrBackend, OcrResult
+
+    responses = [
+        OcrResult(text="第一页正文", backend=OcrBackend.PADDLE),
+        OcrResult(text="", backend=OcrBackend.NONE, error="所有 OCR 后端均失败"),
+        OcrResult(text="第三页正文", backend=OcrBackend.PADDLE),
+    ]
+
+    class _OnePageFailsRegistry:
+        def __init__(self) -> None:
+            self.n = 0
+
+        def recognize_sync(self, source: object, **_kw: Any) -> OcrResult:
+            r = responses[self.n]
+            self.n += 1
+            return r
+
+    monkeypatch.setitem(
+        sys.modules,
+        "pdf2image",
+        _types.SimpleNamespace(convert_from_path=lambda *_a, **_k: ["p1", "p2", "p3"]),
+    )
+
+    texts, backend_label = _pdf_ocr_pages_sync(
+        _OnePageFailsRegistry(), str(tmp_path / "scan.pdf"), max_pages=3
+    )
+
+    assert texts == ["第一页正文", "第三页正文"], f"失败页把整篇拖下去了: {texts}"
+    assert backend_label == "paddle"
+
+
+async def test_registry_initialize_does_not_block_the_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B0.2：`initialize()` 的后端准备（同步 import + prepare）不得再压在事件循环上。
+
+    判据不是"初始化跑成功了"——那对本缺陷完全无感。这里钉两件事：
+      1. `prepare()` 真的落在 **解析池线程**里（线程名以 "parse" 开头），
+         修复前它就是 `MainThread`；
+      2. 一次 0.3s 的准备期间心跳照常跳、且不出现 >200ms 空洞，
+         修复前 0.3s 是把循环一次性占死（分派 A 实测真实 import 是 534ms 量级）。
+
+    用假后端把准备做慢，是为了不让用例成败取决于本机装没装 paddleocr：
+    真实的 `is_available()` 在未安装时只是一次快速 ImportError，
+    拿它量"有没有阻塞"会得到一条恒绿的假用例。
+    """
+    from app.services.ocr.base import OcrBackend
+    from app.services.ocr.registry import OcrRegistry
+
+    worker_threads: list[str] = []
+
+    class _SlowBackend(_FakeOcrBackend):
+        def prepare(self) -> None:
+            worker_threads.append(threading.current_thread().name)
+            time.sleep(0.3)          # 真实的 import + 模型加载就是这个量级
+            self.prepared = True
+
+    monkeypatch.delenv("OCR_BACKEND", raising=False)
+    registry = OcrRegistry(priority=[OcrBackend.PADDLE, OcrBackend.EASY])
+    backends = {
+        OcrBackend.PADDLE: _SlowBackend(OcrBackend.PADDLE, text="正文"),
+        OcrBackend.EASY: _SlowBackend(OcrBackend.EASY, text="正文"),
+    }
+    monkeypatch.setattr(registry, "_create_backend", lambda name: backends[name])
+
+    stamps: list[float] = []
+    stop = asyncio.Event()
+
+    async def heartbeat() -> None:
+        while not stop.is_set():
+            await asyncio.sleep(0.01)
+            stamps.append(time.perf_counter())
+
+    task = asyncio.create_task(heartbeat())
+    try:
+        await registry.initialize()
+    finally:
+        stop.set()
+        await task
+
+    assert worker_threads, "后端 prepare() 根本没被执行，用例没测到东西"
+    assert worker_threads[0].startswith("parse"), (
+        f"OCR 后端准备仍在事件循环线程上做，线程名: {worker_threads[0]}"
+    )
+    ticks = len(stamps)
+    assert ticks >= 15, f"0.3s 的准备工作占死了循环：心跳只跳了 {ticks} 次"
+    gaps = sorted(
+        (stamps[i] - stamps[i - 1] for i in range(1, len(stamps))), reverse=True
+    )
+    long_gaps = [g for g in gaps if g > 0.2]
+    assert not long_gaps, (
+        f"OCR 初始化仍在事件循环上跑：{len(long_gaps)} 个 >200ms 空洞，"
+        f"最长 {gaps[0] * 1000:.0f}ms"
+    )
+
+
+async def test_initialize_from_a_parse_thread_does_not_queue_a_second_slot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """解析线程里自建的临时 loop 调 `initialize()` 时，不许再去排解析池的第二个槽。
+
+    这是本轮最容易自己踩的坑：`app/services/bank_flow_analyzer.py:517,540` 与
+    `app/services/bid_doc_parser.py` 都会在线程里 `asyncio.run(...)`，那种线程
+    **已经**占着 `parse_max_workers` 的一个槽；若 `initialize()` 无脑再
+    `run_blocking` 一次，就变成"持有一个槽位、等另一个槽位"，
+    `parse_max_workers=4` 时 4 个并发即自锁（等到超时才散）。
+    判据因此不是"跑没跑在线程里"，而是**嵌套排队次数必须为 0**。
+    """
+    from app.core import offload
+    from app.services.ocr import registry as registry_module
+    from app.services.ocr.base import OcrBackend
+    from app.services.ocr.registry import OcrRegistry
+
+    nested_submissions = {"count": 0}
+    real_run_blocking = registry_module.run_blocking
+
+    async def _spy(fn: Any, *args: Any, **kwargs: Any) -> Any:
+        if threading.current_thread().name.startswith("parse"):
+            nested_submissions["count"] += 1
+        return await real_run_blocking(fn, *args, **kwargs)
+
+    monkeypatch.setattr(registry_module, "run_blocking", _spy)
+    monkeypatch.delenv("OCR_BACKEND", raising=False)
+
+    seen: dict[str, str] = {}
+
+    class _RecordingBackend(_FakeOcrBackend):
+        def prepare(self) -> None:
+            seen["thread"] = threading.current_thread().name
+            self.prepared = True
+
+    registry = OcrRegistry(priority=[OcrBackend.PADDLE])
+    monkeypatch.setattr(
+        registry, "_create_backend", lambda name: _RecordingBackend(OcrBackend.PADDLE, text="x")
+    )
+
+    def drive_inside_worker() -> str:
+        async def _inner() -> None:
+            await registry.initialize()
+
+        asyncio.run(_inner())
+        return seen.get("thread", "<prepare 没执行>")
+
+    where = offload._get_pool().submit(drive_inside_worker).result(timeout=30)
+
+    assert where.startswith("parse"), f"prepare 没落在调用方所在线程: {where}"
+    assert registry._initialized is True
+    assert nested_submissions["count"] == 0, (
+        "解析线程里又排了一次解析池：槽位嵌套，4 个并发就能把解析池锁死"
+    )
+
 
 
 
