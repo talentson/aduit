@@ -361,9 +361,22 @@ def test_knowledge_upload_skips_bad_file_and_keeps_good(
     results = {i["filename"]: i for i in data["items"]}
     assert "规定.txt" in results and "法规.docx" in results
     assert results["规定.txt"]["status"] == "created"
-    assert results["法规.docx"]["status"] in ("skipped", "error")
-    assert "模拟解析崩溃" in results["法规.docx"]["reason"]
-    assert any("模拟解析崩溃" in e for e in data["errors"])
+    # C3.2：这里原来写的是 `status in ("skipped", "error")` —— "两个都接受"恰好会放过
+    # 它最该拦的那次回归。本端点有两条不同的记账路径：
+    #   `except AppError`（`app/api/knowledge.py:943-956`）→ status="skipped"
+    #     + reason="解析失败: {pe.message}"，这是这个端点既有的 skip/reason 契约；
+    #   通用 `except Exception`（`app/api/knowledge.py:991-998`）→ status="error"
+    #     + reason=str(e)。503 形状的解析失败一旦落进后者，运维读到的是
+    #     "未知上传故障"而不是"这份文件的解析服务不可用"，可恢复性判断随之失真。
+    # 所以钉死成 skipped 那一条，并把 reason 全文与 errors 的点名条目一起钉住。
+    assert results["法规.docx"]["status"] == "skipped", (
+        "解析失败（503）必须走 knowledge 既有的 skip/reason 记账，"
+        f"不许退化成通用 except Exception 的 error 分支：实际 {results['法规.docx']}"
+    )
+    assert results["法规.docx"]["reason"] == "解析失败: 模拟解析崩溃"
+    assert "法规.docx: 模拟解析崩溃" in data["errors"], (
+        f"errors 里必须带上『文件名: 原因』这条点名记账：{data['errors']}"
+    )
 
 
 # ─── Task 2 Step 1：端点层的批量循环不得占死事件循环 ───
