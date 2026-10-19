@@ -656,6 +656,65 @@ async def test_zero_results_say_whether_the_index_is_dead_or_just_empty(
     assert d_dead["index_state"] != d_empty["index_state"], "空索引与死索引长成一个答案"
 
 
+# ─── F-2：`vector_used` 不得跨请求假阳性 ───
+
+
+async def test_empty_query_does_not_inherit_the_previous_requests_vector_hits(
+    stub_chroma: StubClient, hash_provider: Any, fresh_seed: None, client, auth_headers
+) -> None:
+    """复位点必须在**请求入口**，不在 `_try_vector_search` 里。
+
+    `search()` 有一条 `if not query or not query.strip(): return []` 的早退，
+    而复位原来写在 `_try_vector_search` 内 —— 早退绕过它，消费点
+    `app/api/knowledge.py` 又无条件把 `(svc.last_search_vector_hits() or 0) > 0`
+    写进响应体，于是**空 query 的请求拿到的是上一位请求的向量命中数**。
+    这个字段本轮刚从"带外轮询"升格成"每请求契约字段"，复位点必须跟着上移。
+    4 个检索入口里 `/regulation/{issue_category}` 传的就是可能为空的类别串。
+    """
+    title = "预算法第十四条"
+    content = "专项资金不得截留挪用，第 42 条，责令退回并追究责任人责任。"
+    r = client.post(
+        "/api/v1/knowledge/items",
+        headers=auth_headers,
+        json={"title": title, "content": content, "category": "regulation"},
+    )
+    assert r.status_code == 200, r.text[:300]
+
+    vs = get_container().vector_store()
+    await vs.aclose()
+    await vs.initialize()
+    rr = client.post("/api/v1/knowledge/reindex", headers=auth_headers)
+    assert rr.status_code == 200, rr.text[:400]
+
+    # 第 1 次：正常查询，向量一路确实有命中
+    first = client.get(
+        "/api/v1/knowledge/search",
+        headers=auth_headers,
+        params={"query": f"{title}\n{content}", "top_k": 10},
+    )
+    assert first.status_code == 200, first.text[:400]
+    d1 = first.json()["data"]
+    assert d1["vector_used"] is True, f"前提没了：第一次就没走向量一路 {d1}"
+
+    # 第 2 次：空 keyword 的请求（`/regulations` 的 `keyword` 默认为空串）
+    second = client.get("/api/v1/knowledge/regulations", headers=auth_headers)
+    assert second.status_code == 200, second.text[:400]
+    d2 = second.json()["data"]
+    assert d2["total"] == 0, d2
+    assert d2["vector_used"] is False, (
+        f"空 query 的请求继承了上一位请求的向量命中数：{d1} → {d2}"
+    )
+
+    # 纯空白同样算空请求
+    third = client.get(
+        "/api/v1/knowledge/issues", headers=auth_headers, params={"keyword": "   "}
+    )
+    assert third.status_code == 200, third.text[:400]
+    d3 = third.json()["data"]
+    assert d3["total"] == 0, d3
+    assert d3["vector_used"] is False, f"纯空白 query 也绕过了复位：{d1} → {d3}"
+
+
 def test_search_response_fields_are_backward_compatible() -> None:
     """新字段必须是可选的：旧调用方只给 total/results 也不能破。"""
     from app.api.schemas import KnowledgeSearchResponse

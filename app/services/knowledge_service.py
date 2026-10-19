@@ -153,9 +153,11 @@ class KnowledgeService:
         `vector_used` + `index_state`，调用方才不用靠轮询 `/stats` 猜。
         与 `_last_vector_error` 同族：服务实例是容器单例，并发下不保证与本次请求
         严格一一对应，因此它只用于解释"这次为什么是这个结果"，不作授权/计费依据。
+
+        **复位不在这里做**（修复轮 1 / F-2）：本函数曾经是第一现场，于是
+        `search()` 的早退路径（空 query）根本走不到它，单例上的旧值被下一位请求读走。
+        复位点现在在 `search()` 入口。
         """
-        self._last_vector_error = None
-        self._last_vector_hits = None
         if self.vector_store is None:
             self._last_vector_error = "vector_store 未注入"
             logger.warning("向量检索跳过：%s（本次检索只有关键词/BM25 一路）", self._last_vector_error)
@@ -475,7 +477,15 @@ class KnowledgeService:
           2. BM25检索(内存索引,关键词匹配)
           3. RRF融合排序
           4. DB兜底(当BM25索引为空时)
+
+        复位点（修复轮 1 / F-2）：`_last_vector_hits` / `_last_vector_error` 在**这条
+        请求进入时**就清零，任何早退路径（含下面那条空 query 的 `return []`）都在
+        复位之后才返回。消费点 `app/api/knowledge.py::_do_search` 无条件把
+        `(svc.last_search_vector_hits() or 0) > 0` 写进响应的 `vector_used`，而服务实例
+        是容器单例 —— 复位晚一步，空 query 的请求就把上一位请求的向量命中数当成自己的。
         """
+        self._last_vector_error = None
+        self._last_vector_hits = None
         if not query or not query.strip():
             return []
 

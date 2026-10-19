@@ -98,6 +98,11 @@ class KnowledgeSearchResponse(BaseModel):
         注意它与 `_last_vector_error` 同族，是服务实例上的诊断记录（容器单例，
         并发下不保证与本次请求严格一一对应），所以它适合用来解释"为什么结果为空"，
         不适合当成授权或计费依据。
+        **复位在请求入口**（Phase 2 Task 4 修复轮 1 / F-2）：`KnowledgeService.search()`
+        一进来就把它清零，所以连"空 query / 纯空白 query"这类早退请求也不会把
+        上一位请求的命中数读成自己的。空 query 的响应因此是
+        `vector_used=false` + `index_state` 照实报（"这次没用向量"与"索引是死的"
+        仍然是两件事）。
     """
 
     total: int
