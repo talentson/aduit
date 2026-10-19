@@ -600,8 +600,15 @@ async def test_search_returns_the_written_item_with_a_score(
         f"刚写进索引的条目被自己检索不回来：{[h['id'] for h in data['results']]}"
     )
     hit = next(h for h in data["results"] if h["id"] == item_id)
+    # 评审 Minor 7：`isinstance(score, (int,float))` 连 `0.0` 都算过 —— 这是新字段
+    # 唯一的端点级正向断言，必须真断。这里的量纲是 RRF 融合分（`_rrf_fuse`：
+    # bm25_weight/(k+rank+1) + vector_weight/(k+rank+1)），所以它是**正的小数**，
+    # 既不许是 0（等于"这条没有任何依据地排在前面"），也不该超过一条权重的和。
     assert isinstance(hit["score"], (int, float)), hit
-    assert data["index_state"] in ("healthy", "empty", "degraded", "unavailable"), data
+    assert 0.0 < hit["score"] <= 1.0, f"分数不在本仓库检索给得出的量纲里：{hit}"
+    # 前提是一次**刚成功的 reindex**，所以 `in ("healthy","empty",...)` 这种
+    # 同义反复没有意义（评审 Minor 7）：应当就是 healthy。
+    assert data["index_state"] == "healthy", data
     assert data["vector_used"] is True, f"命中的是关键词一路，向量这一路没参与：{data}"
 
 
