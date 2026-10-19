@@ -949,3 +949,126 @@ class KnowledgeService:
             "collection_count": collection_count,
             "mismatch": mismatch,
         }
+
+    async def verify_vector_consistency(
+        self, *, sample_size: int = 5, top_k: int = 5
+    ) -> dict[str, int]:
+        """DB ↔ 向量索引 的一致性核对（Task 4 / N15）。
+
+        返回 `{db_count, collection_count, missing, extra, sampled, sample_missing, mismatch}`：
+
+          - `db_count`：`knowledge_items` 的实际条数；
+          - `collection_count`：collection 的条数，**当场读**（`state()["count"]` 是
+            写后刷新的缓存值，核对时信它就是把"上次写入时的样子"当成"现在"）；
+            -1 = 读不出来（索引坏），0 = 索引空，仍是两个不同答案；
+          - `missing`：DB 有而索引没有的条数；`collection_count < 0` 时 = `db_count`
+            （条数都读不出来，没有任何一条核对得上，不许写成 0）；
+          - `extra`：索引有而 DB 没有的条数（陈旧向量，方向与 missing 相反）；
+          - `sampled` / `sample_missing`：按 id 排序取前 `sample_size` 条，用**每条自己的
+            文本**去检索，看它自己有没有出现在结果里（自检索命中）。条数对得上但内容
+            错位/写串了 id 时，只有这一项能发现。取"自己的文本"而不是随机查询，是为了
+            让这条判断在哈希嵌入与语义嵌入下都成立：同一串文本的向量必然离自己最近。
+          - `mismatch`：`missing + extra + sample_missing`。
+
+        核对通过的判据是 **`mismatch == 0` 且 `collection_count >= 0`**，只看 `mismatch`
+        会把"条数根本读不出来"当成"全对"。失败原因写进 `_last_vector_error`
+        （`/stats`、`/health` 读得到），本函数只报告数字，不抛 —— 它存在的意义就是把
+        "到底差几条"摊开给人看。
+        """
+        from sqlalchemy import select
+
+        from app.infrastructure.database import get_session_context
+        from app.infrastructure.models import KnowledgeItem
+
+        result = {
+            "db_count": 0,
+            "collection_count": -1,
+            "missing": 0,
+            "extra": 0,
+            "sampled": 0,
+            "sample_missing": 0,
+            "mismatch": 0,
+        }
+        failures: list[str] = []
+
+        try:
+            vs = self._get_vector_store()
+        except VectorUnavailable as e:
+            vs = None
+            failures.append(f"向量库句柄不可得：{e.message}")
+
+        # ─── 索引条数：当场读，不用缓存 ───
+        if vs is not None:
+            refresh = getattr(vs, "_refresh_count", None)
+            if callable(refresh):
+                try:
+                    await refresh()
+                except Exception as e:  # noqa: BLE001 - 刷新失败也要继续核对，但必须留痕
+                    failures.append(f"条数刷新失败：{type(e).__name__}: {e}")
+                    logger.error(
+                        "一致性核对时 collection 条数刷新失败: %s", e, exc_info=True
+                    )
+            else:
+                failures.append("向量库未提供 _refresh_count()，条数取的是上次写入后的缓存值")
+                logger.warning("%s", failures[-1])
+            result["collection_count"] = int(self._vector_state().get("count", -1))
+
+        # ─── DB 条数与抽样 ───
+        rows: list[tuple[str, str]] = []
+        async with get_session_context() as session:
+            db_result = await session.execute(
+                select(KnowledgeItem.id, KnowledgeItem.title, KnowledgeItem.content).order_by(
+                    KnowledgeItem.id
+                )
+            )
+            for ki_id, title, content in db_result.all():
+                rows.append((str(ki_id), f"{title}\n{content or ''}"))
+
+        result["db_count"] = len(rows)
+        if result["collection_count"] < 0:
+            result["missing"] = result["db_count"]
+            failures.append(
+                f"collection 条数读不出来（-1）：{result['db_count']} 条全部无法核对"
+            )
+        else:
+            result["missing"] = max(0, result["db_count"] - result["collection_count"])
+            result["extra"] = max(0, result["collection_count"] - result["db_count"])
+
+        for ki_id, text in rows[: max(0, int(sample_size))]:
+            if vs is None:
+                result["sampled"] += 1
+                result["sample_missing"] += 1
+                continue
+            result["sampled"] += 1
+            try:
+                hits = await vs.search(text, top_k=max(1, int(top_k)))
+            except VectorUnavailable as e:
+                result["sample_missing"] += 1
+                failures.append(f"抽样检索不可用（id={ki_id}）：{e.message}")
+                logger.error("一致性核对抽样失败(id=%s): %s", ki_id, e.message)
+                continue
+            except Exception as e:  # noqa: BLE001 - 单条抽样失败不中断核对，但必须记账
+                result["sample_missing"] += 1
+                failures.append(f"抽样检索异常（id={ki_id}）：{type(e).__name__}: {e}")
+                logger.error("一致性核对抽样异常(id=%s): %s", ki_id, e, exc_info=True)
+                continue
+            if ki_id not in {str(h.get("id", "")) for h in hits}:
+                result["sample_missing"] += 1
+                failures.append(f"抽样条目没被自己检索到（id={ki_id}）：索引里可能缺它或串了内容")
+                logger.error("%s", failures[-1])
+
+        result["mismatch"] = (
+            result["missing"] + result["extra"] + result["sample_missing"]
+        )
+        self._last_vector_error = "; ".join(failures) if failures else None
+        logger.info(
+            "向量索引一致性核对: db=%d collection=%d 缺=%d 多=%d 抽样=%d 抽样落空=%d → 不一致 %d 条",
+            result["db_count"],
+            result["collection_count"],
+            result["missing"],
+            result["extra"],
+            result["sampled"],
+            result["sample_missing"],
+            result["mismatch"],
+        )
+        return result

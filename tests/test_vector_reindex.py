@@ -333,3 +333,124 @@ async def test_reindex_endpoint_returns_counts_when_consistent(
     assert data["requested"] == data["written"] == total, data
     assert data["collection_count"] == total, data
     assert data["mismatch"] == 0, data
+
+
+# ─── Step 4 前半：DB ↔ 索引 的一致性核对（verify_vector_consistency）───
+
+
+def _load_reindex_script() -> Any:
+    """按路径加载 `scripts/reindex_only.py`（`scripts` 不是包）。
+
+    模块级只有 `sys.path.insert` + `setup_logging(...)`（实测只装 StreamHandler，
+    不落文件），`main()` 有 `__main__` 守卫，所以导入不会碰 `data/`。
+    """
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parent.parent / "scripts" / "reindex_only.py"
+    spec = importlib.util.spec_from_file_location("reindex_only_under_test", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+async def test_verify_consistency_reports_missing_and_sample_gaps(
+    stub_chroma: StubClient, hash_provider: Any
+) -> None:
+    """写入被"接受"却一条没落进去：条数级（missing）和抽样级（sample_missing）都要看见。"""
+    await _seed_items(3)
+    await _ready_store(stub_chroma)
+    stub_chroma.collection.accepts_writes = False
+    svc = get_container().knowledge_service()
+    await svc.sync_all_vectors()
+
+    result = await svc.verify_vector_consistency(sample_size=3)
+    assert set(result) >= {
+        "db_count", "collection_count", "missing", "extra", "sampled", "sample_missing", "mismatch",
+    }, result
+    assert result["db_count"] == 3, result
+    assert result["collection_count"] == 0, result
+    assert result["missing"] == 3, result
+    assert result["sampled"] == 3, result
+    assert result["sample_missing"] == 3, result
+    assert result["mismatch"] > 0, result
+
+
+async def test_verify_consistency_is_clean_after_a_matching_sync(
+    stub_chroma: StubClient, hash_provider: Any
+) -> None:
+    """核对通过时每一项都是 0 —— 这才允许 `/reindex` 说 ok。"""
+    await _seed_items(3)
+    await _ready_store(stub_chroma)
+    svc = get_container().knowledge_service()
+    counts = await svc.sync_all_vectors()
+    assert counts["mismatch"] == 0, counts
+
+    result = await svc.verify_vector_consistency(sample_size=2)
+    assert result["db_count"] == result["collection_count"] == 3, result
+    assert result["missing"] == 0, result
+    assert result["extra"] == 0, result
+    assert result["sampled"] == 2, result
+    assert result["sample_missing"] == 0, result
+    assert result["mismatch"] == 0, result
+
+
+async def test_verify_consistency_detects_stale_index_entries(
+    stub_chroma: StubClient, hash_provider: Any
+) -> None:
+    """索引里留着 DB 已经没有了的条目（陈旧向量）也是不一致，方向与 missing 相反。"""
+    await _seed_items(2)
+    vs = await _ready_store(stub_chroma)
+    svc = get_container().knowledge_service()
+    await svc.sync_all_vectors()
+
+    stub_chroma.collection.records["deadbeef-0000-0000-0000-000000000000"] = {
+        "document": "早就删掉的条目\n但它还在索引里",
+        "metadata": {"title": "早就删掉的条目", "category": "regulation"},
+        "embedding": [0.0] * 383 + [1.0],
+    }
+    assert vs.state()["count"] == 2, "state() 的 count 是写后的缓存值，直接改桩不该动它"
+
+    result = await svc.verify_vector_consistency(sample_size=1)
+    assert vs.state()["count"] == 3, (
+        "核对必须**当场读**条数：拿缓存值核对等于没核对"
+    )
+    assert result["extra"] == 1, result
+    assert result["missing"] == 0, result
+    assert result["mismatch"] > 0, result
+
+
+async def test_verify_consistency_reports_unreadable_count_as_broken(
+    stub_chroma: StubClient, hash_provider: Any
+) -> None:
+    """`count()` 读不出来（-1）时不许把 missing 当 0：全部条目都没核对上。"""
+    await _seed_items(2)
+    await _ready_store(stub_chroma)
+    svc = get_container().knowledge_service()
+    await svc.sync_all_vectors()
+
+    stub_chroma.collection.count_raises = True
+    result = await svc.verify_vector_consistency(sample_size=1)
+    assert result["collection_count"] == -1, result
+    assert result["missing"] == result["db_count"] == 2, result
+    assert result["mismatch"] > 0, result
+    assert svc._last_vector_error, "核对失败必须留在 _last_vector_error 里（/stats 读得到）"
+
+
+def test_reindex_only_script_exit_codes() -> None:
+    """脚本与端点复用同一条核对：不一致就非零退出，不许 `exit 0` + 漂亮数字。"""
+    module = _load_reindex_script()
+    counts = {"requested": 3, "written": 3, "collection_count": 3, "mismatch": 0}
+    verify = {
+        "db_count": 3, "collection_count": 3, "missing": 0, "extra": 0,
+        "sampled": 1, "sample_missing": 0, "mismatch": 0,
+    }
+    assert module.exit_code(counts, verify) == 0
+    assert module.exit_code({**counts, "mismatch": 1}, verify) != 0
+    assert module.exit_code(counts, {**verify, "missing": 1}) != 0
+    assert module.exit_code(counts, {**verify, "sample_missing": 1}) != 0
+    # collection 条数读不出来（-1）= 索引是坏的，不是空的 → 也要非零
+    assert module.exit_code({**counts, "collection_count": -1}, verify) != 0
+    assert callable(module.main), "main() 必须把退出码返回给 __main__ 的 SystemExit"
+
