@@ -263,23 +263,6 @@ async def get_cache_dep():
     return get_container().cache()
 
 
-async def get_embedding_health() -> dict:
-    """Embedding 健康检查 - 真实检查 vector store 状态。"""
-    try:
-        from app.core.container import get_container
-        container = get_container()
-        if not container.has("vector_store"):
-            return {"status": "unavailable", "message": "vector_store not registered"}
-        vs = container.vector_store()
-        if vs is None:
-            return {"status": "unavailable", "message": "vector_store is None"}
-        if not getattr(vs, "_initialized", False):
-            return {"status": "initializing", "message": "vector_store not yet initialized"}
-        return {"status": "ready", "backend": getattr(vs, "_backend", "unknown")}
-    except Exception as e:
-        return {"status": "error", "message": str(e)}
-
-
 async def get_llm_health() -> dict:
     """LLM 健康检查 - 真实检查 LLM manager 状态。"""
     try:
@@ -324,6 +307,5 @@ __all__ = [
     "get_evidence_service",
     "get_document_service",
     "get_cache_dep",
-    "get_embedding_health",
     "get_llm_health",
 ]

@@ -511,9 +511,54 @@ def test_health_embedding_check_uses_state_not_initialized_flag() -> None:
             }
         )
     )
-    s2 = HealthChecker(container=healthy)._check_embedding()
-    assert s2.status == "ready"
-    assert s2.details["count"] == 3524
+    st2 = HealthChecker(container=healthy)._check_embedding()
+    assert st2.status == "ready"
+    assert st2.details["count"] == 3524
+
+
+async def test_no_residual_health_reader_can_claim_ready_for_a_dead_index() -> None:
+    """F-1：`app/api/deps.py` 的 `get_embedding_health()` 是本仓库**最后一处**
+    会谎报向量健康状态的读点（`health.py` 在 Task 3 已改读 `state()`）。
+
+    它的两条谎：
+      - `_initialized=True` 只说明"试过"，试过且失败同样是 True → 死索引报 ready；
+      - `getattr(vs, "_backend", "unknown")`：`ChromaVectorStore` 根本没有这个属性，
+        所以 backend 永远是 "unknown"（R1 同族：读一个不存在的真值来源）。
+
+    收口 = 删掉整个函数。留着它，形状上就等于"向量健康有两条路可读"，Task 4 与
+    后续实现者会有一条不需要接线 `state()` 的退路 —— 这与 Task 3 删
+    `_HashEmbeddingFunction` 同规（计划里写明了"留着会被读成有两条路"）。
+    """
+    from app.api import deps as deps_module
+    from app.core.health import HealthChecker
+    from app.infrastructure.vector.store import ChromaVectorStore
+
+    assert getattr(deps_module, "get_embedding_health", None) is None, (
+        "deps 里仍暴露 get_embedding_health：那条 `_initialized → ready` 的谎还没消"
+    )
+    assert "get_embedding_health" not in deps_module.__all__, (
+        "__all__ 仍在对外承诺一个不该存在的健康读点"
+    )
+    # `_backend` 没有真值来源 —— 把这条误用永久钉死在类型上，而不只在注释里。
+    assert not hasattr(ChromaVectorStore, "_backend"), ChromaVectorStore.__dict__.keys()
+
+    # 唯一的向量健康读点必须把 available=False 说成不可用，而不是 ready/unknown。
+    dead = _StubContainer(
+        _StubStore(
+            {
+                "available": False,
+                "initialized": True,
+                "embedding": "unbuilt:auto",
+                "count": -1,
+                "last_error": "boom",
+            }
+        )
+    )
+    st = HealthChecker(container=dead)._check_embedding()
+    assert st.status == "unavailable", st
+    assert st.details["last_error"] == "boom", st.details
+    assert "ready" not in {st.status, *(v for v in st.details.values() if isinstance(v, str))}
+    assert "unknown" not in {v for v in st.details.values() if isinstance(v, str)}, st.details
 
 
 # ─── E. 交接：文本知识必须真能走到向量库 ───
