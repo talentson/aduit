@@ -4,20 +4,30 @@
   - OCR 后端: PaddleOCR 优先,降级到 EasyOCR/Tesseract
     (详见 app.services.ocr 模块)
   - 流式大小校验:分块读取,超限立即抛错
-  - 统一文本提取入口:支持 str 路径 / BytesIO
-  - 容错优先:任何依赖缺失都降级为空字符串 + 警告日志
+  - 统一文本提取入口:支持 str 路径 / BytesIO / bytes / Path
+  - 所有同步解析(逐页 pdfplumber、python-docx、pandas、LibreOffice 子进程、落盘 IO)
+    一律经 `app.core.offload.run_blocking` 挪出事件循环,见 docs/KNOWN_GAPS.md P2-1
+  - 依赖缺失导致的"格式不可用"仍降级为提示文本 + 警告日志;但**解析超时、
+    解析抛错、OCR 兜底失败一律显式抛 ServiceError(HTTP 503)**,
+    不再返回空串——空串读起来像"这份文档没问题"
 """
 from __future__ import annotations
 
-import asyncio
+import tempfile
 from pathlib import Path
 from typing import BinaryIO, Union
 
 from app.core.config import get_settings
+from app.core.errors import ServiceError
 from app.core.logging import get_logger
+from app.core.offload import run_blocking, unavailable_error
 from app.services.ocr import get_ocr_registry
+from app.services.ocr.base import OcrInput
 
 logger = get_logger("audit.document")
+
+# PDF 扫描件 OCR 兜底的页数上限(与旧 _parse_pdf_with_ocr 的 first_page/last_page 一致)。
+PDF_OCR_MAX_PAGES = 10
 
 
 class DocumentService:
@@ -65,7 +75,8 @@ class DocumentService:
             chunks.append(chunk)
 
         content = b"".join(chunks)
-        file_path.write_bytes(content)
+        # 读进内存后，落盘这件事本身也是阻塞 IO
+        await run_blocking(file_path.write_bytes, content, label="save_upload")
 
         return {
             "id": file_id,
@@ -104,38 +115,58 @@ class DocumentService:
         try:
             if suffix == ".txt":
                 return path.read_text(encoding="utf-8", errors="replace")
-            elif suffix == ".csv":
-                return self._extract_csv_text(path)
             elif suffix == ".md":
                 return path.read_text(encoding="utf-8", errors="replace")
+            elif suffix == ".csv":
+                return await run_blocking(self._extract_csv_text, path, label="csv")
             elif suffix == ".json":
-                return self._extract_json_text(path)
+                return await run_blocking(self._extract_json_text, path, label="json")
             elif suffix == ".xml":
-                return self._extract_xml_text(path)
+                return await run_blocking(self._extract_xml_text, path, label="xml")
             elif suffix == ".pdf":
-                return self._parse_pdf(str(path))
+                text = await run_blocking(
+                    self._extract_pdf_text_sync, str(path), label="pdf"
+                )
+                if not text.strip():
+                    # 没有文本层 → 扫描件，只能靠 OCR。这一步必须在异步侧做：
+                    # 旧实现在同步函数里 asyncio.new_event_loop()，在已运行的循环里
+                    # 必然抛错，然后被 except 吞掉，于是这条兜底永远返回空串。
+                    text = await self._ocr_pdf_pages_async(path)
+                return text
             elif suffix in (".docx", ".doc"):
-                return self._extract_docx_text(path)
+                return await run_blocking(self._extract_docx_text, path, label="docx")
             elif suffix in (".xlsx", ".xls"):
-                return self._extract_excel_text(path)
+                return await run_blocking(self._extract_excel_text, path, label="excel")
             elif suffix in (".pptx", ".ppt"):
-                return self._extract_pptx_text(path)
+                return await run_blocking(self._extract_pptx_text, path, label="pptx")
             elif suffix in (".html", ".htm"):
-                return self._extract_html_text(path)
+                return await run_blocking(self._extract_html_text, path, label="html")
             elif suffix == ".rtf":
-                return self._extract_rtf_text(path)
+                return await run_blocking(self._extract_rtf_text, path, label="rtf")
             elif suffix in (".ods", ".odt", ".odp"):
-                return self._extract_opendocument_text(path)
+                return await run_blocking(
+                    self._extract_opendocument_text, path, timeout=120.0, label="opendocument"
+                )
             elif suffix == ".epub":
-                return self._extract_epub_text(path)
+                return await run_blocking(self._extract_epub_text, path, label="epub")
             elif suffix in (".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".tif", ".webp", ".svg"):
                 return await self._parse_image(str(path))
             else:
                 logger.warning("Unsupported file type: %s", suffix)
                 return ""
+        except ServiceError:
+            # 超时/解析失败/OCR 失败的显式信号绝不就地咽掉（P2-1 的那条吞异常就是这里）
+            raise
         except Exception as e:
-            logger.error("Text extraction failed for %s: %s", source, e)
-            return ""
+            logger.warning(
+                "Text extraction failed for %s: %s（调用方会收到显式失败而不是空串）", source, e,
+                exc_info=True,
+            )
+            raise unavailable_error(
+                "document_parse",
+                f"文档解析失败（{suffix or '未知格式'}）：{e}",
+                details={"label": suffix or "unknown"},
+            ) from e
 
     # ─── 解析器(原样) ───
     def _extract_docx_text(self, path: Path) -> str:
@@ -400,6 +431,45 @@ class DocumentService:
             logger.warning("EPUB 解析失败: %s", e)
             return ""
 
+    async def _ocr_image_async(self, image: OcrInput) -> str:
+        """异步 OCR 的唯一入口（P2-1 的新接口，取代同步侧的 new_event_loop 兜底）。
+
+        `image` 可以是图片字节、PIL 图像或路径（`OcrInput`，各后端都吃这套）。
+        OCR 报错误（后端不可用 / 识别抛错）时**显式抛 ServiceError(503)**，
+        而不是返回空串；识别成功但页面确实没有文字时返回 ""（这是结果，不是故障）。
+        """
+        registry = await get_ocr_registry()
+        result = await registry.recognize(image)
+        if result.error:
+            logger.warning(
+                "OCR 识别失败 (backend=%s): %s", result.backend.value, result.error
+            )
+            raise unavailable_error(
+                "document_ocr",
+                f"文档 OCR 识别失败（backend={result.backend.value}）：{result.error}",
+                details={"backend": result.backend.value},
+            )
+        logger.info(
+            "OCR 识别成功 (backend=%s, conf=%.2f, duration=%.0fms, chars=%d)",
+            result.backend.value, result.confidence,
+            result.duration_ms, len(result.text),
+        )
+        return result.text
+
+    async def _ocr_or_fail(self, image: OcrInput, label: str) -> str:
+        """`_ocr_image_async` 的调用护栏：任何异常都翻成显式 503，绝不咽掉。"""
+        try:
+            return await self._ocr_image_async(image)
+        except ServiceError:
+            raise
+        except Exception as e:
+            logger.error("OCR 调用异常（%s）: %s", label, e, exc_info=True)
+            raise unavailable_error(
+                "document_ocr",
+                f"文档 OCR 调用失败（{label}）：{e}",
+                details={"label": label},
+            ) from e
+
     async def _parse_image(self, file_path: str) -> str:
         """OCR 图片 - 使用统一 OCR 门面,自动按优先级选择后端(PaddleOCR > EasyOCR > Tesseract)。
 
@@ -408,76 +478,93 @@ class DocumentService:
           - 后端不可用时自动降级
           - 进程级单例复用 reader,避免重复加载模型
         """
-        try:
-            registry = await get_ocr_registry()
-            result = await registry.recognize(file_path)
-            if result.error:
-                logger.warning(
-                    "OCR 识别失败 (backend=%s): %s",
-                    result.backend.value, result.error,
-                )
-            else:
-                logger.info(
-                    "OCR 识别成功 (backend=%s, conf=%.2f, duration=%.0fms, chars=%d)",
-                    result.backend.value, result.confidence,
-                    result.duration_ms, len(result.text),
-                )
-            return result.text
-        except Exception as e:
-            logger.error("OCR 调用异常: %s", e, exc_info=True)
-            return ""
+        return await self._ocr_or_fail(file_path, "image")
 
-    def _parse_pdf_with_ocr(self, file_path: str) -> str:
+    def _render_pdf_page_images_sync(self, file_path: str) -> list[bytes]:
+        """把 PDF 前若干页渲染成 PNG 字节（同步，必须由 run_blocking 调）。
+
+        先 PyMuPDF（自带，无需外部二进制），再退回 pdf2image（依赖 poppler）。
+        两者都不可用/文件损坏时返回空列表——由异步侧决定怎么显式失败。
+        """
         try:
+            import fitz  # PyMuPDF
+
+            doc = fitz.open(file_path)
+            try:
+                return [
+                    doc[i].get_pixmap().tobytes("png")
+                    for i in range(min(doc.page_count, PDF_OCR_MAX_PAGES))
+                ]
+            finally:
+                doc.close()
+        except ImportError:
+            logger.warning("PyMuPDF 未安装，改用 pdf2image 渲染 PDF 供 OCR")
+        except Exception as e:
+            logger.warning("PyMuPDF 渲染 PDF 失败: %s", e)
+
+        try:
+            import io
+
             from pdf2image import convert_from_path
 
-            images = convert_from_path(file_path, first_page=1, last_page=10)
-            texts = []
+            images = convert_from_path(file_path, first_page=1, last_page=PDF_OCR_MAX_PAGES)
+            rendered: list[bytes] = []
             for img in images:
-                text = self._parse_image_from_pil(img)
-                if text.strip():
-                    texts.append(text)
-            return "\n--- Page Break ---\n".join(texts)
-        except Exception:
-            return ""
+                buf = io.BytesIO()
+                img.save(buf, format="PNG")
+                rendered.append(buf.getvalue())
+            return rendered
+        except ImportError:
+            logger.warning("pdf2image 未安装，PDF→图片 OCR 不可用")
+        except Exception as e:
+            logger.warning("pdf2image 渲染 PDF 失败: %s", e)
+        return []
+
+    async def _ocr_pdf_pages_async(self, path: Path) -> str:
+        """扫描件 PDF 的 OCR 兜底：渲染与识别都不在事件循环里同步跑。"""
+        images = await run_blocking(
+            self._render_pdf_page_images_sync, str(path), label="pdf_render"
+        )
+        if not images:
+            # 渲染不出来（缺 poppler / 文件损坏）：把原始字节交给 OCR 门面，
+            # 让它要么认出来、要么显式失败——绝不静悄悄返回空串。
+            logger.warning("PDF 无法渲染成图片，直接把原始字节交给 OCR: %s", path.name)
+            raw = await run_blocking(path.read_bytes, label="pdf_bytes")
+            images = [raw]
+        parts: list[str] = []
+        for idx, image in enumerate(images, 1):
+            page_text = await self._ocr_or_fail(image, f"pdf_page_{idx}")
+            if page_text.strip():
+                parts.append(page_text)
+        return "\n--- Page Break ---\n".join(parts)
 
     async def _parse_image_from_pil_async(self, img) -> str:
-        """异步版本 - 用于 PDF 多页并发 OCR。"""
-        try:
-            registry = await get_ocr_registry()
-            result = await registry.recognize(img)
-            return result.text
-        except Exception:
-            return ""
+        """向后兼容别名：PIL 图像直接走异步 OCR 入口。"""
+        return await self._ocr_or_fail(img, "pil_image")
 
-    def _parse_image_from_pil(self, img) -> str:
-        """同步包装(向后兼容) - 实际调用异步 OCR。"""
-        try:
-            loop = asyncio.new_event_loop()
-            try:
-                return loop.run_until_complete(self._parse_image_from_pil_async(img))
-            finally:
-                loop.close()
-        except Exception:
-            return ""
+    @staticmethod
+    def _write_bytes_to_temp_sync(data: bytes, suffix: str) -> str:
+        """把上传字节落到临时文件（同步 IO，只能经 run_blocking 调）。"""
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            tmp.write(data)
+            return tmp.name
 
     async def parse_document(self, source: Union[str, bytes], file_type: str) -> dict:
         """解析文档并提取文本。支持路径或 bytes。"""
         if isinstance(source, bytes):
             import os
-            import tempfile
 
             suffix = f".{file_type}" if file_type else ".tmp"
-            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-                tmp.write(source)
-                tmp_path = tmp.name
+            tmp_path = await run_blocking(
+                self._write_bytes_to_temp_sync, source, suffix, label="parse_document_tmp"
+            )
             try:
                 text = await self.extract_text(tmp_path)
             finally:
                 try:
                     os.unlink(tmp_path)
-                except OSError:
-                    pass
+                except OSError as e:
+                    logger.warning("临时文件清理失败 %s: %s", tmp_path, e)
         else:
             text = await self.extract_text(source)
 
@@ -493,29 +580,31 @@ class DocumentService:
         analyzer = get_analyzer()
 
         if suffix in ("docx", "doc"):
-            result = analyzer.parse_docx(path)
+            result = await run_blocking(analyzer.parse_docx, path, label="analyze_docx")
         elif suffix == "pdf":
-            result = analyzer.parse_pdf(path)
+            result = await run_blocking(analyzer.parse_pdf, path, label="analyze_pdf")
         elif suffix in ("xlsx", "xls"):
-            result = analyzer.parse_excel(path)
+            result = await run_blocking(analyzer.parse_excel, path, label="analyze_excel")
         elif suffix in ("pptx", "ppt"):
-            text = self._extract_pptx_text(path)
-            result = analyzer.analyze_text(text, suffix)
+            text = await run_blocking(self._extract_pptx_text, path, label="pptx")
+            result = await run_blocking(analyzer.analyze_text, text, suffix, label="analyze_text")
         elif suffix in ("html", "htm"):
-            text = self._extract_html_text(path)
-            result = analyzer.analyze_text(text, suffix)
+            text = await run_blocking(self._extract_html_text, path, label="html")
+            result = await run_blocking(analyzer.analyze_text, text, suffix, label="analyze_text")
         elif suffix == "rtf":
-            text = self._extract_rtf_text(path)
-            result = analyzer.analyze_text(text, suffix)
+            text = await run_blocking(self._extract_rtf_text, path, label="rtf")
+            result = await run_blocking(analyzer.analyze_text, text, suffix, label="analyze_text")
         elif suffix in ("ods", "odt", "odp"):
-            text = self._extract_opendocument_text(path)
-            result = analyzer.analyze_text(text, suffix)
+            text = await run_blocking(
+                self._extract_opendocument_text, path, timeout=120.0, label="opendocument"
+            )
+            result = await run_blocking(analyzer.analyze_text, text, suffix, label="analyze_text")
         elif suffix == "epub":
-            text = self._extract_epub_text(path)
-            result = analyzer.analyze_text(text, suffix)
+            text = await run_blocking(self._extract_epub_text, path, label="epub")
+            result = await run_blocking(analyzer.analyze_text, text, suffix, label="analyze_text")
         else:
             text = await self.extract_text(str(path))
-            result = analyzer.analyze_text(text, suffix)
+            result = await run_blocking(analyzer.analyze_text, text, suffix, label="analyze_text")
 
         analysis = analyzer.to_dict(result)
         text = "\n".join(result.paragraphs) if result.paragraphs else ""
@@ -524,7 +613,12 @@ class DocumentService:
         return analysis
 
     # ─── 兼容旧接口 ───
-    def _parse_pdf(self, file_path: str) -> str:
+    def _extract_pdf_text_sync(self, file_path: str) -> str:
+        """同步 PDF 文本提取：pdfplumber → PyMuPDF → pypdf。绝不做 OCR。
+
+        OCR 兜底在异步侧（`extract_text` → `_ocr_pdf_pages_async`）：同步函数里
+        自己起事件循环在已运行的循环中必然抛错，那份兜底因此从未生效过。
+        """
         text = ""
         try:
             import pdfplumber
@@ -564,12 +658,13 @@ class DocumentService:
                 from pypdf import PdfReader
                 reader = PdfReader(file_path)
                 text = "\n".join(page.extract_text() or "" for page in reader.pages)
-            except Exception:
-                pass
-
-        if not text.strip():
-            text = self._parse_pdf_with_ocr(file_path)
+            except Exception as e:
+                logger.warning("pypdf 解析PDF失败: %s", e)
         return text
+
+    def _parse_pdf(self, file_path: str) -> str:
+        """旧名字保持可用（外部代码/测试仍在 monkeypatch 它）；OCR 兜底已移到异步侧。"""
+        return self._extract_pdf_text_sync(file_path)
 
     def _parse_docx(self, file_path: str) -> str:
         return self._extract_docx_text(Path(file_path))
