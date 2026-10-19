@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import tempfile
 from pathlib import Path
 from typing import BinaryIO, Union
@@ -138,7 +139,11 @@ class DocumentService:
             elif suffix in (".xlsx", ".xls"):
                 return await run_blocking(self._extract_excel_text, path, label="excel")
             elif suffix in (".pptx", ".ppt"):
-                return await run_blocking(self._extract_pptx_text, path, label="pptx")
+                # .ppt 在 _extract_pptx_text 内部转投 LibreOffice 转换（最坏 2×60s），
+                # 与 opendocument 同预算：沿用 90s 会把能成功的转换判成假超时。
+                return await run_blocking(
+                    self._extract_pptx_text, path, timeout=120.0, label="pptx"
+                )
             elif suffix in (".html", ".htm"):
                 return await run_blocking(self._extract_html_text, path, label="html")
             elif suffix == ".rtf":
@@ -457,9 +462,23 @@ class DocumentService:
         return result.text
 
     async def _ocr_or_fail(self, image: OcrInput, label: str) -> str:
-        """`_ocr_image_async` 的调用护栏：任何异常都翻成显式 503，绝不咽掉。"""
+        """`_ocr_image_async` 的调用护栏：超时与任何异常都翻成显式 503，绝不咽掉。
+
+        `settings.ocr_timeout_seconds` 在这里接上调用点（Phase 1 起该配置零调用点）：
+        此前 `registry.recognize` 是裸 await，pdf→OCR 路线根本没有 deadline。
+        """
+        deadline = float(get_settings().ocr_timeout_seconds)
         try:
-            return await self._ocr_image_async(image)
+            return await asyncio.wait_for(
+                self._ocr_image_async(image), timeout=deadline
+            )
+        except TimeoutError as e:
+            logger.error("OCR 超时（%s，上限 %.0fs）: %s", label, deadline, e, exc_info=True)
+            raise unavailable(
+                "document_ocr",
+                f"文档 OCR 超时（{label}，超过 {deadline:.0f} 秒未完成）。请稍后重试。",
+                details={"label": label, "timeout_seconds": deadline},
+            ) from e
         except ServiceError:
             raise
         except Exception as e:
@@ -582,7 +601,10 @@ class DocumentService:
         elif suffix in ("xlsx", "xls"):
             result = await run_blocking(analyzer.parse_excel, path, label="analyze_excel")
         elif suffix in ("pptx", "ppt"):
-            text = await run_blocking(self._extract_pptx_text, path, label="pptx")
+            # .ppt 走 LibreOffice（最坏 2×60s），预算与 extract_text 分支一致（F2.2）。
+            text = await run_blocking(
+                self._extract_pptx_text, path, timeout=120.0, label="pptx"
+            )
             result = await run_blocking(analyzer.analyze_text, text, suffix, label="analyze_text")
         elif suffix in ("html", "htm"):
             text = await run_blocking(self._extract_html_text, path, label="html")

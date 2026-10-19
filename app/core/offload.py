@@ -8,6 +8,11 @@
 超时语义要说清楚：`asyncio.wait_for` 只能取消"等待"，Python 无法强杀线程，
 所以超时后那次解析仍会在线程里跑完才被回收 —— 事件循环立刻恢复可用，
 但 CPU/内存要等它自己结束。这是显式 503 换来的代价，不是隐藏问题的手段。
+
+线程池语义也要说清楚：本模块用**专用有界线程池**（`parse_max_workers`），
+不再借用事件循环默认 executor —— 那个池同进程还要服务 OCR、embeddings、
+同步任务；超时杀不掉的解析线程若占满默认池，会把全进程的后台工作一起饿死。
+池满时新任务排队，**排队时间计入调用方超时**——back-pressure 是有意的。
 """
 from __future__ import annotations
 
@@ -15,8 +20,10 @@ import asyncio
 import functools
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from app.core.config import get_settings
 from app.core.errors import unavailable
 from app.core.logging import get_logger
 
@@ -24,6 +31,13 @@ logger = get_logger("audit.offload")
 
 # 解析默认上限：比 LibreOffice 子进程的 60s 略长，比"用户等得起"短。
 DEFAULT_PARSE_TIMEOUT_SECONDS: float = 90.0
+
+# 专用有界线程池：解析/渲染这类超时后杀不掉的阻塞工作被隔离在这里，
+# OCR(app/services/ocr/base.py)、embeddings(app/knowledge/embedder.py)、
+# knowledge_qa、sync_tasks 等仍用事件循环默认 executor，互不抢占。
+_POOL = ThreadPoolExecutor(
+    max_workers=get_settings().parse_max_workers, thread_name_prefix="parse"
+)
 
 
 async def run_blocking(
@@ -34,6 +48,11 @@ async def run_blocking(
 ) -> Any:
     """在线程里跑同步函数，带超时；绝不占用事件循环。
 
+    使用模块级专用线程池 `_POOL`（上限 `settings.parse_max_workers`）：
+    池满时排队，排队时间计入 `timeout`——这是有意的 back-pressure，
+    宁可这批解析显式 503，也不能让杀不掉的解析线程饿死默认 executor 上的
+    OCR/embedding/同步任务。
+
     `fn` 必须是同步纯函数式的调用（自己开自己的临时文件/子进程），不得在内部
     碰 asyncio —— 否则会踩 `asyncio.run()` in a running loop 那条坑。
     """
@@ -41,8 +60,9 @@ async def run_blocking(
     name = label or getattr(fn, "__name__", "blocking-call")
     started = time.perf_counter()
     try:
+        loop = asyncio.get_running_loop()
         result = await asyncio.wait_for(
-            asyncio.to_thread(functools.partial(fn, *args)), timeout=limit
+            loop.run_in_executor(_POOL, functools.partial(fn, *args)), timeout=limit
         )
     except TimeoutError as e:
         # 显式失败：宁可 503，也不要"看起来成功了但结果为空"

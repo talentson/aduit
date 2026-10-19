@@ -57,6 +57,48 @@ def test_service_error_factory_still_produces_500() -> None:
     assert isinstance(err, ServiceError)
 
 
+async def test_run_blocking_uses_dedicated_parse_pool() -> None:
+    """F2.1：阻塞工作必须落在专用 "parse" 线程池，而不是事件循环默认 executor。
+
+    默认 executor 的线程名以 "ThreadPoolExecutor-" 开头（asyncio.to_thread 用的就是它）；
+    专用池的 thread_name_prefix="parse"，OCR/embeddings/同步任务因此不再被解析饿死。
+    """
+    import threading
+
+    def _whoami() -> str:
+        return threading.current_thread().name
+
+    name = await run_blocking(_whoami, label="pool_probe")
+    assert name.startswith("parse"), f"run_blocking 没有用专用池，线程名: {name}"
+
+
+async def test_ocr_timeout_maps_to_explicit_503(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F2.3：`ocr_timeout_seconds` 必须有真实调用点——OCR 裸 await 就是请求级挂死。"""
+    from app.services.document_service import DocumentService
+
+    service = DocumentService(upload_dir=str(tmp_path))
+
+    class _StubSettings:
+        ocr_timeout_seconds = 1
+
+    monkeypatch.setattr(
+        "app.services.document_service.get_settings", lambda: _StubSettings()
+    )
+
+    async def slow_ocr(_image):
+        await asyncio.sleep(5)
+        return "不该到达"
+
+    monkeypatch.setattr(service, "_ocr_image_async", slow_ocr, raising=False)
+    with pytest.raises(ServiceError) as exc:
+        await service._ocr_or_fail(b"fake-image-bytes", "timeout_probe")
+    assert exc.value.status_code == 503
+    assert exc.value.code == "service_unavailable"
+    assert "超时" in str(exc.value.message)
+
+
 # ─── P2-1 副产物：PDF 无文本层时的 OCR 兜底（旧实现在同步函数里 new_event_loop） ───
 
 

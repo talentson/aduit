@@ -331,6 +331,13 @@ class Settings(BaseSettings):
     ocr_timeout_seconds: int = 60        # 单次识别超时
     ocr_max_image_mb: int = 20           # 单张图片最大尺寸(MB)
 
+    # Phase 2 Task 1 修复轮: 解析类阻塞工作专用的有界线程池(app/core/offload.py)
+    parse_max_workers: int = Field(
+        default=4, ge=1, le=16,
+        description="解析类阻塞工作专用的线程池上限；"
+        "排队时间计入调用方超时（back-pressure 是有意的）",
+    )
+
     # ─── 日志 ───
     log_level: str = "INFO"
     # Phase 1 Task 4: 审计留痕的权威记录是数据库里的哈希链
