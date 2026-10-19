@@ -73,8 +73,10 @@ async def import_remaining():
 
     print(f"\n补充导入完成，新增 {created} 条")
     try:
-        vec_count = await ks.sync_all_vectors()
-        print(f"向量索引同步: {vec_count}")
+        vec_counts = await ks.sync_all_vectors()
+        print(f"向量索引同步: {vec_counts}")
+        if vec_counts["mismatch"] or vec_counts["collection_count"] < 0:
+            print("!! 核对不上的条数不为 0 或 collection 条数读不出来：索引没建完")
     except Exception as e:
         print(f"向量同步失败: {e}")
 

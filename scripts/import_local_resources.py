@@ -357,8 +357,11 @@ async def do_import(
         logger.info("数据写入完成,开始同步向量索引...")
 
     try:
-        vec_count = await ks.sync_all_vectors()
-        stats["vectors"] = vec_count
+        vec_counts = await ks.sync_all_vectors()
+        stats["vectors"] = vec_counts["written"]
+        stats["vector_counts"] = vec_counts
+        if vec_counts["mismatch"]:
+            logger.error("向量索引核对不上: %s", vec_counts)
     except Exception as e:
         logger.warning("向量索引同步失败(可稍后手动/reindex): %s", e)
         stats["vectors"] = -1

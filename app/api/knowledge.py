@@ -37,7 +37,7 @@ from app.api.schemas import (
     KnowledgeSearchHit,
     KnowledgeSearchResponse,
 )
-from app.core.errors import bad_request, not_found, service_error
+from app.core.errors import bad_request, not_found, service_error, unavailable
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
 from app.core.offload import run_blocking
@@ -1062,11 +1062,39 @@ async def reindex_vectors(
     svc: KnowledgeService = Depends(get_knowledge_service),
     admin: dict = Depends(require_admin),
 ):
-    """重建所有向量索引(管理员操作)。"""
+    """重建所有向量索引(管理员操作)。
+
+    Phase 2 Task 4：响应体交出的是四个真值，不是"打算写几条"。
+    核对不过（`mismatch > 0`，或 `collection_count < 0` = collection 的条数根本
+    读不出来）时 **503 + 同样的四个数**，而不是 200 + 一个漂亮的数字：
+    "已索引 3524 条"而索引里一条都没有，在审计产品里是说谎。
+    鉴权仍走既有 `require_admin` 依赖（本任务不扩鉴权面）。
+    """
     try:
-        count = await svc.sync_all_vectors()
+        counts = await svc.sync_all_vectors()
         svc._invalidate_bm25_index()
-        return api_success(data={"indexed": count, "status": "ok"})
+        if counts["mismatch"] > 0 or counts["collection_count"] < 0:
+            unreadable = (
+                "；collection 条数读不出来（-1 = 索引是坏的，不是空的）"
+                if counts["collection_count"] < 0
+                else ""
+            )
+            raise unavailable(
+                "vector_store",
+                f"索引重建未通过核对：打算写 {counts['requested']} 条，"
+                f"存储收下 {counts['written']} 条，"
+                f"collection 实际 {counts['collection_count']} 条，"
+                f"对不上 {counts['mismatch']} 条{unreadable}。",
+                details={**counts, "status": "mismatch"},
+            )
+        return api_success(
+            data={
+                **counts,
+                # 旧键保留为 `written` 的同义别名，免得既有脚本/curl 断在这一步。
+                "indexed": counts["written"],
+                "status": "ok",
+            }
+        )
     except AppError:
         raise
     except Exception as e:

@@ -74,8 +74,14 @@ class KnowledgeInitializer:
 
         if self._ks:
             try:
-                vec_count = await self._ks.sync_all_vectors()
-                stats["vectors_built"] = vec_count
+                counts = await self._ks.sync_all_vectors()
+                # Task 4：`vectors_built` 保持"真实写入条数"（int，既有日志按 %d 读它），
+                # 四个数整体留在 `vector_counts` 里；核对不上必须进 errors，
+                # 不许在启动日志里长成"重建完成"。
+                stats["vectors_built"] = counts["written"]
+                stats["vector_counts"] = counts
+                if counts["mismatch"] > 0 or counts["collection_count"] < 0:
+                    stats["errors"].append(f"vector_mismatch: {counts}")
                 stats["semantic_embedding"] = getattr(self._ks, "_is_semantic", False)
             except Exception as e:
                 logger.warning("向量索引构建失败: %s", e)

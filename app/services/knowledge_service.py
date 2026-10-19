@@ -831,19 +831,30 @@ class KnowledgeService:
         """标记BM25索引需要重建。CRUD操作后调用。"""
         self._bm25_index["initialized"] = False
 
-    async def sync_all_vectors(self) -> int:
-        """重建向量索引，返回**真实写入条数**。
+    async def sync_all_vectors(self) -> dict[str, int]:
+        """重建向量索引，交出**四个真值**（Phase 2 Task 4 / N15）。
 
-        Task 3 起的语义：
-          - 索引不可用 → 抛 `VectorUnavailable`(503)。以前这里 `logger.warning`
-            之后 `return 0`，`/knowledge/reindex` 于是对管理员显示
-            `{"indexed": 0, "status": "ok"}` —— 那是"索引死了"最像"重建完成"的时刻。
-          - 逐批写入保留容错（一批坏不拖垮整批），但批次失败要计数、要打点，
-            且**一条都没写进去却有失败批次**时同样上抛 503。
+        返回的键固定为 `{requested, written, collection_count, mismatch}`：
+
+          - `requested`：这一轮从 DB 读到的条数 —— "打算写几条"；
+          - `written`：`add_documents()` 返回值之和 —— "存储侧承认收下几条"。
+            旧实现这里是 `count += len(docs)`，于是"一条没写"和"全写完了"
+            在 `/reindex` 的响应里长成同一个数字（brief 记录的 3524 条假报告）。
+          - `collection_count`：`state()["count"]`，collection 里的实际条数。
+            **-1 = 条数读不出来（索引坏）**，0 = 索引空。这是两个不同答案，
+            所以下面任何一处都不许写 `if not count`。
+          - `mismatch`：**核对不上号的条数**，取两个方向里最坏的：
+            写入侧 `requested - written`（存储没承认收下的），
+            索引侧 `requested - collection_count`（collection 实际少的）。
+            `collection_count < 0` 时全部条目都算没核对过 —— 条数读不出来，
+            "一致"这个结论不能下，所以 mismatch 非零，而不是被当成 0。
+
+        索引不可用（`state()["available"] is False`）时仍然抛 `VectorUnavailable`(503)：
+        连"打算写几条"都无从谈起，返回一堆 0 只是另一种谎。
         """
         if self.repo is None:
             logger.warning("repo 未注入，向量同步无事可做")
-            return 0
+            return {"requested": 0, "written": 0, "collection_count": -1, "mismatch": 0}
         vs = self._get_vector_store()
         state = self._vector_state()
         if not state["available"]:
@@ -861,7 +872,7 @@ class KnowledgeService:
         from app.infrastructure.database import get_session_context
         from app.infrastructure.models import KnowledgeItem
 
-        count = 0
+        written = 0
         failed_batches = 0
         last_failure: str | None = None
         async with get_session_context() as session:
@@ -879,7 +890,7 @@ class KnowledgeService:
                         "metadata": {"title": item.title, "category": item.category},
                     })
                 try:
-                    written = await vs.add_documents(docs)
+                    accepted = await vs.add_documents(docs)
                 except VectorUnavailable as e:
                     failed_batches += 1
                     last_failure = e.message
@@ -892,23 +903,49 @@ class KnowledgeService:
                         "向量批量写入失败(batch %d): %s", i // batch_size, e, exc_info=True
                     )
                     continue
-                count += written
-                if written != len(docs):
-                    last_failure = f"batch {i // batch_size}: 期望 {len(docs)} 条，实际 {written} 条"
+                written += accepted
+                if accepted != len(docs):
+                    last_failure = (
+                        f"batch {i // batch_size}: 期望 {len(docs)} 条，实际 {accepted} 条"
+                    )
                     logger.error("向量批量写入数量不符: %s", last_failure)
 
         self._invalidate_bm25_index()
-        if failed_batches and count == 0:
+        requested = len(items)
+        # 条数一律从 store 取真值；`count()` 读不出来时是 -1（坏），不是 0（空）。
+        collection_count = int(self._vector_state().get("count", -1))
+        if collection_count < 0:
+            # 一条都没核对上：索引里实际有几条根本读不出来。
+            index_shortfall = max(requested, written)
+        else:
+            index_shortfall = requested - collection_count
+        mismatch = max(0, requested - written, index_shortfall)
+
+        if failed_batches and written == 0:
             self._last_vector_error = last_failure
             raise VectorUnavailable(
                 f"向量索引重建失败：{failed_batches} 个批次全部失败，0 条写入。"
                 f"最后原因：{last_failure}",
-                details={"failed_batches": failed_batches, "op": "sync_all_vectors"},
+                details={
+                    "failed_batches": failed_batches,
+                    "op": "sync_all_vectors",
+                    "requested": requested,
+                    "collection_count": collection_count,
+                },
             )
         self._last_vector_error = last_failure if failed_batches else None
         logger.info(
-            "向量索引同步完成: %d 条（失败批次 %d）",
-            count,
+            "向量索引同步完成: 打算写 %d 条 / 存储收下 %d 条 / collection 实际 %d 条"
+            "（核对不上的 %d 条，失败批次 %d）",
+            requested,
+            written,
+            collection_count,
+            mismatch,
             failed_batches,
         )
-        return count
+        return {
+            "requested": requested,
+            "written": written,
+            "collection_count": collection_count,
+            "mismatch": mismatch,
+        }

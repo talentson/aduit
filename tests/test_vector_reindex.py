@@ -230,7 +230,7 @@ async def test_silent_index_loss_is_a_mismatch_even_when_writes_are_accepted(
     只有"读 collection 的真实条数"才能发现它。
     """
     await _seed_items(3)
-    vs = await _ready_store(stub_chroma)
+    await _ready_store(stub_chroma)
     stub_chroma.collection.accepts_writes = False
     svc = get_container().knowledge_service()
 
@@ -246,7 +246,7 @@ async def test_partial_index_loss_is_reported_as_partial_mismatch(
 ) -> None:
     """少报 1 条就是 1，不能被"全批成功"盖过去。"""
     await _seed_items(2)
-    vs = await _ready_store(stub_chroma)
+    await _ready_store(stub_chroma)
     stub_chroma.collection.reported_drift = 1
     svc = get_container().knowledge_service()
 
@@ -270,8 +270,10 @@ async def test_unreadable_count_is_minus_one_not_zero(
     assert result["collection_count"] != result["written"], result
     assert vs.state()["available"] is True, vs.state()
 
-    # 对照组：索引活着且真的空 —— 那是 0，不是 -1
+    # 对照组：索引活着、collection 真的是空的 —— 那是 0，不是 -1
     stub_chroma.collection.count_raises = False
+    stub_chroma.collection.accepts_writes = False
+    stub_chroma.collection.records.clear()
     empty_result = await svc.sync_all_vectors()
     assert empty_result["collection_count"] == 0, empty_result
 

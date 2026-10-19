@@ -321,8 +321,11 @@ async def do_import(dry_run: bool = False, limit: Optional[int] = None):
 
     logger.info("数据写入完成, 开始同步向量索引...")
     try:
-        vec_count = await ks.sync_all_vectors()
-        stats["vectors"] = vec_count
+        vec_counts = await ks.sync_all_vectors()
+        stats["vectors"] = vec_counts["written"]
+        stats["vector_counts"] = vec_counts
+        if vec_counts["mismatch"]:
+            logger.error("向量索引核对不上: %s", vec_counts)
     except Exception as e:
         logger.warning("向量同步失败: %s", e)
         stats["vectors"] = -1
