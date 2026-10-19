@@ -19,6 +19,7 @@ Phase 2 Task 3 (2026-10-19) 改掉的两个谎:
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import math
@@ -310,6 +311,14 @@ class OllamaEmbedder:
         self._timeout = float(timeout_seconds)
         self._transport = transport  # 仅测试注入（httpx.MockTransport）
         self._dim = 0
+        # Phase 2 Task 4：一批嵌入复用**同一个** AsyncClient。
+        # `httpx.AsyncClient` 的 connection pool 是活的资源，`embed_batch` 在
+        # 3524 条的重建里每条建一个 client = 几千次建连/拆连（且旧实现的 `aclose()`
+        # 是空操作，没有任何东西被回收）。client 绑定在它创建时的事件循环上，
+        # 所以复用的前提是"还是同一个循环"，循环换了必须重建 —— 那是真故障，
+        # 不是优化点，所以这里显式判断而不是无脑缓存。
+        self._client: Any = None
+        self._client_loop: Any = None
 
     @property
     def provider_label(self) -> str:
@@ -319,19 +328,34 @@ class OllamaEmbedder:
     def dimension(self) -> int:
         return self._dim
 
-    async def _post(self, payload: dict[str, Any]) -> Any:
+    async def _get_client(self) -> Any:
         import httpx
 
-        kwargs: dict[str, Any] = {"timeout": self._timeout}
-        if self._transport is not None:
-            kwargs["transport"] = self._transport
-        async with httpx.AsyncClient(**kwargs) as client:
-            return await client.post(f"{self._base_url}/api/embeddings", json=payload)
+        loop = asyncio.get_running_loop()
+        if self._client is not None and (
+            self._client.is_closed or self._client_loop is not loop
+        ):
+            await self.aclose()
+        if self._client is None:
+            kwargs: dict[str, Any] = {"timeout": self._timeout}
+            if self._transport is not None:
+                kwargs["transport"] = self._transport
+            self._client = httpx.AsyncClient(**kwargs)
+            self._client_loop = loop
+        return self._client
+
+    async def _post(self, payload: dict[str, Any], *, client: Any = None) -> Any:
+        """POST `/api/embeddings`。`client` 传入时复用同一连接池（批量路径）。"""
+        http = client if client is not None else await self._get_client()
+        return await http.post(f"{self._base_url}/api/embeddings", json=payload)
 
     async def embed(self, text: str) -> list[float]:
+        return await self._embed_one(text, client=await self._get_client())
+
+    async def _embed_one(self, text: str, *, client: Any) -> list[float]:
         payload = {"model": self._model, "prompt": text}
         try:
-            response = await self._post(payload)
+            response = await self._post(payload, client=client)
             response.raise_for_status()
             body = response.json()
         except Exception as e:  # noqa: BLE001 - 统一成一条可读的嵌入失败
@@ -349,12 +373,22 @@ class OllamaEmbedder:
         return [float(x) for x in vec]
 
     async def embed_batch(self, texts: list[str]) -> list[list[float]]:
-        # /api/embeddings 一次一条 prompt；逐条调用，任何一条失败就上抛（不补零）。
-        return [await self.embed(t) for t in texts]
+        """一次批量重建走一条连接：client 建一次传下去，逐条 prompt。
+
+        `/api/embeddings` 一次一条 prompt，所以这里必须是 N 次请求；但**不必**是
+        N 次建连。任何一条失败就上抛（不补零向量）。
+        """
+        if not texts:
+            return []
+        client = await self._get_client()
+        return [await self._embed_one(t, client=client) for t in texts]
 
     async def aclose(self) -> None:
-        """无长连接客户端（每次 `_post` 自建），保留同名方法便于统一清理。"""
-        return None
+        """释放复用的 AsyncClient（下一次 `_get_client` 会按当前循环重建）。"""
+        client, self._client = self._client, None
+        self._client_loop = None
+        if client is not None and not client.is_closed:
+            await client.aclose()
 
 
 #: `embedding_provider` 的合法取值 —— 写在代码里，配置校验与错误提示共用。

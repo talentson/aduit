@@ -84,13 +84,29 @@ class KnowledgeSearchHit(BaseModel):
 
 
 class KnowledgeSearchResponse(BaseModel):
-    """知识库搜索结果。"""
+    """知识库搜索结果。
+
+    Phase 2 Task 4 新增两个**可选**字段（向后兼容：都有缺省值，旧调用方只给
+    total/results 也照样通过校验；既有字段的语义一个字没改）：
+
+      - `index_state`：向量索引此刻的真实状态，取值 `healthy|empty|degraded|unavailable`
+        （与 `/stats` 的 `vector_status` 同一套标签）。它存在的唯一理由：
+        `total == 0` 时调用方必须能看出是"索引活着但没匹配上"还是"索引死了"——
+        后者以前在响应里长得和前者一模一样。
+      - `vector_used`：本次检索**向量一路是否给出了候选**。混合检索会回退到
+        BM25/DB，所以 `total > 0` 并不等于"语义检索参与了这次结果"。
+        注意它与 `_last_vector_error` 同族，是服务实例上的诊断记录（容器单例，
+        并发下不保证与本次请求严格一一对应），所以它适合用来解释"为什么结果为空"，
+        不适合当成授权或计费依据。
+    """
 
     total: int
     results: list[KnowledgeSearchHit]
     query: str = ""
     mode: str = "hybrid"
     took_ms: int = 0
+    index_state: str = "unavailable"
+    vector_used: bool = False
 
 
 class IssueMatchRequest(BaseModel):

@@ -179,6 +179,9 @@ async def _do_search(
         query=keyword,
         mode="hybrid",
         took_ms=int((time.time() - t0) * 1000),
+        # Task 4：调用方不必再轮询 /stats 就能看出"这个空结果值不值得信"。
+        index_state=svc.vector_index_state(),
+        vector_used=(svc.last_search_vector_hits() or 0) > 0,
     )
 
 

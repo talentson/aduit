@@ -104,6 +104,8 @@ class KnowledgeService:
         self._stats_cache_time: float = 0.0
         self._semantic_hint = False  # set_embedder()/create_embedder 报告的语义标志
         self._last_vector_error: str | None = None
+        #: 最近一次检索中向量一路给出的候选条数；None = 这一路没走到（见 `_try_vector_search`）
+        self._last_vector_hits: int | None = None
         self._bm25_index: dict[str, Any] = {
             "docs": [],
             "doc_ids": [],
@@ -144,8 +146,16 @@ class KnowledgeService:
         这里保留"回退到 BM25+DB"是刻意的：混合检索端点不该因为索引挂掉而 503。
         但回退必须留下痕迹 —— `get_stats()` / `embedding_status()` / `/health`
         读的就是这个记录，否则"检索结果全来自关键词匹配"这件事没人看得见。
+
+        Task 4 同时把"向量这一路给了几条候选"记在 `_last_vector_hits`：
+        `None` = 这一路根本没走到（未注入/不可用/显式失败），`0` = 索引活着但没匹配上，
+        `>0` = 有候选。`None` 与 `0` 是两种答案 —— 端点把它们翻译成响应里的
+        `vector_used` + `index_state`，调用方才不用靠轮询 `/stats` 猜。
+        与 `_last_vector_error` 同族：服务实例是容器单例，并发下不保证与本次请求
+        严格一一对应，因此它只用于解释"这次为什么是这个结果"，不作授权/计费依据。
         """
         self._last_vector_error = None
+        self._last_vector_hits = None
         if self.vector_store is None:
             self._last_vector_error = "vector_store 未注入"
             logger.warning("向量检索跳过：%s（本次检索只有关键词/BM25 一路）", self._last_vector_error)
@@ -161,7 +171,7 @@ class KnowledgeService:
             )
             return []
         try:
-            return await self.vector_store.search(query, top_k)
+            hits = await self.vector_store.search(query, top_k)
         except VectorUnavailable as e:
             self._last_vector_error = e.message
             logger.error("向量检索显式失败,回退到 BM25+DB: %s", e.message)
@@ -170,6 +180,16 @@ class KnowledgeService:
             self._last_vector_error = f"{type(e).__name__}: {e}"
             logger.warning("向量搜索失败,回退到 BM25+DB: %s", e, exc_info=True)
             return []
+        self._last_vector_hits = len(hits)
+        return hits
+
+    def vector_index_state(self) -> str:
+        """向量索引此刻的状态标签：`healthy|empty|degraded|unavailable`。"""
+        return self._vector_status_label(self._vector_state())
+
+    def last_search_vector_hits(self) -> int | None:
+        """最近一次检索里向量一路给出的候选条数（语义见 `_try_vector_search`）。"""
+        return self._last_vector_hits
 
     def _vector_state(self) -> dict[str, Any]:
         """向量索引的真实状态；拿不到就说拿不到，不编一个"healthy"。"""

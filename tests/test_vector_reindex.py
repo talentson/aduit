@@ -454,3 +454,151 @@ def test_reindex_only_script_exit_codes() -> None:
     assert module.exit_code({**counts, "collection_count": -1}, verify) != 0
     assert callable(module.main), "main() 必须把退出码返回给 __main__ 的 SystemExit"
 
+
+# ─── Step 5：检索必须能返回非空，且 total=0 时看得出"没匹配"还是"索引死了" ───
+#
+# 桩的边界：`StubCollection.query` 按余弦排序返回 top_n。哈希嵌入（384 维 ±1/√384）
+# **没有语义**，相近说法不会靠近，所以这里的"非空"证明的是**接线**（写入的向量真的被
+# 检索路读到、id/score 真的回到响应体），不是检索质量。为了让它不流于形式，断言落在
+# **具体 id** 上：用条目自己入索引时那串文本去查，它必须被查回来。
+
+
+async def test_search_returns_the_written_item_with_a_score(
+    stub_chroma: StubClient, hash_provider: Any, fresh_seed: None, client, auth_headers
+) -> None:
+    """写入 → 检索 的完整一条路：今天没有任何一条测试断言过检索非空。"""
+    title = "预算法第十四条"
+    content = "专项资金不得截留挪用，第 42 条，责令退回并追究责任人责任。"
+    r = client.post(
+        "/api/v1/knowledge/items",
+        headers=auth_headers,
+        json={"title": title, "content": content, "category": "regulation"},
+    )
+    assert r.status_code == 200, r.text[:300]
+    item_id = r.json()["data"]["id"]
+
+    vs = get_container().vector_store()
+    await vs.aclose()
+    await vs.initialize()
+    rr = client.post("/api/v1/knowledge/reindex", headers=auth_headers)
+    assert rr.status_code == 200, f"重建没通过核对，检索用例的前提就没了：{rr.text[:400]}"
+
+    # 入索引的文本形状是 f"{title}\n{content}"（knowledge_service.sync_all_vectors），
+    # 拿同一串文本查 → 同一条向量 → 它必须排在结果里。
+    q = client.get(
+        "/api/v1/knowledge/search",
+        headers=auth_headers,
+        params={"query": f"{title}\n{content}", "top_k": 10},
+    )
+    assert q.status_code == 200, q.text[:400]
+    data = q.json()["data"]
+    assert data["total"] >= 1, data
+    assert any(h["id"] == item_id for h in data["results"]), (
+        f"刚写进索引的条目被自己检索不回来：{[h['id'] for h in data['results']]}"
+    )
+    hit = next(h for h in data["results"] if h["id"] == item_id)
+    assert isinstance(hit["score"], (int, float)), hit
+    assert data["index_state"] in ("healthy", "empty", "degraded", "unavailable"), data
+    assert data["vector_used"] is True, f"命中的是关键词一路，向量这一路没参与：{data}"
+
+
+async def test_zero_results_say_whether_the_index_is_dead_or_just_empty(
+    stub_chroma: StubClient, hash_provider: Any, fresh_seed: None, client, auth_headers
+) -> None:
+    """同一个"查不到"的查询，索引空与索引死必须给出不同的 `index_state`。
+
+    查询串刻意用一串既不是中文也不是数字的符号：实测 `"zzqqxx-1234-phantom"` 这种
+    "乱码"在 3524 条语料上 **total==10** —— jieba 把 `1234` 切成 token，而语料里有的是
+    数字 token，BM25 真就命中了。"随便一个乱码查询必然为空"这个前提是假的，
+    所以这里用 `※§¶©«»`：分词结果为零个 token，三路（向量/BM25/DB）都无从匹配。
+    """
+    query = "※§¶©«»"
+
+    vs = get_container().vector_store()
+    await vs.aclose()
+    await vs.initialize()
+    rr = client.post("/api/v1/knowledge/reindex", headers=auth_headers)
+    assert rr.status_code == 200, f"重建没通过核对：{rr.text[:400]}"
+
+    # 1) 索引活着、里面没有内容 → empty
+    stub_chroma.collection.records.clear()
+    await vs._refresh_count()
+    assert vs.state()["count"] == 0, vs.state()
+    r_empty = client.get(
+        "/api/v1/knowledge/search", headers=auth_headers, params={"query": query}
+    )
+    assert r_empty.status_code == 200, r_empty.text[:300]
+    d_empty = r_empty.json()["data"]
+    assert d_empty["total"] == 0, d_empty
+    assert d_empty["index_state"] == "empty", d_empty
+    assert d_empty["vector_used"] is False, d_empty
+
+    # 2) 索引死了（句柄还在但可用性为 False）→ unavailable
+    await vs.aclose()
+    r_dead = client.get(
+        "/api/v1/knowledge/search", headers=auth_headers, params={"query": query}
+    )
+    assert r_dead.status_code == 200, r_dead.text[:300]
+    d_dead = r_dead.json()["data"]
+    assert d_dead["total"] == 0, d_dead
+    assert d_dead["index_state"] == "unavailable", d_dead
+    assert d_dead["index_state"] != d_empty["index_state"], "空索引与死索引长成一个答案"
+
+
+def test_search_response_fields_are_backward_compatible() -> None:
+    """新字段必须是可选的：旧调用方只给 total/results 也不能破。"""
+    from app.api.schemas import KnowledgeSearchResponse
+
+    legacy = KnowledgeSearchResponse(total=0, results=[], query="x")
+    assert legacy.model_dump()["index_state"], "缺省值必须是可读的状态值，不能是空"
+    assert legacy.model_dump()["vector_used"] is False, legacy
+    assert set(KnowledgeSearchResponse.model_fields) >= {
+        "total", "results", "query", "mode", "took_ms", "index_state", "vector_used",
+    }
+
+
+# ─── 移交项 2：批量重建不许 N 倍开连接 ───
+
+
+async def test_ollama_embed_batch_reuses_a_single_client(
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`embed_batch` 逐条 `_post` 而每次 `_post` 新建一个 AsyncClient →
+    3524 条重建就是 3524 次建连（Step 4 要真跑批量重建，先把它收了）。"""
+    import httpx
+
+    from app.knowledge.embedder import OllamaEmbedder
+
+    created: list[int] = []
+    requests_seen: list[str] = []
+
+    class CountingClient(httpx.AsyncClient):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            created.append(id(self))
+            super().__init__(*args, **kwargs)
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        import json
+
+        requests_seen.append(json.loads(request.content)["prompt"])
+        return httpx.Response(200, json={"embedding": [0.5] * 16})
+
+    monkeypatch.setattr(httpx, "AsyncClient", CountingClient)
+    emb = OllamaEmbedder(
+        base_url="http://127.0.0.1:1", model="nomic-embed-text",
+        transport=httpx.MockTransport(_handler),
+    )
+    texts = [f"《预算法》第十四条 第 {i} 款" for i in range(6)]
+    vectors = await emb.embed_batch(texts)
+
+    assert len(vectors) == 6 and all(len(v) == 16 for v in vectors), vectors
+    assert requests_seen == texts, "批量里有文本没发出去"
+    assert len(set(created)) == 1, (
+        f"embed_batch 建了 {len(set(created))} 个 AsyncClient：每条目一次 TLS/连接开销"
+    )
+    # 同一条路再打一次仍然只该有一个（复用，而不是每次都新建）
+    await emb.embed_batch(["再来一条"])
+    assert len(set(created)) == 1, created
+    await emb.aclose()
+
+
