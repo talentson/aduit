@@ -19,7 +19,7 @@
 - 禁止 `except Exception: pass`；被吞掉的每一处都要么改成显式失败，要么 `logger.error(..., exc_info=True)` + 状态可见。
 - 写文件 UTF-8 + `newline='\n'`；**不要**在 `bash -c` 字符串里放反引号（会被命令替换，Phase 1 已因此丢过文本）。
 - git：本仓路径含中文，每条命令都要 `-c safe.directory='D:/工作/audit'`（或导出 `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='D:/工作/audit'`）；**每条 `git commit`（含 `--amend`）必须带 `--no-verify`**，消息一律 `git commit -F <file>`（本会话已因漏带 `--no-verify` 把 88 行未提交改动 stash 进钩子临时文件并挂死）。
-- 门禁基线（Phase 1 收尾实测，控制器本人复核）：`pytest tests/ -m "not slow"` = **1095 passed / 7 deselected / 0 failed**；`ruff check app/ tests/ alembic/` = All checks passed!；`mypy app/ --ignore-missing-imports` = exit 0（269 files）。全量在本机约 9 分钟（并发时 13 分钟），bash timeout 用 600000ms。
+- 门禁基线（Phase 1 收尾实测，控制器本人复核）：`pytest tests/ -m "not slow"` = **1095 passed / 7 deselected / 0 failed**；`ruff check app/ tests/ alembic/` = All checks passed!；`mypy app/ --ignore-missing-imports` = exit 0（269 files）。全量在本机约 9 分钟（并发时 13 分钟），bash timeout 用 600000ms。**这个数字会随任务推进过期**（Task 1 结束时已是 1107）：每个任务开工前先跑一次全量、把看到的数字写进该任务的报告，收尾再跑一次对照，不许沿用计划里的旧数。
 - **不许用推理代替实测**：任何"PG 上应该没问题"的结论，必须给出命令与输出；拿不到实例就是 BLOCKED，写清缺什么，不得标 ✅。
 - 子代理执行约束（本会话四次撞 harness 150 轮上限的教训）：每次派发 ≤5 个工作项；**每个工作项完成即提交**；报告**边做边追加**到报告文件，绝不攒到最后写；控制者自己复核门禁。
 - 开发库 `data/audit.db` 不得被测试写入：已知好值 md5 `25e0e101406d7990b02df2c1ca9f88bd`；每条任务收尾时核对该值不变。
@@ -329,7 +329,8 @@ async def test_twenty_concurrent_parses_do_not_starve_the_loop(
 ```
 
 桩函数名 `_extract_pdf_text_sync` 同样要在 Step 2 落地前先对齐真实同步入口（`grep -n "def _parse_pdf\|def _extract_" app/services/document_service.py`）。这条用例在 Task 1/2 落地前必然红（`ticks` 不够）；Step 5 的脚本负责量真实 P99。
-用 `monkeypatch` 把解析函数替换成 `time.sleep(0.2)`，`asyncio.gather` 20 个端点请求，同时每 10ms 采一次 `/healthz` 往返时间，断言 `p99 < 0.2`。
+
+并发发起这 20 个请求要用**异步**客户端：`httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test")`，在同一个 loop 上 `asyncio.gather`。`TestClient` 是同步的、内部一个 portal，多线程并发共用它会测到客户端自身的排队噪声——和上面"P99 不在这里断言"是同一个理由。若 `httpx.ASGITransport` 在本仓的测试装配里跑不通（`auth_headers` 走的是 TestClient 的登录），就在用例内直接构造一次已登录的 token 给 AsyncClient 用；这条替代路径写进报告，别默默退回 `to_thread(client.post, ...)`。
 
 - [ ] **Step 2: 逐处挪出循环**
 
@@ -355,7 +356,7 @@ def with_thread_scoped_collector() -> Iterator["UniversalDataCollector"]:
     try:
         yield collector
     finally:
-        collector.close()      # 若没有 close()，就地补一个，且必须幂等
+        collector.close()      # 已核实在 data_collector.py:195 存在；调用前先确认它是幂等的
 ```
 `app/api/data_collection.py:113` 改为 `await run_blocking(_import_with_scoped_collector, file_path, label="data_collection")`，其中 `_import_with_scoped_collector` 是模块级同步函数，内部用上面这个上下文管理器。**不要**把 `with_thread_scoped_collector` 用在 async 代码路径里（它是同步上下文，异步侧仍走单例）。
 
@@ -371,7 +372,7 @@ def with_thread_scoped_collector() -> Iterator["UniversalDataCollector"]:
 
 - [ ] **Step 6: 全量门禁 + 提交**
 
-同 Task 1 Step 6（含 1095 基线核对与 `data/audit.db` md5 不变），提交：`perf(parse): 批量上传/OCR/导入路径移出事件循环，workers 依数据库类型收紧（Phase 2 Task 2）`
+同 Task 1 Step 6（含**开工前先量一次**全量基线、收尾再量一次与 `data/audit.db` md5 不变），提交：`perf(parse): 批量上传/OCR/导入路径移出事件循环，workers 依数据库类型收紧（Phase 2 Task 2）`
 
 ---
 
