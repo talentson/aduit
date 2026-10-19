@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -35,9 +36,26 @@ DEFAULT_PARSE_TIMEOUT_SECONDS: float = 90.0
 # 专用有界线程池：解析/渲染这类超时后杀不掉的阻塞工作被隔离在这里，
 # OCR(app/services/ocr/base.py)、embeddings(app/knowledge/embedder.py)、
 # knowledge_qa、sync_tasks 等仍用事件循环默认 executor，互不抢占。
-_POOL = ThreadPoolExecutor(
-    max_workers=get_settings().parse_max_workers, thread_name_prefix="parse"
-)
+#
+# 必须惰性创建、禁止模块导入时 get_settings()：本模块在 app.api.* 的导入链上，
+# 导入期实例化 Settings 会让"生产配置非法"在 `import app.main` 阶段裸炸，
+# 抢在 app/main.py 的 [FATAL] 应用初始化失败 守卫之前（tests/test_core.py 的
+# TestProductionStartup 专门钉这条诊断路径）。首次 run_blocking 时创建，
+# 池大小取当时的 settings.parse_max_workers，语义不变。
+_POOL: ThreadPoolExecutor | None = None
+_POOL_LOCK = threading.Lock()
+
+
+def _get_pool() -> ThreadPoolExecutor:
+    global _POOL
+    if _POOL is None:
+        with _POOL_LOCK:
+            if _POOL is None:
+                _POOL = ThreadPoolExecutor(
+                    max_workers=get_settings().parse_max_workers,
+                    thread_name_prefix="parse",
+                )
+    return _POOL
 
 
 async def run_blocking(
@@ -48,10 +66,10 @@ async def run_blocking(
 ) -> Any:
     """在线程里跑同步函数，带超时；绝不占用事件循环。
 
-    使用模块级专用线程池 `_POOL`（上限 `settings.parse_max_workers`）：
-    池满时排队，排队时间计入 `timeout`——这是有意的 back-pressure，
-    宁可这批解析显式 503，也不能让杀不掉的解析线程饿死默认 executor 上的
-    OCR/embedding/同步任务。
+    使用模块级专用线程池（`_get_pool()`，上限 `settings.parse_max_workers`，
+    首次调用时创建）：池满时排队，排队时间计入 `timeout`——这是有意的
+    back-pressure，宁可这批解析显式 503，也不能让杀不掉的解析线程饿死默认
+    executor 上的 OCR/embedding/同步任务。
 
     `fn` 必须是同步纯函数式的调用（自己开自己的临时文件/子进程），不得在内部
     碰 asyncio —— 否则会踩 `asyncio.run()` in a running loop 那条坑。
@@ -62,7 +80,7 @@ async def run_blocking(
     try:
         loop = asyncio.get_running_loop()
         result = await asyncio.wait_for(
-            loop.run_in_executor(_POOL, functools.partial(fn, *args)), timeout=limit
+            loop.run_in_executor(_get_pool(), functools.partial(fn, *args)), timeout=limit
         )
     except TimeoutError as e:
         # 显式失败：宁可 503，也不要"看起来成功了但结果为空"
