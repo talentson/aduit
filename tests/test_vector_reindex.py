@@ -715,6 +715,112 @@ async def test_empty_query_does_not_inherit_the_previous_requests_vector_hits(
     assert d3["vector_used"] is False, f"纯空白 query 也绕过了复位：{d1} → {d3}"
 
 
+# ─── F-3：三处"说法与事实不一致"的小账 ───
+
+
+def test_reindex_status_helper_stops_calling_an_empty_database_a_success() -> None:
+    """空库重建：`requested == 0` 时状态必须另标，不能报 `ok`。
+
+    今天 200 + `{requested:0, written:0, collection_count:0, mismatch:0, status:"ok"}`
+    与退出码 0，配上 N66（同一进程里第二条 `client` 用例拿到空临时库）就是本轮最该
+    红着的一盏灯：换机清单第①步"播种 3524 条"如果没发生，这四个 0 会被读成验收通过。
+
+    这一条打的是 `/reindex` 与脚本**共用**的那句判定（端点里 `status` 字段就由它产生）。
+    """
+    from app.services.knowledge_service import reindex_status
+
+    empty = {"requested": 0, "written": 0, "collection_count": 0, "mismatch": 0}
+    assert reindex_status(empty) == "empty", reindex_status(empty)
+
+    built = {"requested": 3524, "written": 3524, "collection_count": 3524, "mismatch": 0}
+    assert reindex_status(built) == "ok", reindex_status(built)
+
+    # 部分写成的既不是 ok 也不是 empty（0 条与"没写成"是两种说法）
+    partial = {"requested": 3524, "written": 100, "collection_count": 100, "mismatch": 3424}
+    assert reindex_status(partial) == "mismatch", reindex_status(partial)
+
+    # repo 未注入的早退：-1 是"读不出"，不是"建好了"
+    assert reindex_status({"requested": 0, "written": 0, "collection_count": -1,
+                           "mismatch": 0}) == "unverified", "早退那一路不许报成空库成功"
+
+
+async def test_reindex_endpoint_still_reports_ok_for_a_populated_database(
+    stub_chroma: StubClient, hash_provider: Any, fresh_seed: None, client, auth_headers
+) -> None:
+    """`status` 这个新字段在正常路上仍然是 `ok`，且四个数照旧对得上 DB。"""
+    total = _db_total(client, auth_headers)
+    assert total >= 3524, total
+    vs = get_container().vector_store()
+    await vs.aclose()
+    await vs.initialize()
+
+    r = client.post("/api/v1/knowledge/reindex", headers=auth_headers)
+    assert r.status_code == 200, r.text[:400]
+    data = r.json()["data"]
+    assert data["status"] == "ok", data
+    assert data["requested"] == data["written"] == total, data
+
+
+def test_reindex_script_says_when_there_was_nothing_to_build() -> None:
+    """脚本侧同一件事：退出码仍 0（不是失败），但打印必须明说"库里 0 条，没东西可建"。"""
+    module = _load_reindex_script()
+    counts = {"requested": 0, "written": 0, "collection_count": 0, "mismatch": 0}
+    verify = {
+        "db_count": 0, "collection_count": 0, "missing": 0, "extra": 0,
+        "sampled": 0, "sample_missing": 0, "mismatch": 0,
+    }
+    line = module.empty_db_note(counts)
+    assert "0 条" in line and "没东西可建" in line, line
+    # 这句话必须自带否定，不能让"四个 0"被单独读成验收通过
+    assert ("不算" in line or "不等于" in line), f"这一行没把'不是成功'说出来：{line}"
+    assert "N15" in line, f"没有与换机清单第①步闭环：{line}"
+    # 库里有条目时不该出现这条（否则日志里两句真话互相打脸）
+    assert module.empty_db_note({"requested": 3524, "written": 3524,
+                                 "collection_count": 3524, "mismatch": 0}) == ""
+    # 退出码保持 0 —— 这是"无事可做"，不是"做坏了"
+    assert module.exit_code(counts, verify) == 0
+
+
+def test_knowledge_init_summary_does_not_say_completed_when_it_failed() -> None:
+    """`knowledge_init.py` 那一行：有 errors 时不许无条件 INFO 报"初始化完成"。"""
+    import logging
+
+    from app.core.knowledge_init import KnowledgeInitializer
+
+    ok = {
+        "seed_loaded": 3524, "vectors_built": 3524, "graph_entities": 10,
+        "graph_relations": 20, "semantic_embedding": False, "errors": [],
+        "vector_counts": {"requested": 3524, "written": 3524, "collection_count": 3524,
+                          "mismatch": 0},
+        "took_ms": 1234,
+    }
+    level, msg = KnowledgeInitializer._completion_log(ok)
+    assert level == logging.INFO, msg
+    assert "初始化完成" in msg, msg
+
+    broken = {**ok, "errors": ["vector_build: No module named 'chromadb'"]}
+    level2, msg2 = KnowledgeInitializer._completion_log(broken)
+    assert level2 == logging.ERROR, f"有 errors 还按 INFO 报完成：{msg2}"
+    assert "初始化完成" not in msg2, msg2
+    assert "chromadb" in msg2, msg2
+
+    drifted = {
+        **ok,
+        "vector_counts": {"requested": 3524, "written": 3524, "collection_count": -1,
+                          "mismatch": 3524},
+    }
+    level3, msg3 = KnowledgeInitializer._completion_log(drifted)
+    assert level3 >= logging.WARNING, f"核对不过还报完成：{msg3}"
+    assert "初始化完成" not in msg3, msg3
+
+    empty = {**ok, "seed_loaded": 0, "vectors_built": 0,
+             "vector_counts": {"requested": 0, "written": 0, "collection_count": 0,
+                               "mismatch": 0}}
+    level4, msg4 = KnowledgeInitializer._completion_log(empty)
+    assert level4 >= logging.WARNING, f"空库被读成播种完成：{msg4}"
+    assert "初始化完成" not in msg4, msg4
+
+
 def test_search_response_fields_are_backward_compatible() -> None:
     """新字段必须是可选的：旧调用方只给 total/results 也不能破。"""
     from app.api.schemas import KnowledgeSearchResponse

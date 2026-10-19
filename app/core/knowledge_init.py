@@ -39,6 +39,50 @@ class KnowledgeInitializer:
     def stats(self) -> dict[str, Any]:
         return self._stats
 
+    @staticmethod
+    def _completion_log(stats: dict[str, Any]) -> tuple[int, str]:
+        """这一行**说什么、按什么级别说**（修复轮 1 / F-3）。
+
+        旧实现不看 `errors` 无条件 `logger.info("知识库初始化完成: … %d个向量")`，
+        于是"向量一个没建"与"全建完了"在这一层长成一个样子。
+        `app/main.py:110-111` 那层虽然会补一句 errors，但"完成"这两个字已经打出去了。
+
+        判据顺序是刻意的：先看有没有失败项，再看四个数核对得过不过，
+        最后才看"这一轮压根没东西可建"（`requested == 0` 与 N66/N15 第①步闭环：
+        0 条不许被读成播种已验收）。
+        """
+        errors = list(stats.get("errors") or [])
+        counts = stats.get("vector_counts") or {}
+        body = (
+            f"{stats.get('seed_loaded', 0)}条数据, {stats.get('vectors_built', 0)}个向量, "
+            f"{stats.get('graph_entities', 0)}实体/{stats.get('graph_relations', 0)}关系, "
+            f"语义嵌入={stats.get('semantic_embedding', False)}, "
+            f"耗时{stats.get('took_ms', 0)}ms"
+        )
+        if errors:
+            return logging.ERROR, (
+                "知识库初始化未完成: " + body + "；失败项: " + "; ".join(errors)
+            )
+        if not counts:
+            return logging.WARNING, (
+                "知识库初始化没有向量核对的证据: " + body
+                + "；向量这一轮没被核对过（knowledge_service 未接线或同步没跑），"
+                "别把它读成索引已就绪"
+            )
+        mismatch = int(counts.get("mismatch", 0))
+        collection_count = int(counts.get("collection_count", -1))
+        if mismatch > 0 or collection_count < 0:
+            return logging.ERROR, (
+                "知识库初始化未通过向量核对: " + body + f"；四个数={counts} "
+                "（-1 = 条数读不出来 = 索引坏，不是空）—— 这一轮不能当成完成"
+            )
+        if int(counts.get("requested", 0)) == 0:
+            return logging.WARNING, (
+                "知识库初始化没东西可建: 库里 0 条，这一轮没建立任何向量索引（"
+                + body + "）；这不等于播种已完成，见 KNOWN_GAPS N15 换机清单第①步"
+            )
+        return logging.INFO, f"知识库初始化完成: {body}"
+
     async def initialize(self) -> dict[str, Any]:
         """执行初始化,返回统计信息。"""
         if self._initialized:
@@ -113,12 +157,9 @@ class KnowledgeInitializer:
         stats["took_ms"] = int((time.time() - t0) * 1000)
         self._stats = stats
         self._initialized = True
-        logger.info(
-            "知识库初始化完成: %d条数据, %d个向量, %d实体/%d关系, 语义嵌入=%s, 耗时%dms",
-            stats["seed_loaded"], stats["vectors_built"],
-            stats["graph_entities"], stats["graph_relations"],
-            stats["semantic_embedding"], stats["took_ms"],
-        )
+        # F-3：级别与文案都按 errors / 四个数分支，这一层不再无条件说"完成"。
+        level, message = self._completion_log(stats)
+        logger.log(level, "%s", message)
         return stats
 
     async def _load_seed_data(self, session) -> int:

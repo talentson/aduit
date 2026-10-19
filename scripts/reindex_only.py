@@ -22,13 +22,24 @@ logger = get_logger("reindex")
 
 
 def exit_code(counts: dict[str, int], verify: dict[str, int]) -> int:
-    """核对不过就非零退出 —— 与 `/knowledge/reindex` 的 503 同一条判据。
+    """核对不过就非零退出。
 
-    判据不是 `if not mismatch`：**`mismatch == 0` 且 `collection_count >= 0`，
-    且核对的分项（缺/多/抽样落空）也都是 0**。
-    `collection_count == -1` 是"条数读不出来"（索引坏），不是"索引空"（0），
-    只看 `mismatch` 会让一个读不出条数的索引拿到 exit 0；只信 `mismatch` 这一个字段、
-    不信它的分项，则是把上游算错的可能原样放过去 —— 这是退出码，宁可多判一层。
+    **说清它和 `/knowledge/reindex` 的 503 不是同一条判据**（修复轮 1 / F-3；
+    旧 docstring 写的是"同一条判据"，那是假的）：
+
+      - 端点判的是 `counts["mismatch"] > 0 or counts["collection_count"] < 0`
+        —— 只看重建那四个数；
+      - 本函数在端点那条之外**还**判核对的分项
+        （`verify` 里的 `missing` / `extra` / `sample_missing`）。
+        为什么要多判一层：`mismatch` 是上游算出来的，退出码是这条路的最终结论，
+        宁可多判一层也不把上游算错的可能原样放过去（`collection_count == -1`
+        是"条数读不出来"= 索引坏，不是"索引空"= 0，只看 `mismatch` 会让坏索引
+        拿到 exit 0）。
+
+    后果要说在明面上：两个入口的标准**不同**，一份"索引里多出陈旧向量"的库
+    在端点拿 200（plan 把 `mismatch` 定义为 `requested - written`，
+    陈旧方向被 `max(0, ...)` 夹掉），在脚本这里拿非零退出。这一条已在
+    `task-4-fix-1-report.md` 里复述为"已知不一致"，属人工裁定项，本轮不统一。
     """
     watch = ("mismatch", "missing", "extra", "sample_missing")
     if any(int(verify.get(key, 0)) > 0 for key in watch):
@@ -42,7 +53,30 @@ def exit_code(counts: dict[str, int], verify: dict[str, int]) -> int:
     return 0
 
 
+def empty_db_note(counts: dict[str, int]) -> str:
+    """库里 0 条时的那句实话；有条目时返回空串（修复轮 1 / F-3）。
+
+    为什么单独一个函数：`requested == 0` 的四个 0 在旧版会打成"重建完成"的样子，
+    而 N66（同一进程里第二条 `client` 用例拿到空临时库）让它很容易被读成
+    播种已经发生过。换机清单第①步（`alembic upgrade head` 后启动应用令
+    `knowledge_init` 播种 3524 条）没做完就走这一步，这里必须说"没东西可建"，
+    而不是"0 条已索引"。
+
+    退出码仍然给 0 —— 无事可做不是做坏了；判据 `exit_code()` 一个字没改。
+    """
+    if int(counts.get("requested", 0)) > 0:
+        return ""
+    return (
+        "库里 0 条，没东西可建：这一轮没有建立任何索引，不算重建成功；"
+        "若这是换机后的第一次重建，请先确认 knowledge_init 的播种真的发生过"
+        "（KNOWN_GAPS N15 换机清单第①步）。"
+    )
+
+
 def _print_counts(counts: dict[str, int], verify: dict[str, int]) -> None:
+    note = empty_db_note(counts)
+    if note:
+        logger.warning("%s", note)
     logger.info(
         "向量索引重建: 打算写 %d 条 / 存储收下 %d 条 / collection 实际 %d 条 / 对不上 %d 条",
         counts["requested"],

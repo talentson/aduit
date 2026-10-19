@@ -76,6 +76,37 @@ def _score_item(item, tokens: list[str]) -> int:
     return score
 
 
+def reindex_status(counts: dict[str, int]) -> str:
+    """把 `sync_all_vectors()` 的四个数翻成一句**状态**（修复轮 1 / F-3）。
+
+    旧行为：库里 0 条时 `/reindex` 报 200 + `status: "ok"`、脚本退出码 0，
+    四个数全是 0 —— "空库也算重建成功"。在 N66（同一进程里第二条 `client` 用例
+    拿到空临时库）与换机清单第①步（"播种 3524 条"）的对照下，
+    这四个 0 是本轮最容易被读成验收通过的一盏灯。
+
+    取值（`ok` 只留给"真的建完了而且核对得上"）：
+      - `unverified`：`collection_count < 0` —— 条数根本读不出来（含 `repo is None`
+        的早退，那里就是 -1），不许读成"空库成功"；
+      - `empty`：核对得动，但这一轮 `requested == 0` —— 库里没东西可建；
+      - `mismatch`：`mismatch > 0`，或部分写成；
+      - `ok`：`requested > 0` 且四个数自洽。
+
+    这里**不**决定 HTTP 状态码与退出码：503 与非零退出仍然由调用方按
+    `mismatch > 0 or collection_count < 0` 判（口径不变，本轮不动判据），
+    本函数只负责"这一轮到底算什么"这句话不再含糊。
+    """
+    collection_count = int(counts.get("collection_count", -1))
+    requested = int(counts.get("requested", 0))
+    mismatch = int(counts.get("mismatch", 0))
+    if collection_count < 0:
+        return "unverified"
+    if requested == 0:
+        return "empty"
+    if mismatch > 0:
+        return "mismatch"
+    return "ok"
+
+
 class KnowledgeService:
     """Service for knowledge base operations.
 
@@ -950,7 +981,10 @@ class KnowledgeService:
         连"打算写几条"都无从谈起，返回一堆 0 只是另一种谎。
         """
         if self.repo is None:
-            logger.warning("repo 未注入，向量同步无事可做")
+            logger.warning(
+                "repo 未注入，向量同步无事可做：交出的 collection_count=-1（读不出），"
+                "调用方按\"不可核对\"处理，别把这一轮读成重建完成"
+            )
             return {"requested": 0, "written": 0, "collection_count": -1, "mismatch": 0}
         vs = self._get_vector_store()
         state = self._vector_state()

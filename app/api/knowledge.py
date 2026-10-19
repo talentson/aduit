@@ -42,7 +42,7 @@ from app.core.exceptions import AppError
 from app.core.logging import get_logger
 from app.core.offload import run_blocking
 from app.core.permissions import Action, Resource, require_action
-from app.services.knowledge_service import KnowledgeService
+from app.services.knowledge_service import KnowledgeService, reindex_status
 
 logger = get_logger("audit.knowledge_api")
 
@@ -1075,10 +1075,15 @@ async def reindex_vectors(
     读不出来）时 **503 + 同样的四个数**，而不是 200 + 一个漂亮的数字：
     "已索引 3524 条"而索引里一条都没有，在审计产品里是说谎。
     鉴权仍走既有 `require_admin` 依赖（本任务不扩鉴权面）。
+
+    修复轮 1 / F-3：`status` 不再恒等于 `"ok"`。库里 0 条时这一轮**没建任何东西**，
+    报 `status: "empty"`；条数读不出来（含 `repo is None` 的早退）报 `unverified`。
+    四个数与 HTTP 状态码的判据都没动 —— 改的只是"这一轮算什么"这句话。
     """
     try:
         counts = await svc.sync_all_vectors()
         svc._invalidate_bm25_index()
+        status = reindex_status(counts)
         if counts["mismatch"] > 0 or counts["collection_count"] < 0:
             unreadable = (
                 "；collection 条数读不出来（-1 = 索引是坏的，不是空的）"
@@ -1091,14 +1096,20 @@ async def reindex_vectors(
                 f"存储收下 {counts['written']} 条，"
                 f"collection 实际 {counts['collection_count']} 条，"
                 f"对不上 {counts['mismatch']} 条{unreadable}。",
-                details={**counts, "status": "mismatch"},
+                details={**counts, "status": status},
+            )
+        if status == "empty":
+            logger.warning(
+                "重建索引：库里 0 条，没东西可建（status=empty，不等于验收通过）。"
+                "若这是换机后的第一次重建，请先确认 knowledge_init 的播种真的发生过"
+                "（KNOWN_GAPS N15 换机清单第①步）。"
             )
         return api_success(
             data={
                 **counts,
                 # 旧键保留为 `written` 的同义别名，免得既有脚本/curl 断在这一步。
                 "indexed": counts["written"],
-                "status": "ok",
+                "status": status,
             }
         )
     except AppError:
