@@ -1,0 +1,333 @@
+"""Phase 2 Task 4 — reindex 必须报"真的写进去几条"，不是"打算写几条"（N15 后半）。
+
+证明边界写在这条文件的最上面，因为它决定每条断言值多少：
+
+  - 本机 **没有安装 chromadb**（KNOWN_GAPS N64：仓库 pin `chromadb>=0.4.0,<0.5.0`
+    在 cp312/Windows 上 `pip install --dry-run --only-binary :all:` 直接
+    ResolutionImpossible），也没有 sentence-transformers，主机上没有 Ollama。
+    所以 collection 这一侧是**桩** `StubCollection`。桩被刻意做成**会骗人**的：
+      * `accepts_writes=False` → `upsert` 被调用、参数合法，但一条都没落进去
+        （= "写入被接受 N 条" 与 "一条没写" 是可区分的两种状态）；
+      * `reported_drift=N` → 落进去了但 `count()` 少报 N 条（= 局部段丢失）；
+      * `count_raises=True` → `count()` 抛错（= 条数根本读不出来，state() 的 -1）。
+    桩能证明的是"本仓库拿到什么数字、把什么数字交出去"，**证明不了**
+    "真实 Chroma 落盘 3524 条"。后者是 BLOCKED（见本包 task-4-report 与 KNOWN_GAPS N15）。
+  - 反过来"索引死了要显式失败"是真故障实测：缺失的 chromadb 就是那个坏依赖
+    （另见 `tests/test_vector_wiring.py::test_reindex_over_a_broken_index_answers_503`）。
+"""
+from __future__ import annotations
+
+import math
+import sys
+import types
+from typing import Any
+
+import pytest
+
+import app.infrastructure.audit_models  # noqa: F401 - ORM registry 全量注册
+from app.core.container import get_container
+from app.infrastructure.database import get_session_context
+from app.infrastructure.models import KnowledgeItem
+
+# ─── 会骗人的桩 ───
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    num = sum(x * y for x, y in zip(a, b, strict=True))
+    da = math.sqrt(sum(x * x for x in a))
+    db = math.sqrt(sum(x * x for x in b))
+    if da == 0.0 or db == 0.0:
+        return 0.0
+    return num / (da * db)
+
+
+class StubCollection:
+    """假 Chroma collection：三种"骗人"的方式都能表达（见模块 docstring）。"""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.records: dict[str, dict[str, Any]] = {}
+        self.upsert_calls: list[dict[str, Any]] = []
+        self.query_calls: list[dict[str, Any]] = []
+        # 桩的"说谎开关"
+        self.accepts_writes = True
+        self.reported_drift = 0
+        self.count_raises = False
+
+    def upsert(self, **kwargs: Any) -> None:
+        self.upsert_calls.append(kwargs)
+        if kwargs.get("embeddings") is None:
+            raise AssertionError(
+                "upsert 没有显式传 embeddings：Chroma 会调用它自己的默认嵌入函数，"
+                "于是「仓库的 embedder」与「索引里的向量空间」不是一回事"
+            )
+        if not self.accepts_writes:
+            return  # 收下了，但一条没写 —— 曾经的静默失败形状
+        ids = kwargs["ids"]
+        docs = kwargs["documents"]
+        metas = kwargs.get("metadatas") or [{} for _ in ids]
+        embs = kwargs["embeddings"]
+        assert len(ids) == len(docs) == len(embs), "写入入参长度不一致"
+        for i, d, m, e in zip(ids, docs, metas, embs, strict=True):
+            self.records[str(i)] = {"document": d, "metadata": m, "embedding": list(e)}
+
+    def count(self) -> int:
+        if self.count_raises:
+            raise RuntimeError("chroma 段文件读不出来（模拟条数不可读）")
+        return max(0, len(self.records) - self.reported_drift)
+
+    def query(self, **kwargs: Any) -> dict[str, Any]:
+        self.query_calls.append(kwargs)
+        if kwargs.get("query_embeddings") is None:
+            raise AssertionError("query 走了 query_texts → 又回落到 Chroma 默认嵌入函数")
+        target = list(kwargs["query_embeddings"][0])
+        n = int(kwargs.get("n_results", 10))
+        ranked = sorted(
+            self.records.items(),
+            key=lambda kv: _cosine(target, kv[1]["embedding"]),
+            reverse=True,
+        )[:n]
+        picked = [rid for rid, _ in ranked]
+        sims = [_cosine(target, self.records[r]["embedding"]) for r in picked]
+        return {
+            "ids": [picked],
+            "documents": [[self.records[r]["document"] for r in picked]],
+            "metadatas": [[self.records[r]["metadata"] for r in picked]],
+            "distances": [[1.0 - s for s in sims]],
+        }
+
+    def delete(self, ids: list[str] | None = None) -> None:
+        for i in ids or []:
+            self.records.pop(str(i), None)
+
+
+class StubClient:
+    def __init__(self) -> None:
+        self.collections: dict[str, StubCollection] = {}
+
+    def get_or_create_collection(self, **kwargs: Any) -> StubCollection:
+        name = str(kwargs.get("name"))
+        if name not in self.collections:
+            self.collections[name] = StubCollection(name)
+        return self.collections[name]
+
+    @property
+    def collection(self) -> StubCollection:
+        return self.collections["audit_knowledge"]
+
+
+@pytest.fixture
+def stub_chroma(monkeypatch: pytest.MonkeyPatch) -> StubClient:
+    """把 `import chromadb` 顶成假模块（store 只在函数体内 import）。"""
+    client = StubClient()
+    module = types.ModuleType("chromadb")
+    module.PersistentClient = lambda *a, **kw: client  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "chromadb", module)
+    return client
+
+
+@pytest.fixture
+def hash_provider(monkeypatch: pytest.MonkeyPatch, isolated_settings) -> Any:
+    """嵌入来源钉成 hash —— 确定性向量，桩上可断言（非语义，见 KNOWN_GAPS N15）。"""
+    monkeypatch.setattr(isolated_settings, "embedding_provider", "hash", raising=True)
+    return isolated_settings
+
+
+@pytest.fixture
+def fresh_seed() -> None:
+    """把 `knowledge_init` 的全局单例清掉，让本条用例的 lifespan 真的播种一次。
+
+    实测到的跨用例污染：`_global_initializer._initialized` 是**进程级**旗标，
+    而 conftest 的 `reset_global_state` 不清它。第二条走 `client` 的用例因此
+    拿到一个**空的**临时库（`/stats` 的 `total_items == 0`）却全是绿的 ——
+    本文件所有端点级数字都依赖播种真的发生过，所以这里显式复位。
+    """
+    from app.core.knowledge_init import reset_global_initializer
+
+    reset_global_initializer()
+    yield
+    reset_global_initializer()
+
+
+async def _seed_items(count: int) -> list[str]:
+    ids: list[str] = []
+    async with get_session_context() as session:
+        for i in range(count):
+            item_id = f"11111111-1111-1111-1111-11111111111{i}"
+            session.add(
+                KnowledgeItem(
+                    id=item_id,
+                    title=f"法规条目 {i}",
+                    content=f"《预算法》第十四条 第 {i} 款",
+                    category="regulation",
+                )
+            )
+            ids.append(item_id)
+        await session.commit()
+    return ids
+
+
+async def _ready_store(stub: StubClient):
+    """拿到 store 并在桩上完成初始化（缺失的 chromadb 已被顶掉）。"""
+    vs = get_container().vector_store()
+    await vs.aclose()  # 复位旗标，让下一次 initialize() 真的走桩
+    await vs.initialize()
+    assert vs.state()["available"] is True, vs.state()
+    return vs
+
+
+# ─── Step 1/3：sync_all_vectors 交出的是真值 ───
+
+
+async def test_sync_all_vectors_returns_the_four_counts(
+    stub_chroma: StubClient, hash_provider: Any
+) -> None:
+    """契约：`dict` 且键为 {requested, written, collection_count, mismatch}。"""
+    await _seed_items(2)
+    vs = await _ready_store(stub_chroma)
+    svc = get_container().knowledge_service()
+
+    result = await svc.sync_all_vectors()
+
+    assert isinstance(result, dict), (
+        f"仍返回 {type(result).__name__}：报不出「真的写进去几条」"
+    )
+    assert set(result) >= {"requested", "written", "collection_count", "mismatch"}, result
+    assert result["requested"] == 2, result
+    assert result["written"] == 2, result
+    assert result["mismatch"] == 0, result
+    assert result["collection_count"] == vs.state()["count"] == 2, result
+
+
+async def test_sync_all_vectors_reports_written_not_requested(
+    stub_chroma: StubClient, hash_provider: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """旧 bug：`add_documents` 静默 no-op，`count += len(docs)` 照样往上加，
+    `/reindex` 于是能理直气壮报"已索引 3524 条"而库里一条都没有。"""
+    await _seed_items(3)
+    vs = await _ready_store(stub_chroma)
+    svc = get_container().knowledge_service()
+
+    async def _noop(_docs: list[dict]) -> int:
+        return 0
+
+    monkeypatch.setattr(vs, "add_documents", _noop)
+
+    result = await svc.sync_all_vectors()
+    assert result["requested"] == 3, result
+    assert result["written"] == 0, result
+    assert result["mismatch"] == 3, result
+
+
+async def test_silent_index_loss_is_a_mismatch_even_when_writes_are_accepted(
+    stub_chroma: StubClient, hash_provider: Any
+) -> None:
+    """真实 DB（临时库）↔ 桩 collection 的核对：写入被接受 3 条、collection 只报 0 条。
+
+    这一条不等任何 monkeypatch：`upsert` 的入参合法、调用发生了，但条数对不上 ——
+    只有"读 collection 的真实条数"才能发现它。
+    """
+    await _seed_items(3)
+    vs = await _ready_store(stub_chroma)
+    stub_chroma.collection.accepts_writes = False
+    svc = get_container().knowledge_service()
+
+    result = await svc.sync_all_vectors()
+    assert result["requested"] == result["written"] == 3, result
+    assert result["collection_count"] == 0, result
+    assert result["mismatch"] == 3, result
+    assert len(stub_chroma.collection.upsert_calls) == 1, "写入根本没发生，测的就不是核对"
+
+
+async def test_partial_index_loss_is_reported_as_partial_mismatch(
+    stub_chroma: StubClient, hash_provider: Any
+) -> None:
+    """少报 1 条就是 1，不能被"全批成功"盖过去。"""
+    await _seed_items(2)
+    vs = await _ready_store(stub_chroma)
+    stub_chroma.collection.reported_drift = 1
+    svc = get_container().knowledge_service()
+
+    result = await svc.sync_all_vectors()
+    assert result["written"] == 2, result
+    assert result["collection_count"] == 1, result
+    assert result["mismatch"] == 1, result
+
+
+async def test_unreadable_count_is_minus_one_not_zero(
+    stub_chroma: StubClient, hash_provider: Any
+) -> None:
+    """`count == -1`（读不出来）与 `count == 0`（空索引）是两个答案，不许塌成一个。"""
+    await _seed_items(2)
+    vs = await _ready_store(stub_chroma)
+    stub_chroma.collection.count_raises = True
+    svc = get_container().knowledge_service()
+
+    result = await svc.sync_all_vectors()
+    assert result["collection_count"] == -1, result
+    assert result["collection_count"] != result["written"], result
+    assert vs.state()["available"] is True, vs.state()
+
+    # 对照组：索引活着且真的空 —— 那是 0，不是 -1
+    stub_chroma.collection.count_raises = False
+    empty_result = await svc.sync_all_vectors()
+    assert empty_result["collection_count"] == 0, empty_result
+
+
+# ─── Step 3 后半：/reindex 在 mismatch > 0 时是 503，不是 200 + 漂亮数字 ───
+#
+# 端点级用例走 `client`：TestClient 的 lifespan 会跑 `app/core/knowledge_init.py`，
+# 于是临时库里是**真实语料 3524 条**（3106 regulations + 53 cases + 178 methods +
+# 187 issues）。数字因此不许写死常量 —— 一律先问 `/stats` 拿 DB 条数再断言，
+# 这也顺带把"3524"这个计划里的数字变成实测值（桩上的，不是真 Chroma 上的）。
+
+
+def _db_total(client, auth_headers) -> int:
+    r = client.get("/api/v1/knowledge/stats", headers=auth_headers)
+    assert r.status_code == 200, r.text[:300]
+    return int(r.json()["data"]["total_items"])
+
+
+async def test_reindex_endpoint_returns_503_on_mismatch(
+    stub_chroma: StubClient, hash_provider: Any, fresh_seed: None, client, auth_headers
+) -> None:
+    """collection 少报条数时：503 + 真实数字，绝不 200 + `{"indexed": 3524}`。"""
+    total = _db_total(client, auth_headers)
+    assert total >= 3524, f"语料没有播种，这条用例就没意义了：{total}"
+
+    vs = get_container().vector_store()
+    await vs.aclose()
+    await vs.initialize()
+    assert vs.state()["available"] is True, vs.state()
+    stub_chroma.collection.reported_drift = 7
+
+    r = client.post("/api/v1/knowledge/reindex", headers=auth_headers)
+    assert r.status_code == 503, f"索引少报 7 条却返回成功：{r.status_code} {r.text[:400]}"
+    body = r.json()
+    assert body["code"] == "service_unavailable", body
+    data = body["data"]
+    assert data["mismatch"] == 7, data
+    assert data["requested"] == data["written"] == total, data
+    assert data["collection_count"] == total - 7, data
+
+
+async def test_reindex_endpoint_returns_counts_when_consistent(
+    stub_chroma: StubClient, hash_provider: Any, fresh_seed: None, client, auth_headers
+) -> None:
+    """走通时 200，且 data 里就是那四个数（前端/运维能直接对着 DB 核）。"""
+    total = _db_total(client, auth_headers)
+    assert total >= 3524, total
+
+    vs = get_container().vector_store()
+    await vs.aclose()
+    await vs.initialize()
+    assert vs.state()["available"] is True, vs.state()
+
+    r = client.post("/api/v1/knowledge/reindex", headers=auth_headers)
+    assert r.status_code == 200, r.text[:400]
+    data = r.json()["data"]
+    assert data["requested"] == data["written"] == total, data
+    assert data["collection_count"] == total, data
+    assert data["mismatch"] == 0, data
