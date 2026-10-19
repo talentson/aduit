@@ -57,6 +57,25 @@ def test_service_error_factory_still_produces_500() -> None:
     assert isinstance(err, ServiceError)
 
 
+async def test_run_blocking_generic_failure_maps_to_unavailable_503() -> None:
+    """F4.3：钉住 `run_blocking` 的通用 `except Exception` → `unavailable(...)` 路径。
+
+    修复轮 1 之前只覆盖了超时与 OCR 两条路径。`any exception → 503` 的形状本身
+    是控制器的裁定（ParseError 分类学留给 Phase 3），本用例只把它钉死：
+    非超时的普通异常同样 503 + code="service_unavailable"，且原因与 label 可见。
+    """
+
+    def boom() -> None:
+        raise RuntimeError("parser exploded")
+
+    with pytest.raises(ServiceError) as exc:
+        await run_blocking(boom, label="generic_probe")
+    assert exc.value.status_code == 503
+    assert exc.value.code == "service_unavailable"
+    assert "generic_probe" in str(exc.value.message)
+    assert "parser exploded" in str(exc.value.message)
+
+
 async def test_run_blocking_uses_dedicated_parse_pool() -> None:
     """F2.1：阻塞工作必须落在专用 "parse" 线程池，而不是事件循环默认 executor。
 

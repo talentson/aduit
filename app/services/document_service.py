@@ -113,20 +113,23 @@ class DocumentService:
         if not path.exists():
             return ""
         suffix = path.suffix.lower()
+        # INFO 计时行要能归因到端点+类型（F4.2）：同一同步函数可能被
+        # extract_text 与 analyze_document 两个端点复用，裸后缀名会撞 label。
+        plabel = f"extract_text.{suffix.lstrip('.')}"
         try:
             if suffix == ".txt":
                 return path.read_text(encoding="utf-8", errors="replace")
             elif suffix == ".md":
                 return path.read_text(encoding="utf-8", errors="replace")
             elif suffix == ".csv":
-                return await run_blocking(self._extract_csv_text, path, label="csv")
+                return await run_blocking(self._extract_csv_text, path, label=plabel)
             elif suffix == ".json":
-                return await run_blocking(self._extract_json_text, path, label="json")
+                return await run_blocking(self._extract_json_text, path, label=plabel)
             elif suffix == ".xml":
-                return await run_blocking(self._extract_xml_text, path, label="xml")
+                return await run_blocking(self._extract_xml_text, path, label=plabel)
             elif suffix == ".pdf":
                 text = await run_blocking(
-                    self._extract_pdf_text_sync, str(path), label="pdf"
+                    self._extract_pdf_text_sync, str(path), label=plabel
                 )
                 if not text.strip():
                     # 没有文本层 → 扫描件，只能靠 OCR。这一步必须在异步侧做：
@@ -135,25 +138,25 @@ class DocumentService:
                     text = await self._ocr_pdf_pages_async(path)
                 return text
             elif suffix in (".docx", ".doc"):
-                return await run_blocking(self._extract_docx_text, path, label="docx")
+                return await run_blocking(self._extract_docx_text, path, label=plabel)
             elif suffix in (".xlsx", ".xls"):
-                return await run_blocking(self._extract_excel_text, path, label="excel")
+                return await run_blocking(self._extract_excel_text, path, label=plabel)
             elif suffix in (".pptx", ".ppt"):
                 # .ppt 在 _extract_pptx_text 内部转投 LibreOffice 转换（最坏 2×60s），
                 # 与 opendocument 同预算：沿用 90s 会把能成功的转换判成假超时。
                 return await run_blocking(
-                    self._extract_pptx_text, path, timeout=120.0, label="pptx"
+                    self._extract_pptx_text, path, timeout=120.0, label=plabel
                 )
             elif suffix in (".html", ".htm"):
-                return await run_blocking(self._extract_html_text, path, label="html")
+                return await run_blocking(self._extract_html_text, path, label=plabel)
             elif suffix == ".rtf":
-                return await run_blocking(self._extract_rtf_text, path, label="rtf")
+                return await run_blocking(self._extract_rtf_text, path, label=plabel)
             elif suffix in (".ods", ".odt", ".odp"):
                 return await run_blocking(
-                    self._extract_opendocument_text, path, timeout=120.0, label="opendocument"
+                    self._extract_opendocument_text, path, timeout=120.0, label=plabel
                 )
             elif suffix == ".epub":
-                return await run_blocking(self._extract_epub_text, path, label="epub")
+                return await run_blocking(self._extract_epub_text, path, label=plabel)
             elif suffix in (".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".tif", ".webp", ".svg"):
                 return await self._parse_image(str(path))
             else:
@@ -356,8 +359,9 @@ class DocumentService:
                     texts.append(f"--- Sheet: {sheet_name} ---")
                     texts.append(df.to_string(index=False))
                 return "\n".join(texts)
-            except Exception:
-                pass
+            except Exception as e:
+                # 本阶段契约禁止 except Exception: pass——失败可见，再继续下一策略。
+                logger.warning("pandas/odf 读取 ODS 失败，改用后续策略 (%s): %s", path.name, e)
 
         # 尝试 2: 用 odfpy 提取 ODT/ODP 文本
         if suffix in (".odt", ".odp"):
@@ -542,13 +546,17 @@ class DocumentService:
     async def _ocr_pdf_pages_async(self, path: Path) -> str:
         """扫描件 PDF 的 OCR 兜底：渲染与识别都不在事件循环里同步跑。"""
         images = await run_blocking(
-            self._render_pdf_page_images_sync, str(path), label="pdf_render"
+            self._render_pdf_page_images_sync,
+            str(path),
+            label="extract_text.pdf_render",
         )
         if not images:
             # 渲染不出来（缺 poppler / 文件损坏）：把原始字节交给 OCR 门面，
             # 让它要么认出来、要么显式失败——绝不静悄悄返回空串。
             logger.warning("PDF 无法渲染成图片，直接把原始字节交给 OCR: %s", path.name)
-            raw = await run_blocking(path.read_bytes, label="pdf_bytes")
+            raw = await run_blocking(
+                path.read_bytes, label="extract_text.pdf_bytes"
+            )
             images = [raw]
         parts: list[str] = []
         for idx, image in enumerate(images, 1):
@@ -593,36 +601,39 @@ class DocumentService:
             return {"error": "文件不存在"}
         suffix = path.suffix.lower().lstrip(".")
         analyzer = get_analyzer()
+        # 计时行归因到端点+类型（F4.2）：analyze_text 曾被六种类型共用一个 label，
+        # pptx/html 等 label 又与 extract_text 撞名，INFO 日志无法归因。
+        alabel = f"analyze_document.{suffix}"
 
         if suffix in ("docx", "doc"):
-            result = await run_blocking(analyzer.parse_docx, path, label="analyze_docx")
+            result = await run_blocking(analyzer.parse_docx, path, label=alabel)
         elif suffix == "pdf":
-            result = await run_blocking(analyzer.parse_pdf, path, label="analyze_pdf")
+            result = await run_blocking(analyzer.parse_pdf, path, label=alabel)
         elif suffix in ("xlsx", "xls"):
-            result = await run_blocking(analyzer.parse_excel, path, label="analyze_excel")
+            result = await run_blocking(analyzer.parse_excel, path, label=alabel)
         elif suffix in ("pptx", "ppt"):
             # .ppt 走 LibreOffice（最坏 2×60s），预算与 extract_text 分支一致（F2.2）。
             text = await run_blocking(
-                self._extract_pptx_text, path, timeout=120.0, label="pptx"
+                self._extract_pptx_text, path, timeout=120.0, label=f"{alabel}.extract"
             )
-            result = await run_blocking(analyzer.analyze_text, text, suffix, label="analyze_text")
+            result = await run_blocking(analyzer.analyze_text, text, suffix, label=f"{alabel}.analyze")
         elif suffix in ("html", "htm"):
-            text = await run_blocking(self._extract_html_text, path, label="html")
-            result = await run_blocking(analyzer.analyze_text, text, suffix, label="analyze_text")
+            text = await run_blocking(self._extract_html_text, path, label=f"{alabel}.extract")
+            result = await run_blocking(analyzer.analyze_text, text, suffix, label=f"{alabel}.analyze")
         elif suffix == "rtf":
-            text = await run_blocking(self._extract_rtf_text, path, label="rtf")
-            result = await run_blocking(analyzer.analyze_text, text, suffix, label="analyze_text")
+            text = await run_blocking(self._extract_rtf_text, path, label=f"{alabel}.extract")
+            result = await run_blocking(analyzer.analyze_text, text, suffix, label=f"{alabel}.analyze")
         elif suffix in ("ods", "odt", "odp"):
             text = await run_blocking(
-                self._extract_opendocument_text, path, timeout=120.0, label="opendocument"
+                self._extract_opendocument_text, path, timeout=120.0, label=f"{alabel}.extract"
             )
-            result = await run_blocking(analyzer.analyze_text, text, suffix, label="analyze_text")
+            result = await run_blocking(analyzer.analyze_text, text, suffix, label=f"{alabel}.analyze")
         elif suffix == "epub":
-            text = await run_blocking(self._extract_epub_text, path, label="epub")
-            result = await run_blocking(analyzer.analyze_text, text, suffix, label="analyze_text")
+            text = await run_blocking(self._extract_epub_text, path, label=f"{alabel}.extract")
+            result = await run_blocking(analyzer.analyze_text, text, suffix, label=f"{alabel}.analyze")
         else:
             text = await self.extract_text(str(path))
-            result = await run_blocking(analyzer.analyze_text, text, suffix, label="analyze_text")
+            result = await run_blocking(analyzer.analyze_text, text, suffix, label=f"{alabel}.analyze")
 
         analysis = analyzer.to_dict(result)
         text = "\n".join(result.paragraphs) if result.paragraphs else ""
@@ -740,8 +751,8 @@ def get_ocr_backend_info() -> dict:
     try:
         import os
         forced = os.environ.get("OCR_BACKEND", "").strip().lower()
-    except Exception:
-        pass
+    except Exception as e:  # noqa: BLE001 — 健康检查绝不被环境变量读取拖挂
+        logger.warning("读取 OCR_BACKEND 环境变量失败，按未强制处理: %s", e)
 
     settings = get_settings()
     info: dict = {
