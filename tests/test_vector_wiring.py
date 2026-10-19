@@ -123,24 +123,34 @@ class BoomEmbedder:
 
 
 class ZeroVectorEmbedder:
+    """旧降级的形状：端点不可达时补零。批量里只坏一条也算坏。"""
+
+    def __init__(self, zero_at: int | None = None) -> None:
+        self._zero_at = zero_at
+
+    def _vec(self, i: int) -> list[float]:
+        if self._zero_at is None or self._zero_at == i:
+            return [0.0] * 8
+        return [0.5] * 8
+
     async def embed(self, text: str) -> list[float]:
-        return [0.0] * 8
+        return self._vec(0)
 
     async def embed_batch(self, texts: list[str]) -> list[list[float]]:
-        return [[0.0] * 8 for _ in texts]
+        return [self._vec(i) for i in range(len(texts))]
 
 
 # ─── A. 接线：仓库的 embedder 必须真的在服务路径上 ───
 
 
-async def test_container_injects_an_embedder_not_none() -> None:
+async def test_container_injects_an_embedder_not_none(isolated_settings) -> None:
     """`embedding_fn=None # 延迟注入` 那句注释曾经的含义是"以后会接"。"""
     vs = get_container().vector_store()
     assert vs._embedding_fn is not None, "容器仍在传 None：Chroma 默认嵌入函数是实际服务方"
     assert isinstance(vs._embedding_fn, LazyEmbedder), type(vs._embedding_fn)
 
 
-async def test_state_reports_the_wired_embedder_not_chroma_default() -> None:
+async def test_state_reports_the_wired_embedder_not_chroma_default(isolated_settings) -> None:
     vs = get_container().vector_store()
     await vs.initialize()
     state = vs.state()
@@ -219,7 +229,24 @@ async def test_zero_vector_from_an_embedder_is_refused(
     assert fake_chroma.collections["audit_knowledge"].records == {}
 
 
-async def test_search_on_dead_index_raises_instead_of_empty() -> None:
+async def test_one_zero_vector_in_a_batch_is_refused(
+    fake_chroma: FakeClient, hash_provider: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """批量里只有一条补零（旧降级的真实形状）也不能进索引 —— 垃圾距离不挑数量。"""
+    vs = get_container().vector_store()
+    await vs.initialize()
+    monkeypatch.setattr(vs, "_embedding_fn", ZeroVectorEmbedder(zero_at=1))
+    with pytest.raises(VectorUnavailable, match="零向量"):
+        await vs.add_documents(
+            [
+                {"id": "a", "content": "第一条", "metadata": {}},
+                {"id": "b", "content": "第二条", "metadata": {}},
+            ]
+        )
+    assert fake_chroma.collections["audit_knowledge"].records == {}
+
+
+async def test_search_on_dead_index_raises_instead_of_empty(isolated_settings) -> None:
     """`total=0` 必须能分清"没匹配"和"索引死了"。"""
     vs = get_container().vector_store()
     await vs.initialize()
@@ -252,7 +279,7 @@ async def test_empty_index_and_broken_index_are_different_answers(
         await vs.search("没有任何条目的查询词", top_k=3)
 
 
-async def test_initialize_never_raises_but_records_the_reason() -> None:
+async def test_initialize_never_raises_but_records_the_reason(isolated_settings) -> None:
     """真故障实测：本 venv 未安装 chromadb，初始化必须"活着但说清楚为什么不可用"。
 
     启动不能因为索引挂掉而死；但"降级"不等于"看不出来"。
@@ -268,7 +295,7 @@ async def test_initialize_never_raises_but_records_the_reason() -> None:
     assert state["last_error"] and "chromadb" in state["last_error"], state
 
 
-async def test_add_documents_on_dead_index_raises_instead_of_no_op() -> None:
+async def test_add_documents_on_dead_index_raises_instead_of_no_op(isolated_settings) -> None:
     """旧行为：静默 return None —— 调用方以为这条知识"已经进了索引"。"""
     vs = get_container().vector_store()
     await vs.initialize()
@@ -302,6 +329,8 @@ async def test_stats_vector_status_is_derived_from_state(client, auth_headers) -
         assert data["vector_status"] == "unavailable", data
         assert data["vector_detail"]["last_error"], data
     assert data["vector_detail"]["embedding"] == state["embedding"], data
+    assert data["embedding"] == state["embedding"], data
+    assert data["vector_count"] == state["count"], data
 
 
 # ─── C. 嵌入层：降级必须是显式选择 ───

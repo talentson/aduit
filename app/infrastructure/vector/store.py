@@ -460,9 +460,9 @@ class ChromaVectorStore:
             raise self._fail("嵌入器返回空向量，拒绝写入索引", op=op)
         if len(dims) > 1:
             raise self._fail(f"同一批次向量维度不一致: {sorted(dims)}", op=op)
-        if all(all(x == 0.0 for x in v) for v in vecs):
+        if any(all(x == 0.0 for x in v) for v in vecs):
             raise self._fail(
-                "嵌入器返回全零向量（服务不可达时补零的旧降级形态），拒绝写入索引："
+                "嵌入器返回了全零向量（服务不可达时补零的旧降级形态），拒绝写入索引："
                 "零向量之间的距离会让每条检索都\"看着像结果\"。",
                 op=op,
             )

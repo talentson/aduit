@@ -321,6 +321,8 @@ async def get_knowledge_stats(
             # （available + 条数 + 最后错误），不再由 `_initialized` 旗标推导。
             "vector_status": stats.get("vector_status", "unknown"),
             "vector_detail": stats.get("vector_detail", {}),
+            "vector_count": stats.get("vector_count", -1),
+            "embedding": stats.get("embedding", "unknown"),
             "semantic_embedding": stats.get("semantic_embedding", getattr(svc, "_is_semantic", False)),
             "bm25_ready": svc._bm25_index.get("initialized", False),
             "graph_stats": graph_stats,
