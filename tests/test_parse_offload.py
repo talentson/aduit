@@ -333,9 +333,9 @@ def test_knowledge_upload_skips_bad_file_and_keeps_good(
 ) -> None:
     """知识库批量导入：坏文件走既有 skip/reason 路径，好文件照常入库。
 
-    注：`KnowledgeParser.parse_text` 被桩掉，绕开 main 上既有的 chunker 缺陷
-    （`app/knowledge/chunker.py:417` 对 LoadedItem 取 .text 抛 AttributeError，
-    与本任务无关、不在本轮文件范围）；本用例只钉 F3 的逐文件容错行为。
+    注：这里桩掉 `KnowledgeParser.parse_text` 只是为了把用例收窄在"逐文件容错"这一件事上，
+    不再顺带测解析分块；`app/knowledge/chunker.py` 里那个对 LoadedItem 取 `.text` 的缺陷
+    已在 Phase 2 Task 3（commit bb71e15）改掉，不再是"绕开既有缺陷"的理由。
     """
     _make_docx_parse_fail(monkeypatch)
 
