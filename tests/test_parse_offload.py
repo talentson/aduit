@@ -560,6 +560,121 @@ def test_upload_batch_zip_branch_keeps_per_member_accounting(
     assert not list(project_dir.rglob("*恶意.exe")), "白名单外条目在磁盘上留了文件"
 
 
+# ─── 修复轮 1 F-2：preview 的"找文件 + 取尺寸"必须离开事件循环，且形状一字不变 ───
+
+
+async def test_preview_locate_and_stat_run_off_the_loop(
+    isolated_settings, admin_user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix round 1 F-2：`GET /documents/{id}/preview` 的 glob + stat 进解析池。
+
+    这条同时钉三件事，缺一不可：
+
+    1. **行为不变**：预览响应的每个字段都按磁盘上的真实文件独立算出来再比对
+       （display name、size、ctime 渲染、text/text_length/truncated、两个 URL、
+       is_text/is_pdf/is_image）。只断言"端点跑通了"对本改动完全无感 —— 重构
+       `preview_document` 时最容易丢的正是这些投影字段。
+    2. **真的不在循环上**：被 offload 的那个单元记录自己的线程名，必须是解析池的
+       `parse*`，不是 `MainThread`。
+    3. **循环还活着**：该单元被人为拖慢到 0.3s（真实的目录扫描就是这个量级），
+       期间心跳照常跳且不出现 >200ms 空洞。判据口径沿用
+       `test_twenty_concurrent_parses_do_not_starve_the_loop`（数空洞，不是数跳数）。
+
+    用 `httpx.AsyncClient(ASGITransport(app))` 而不是 `client` fixture 的理由同那条：
+    要量的是**心跳所在这个 loop**，TestClient 的 portal 是另一个线程上的 loop。
+    """
+    import uuid as _uuid
+
+    from httpx import ASGITransport, AsyncClient
+
+    import app.api.document as document_api
+    from app.main import create_app
+
+    upload_dir = Path(isolated_settings.upload_dir)
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    document_id = str(_uuid.uuid4())
+    stored_name = f"{document_id}_审计说明.txt"
+    body_text = "审计发现：专项资金不得截留挪用，须追回多付部分。"
+    stored = upload_dir / stored_name
+    stored.write_text(body_text, encoding="utf-8")
+    st = stored.stat()
+
+    real_locate = document_api._preview_locate_sync
+    locate_threads: list[str] = []
+
+    def spy_locate(scan_dir: Path, doc_id: str):
+        locate_threads.append(threading.current_thread().name)
+        time.sleep(0.3)              # 真实目录扫描 + stat 的量级
+        return real_locate(scan_dir, doc_id)
+
+    monkeypatch.setattr(document_api, "_preview_locate_sync", spy_locate)
+
+    app = create_app()
+    stamps: list[float] = []
+    stop = asyncio.Event()
+
+    async def heartbeat() -> None:
+        while not stop.is_set():
+            await asyncio.sleep(0.01)
+            stamps.append(time.perf_counter())
+
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test", timeout=60.0
+        ) as ac:
+            login = await ac.post("/api/v1/auth/login", json=admin_user)
+            assert login.status_code == 200, f"登录失败: {login.status_code} {login.text[:200]}"
+            headers = {"Authorization": f"Bearer {login.json()['data']['access_token']}"}
+
+            hb = asyncio.create_task(heartbeat())
+            try:
+                r = await ac.get(f"/api/v1/documents/{document_id}/preview", headers=headers)
+            finally:
+                stop.set()
+                await hb
+            missing = await ac.get("/api/v1/documents/no-such-doc/preview", headers=headers)
+
+    assert r.status_code == 200, f"预览端点被这次重构改坏了: {r.status_code} {r.text[:300]}"
+    data = r.json()["data"]
+    assert data["document_id"] == document_id
+    assert data["original_filename"] == stored_name, "原始文件名投影变了"
+    assert data["filename"] == "审计说明", f"id_前缀剥离的投影变了: {data['filename']}"
+    assert data["extension"] == "txt"
+    assert data["file_type"] == "文本文档"
+    assert data["file_size"] == st.st_size == data["size"], "size 必须来自那次 stat"
+    assert data["text"] == body_text and data["content"] == body_text
+    assert data["text_length"] == len(body_text)
+    assert data["truncated"] is False
+    assert data["is_text"] is True and data["is_image"] is False and data["is_pdf"] is False
+    assert data["preview_url"] is None
+    assert data["download_url"] == f"/api/v1/documents/{document_id}/download"
+    assert data["created_at"] == time.strftime(
+        "%Y-%m-%dT%H:%M:%S", time.localtime(st.st_ctime)
+    ), "created_at 的口径变了（原来就是 stat.st_ctime）"
+
+    # 2) 找文件 + 取尺寸确实落在解析池线程里
+    assert locate_threads, "预览的 locate 单元根本没被执行，用例是空的"
+    assert locate_threads[0].startswith("parse"), (
+        f"preview 的目录扫描/stat 仍在事件循环线程上做，线程名: {locate_threads[0]}"
+    )
+
+    # 3) 那 0.3s 期间循环照常响应
+    gaps = sorted(
+        (stamps[i] - stamps[i - 1] for i in range(1, len(stamps))), reverse=True
+    )
+    long_gaps = [g for g in gaps if g > 0.2]
+    assert len(stamps) >= 15, f"0.3s 的同步工作占死了循环：心跳只跳了 {len(stamps)} 次"
+    assert not long_gaps, (
+        f"preview 的 glob/stat 仍把事件循环占死：{len(long_gaps)} 个 >200ms 空洞，"
+        f"最长 {gaps[0] * 1000:.0f}ms"
+    )
+
+    # 4) 找不到文件仍然是 404（这条既不是 500 也不是 run_blocking 的 503）
+    assert missing.status_code == 404, (
+        f"无候选时的形状变了（必须仍是 404 文档不存在）: {missing.status_code} {missing.text[:200]}"
+    )
+
+
 # ─── Task 2 B0.1：公开的同步 OCR 入口必须带回热备降级 ───
 
 

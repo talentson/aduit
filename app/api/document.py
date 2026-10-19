@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 import uuid as _uuid
 from datetime import datetime
@@ -193,6 +194,33 @@ def _write_upload_bytes_sync(target_path: Path, content: bytes) -> int:
     """
     target_path.write_bytes(content)
     return int(target_path.stat().st_size)
+
+
+def _preview_locate_sync(upload_dir: Path, document_id: str) -> tuple[Path, os.stat_result] | None:
+    """preview 端点的"找文件 + 取尺寸"，一次线程往返做完（Fix round 1 F-2）。
+
+    这两处是本轮最后留在事件循环上的同步文件系统工作：`upload_dir.glob(f"{document_id}*")`
+    在真实目录里是一次**全目录扫描**（`upload_dir` 下有几千份资料时按几千次计），
+    `file_path.stat()` 再要一次系统调用。`app/api/document.py` 的分派项里 preview 本就
+    在名单上，只是落地时漏了（详见报告 F-2 的"漏交付"一节）。
+
+    为什么要合成一个单元而不是两次 `run_blocking`：候选文件与它的尺寸必须来自同一次
+    观察，拆成"找一次、稍后再 stat 一次"既多一次线程调度，又让响应里的 size/ctime
+    可能来自另一份文件（同名竞态）。
+
+    形状与原实现严格对齐：取 `glob` 的**第一个**匹配（不挑 `is_file()`，原代码也没挑），
+    然后对它 `stat()`。唯一的可观察差别是"文件在两次观察之间消失"这一条既有竞态：
+    原实现会带着一个陈旧 path 走进 `extract_text` 并回 500，这里改为如实回 404，
+    因为此时"文档不存在"就是事实。`stat()` 的 OSError 在这个单元里就地收敛，
+    不允许被 `run_blocking` 翻成 503 —— 那会让一次预览读起来像服务挂了。
+    """
+    for candidate in upload_dir.glob(f"{document_id}*"):
+        try:
+            return candidate, candidate.stat()
+        except OSError as e:
+            logger.warning("预览目标在扫描后消失: %s (%s)", document_id, e)
+            return None
+    return None
 
 
 @router.post("/upload")
@@ -698,14 +726,16 @@ async def preview_document(
     """预览文档内容(提取文本,最多返回前 10000 字符)。"""
     settings = get_settings()
     upload_dir = Path(settings.upload_dir)
-    candidates = list(upload_dir.glob(f"{document_id}*"))
-    if not candidates:
+    # Fix round 1 F-2：目录扫描 + stat 整体进解析池，循环上一个同步 IO 都不留。
+    located = await run_blocking(
+        _preview_locate_sync, upload_dir, document_id, label="document.preview.locate"
+    )
+    if located is None:
         raise HTTPException(404, f"文档不存在: {document_id}")
-    file_path = candidates[0]
+    file_path, stat = located
 
     try:
         text = await svc.extract_text(str(file_path))
-        stat = file_path.stat()
 
         DOC_TYPE_MAP_PREVIEW = {
             "audit_report": "审计报告",
