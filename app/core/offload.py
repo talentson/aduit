@@ -13,10 +13,17 @@
 不再借用事件循环默认 executor —— 那个池同进程还要服务 OCR、embeddings、
 同步任务；超时杀不掉的解析线程若占满默认池，会把全进程的后台工作一起饿死。
 池满时新任务排队，**排队时间计入调用方超时**——back-pressure 是有意的。
+
+上下文语义：线程池只保证"不在循环上跑"，`loop.run_in_executor` 并**不像
+`asyncio.to_thread` 那样复制 contextvars**。本模块必须自己把调用方的上下文带进线程
+（见 `run_blocking`），否则解析线程里打的每一行日志都会丢掉 `request_id`
+（`app/middleware/request_id.py` 的 `RequestIDFilter` 只能从 contextvar 取值），
+一个审计产品如果有自己的日志却对不上是哪次请求打的，就等于没有。
 """
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import functools
 import threading
 import time
@@ -73,14 +80,25 @@ async def run_blocking(
 
     `fn` 必须是同步纯函数式的调用（自己开自己的临时文件/子进程），不得在内部
     碰 asyncio —— 否则会踩 `asyncio.run()` in a running loop 那条坑。
+
+    调用方的 contextvars（`request_id` 等）会被带进线程：线程池执行的是
+    `copy_context().run(...)`，不是裸的 `fn(*args)`。
     """
     limit = timeout if timeout is not None else DEFAULT_PARSE_TIMEOUT_SECONDS
     name = label or getattr(fn, "__name__", "blocking-call")
     started = time.perf_counter()
+    # 线程池必须在 try **之外**取：`_get_pool()` 第一次会实例化 Settings，
+    # 配置非法（如 PARSE_MAX_WORKERS=99 越界）属于**部署期故障**，
+    # 一旦被下面的 `except Exception` 接住，就会被重新包装成 503「文档解析失败」
+    # 并把 pydantic 的校验文本送到客户端 —— 配置错误不许冒充解析故障。
+    pool = _get_pool()
     try:
         loop = asyncio.get_running_loop()
+        # contextvars 不会跟着 run_in_executor 走（asyncio.to_thread 才会复制），
+        # 所以显式用调用方的上下文快照执行，解析线程里的日志才能带上 request_id。
+        call = functools.partial(contextvars.copy_context().run, functools.partial(fn, *args))
         result = await asyncio.wait_for(
-            loop.run_in_executor(_get_pool(), functools.partial(fn, *args)), timeout=limit
+            loop.run_in_executor(pool, call), timeout=limit
         )
     except TimeoutError as e:
         # 显式失败：宁可 503，也不要"看起来成功了但结果为空"
