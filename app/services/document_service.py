@@ -168,7 +168,7 @@ class DocumentService:
                 details={"label": suffix or "unknown"},
             ) from e
 
-    # ─── 解析器(原样) ───
+    # ─── 同步解析器（只能经 run_blocking 调用，不许在协程里直接调） ───
     def _extract_docx_text(self, path: Path) -> str:
         try:
             from docx import Document
@@ -612,7 +612,7 @@ class DocumentService:
         analysis["text_length"] = len(text)
         return analysis
 
-    # ─── 兼容旧接口 ───
+    # ─── PDF：同步提取入口（异步侧经 run_blocking 调）+ 旧名字兼容 ───
     def _extract_pdf_text_sync(self, file_path: str) -> str:
         """同步 PDF 文本提取：pdfplumber → PyMuPDF → pypdf。绝不做 OCR。
 
