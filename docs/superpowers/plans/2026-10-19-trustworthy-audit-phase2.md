@@ -278,12 +278,17 @@ async def test_ocr_failure_is_reported_not_swallowed(
 
 ```python
 # tests/test_parse_offload.py 追加
-async def test_twenty_concurrent_parses_keep_the_loop_responsive(
+async def test_twenty_concurrent_parses_do_not_starve_the_loop(
     client, auth_headers, monkeypatch
 ) -> None:
-    """20 份"慢解析"同时在跑时，/healthz 的 P99 必须 < 200ms。
+    """20 份"慢解析"同时在跑时，同一个事件循环上的心跳协程必须照常跳。
 
-    修往前这些活全串在同一个事件循环上：任何一次同步 sleep 都直接算进延迟。
+    修往前这些活全串在同一个循环上：任何一次同步 sleep 都直接占死 loop，
+    心跳一次也跳不出来 —— 这条断言当场就红。
+
+    为什么这里不断言 P99：`TestClient` 是同步的、内部自己起 portal，跨线程并发调
+    它测出来的是客户端噪声不是服务端延迟。P99 < 200ms 归 Step 5 的
+    `scripts/prove_event_loop_responsiveness.py`，对着真实 uvicorn 量。
     """
     import time
 
@@ -295,17 +300,16 @@ async def test_twenty_concurrent_parses_keep_the_loop_responsive(
 
     monkeypatch.setattr(DocumentService, "_extract_pdf_text_sync", slow, raising=False)
 
-    latencies: list[float] = []
-
-    async def heartbeat(stop: asyncio.Event) -> None:
-        while not stop.is_set():
-            t0 = time.perf_counter()
-            await asyncio.to_thread(client.get, "/healthz")
-            latencies.append(time.perf_counter() - t0)
-            await asyncio.sleep(0.01)
-
+    ticks = 0
     stop = asyncio.Event()
-    hb = asyncio.create_task(heartbeat(stop))
+
+    async def heartbeat() -> None:
+        nonlocal ticks
+        while not stop.is_set():
+            await asyncio.sleep(0.01)
+            ticks += 1
+
+    hb = asyncio.create_task(heartbeat())
     try:
         await asyncio.gather(
             *(
@@ -320,12 +324,11 @@ async def test_twenty_concurrent_parses_keep_the_loop_responsive(
         stop.set()
         await hb
 
-    p99 = sorted(latencies)[max(0, int(len(latencies) * 0.99) - 1)]
-    assert len(latencies) >= 20, f"心跳采样太少（{len(latencies)}），这条用例什么都没测"
-    assert p99 < 0.2, f"/healthz P99 = {p99 * 1000:.0f}ms（20 份解析并发期间）"
+    # 20 份 0.2s 的解析并发 ⇒ 至少 ~0.2s 墙钟；这期间每 10ms 一跳应得 ~20 跳以上
+    assert ticks >= 15, f"事件循环被解析占死：只跳了 {ticks} 次"
 ```
 
-桩函数名 `_extract_pdf_text_sync` 同样要在 Step 2 落地前先对齐真实同步入口（`grep -n "def _parse_pdf\|def _extract_" app/services/document_service.py`）。这条用例在 Task 1/2 之前必然红（`ticks`/采样数不足或 P99 超标），修好才绿。
+桩函数名 `_extract_pdf_text_sync` 同样要在 Step 2 落地前先对齐真实同步入口（`grep -n "def _parse_pdf\|def _extract_" app/services/document_service.py`）。这条用例在 Task 1/2 落地前必然红（`ticks` 不够）；Step 5 的脚本负责量真实 P99。
 用 `monkeypatch` 把解析函数替换成 `time.sleep(0.2)`，`asyncio.gather` 20 个端点请求，同时每 10ms 采一次 `/healthz` 往返时间，断言 `p99 < 0.2`。
 
 - [ ] **Step 2: 逐处挪出循环**
@@ -462,17 +465,43 @@ Expected: FAIL — `AttributeError: 'ChromaVectorStore' object has no attribute 
 
 ```python
     def _vector():
-        from app.infrastructure.vector.store import ChromaVectorStore
-        from app.knowledge.embedder import create_embedder
+        """容器构造**不得**加载嵌入模型：create_embedder() 里"载入 SentenceTransformer"
+        是几秒级 IO，且服务不可达时会抛 —— 在容器构造里调它，等于让"嵌入端点没起"
+        变成"应用起不动"，也毁掉本函数现有的懒加载契约（container.py:170-176 的注释）。
+        传一个包装器进去，第一次 .embed() 时才真正建模型。"""
+        from app.infrastructure.vector.store import ChromaVectorStore, LazyEmbedder
 
-        embedder, is_semantic = create_embedder()      # 失败即抛，启动日志会说清是为什么
         return ChromaVectorStore(
             persist_dir=settings.chroma_persist_dir,
-            embedding_fn=embedder,
+            embedding_fn=LazyEmbedder(settings.embedding_provider),
             container=container,
         )
+
+
+# app/infrastructure/vector/store.py 新增
+class LazyEmbedder:
+    """把 create_embedder() 推迟到第一次真正要 embedding 的时候。
+
+    建不出来就把异常存下来并继续抛给调用方 —— "索引死了"必须是**读得见的状态**
+    （state()["last_error"]），不是启动期的一次崩溃。
+    """
+
+    def __init__(self, provider: str) -> None:
+        self._provider = provider
+        self._inner: Any = None
+
+    def _ensure(self):
+        if self._inner is None:
+            from app.knowledge.embedder import create_embedder
+
+            self._inner, _ = create_embedder(provider=self._provider)
+        return self._inner
+
+    async def embed(self, text: str) -> list[float]:
+        return await self._ensure().embed(text)
 ```
-注意懒加载语义要保住：`create_embedder()` 里"加载 SentenceTransformer"这一步不能拖住容器构造 —— 把模型真正加载推到 `store.initialize()` 里第一次用时做（`store.py:117-124` 已是装配点），容器侧只记录 `embedding_fn` 的**工厂**而不是实例。实现方式二选一，写进代码注释：(a) `embedding_fn` 允许传 callable-factory；(b) 传一个 `LazyEmbedder` 包装（`.embed()` 时才 `_ensure_loaded()`）。选 (b)，因为 `store.py:152-161` 已经在 `await self._embedding_fn.embed(...)`。
+（`create_embedder` 的现有签名是 `create_embedder(model_name: str | None = None)`，本任务把它改成接受 `provider` 关键字或直接加一个可选参数 —— 二选一，改完 `grep -rn "create_embedder(" app/ scripts/` 逐个对齐调用点。）
+上面两段合起来就是同一件事：容器侧只交包装器，真正的模型加载推迟到第一次 `.embed()`。选包装器而不是工厂函数，因为 `store.py:152-161` 已经在 `await self._embedding_fn.embed(...)`，接口形状不变就不用动查询侧。
 
 - [ ] **Step 4: 状态可读 + 失败上抛**
 
