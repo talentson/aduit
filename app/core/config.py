@@ -299,6 +299,14 @@ class Settings(BaseSettings):
     llm_cache_ttl: int = Field(default=300, ge=0, description="R31: LLM cache TTL in seconds")
     llm_cache_max_size: int = Field(default=256, ge=1, description="R31: max LLM cache entries")
 
+    # ─── 嵌入（向量索引的写入/查询侧都用它，见 app/knowledge/embedder.create_embedder）───
+    # 取值合法性由 `create_embedder()` 在使用点把关（不在导入期校验，见该函数注释）。
+    embedding_provider: str = Field(
+        default="auto",
+        description="嵌入来源：ollama | hash | auto。auto=尝试语义嵌入，"
+        "失败则**报错**（不再静默退回哈希），除非显式设为 hash。",
+    )
+
     # ─── 知识库/向量 ───
     chroma_persist_dir: str = "./data/chroma"
 

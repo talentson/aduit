@@ -96,6 +96,10 @@ class AppContainer:
     def vector_store(self):
         return self.get("vector_store")
 
+    def embedder(self):
+        """Phase 2 Task 3: 延迟嵌入器（向量读写的实际服务方）。"""
+        return self.get("embedder")
+
     def ai_service(self):
         return self.get("ai_service")
 
@@ -166,20 +170,30 @@ def _build_default_factories(container: AppContainer) -> None:
             logger.error("LLM 管理器创建失败: %s", e, exc_info=True)
             raise
 
-    def _vector():
-        """Round 1 (R1): 真正的懒加载 — 构造时不取 LLM,仅记录 container 引用。
+    def _embedder():
+        """嵌入器工厂 —— 只交包装器，绝不在这里加载模型。
 
-        LLM provider 在 vector_store.initialize() 时才按需创建。
-        这样:
-          - 容器初始化不依赖 LLM 服务可达
-          - 启动链路: container -> database -> LLM? -> vector_store.initialize()
+        `create_embedder()` 里"载入 SentenceTransformer"是秒级 IO，且服务不可达时
+        会抛；在工厂里直接调它，等于让"嵌入端点没起"变成"应用起不动"。
+        `LazyEmbedder` 第一次 `.embed()` 时才真建，并把失败原因留给 `state()` 读。
+        """
+        from app.infrastructure.vector.store import LazyEmbedder
+
+        return LazyEmbedder(settings.embedding_provider)
+
+    def _vector():
+        """Phase 2 Task 3：真正注入嵌入器。
+
+        此前这里是 `embedding_fn=None  # 延迟注入`，而"延迟注入"从未实现 ——
+        collection 于是用 Chroma 自带的默认嵌入函数，仓库里的 embedder 是死代码。
+        容器构造仍不做任何 IO/网络/模型加载（见 `_embedder`）。
         """
         try:
             from app.infrastructure.vector.store import ChromaVectorStore
             return ChromaVectorStore(
                 persist_dir=settings.chroma_persist_dir,
-                embedding_fn=None,  # 延迟注入
-                container=container,  # 注入容器,initialize() 时按需取 LLM
+                embedding_fn=container.get("embedder"),
+                container=container,
             )
         except Exception as e:
             logger.error("向量存储创建失败: %s", e, exc_info=True)
@@ -213,7 +227,6 @@ def _build_default_factories(container: AppContainer) -> None:
         """知识服务工厂。"""
         try:
             from app.infrastructure.repositories.repository import KnowledgeRepository
-            from app.knowledge.embedder import create_embedder
             from app.services.knowledge_service import KnowledgeService
             svc = KnowledgeService(
                 repo=KnowledgeRepository(),
@@ -222,8 +235,9 @@ def _build_default_factories(container: AppContainer) -> None:
                 cache=None,
                 container=container,
             )
-            embedder, is_semantic = create_embedder()
-            svc.set_embedder(embedder, is_semantic=is_semantic)
+            # 与向量库共用同一个延迟嵌入器实例：两边必须是同一个向量空间，
+            # 且模型加载只可能发生在第一次 .embed() 时。
+            svc.set_embedder(container.get("embedder"))
             return svc
         except Exception as e:
             logger.error("知识服务创建失败: %s", e, exc_info=True)
@@ -351,6 +365,7 @@ def _build_default_factories(container: AppContainer) -> None:
 
     container.register("database", _db)
     container.register("llm_manager", _llm)
+    container.register("embedder", _embedder)
     container.register("vector_store", _vector)
     container.register("ai_service", _ai)
     container.register("audit_service", _audit)

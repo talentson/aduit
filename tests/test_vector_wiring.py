@@ -1,0 +1,526 @@
+"""Phase 2 Task 3 — 嵌入必须真的接线，索引坏了必须说得出为什么。
+
+本文件的证明边界写在明面上（这是本任务的目的，不是免责声明）：
+
+  - 本 venv **没有安装 chromadb**（`requirements-core.txt:66` 声明了它，
+    `pip list` 里没有），也没有 sentence-transformers，主机上没有 Ollama。
+    所以"真实 Chroma 落盘 / 真实语义模型"只能在**桩**上证明：`fake_chroma`
+    用一个假 `chromadb` 模块顶掉 `initialize()` 里那句 `import chromadb`，
+    把 collection 收到的 kwargs、`upsert`/`query` 的入参逐字记下来。
+    桩能证明的是"本仓库把哪个向量交给 Chroma、Chroma 有没有机会回落到它自己的
+    默认嵌入函数"，证不了 chromadb 自己内部的行为。
+  - 反过来，"依赖坏了必须显式失败"在本环境是**真故障实测**：缺失的 chromadb
+    就是那个坏依赖，不需要桩（见 `test_initialize_never_raises_but_records_the_reason`
+    与 `test_broken_index_answers_503_instead_of_an_empty_list`）。
+"""
+from __future__ import annotations
+
+import sys
+import types
+from typing import Any
+
+import pytest
+
+from app.core.container import get_container
+from app.infrastructure.vector.store import LazyEmbedder, VectorUnavailable
+
+# ─── 假 chromadb ───
+
+
+class FakeCollection:
+    """记录 Chroma 收到的每一项入参；隐式嵌入一律视为缺陷。"""
+
+    def __init__(self, name: str, embedding_function: Any = None) -> None:
+        self.name = name
+        self.embedding_function = embedding_function
+        self.records: dict[str, dict[str, Any]] = {}
+        self.upsert_calls: list[dict[str, Any]] = []
+        self.query_calls: list[dict[str, Any]] = []
+
+    def upsert(self, **kwargs: Any) -> None:
+        self.upsert_calls.append(kwargs)
+        if kwargs.get("embeddings") is None:
+            raise AssertionError(
+                "upsert 没有显式传 embeddings —— Chroma 会调用它自己的默认嵌入函数，"
+                "那正是本任务要消灭的'仓库 embedder 是死代码'"
+            )
+        ids = kwargs["ids"]
+        docs = kwargs["documents"]
+        metas = kwargs.get("metadatas") or [{} for _ in ids]
+        embs = kwargs["embeddings"]
+        assert len(ids) == len(docs) == len(embs), "写入入参长度不一致"
+        for i, d, m, e in zip(ids, docs, metas, embs, strict=True):
+            self.records[str(i)] = {"document": d, "metadata": m, "embedding": list(e)}
+
+    def query(self, **kwargs: Any) -> dict[str, Any]:
+        self.query_calls.append(kwargs)
+        if kwargs.get("query_embeddings") is None:
+            raise AssertionError(
+                "query 走了 query_texts → 又回落到 Chroma 默认嵌入函数"
+            )
+        target = list(kwargs["query_embeddings"][0])
+        n = int(kwargs.get("n_results", 10))
+        hit_ids = [rid for rid, rec in self.records.items() if rec["embedding"] == target]
+        picked = hit_ids[:n]
+        return {
+            "ids": [picked],
+            "documents": [[self.records[r]["document"] for r in picked]],
+            "metadatas": [[self.records[r]["metadata"] for r in picked]],
+            "distances": [[0.0 for _ in picked]],
+        }
+
+    def count(self) -> int:
+        return len(self.records)
+
+    def delete(self, ids: list[str] | None = None) -> None:
+        for i in ids or []:
+            self.records.pop(str(i), None)
+
+
+class FakeClient:
+    def __init__(self) -> None:
+        self.collections: dict[str, FakeCollection] = {}
+        self.created_kwargs: list[dict[str, Any]] = []
+
+    def get_or_create_collection(self, **kwargs: Any) -> FakeCollection:
+        self.created_kwargs.append(kwargs)
+        name = str(kwargs.get("name"))
+        if name not in self.collections:
+            self.collections[name] = FakeCollection(name, kwargs.get("embedding_function"))
+        return self.collections[name]
+
+
+@pytest.fixture
+def fake_chroma(monkeypatch: pytest.MonkeyPatch) -> FakeClient:
+    """把 `import chromadb` 顶成假模块（store 只在函数体内 import）。"""
+    client = FakeClient()
+    module = types.ModuleType("chromadb")
+    module.PersistentClient = lambda *a, **kw: client  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "chromadb", module)
+    return client
+
+
+@pytest.fixture
+def hash_provider(monkeypatch: pytest.MonkeyPatch, isolated_settings) -> Any:
+    """把嵌入来源显式钉成 hash —— 确定性向量，桩上可断言。"""
+    monkeypatch.setattr(isolated_settings, "embedding_provider", "hash", raising=True)
+    return isolated_settings
+
+
+class BoomEmbedder:
+    """嵌入端点挂了的样子：只有异常，没有零向量。"""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def embed(self, text: str) -> list[float]:
+        self.calls += 1
+        raise RuntimeError("embedding endpoint down")
+
+    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        self.calls += 1
+        raise RuntimeError("embedding endpoint down")
+
+
+class ZeroVectorEmbedder:
+    async def embed(self, text: str) -> list[float]:
+        return [0.0] * 8
+
+    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        return [[0.0] * 8 for _ in texts]
+
+
+# ─── A. 接线：仓库的 embedder 必须真的在服务路径上 ───
+
+
+async def test_container_injects_an_embedder_not_none() -> None:
+    """`embedding_fn=None # 延迟注入` 那句注释曾经的含义是"以后会接"。"""
+    vs = get_container().vector_store()
+    assert vs._embedding_fn is not None, "容器仍在传 None：Chroma 默认嵌入函数是实际服务方"
+    assert isinstance(vs._embedding_fn, LazyEmbedder), type(vs._embedding_fn)
+
+
+async def test_state_reports_the_wired_embedder_not_chroma_default() -> None:
+    vs = get_container().vector_store()
+    await vs.initialize()
+    state = vs.state()
+    assert set(state) == {"available", "initialized", "embedding", "count", "last_error"}
+    assert state["embedding"] != "chroma-default", state
+
+
+async def test_collection_is_created_with_our_embedding_function(
+    fake_chroma: FakeClient, hash_provider: Any
+) -> None:
+    vs = get_container().vector_store()
+    await vs.initialize()
+    assert vs.state()["available"] is True, vs.state()
+    kwargs = fake_chroma.created_kwargs[0]
+    assert kwargs.get("embedding_function") is not None, (
+        "没传 embedding_function 时 Chroma 会挂上 DefaultEmbeddingFunction（下载 ONNX）"
+    )
+
+
+async def test_write_and_read_go_through_the_repos_embedder(
+    fake_chroma: FakeClient, hash_provider: Any
+) -> None:
+    """写入与查询都必须用**我们自己**的向量，且检索拿得到非空结果。
+
+    旧状态：仓库 embedder 零调用点，检索永远 []，没有任何一条测试断言过
+    "检索能返回东西"。这里同时钉住非空、显式 embeddings、以及 add_documents
+    的返回条数。
+    """
+    vs = get_container().vector_store()
+    await vs.initialize()
+    text = "《预算法》第十四条：经人民代表大会批准的预算，非经法定程序，不得调整。"
+    written = await vs.add_documents(
+        [{"id": "k1", "content": text, "metadata": {"category": "法规"}}]
+    )
+    assert written == 1, "add_documents 必须返回真实写入条数（Task 4 要的是真值计数）"
+    upsert = fake_chroma.collections["audit_knowledge"].upsert_calls[0]
+    assert upsert["embeddings"] is not None and len(upsert["embeddings"]) == 1
+    first_vec = list(upsert["embeddings"][0])
+    assert [x for x in first_vec if x != 0.0], "写入了零向量 = 索引里种垃圾距离"
+
+    hits = await vs.search(text, top_k=3)
+    assert len(hits) == 1, f"索引健康且有匹配却返回空：{hits}"
+    assert hits[0]["id"] == "k1"
+    assert vs.state()["count"] == 1, vs.state()
+
+
+# ─── B. 显式失败：死的索引不能长成"没匹配上" ───
+
+
+async def test_embedder_failure_is_loud_not_zero_vector(
+    fake_chroma: FakeClient, hash_provider: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """embedder.py 曾经的 `[0.0] * dim` 降级：静默写进索引，之后每条检索的距离
+    都"看着像结果"。现在必须炸在调用点上。"""
+    vs = get_container().vector_store()
+    await vs.initialize()
+    boom = BoomEmbedder()
+    monkeypatch.setattr(vs, "_embedding_fn", boom)
+    with pytest.raises(VectorUnavailable):
+        await vs.add_documents([{"id": "1", "content": "《预算法》第十四条", "metadata": {}}])
+    assert boom.calls == 1
+    # 零向量绝不能进索引
+    assert fake_chroma.collections["audit_knowledge"].records == {}
+    assert vs.state()["last_error"], "失败必须留在 state 里读得到"
+
+
+async def test_zero_vector_from_an_embedder_is_refused(
+    fake_chroma: FakeClient, hash_provider: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """即使某个 embedder 自己退回零向量，store 也不能照单全收。"""
+    vs = get_container().vector_store()
+    await vs.initialize()
+    monkeypatch.setattr(vs, "_embedding_fn", ZeroVectorEmbedder())
+    with pytest.raises(VectorUnavailable):
+        await vs.add_documents([{"id": "z", "content": "任何内容", "metadata": {}}])
+    assert fake_chroma.collections["audit_knowledge"].records == {}
+
+
+async def test_search_on_dead_index_raises_instead_of_empty() -> None:
+    """`total=0` 必须能分清"没匹配"和"索引死了"。"""
+    vs = get_container().vector_store()
+    await vs.initialize()
+    vs._available = False
+    with pytest.raises(VectorUnavailable):
+        await vs.search("预算法 第十四条", top_k=3)
+
+
+async def test_empty_index_and_broken_index_are_different_answers(
+    fake_chroma: FakeClient, hash_provider: Any
+) -> None:
+    """空索引：`available=True, count=0`，检索回 []（确实没匹配）。
+    坏索引：`available=False`，检索抛 503。两者不许共用一个答案。"""
+    vs = get_container().vector_store()
+    await vs.initialize()
+    # 嵌入器还没被调用过，所以标签是 unbuilt:hash —— 但它绝不是 "chroma-default"。
+    assert vs.state() == {
+        "available": True,
+        "initialized": True,
+        "embedding": "unbuilt:hash",
+        "count": 0,
+        "last_error": None,
+    }
+    assert await vs.search("没有任何条目的查询词", top_k=3) == []
+    # 检索走过后，标签变成实际服务的嵌入器
+    assert vs.state()["embedding"] == "hash-384", vs.state()
+
+    vs._available = False
+    with pytest.raises(VectorUnavailable):
+        await vs.search("没有任何条目的查询词", top_k=3)
+
+
+async def test_initialize_never_raises_but_records_the_reason() -> None:
+    """真故障实测：本 venv 未安装 chromadb，初始化必须"活着但说清楚为什么不可用"。
+
+    启动不能因为索引挂掉而死；但"降级"不等于"看不出来"。
+    """
+    if importlib_available("chromadb"):
+        pytest.skip("本机装了 chromadb，缺失依赖这条路径不适用")
+    vs = get_container().vector_store()
+    await vs.initialize()  # 不抛
+    state = vs.state()
+    assert state["available"] is False, state
+    assert state["initialized"] is True, state
+    assert state["count"] == -1, f"读不到的条数必须是 -1（坏），不是 0（空）：{state}"
+    assert state["last_error"] and "chromadb" in state["last_error"], state
+
+
+async def test_add_documents_on_dead_index_raises_instead_of_no_op() -> None:
+    """旧行为：静默 return None —— 调用方以为这条知识"已经进了索引"。"""
+    vs = get_container().vector_store()
+    await vs.initialize()
+    with pytest.raises(VectorUnavailable):
+        await vs.add_documents([{"id": "1", "content": "x", "metadata": {}}])
+
+
+async def test_reindex_over_a_broken_index_answers_503(client, auth_headers) -> None:
+    """端点级实测（无桩）：chromadb 缺失时 /knowledge/reindex 必须 503。
+
+    旧响应：`{"indexed": 0, "status": "ok"}` —— 管理员看到"重建完成 0 条"，
+    新响应：503 + code=service_unavailable + 可读的 last_error。
+    """
+    r = client.post("/api/v1/knowledge/reindex", headers=auth_headers)
+    assert r.status_code == 503, f"索引死了却返回成功：{r.status_code} {r.text[:300]}"
+    body = r.json()
+    assert body["code"] == "service_unavailable", body
+    assert "向量" in body["message"], body
+
+
+async def test_stats_vector_status_is_derived_from_state(client, auth_headers) -> None:
+    """/stats 的 vector_status 不再由 `_initialized` 决定。"""
+    r = client.get("/api/v1/knowledge/stats", headers=auth_headers)
+    assert r.status_code == 200
+    data = r.json()["data"]
+    vs = get_container().vector_store()
+    state = vs.state()
+    if state["available"]:
+        assert data["vector_status"] in ("healthy", "empty"), data
+    else:
+        assert data["vector_status"] == "unavailable", data
+        assert data["vector_detail"]["last_error"], data
+    assert data["vector_detail"]["embedding"] == state["embedding"], data
+
+
+# ─── C. 嵌入层：降级必须是显式选择 ───
+
+
+def test_create_embedder_auto_raises_instead_of_hash_fallback(monkeypatch) -> None:
+    """embedder.py:263-265 的 `except Exception: pass` + 返回 HashEmbedding：
+    语义嵌入没起来，调用方却拿到一个"看起来能用"的哈希向量，索引里从此是垃圾。"""
+    from app.knowledge.embedder import HashEmbedding, create_embedder
+
+    monkeypatch.setattr(
+        "app.knowledge.embedder.SentenceTransformerEmbedder._ensure_loaded",
+        lambda self: (_ for _ in ()).throw(RuntimeError("模型下载失败")),
+    )
+    with pytest.raises(RuntimeError, match="语义嵌入"):
+        create_embedder(provider="auto")
+    # 显式 hash 才是允许降级的路径
+    embedder, is_semantic = create_embedder(provider="hash")
+    assert isinstance(embedder, HashEmbedding)
+    assert is_semantic is False
+
+
+def test_create_embedder_rejects_an_unknown_provider() -> None:
+    from app.knowledge.embedder import create_embedder
+
+    with pytest.raises(ValueError, match="embedding_provider"):
+        create_embedder(provider="bert-base")
+
+
+def test_config_has_an_explicit_embedding_provider_field() -> None:
+    from app.core.config import Settings
+
+    fields = set(Settings.model_fields)
+    assert "embedding_provider" in fields
+    assert Settings.model_fields["embedding_provider"].default == "auto"
+
+
+async def test_cached_embedder_propagates_failure_instead_of_zero_vector() -> None:
+    from app.knowledge.embedder import CachedEmbedder
+
+    ce = CachedEmbedder(BoomEmbedder())  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError, match="embedding endpoint down"):
+        await ce.embed("审计法")
+    with pytest.raises(RuntimeError, match="embedding endpoint down"):
+        await ce.embed_batch(["审计法", "预算法"])
+
+
+async def test_lazy_embedder_builds_once_and_labels_itself(monkeypatch) -> None:
+    from app.knowledge.embedder import HashEmbedding
+
+    builds = {"n": 0}
+
+    def _fake_create(model_name: str | None = None, *, provider: str | None = None):
+        builds["n"] += 1
+        assert provider == "hash"
+        return HashEmbedding(8), False
+
+    monkeypatch.setattr("app.knowledge.embedder.create_embedder", _fake_create)
+    lazy = LazyEmbedder("hash")
+    assert lazy.built is False
+    assert lazy.provider_label == "unbuilt:hash", lazy.provider_label
+    vec = await lazy.embed("预算法")
+    assert len(vec) == 8
+    assert lazy.built is True
+    assert lazy.provider_label == "hash-8", lazy.provider_label
+    await lazy.embed("预算法")
+    assert builds["n"] == 1, "首次之后不得反复重建（模型加载是秒级 IO）"
+
+
+async def test_lazy_embedder_failure_is_loud_and_bounded(monkeypatch) -> None:
+    """构建失败：抛 VectorUnavailable（不是悄悄换个模型），且冷却窗口内不再重试。"""
+    attempts = {"n": 0}
+
+    def _boom(model_name: str | None = None, *, provider: str | None = None):
+        attempts["n"] += 1
+        raise RuntimeError("模型下不动")
+
+    monkeypatch.setattr("app.knowledge.embedder.create_embedder", _boom)
+    lazy = LazyEmbedder("auto")
+    with pytest.raises(VectorUnavailable, match="模型下不动"):
+        await lazy.embed("审计法")
+    assert lazy.last_error and "模型下不动" in lazy.last_error
+    with pytest.raises(VectorUnavailable):
+        await lazy.embed("审计法")
+    assert attempts["n"] == 1, f"冷却期内不应重复触发秒级模型加载：{attempts['n']} 次"
+
+
+async def test_ollama_embedder_reports_unreachable_endpoint(tmp_path) -> None:
+    """provider=ollama 时用的是 httpx 真调用；不可达必须抛，不返回零向量。
+
+    注：这里用 `httpx.MockTransport` 桩掉传输层（不是新依赖，requirements 里
+    已有 httpx），主机上并没有 Ollama 可打。
+    """
+    import httpx
+
+    from app.knowledge.embedder import OllamaEmbedder
+
+    seen: list[dict[str, Any]] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        import json as _json
+
+        seen.append(_json.loads(request.content.decode("utf-8")))
+        return httpx.Response(200, json={"embedding": [0.5, -0.25, 0.125]})
+
+    emb = OllamaEmbedder(
+        base_url="http://127.0.0.1:1",
+        model="nomic-embed-text",
+        transport=httpx.MockTransport(_handler),
+    )
+    vec = await emb.embed("预算法 第十四条")
+    assert vec == [0.5, -0.25, 0.125]
+    assert seen and seen[0]["model"] == "nomic-embed-text"
+    assert emb.provider_label == "ollama:nomic-embed-text"
+
+    def _down(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="model not found")
+
+    emb2 = OllamaEmbedder(
+        base_url="http://127.0.0.1:1",
+        model="nomic-embed-text",
+        transport=httpx.MockTransport(_down),
+    )
+    with pytest.raises(Exception) as exc:
+        await emb2.embed("预算法")
+    assert not isinstance(exc.value, IndexError)  # 不是"解析出零向量"那种假成功
+
+
+# ─── D. 健康检查读真值 ───
+
+
+class _StubStore:
+    def __init__(self, state: dict[str, Any]) -> None:
+        self._state = state
+
+    def state(self) -> dict[str, Any]:
+        return self._state
+
+
+class _StubContainer:
+    def __init__(self, vs: Any) -> None:
+        self._vs = vs
+
+    def has(self, name: str) -> bool:
+        return True
+
+    def vector_store(self) -> Any:
+        return self._vs
+
+
+def test_health_embedding_check_uses_state_not_initialized_flag() -> None:
+    from app.core.health import HealthChecker
+
+    broken = _StubContainer(
+        _StubStore(
+            {
+                "available": False,
+                "initialized": True,
+                "embedding": "unbuilt:auto",
+                "count": -1,
+                "last_error": "No module named 'chromadb'",
+            }
+        )
+    )
+    s = HealthChecker(container=broken)._check_embedding()
+    assert s.status == "unavailable", "旧实现从 _initialized 判 ready —— 索引死了也报绿"
+    assert s.details["count"] == -1
+    assert "chromadb" in (s.message or "")
+
+    healthy = _StubContainer(
+        _StubStore(
+            {
+                "available": True,
+                "initialized": True,
+                "embedding": "ollama:nomic-embed-text",
+                "count": 3524,
+                "last_error": None,
+            }
+        )
+    )
+    s2 = HealthChecker(container=healthy)._check_embedding()
+    assert s2.status == "ready"
+    assert s2.details["count"] == 3524
+
+
+# ─── E. 交接：文本知识必须真能走到向量库 ───
+
+
+async def test_text_knowledge_reaches_the_vector_store(
+    fake_chroma: FakeClient, hash_provider: Any, client, auth_headers
+) -> None:
+    """chunker.py:417 对 LoadedItem 取 `.text`（LoadedItem 只有 `.content`）
+    → 真实文本知识导入在 main 上逐文件失败。这里走完整链路：
+    上传 .txt → 解析 → 入库 → 同步向量 → collection.upsert。
+
+    参数顺序是刻意的：`fake_chroma`/`hash_provider` 必须排在 `client` 之前，
+    否则 app 启动时 `_vector()` 已经按默认 provider 建好了嵌入器。
+    """
+    vs = get_container().vector_store()
+    await vs.aclose()  # 让下一次调用在 fake_chroma 上重新 initialize
+
+    body = "专项资金不得截留挪用。违规须追责，责令退回并追究相关责任人责任。"
+    r = client.post(
+        "/api/v1/knowledge/upload",
+        headers=auth_headers,
+        files=[("files", ("规定.txt", body.encode("utf-8"), "text/plain"))],
+    )
+    assert r.status_code == 200, r.text[:300]
+    items = r.json()["data"]["items"]
+    assert items and items[0]["status"] == "created", items
+
+    col = fake_chroma.collections["audit_knowledge"]
+    assert col.records, "知识条目入库成功却没有任何向量写入：向量侧仍在静默失败"
+    written_text = " ".join(rec["document"] for rec in col.records.values())
+    assert "截留挪用" in written_text, written_text[:200]
+
+
+def importlib_available(name: str) -> bool:
+    """真依赖是否存在（决定这条测试是否适用）。"""
+    import importlib.util
+
+    return importlib.util.find_spec(name) is not None

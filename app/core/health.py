@@ -163,16 +163,8 @@ class HealthChecker:
         except Exception as e:
             services["cache"] = ServiceStatus("cache", "unavailable", str(e))
 
-        # 向量库
-        try:
-            from app.infrastructure.vector.store import chromadb_pool
-            chroma_ok = chromadb_pool.is_healthy()
-            services["vector_store"] = ServiceStatus(
-                name="vector_store",
-                status="healthy" if chroma_ok else "unhealthy",
-            )
-        except Exception as e:
-            services["vector_store"] = ServiceStatus("vector_store", "unhealthy", str(e))
+        # 向量库（状态来自 vector_store.state()，见 _check_vector_store）
+        services["vector_store"] = self._check_vector_store()
 
         # LLM
         services["llm"] = self._check_llm()
@@ -236,14 +228,7 @@ class HealthChecker:
             services["cache"] = ServiceStatus("cache", "unavailable")
 
         # 向量库 + LLM + Embedding(可降级,快速检查)
-        try:
-            from app.infrastructure.vector.store import chromadb_pool
-            services["vector_store"] = ServiceStatus(
-                name="vector_store",
-                status="healthy" if chromadb_pool.is_healthy() else "unhealthy",
-            )
-        except Exception:
-            services["vector_store"] = ServiceStatus("vector_store", "unhealthy")
+        services["vector_store"] = self._check_vector_store()
 
         services["llm"] = self._check_llm()
         services["embedding"] = self._check_embedding()
@@ -296,21 +281,98 @@ class HealthChecker:
             return ServiceStatus("llm", "error", str(e))
 
     def _check_embedding(self) -> ServiceStatus:
+        """嵌入/向量索引状态 —— 全部来自 `vector_store.state()`。
+
+        旧实现从 `_initialized` 旗标判 "ready"，还读 `vs._backend`
+        （`ChromaVectorStore` 根本没有这个属性，于是永远 "unknown"）。
+        `initialized=True` 只说明"试过"，试过且失败同样是 True —— 那正是
+        "索引死了却报绿"的来源（Phase 2 Task 3 / N15）。
+
+        语义钉死：
+          - ready         = 索引可用（能不能匹配上另说）
+          - unavailable   = 索引死了 / 没接线 / 句柄缺失（**检查失败**）
+          - initializing  = 还没试过（启动早期），不是失败
+          - degraded      = 可用但条数读不回
+        """
         try:
             if self._container is None or not self._container.has("vector_store"):
-                return ServiceStatus("embedding", "unavailable", "vector_store not registered")
+                return ServiceStatus(
+                    "embedding", "unavailable", "vector_store not registered",
+                    details={"available": False, "embedding": "none", "count": -1,
+                             "last_error": "vector_store not registered"},
+                )
             vs = self._container.vector_store()
             if vs is None:
-                return ServiceStatus("embedding", "unavailable", "vector_store is None")
-            if not getattr(vs, "_initialized", False):
-                return ServiceStatus("embedding", "initializing", "vector_store not yet initialized")
+                return ServiceStatus(
+                    "embedding", "unavailable", "vector_store is None",
+                    details={"available": False, "embedding": "none", "count": -1,
+                             "last_error": "vector_store is None"},
+                )
+            state_fn = getattr(vs, "state", None)
+            if not callable(state_fn):
+                return ServiceStatus(
+                    "embedding", "error",
+                    f"{type(vs).__name__} 未提供 state()，状态无从核实",
+                    details={"available": False, "embedding": "unknown", "count": -1,
+                             "last_error": "state() missing"},
+                )
+            st = dict(state_fn())
+            details = {
+                "available": st.get("available"),
+                "embedding": st.get("embedding"),
+                "count": st.get("count"),
+                "last_error": st.get("last_error"),
+            }
+            if not st.get("available"):
+                if not st.get("initialized"):
+                    return ServiceStatus(
+                        "embedding", "initializing",
+                        "向量索引尚未初始化", details=details,
+                    )
+                # 试过且失败 = 检查失败，不再凭 `_initialized` 报 ready
+                return ServiceStatus(
+                    "embedding", "unavailable",
+                    st.get("last_error") or "向量索引不可用（原因未记录）",
+                    details=details,
+                )
+            count = st.get("count", -1)
+            try:
+                count_i = int(count)
+            except (TypeError, ValueError):
+                count_i = -1
+            if count_i < 0:
+                # 可用但条数读不回：既不是"空索引"也不是"ready"，单独一档
+                return ServiceStatus(
+                    "embedding", "degraded",
+                    "索引可用但条数读不回（count=-1）", details=details,
+                )
+            return ServiceStatus("embedding", "ready", details=details)
+        except Exception as e:
+            return ServiceStatus("embedding", "error", f"{type(e).__name__}: {e}")
+
+    def _check_vector_store(self) -> ServiceStatus:
+        """向量库服务状态 —— 同样来自 `state()`，不只是池子的健康旗标。
+
+        `chromadb_pool` 只在初始化成功时置位，读不出嵌入器与条数；这里把它
+        升级成"能回答'索引里到底有没有东西'"的快照。
+        """
+        try:
+            embedding = self._check_embedding()
+            from app.infrastructure.vector.store import chromadb_pool
+
+            pool_ok = chromadb_pool.is_healthy()
+            details = dict(embedding.details)
+            details["pool_healthy"] = pool_ok
+            status = "healthy" if embedding.status == "ready" else (
+                "initializing" if embedding.status == "initializing" else "unhealthy"
+            )
             return ServiceStatus(
-                "embedding",
-                "ready",
-                details={"backend": getattr(vs, "_backend", "unknown")},
+                "vector_store", status,
+                message=None if status == "healthy" else (embedding.message or embedding.status),
+                details=details,
             )
         except Exception as e:
-            return ServiceStatus("embedding", "error", str(e))
+            return ServiceStatus("vector_store", "unhealthy", f"{type(e).__name__}: {e}")
 
     def _check_ocr(self) -> ServiceStatus:
         """检查 OCR 后端状态 - PaddleOCR > EasyOCR > Tesseract。

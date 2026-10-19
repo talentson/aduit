@@ -414,7 +414,13 @@ def chunk_semantic(
     chunks: list[Chunk] = []
 
     for item in items:
-        text = item.text
+        # LoadedItem 的正文在 `.content`（`app/knowledge/loader.py:21`），这个函数
+        # 此前取 `.text` —— 于是真实文本知识导入（KnowledgeParser.parse_text →
+        # semantic_aware_chunks → 这里）逐文件 AttributeError，上传接口只会给出
+        # "解析失败"，向量侧一条也进不去。Chunk 才有 `.text`，LoadedItem 没有。
+        text = getattr(item, "content", None)
+        if text is None:
+            text = getattr(item, "text", "")
         if not text or not text.strip():
             continue
 

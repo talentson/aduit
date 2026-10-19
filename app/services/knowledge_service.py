@@ -10,6 +10,14 @@ R12 增强:
   - 语义嵌入: 支持SentenceTransformer,HashEmbedding降级
   - 向量同步: CRUD自动同步向量索引
   - BM25索引: 内存BM25索引,CRUD增量更新
+
+Phase 2 Task 3 (2026-10-19):
+  - 向量侧故障不再"只 log 一行"：`VectorUnavailable` 会被记进
+    `self._last_vector_error` 并由 `get_stats()`/`embedding_status()` 报出去；
+  - `vector_status` 改由 `vector_store.state()` 推导，不再读 `_initialized` 旗标；
+  - `_get_vector_store()` 不再 `except Exception: return None`（配置/接线故障
+    不许冒充"没有向量库这回事"）；`sync_all_vectors()` 全批失败时上抛 503，
+    不再对管理员回 `{"indexed": 0, "status": "ok"}`。
 """
 from __future__ import annotations
 
@@ -22,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
 from app.infrastructure.cache import Cache
+from app.infrastructure.vector.store import VectorUnavailable
 
 if TYPE_CHECKING:
     from app.infrastructure.repositories.repository import KnowledgeRepository
@@ -93,7 +102,8 @@ class KnowledgeService:
         self._container = container  # 仅用于从容器补全未注入的依赖(初始化时)
         self._stats_cache: dict | None = None
         self._stats_cache_time: float = 0.0
-        self._is_semantic = False
+        self._semantic_hint = False  # set_embedder()/create_embedder 报告的语义标志
+        self._last_vector_error: str | None = None
         self._bm25_index: dict[str, Any] = {
             "docs": [],
             "doc_ids": [],
@@ -129,16 +139,80 @@ class KnowledgeService:
     # -------- vector / hybrid search --------
 
     async def _try_vector_search(self, query: str, top_k: int) -> list[dict]:
-        """尝试向量检索;不可用或失败时返回 []。"""
+        """尝试向量检索;不可用或失败时返回 []，**并把原因留在 `_last_vector_error`**。
+
+        这里保留"回退到 BM25+DB"是刻意的：混合检索端点不该因为索引挂掉而 503。
+        但回退必须留下痕迹 —— `get_stats()` / `embedding_status()` / `/health`
+        读的就是这个记录，否则"检索结果全来自关键词匹配"这件事没人看得见。
+        """
+        self._last_vector_error = None
         if self.vector_store is None:
+            self._last_vector_error = "vector_store 未注入"
+            logger.warning("向量检索跳过：%s（本次检索只有关键词/BM25 一路）", self._last_vector_error)
             return []
         if not getattr(self.vector_store, "is_available", lambda: False)():
+            state = self._vector_state()
+            self._last_vector_error = state.get("last_error") or "向量索引不可用"
+            logger.warning(
+                "向量检索跳过：索引不可用（embedding=%s, count=%s, last_error=%s）",
+                state.get("embedding"),
+                state.get("count"),
+                self._last_vector_error,
+            )
             return []
         try:
             return await self.vector_store.search(query, top_k)
-        except Exception as e:
-            logger.warning("向量搜索失败,回退到 BM25+DB: %s", e)
+        except VectorUnavailable as e:
+            self._last_vector_error = e.message
+            logger.error("向量检索显式失败,回退到 BM25+DB: %s", e.message)
             return []
+        except Exception as e:  # noqa: BLE001 - 兜底，但一定要 log + 记账
+            self._last_vector_error = f"{type(e).__name__}: {e}"
+            logger.warning("向量搜索失败,回退到 BM25+DB: %s", e, exc_info=True)
+            return []
+
+    def _vector_state(self) -> dict[str, Any]:
+        """向量索引的真实状态；拿不到就说拿不到，不编一个"healthy"。"""
+        vs = self.vector_store
+        if vs is None:
+            return {
+                "available": False,
+                "initialized": False,
+                "embedding": "none",
+                "count": -1,
+                "last_error": "vector_store 未注入",
+            }
+        state_fn = getattr(vs, "state", None)
+        if callable(state_fn):
+            try:
+                return dict(state_fn())
+            except Exception as e:  # noqa: BLE001 - 状态读取失败本身也要可见
+                self._last_vector_error = f"state() 读取失败: {type(e).__name__}: {e}"
+                logger.error("%s", self._last_vector_error, exc_info=True)
+        # 兜底：老式对象没有 state()，只能读旗标，且把这一点写在 last_error 里。
+        return {
+            "available": bool(getattr(vs, "is_available", lambda: False)()),
+            "initialized": bool(getattr(vs, "_initialized", False)),
+            "embedding": "unknown",
+            "count": -1,
+            "last_error": self._last_vector_error or f"{type(vs).__name__} 未提供 state()",
+        }
+
+    def embedding_status(self) -> dict[str, Any]:
+        """嵌入/索引的真值快照（供 /stats、/init-status、health 消费）。"""
+        state = self._vector_state()
+        embedder = self.get_embedder()
+        label = getattr(embedder, "provider_label", None) or state.get("embedding") or "unknown"
+        built = getattr(embedder, "built", None)
+        semantic = self._is_semantic
+        return {
+            "embedding": label,
+            "available": state["available"],
+            "count": state["count"],
+            "built": built,
+            "semantic": bool(semantic),
+            "last_error": state.get("last_error") or self._last_vector_error,
+        }
 
     async def _db_search(
         self, session: AsyncSession, query: str, top_k: int, category: str | None
@@ -476,13 +550,39 @@ class KnowledgeService:
 
     # -------- stats / export / cursor --------
 
+    def _vector_status_label(self, state: dict[str, Any]) -> str:
+        """把 `state()` 翻成 vector_status：healthy / empty / degraded / unavailable。
+
+        "empty"（索引可用但没有条目）与 "unavailable"（索引死了）是两种答案，
+        以前两者都被写成 "unavailable"，而 "已初始化" 又被写成 "healthy"。
+        """
+        if not state.get("available"):
+            return "unavailable"
+        count = state.get("count", -1)
+        if not isinstance(count, int) or count < 0:
+            return "degraded"
+        return "healthy" if count > 0 else "empty"
+
     async def get_stats(self, session: AsyncSession) -> dict:
         now = time.time()
         if self._stats_cache and (now - self._stats_cache_time) < 300:
             return self._stats_cache
 
+        # Task 3: 状态来自 state()（_available / 条数 / 最后错误），不是 _initialized 旗标。
+        state = self._vector_state()
+        detail = self.embedding_status()
+        vector_status = self._vector_status_label(state)
+
         if self.repo is None:
-            return {"total_items": 0, "categories": [], "vector_status": "unavailable"}
+            return {
+                "total_items": 0,
+                "categories": [],
+                "vector_status": vector_status,
+                "vector_detail": detail,
+                "vector_count": detail["count"],
+                "embedding": detail["embedding"],
+                "semantic_embedding": detail["semantic"],
+            }
 
         total = await self.repo.count(session)
         cat_counts = await self.repo.get_category_counts(session)
@@ -491,7 +591,11 @@ class KnowledgeService:
         stats = {
             "total_items": total,
             "categories": categories,
-            "vector_status": "healthy" if (self.vector_store and getattr(self.vector_store, '_initialized', False)) else "unavailable",
+            "vector_status": vector_status,
+            "vector_detail": detail,
+            "vector_count": detail["count"],
+            "embedding": detail["embedding"],
+            "semantic_embedding": detail["semantic"],
         }
         self._stats_cache = stats
         self._stats_cache_time = now
@@ -590,88 +694,167 @@ class KnowledgeService:
 
     # ─── R10: 向量库同步辅助方法 ───
 
+    def _record_vector_failure(self, op: str, reason: str) -> None:
+        """向量侧失败的记账：日志 + `_last_vector_error`（/stats、/health 读它）。
+
+        CRUD 路径上向量失败**不**回滚数据库写入，也**不**向上抛 503（条目已经存好了），
+        但"这条只在 DB 里、不在索引里"必须看得见 —— 以前是一行 warning 就过。
+        """
+        self._last_vector_error = f"{op}: {reason}"
+        state = self._vector_state()
+        logger.error(
+            "向量同步失败(%s): %s | embedding=%s available=%s count=%s",
+            op,
+            reason,
+            state.get("embedding"),
+            state.get("available"),
+            state.get("count"),
+        )
+
     async def _sync_vector_add(self, item: Any) -> None:
-        """创建条目后同步写入向量库。失败不阻塞主流程。"""
+        """创建条目后同步写入向量库。失败不阻塞主流程，但必须记账。"""
         try:
             vs = self._get_vector_store()
-            if vs is None:
-                return
-            await vs.add_documents([{
+            written = await vs.add_documents([{
                 "id": str(getattr(item, "id", "")),
                 "content": f"{getattr(item, 'title', '')}\n{getattr(item, 'content', '')}",
                 "metadata": {"category": getattr(item, "category", "general")},
             }])
-        except Exception as e:
-            logger.warning("vector sync add failed (non-fatal): %s", e)
+            if written != 1:
+                raise VectorUnavailable(f"向量写入返回 {written} 条，期望 1 条")
+            self._last_vector_error = None
+        except VectorUnavailable as e:
+            self._record_vector_failure("add", e.message)
+        except Exception as e:  # noqa: BLE001 - DB 已落条目，此处只记账不上抛
+            self._record_vector_failure("add", f"{type(e).__name__}: {e}")
 
     async def _sync_vector_update(self, item: Any) -> None:
-        """更新条目后同步更新向量库。失败不阻塞主流程。"""
+        """更新条目后同步更新向量库。失败不阻塞主流程，但必须记账。"""
         try:
             vs = self._get_vector_store()
-            if vs is None:
-                return
-            await vs.update_documents([{
+            written = await vs.update_documents([{
                 "id": str(getattr(item, "id", "")),
                 "content": f"{getattr(item, 'title', '')}\n{getattr(item, 'content', '')}",
                 "metadata": {"category": getattr(item, "category", "general")},
             }])
-        except Exception as e:
-            logger.warning("vector sync update failed (non-fatal): %s", e)
+            if written != 1:
+                raise VectorUnavailable(f"向量更新返回 {written} 条，期望 1 条")
+            self._last_vector_error = None
+        except VectorUnavailable as e:
+            self._record_vector_failure("update", e.message)
+        except Exception as e:  # noqa: BLE001
+            self._record_vector_failure("update", f"{type(e).__name__}: {e}")
 
     async def _sync_vector_delete(self, item_id: str) -> None:
-        """删除条目后同步删除向量库记录。失败不阻塞主流程。"""
+        """删除条目后同步删除向量库记录。失败不阻塞主流程，但必须记账
+        （索引里留着一条已删除的知识 = 陈旧嵌入继续被检索到）。"""
         try:
             vs = self._get_vector_store()
-            if vs is None:
-                return
             await vs.delete_documents([str(item_id)])
-        except Exception as e:
-            logger.warning("vector sync delete failed (non-fatal): %s", e)
+            self._last_vector_error = None
+        except VectorUnavailable as e:
+            self._record_vector_failure("delete", e.message)
+        except Exception as e:  # noqa: BLE001
+            self._record_vector_failure("delete", f"{type(e).__name__}: {e}")
 
     def _get_vector_store(self):
-        """安全获取 vector_store,不可用时返回 None。"""
-        try:
-            if self.vector_store is None and self._container is not None:
+        """返回向量库句柄；拿不到句柄就是故障（503），不再 `return None` 让调用方静默跳过。
+
+        可用性本身交给 store 的方法去判（`search`/`add_documents` 等在不可用时抛
+        `VectorUnavailable`），这里只负责"有没有句柄"这一件事。以前的
+        `except Exception: return None` 把"容器接线坏了"降级成"当作物法库不存在"。
+        """
+        if self.vector_store is None and self._container is not None:
+            try:
                 self.vector_store = self._container.vector_store()
-            if self.vector_store is None:
-                return None
-            if not getattr(self.vector_store, "is_available", lambda: False)():
-                return None
-            return self.vector_store
-        except Exception:
-            return None
+            except Exception as e:  # noqa: BLE001 - 容器故障也要变成可读的 503
+                raise VectorUnavailable(
+                    f"向量库句柄创建失败（{type(e).__name__}: {e}）"
+                ) from e
+        if self.vector_store is None:
+            raise VectorUnavailable(
+                "向量库未注入且容器里没有 vector_store：知识条目只会存在于数据库里，"
+                "语义检索侧永远看不到它。"
+            )
+        return self.vector_store
 
-    def set_embedder(self, embedder: Any, is_semantic: bool = False) -> None:
-        """注入嵌入模型。由容器初始化时调用。"""
+    def set_embedder(self, embedder: Any, is_semantic: bool | None = None) -> None:
+        """注入嵌入器。由容器初始化时调用（Task 3 起容器交的是 LazyEmbedder）。"""
         self._embedder = embedder
-        self._is_semantic = is_semantic or bool(getattr(embedder, "is_semantic", False))
-        logger.info("Embedding模型已设置: semantic=%s", self._is_semantic)
+        hint = bool(is_semantic) if is_semantic is not None else bool(getattr(embedder, "is_semantic", False))
+        self._semantic_hint = hint
+        if getattr(embedder, "built", None) is False:
+            logger.info(
+                "嵌入器已注入但尚未构建: %s（语义与否要等第一次 .embed() 才知道，"
+                "/stats 的 semantic_embedding 在此之前为 false）",
+                getattr(embedder, "provider_label", type(embedder).__name__),
+            )
+        else:
+            logger.info("Embedding模型已设置: semantic=%s", self._is_semantic)
 
-    def _get_embedder(self):
-        """安全获取embedder,懒加载默认模型。"""
-        if self._embedder is not None:
-            return self._embedder
-        try:
-            from app.knowledge.embedder import create_embedder
-            embedder, is_semantic = create_embedder()
-            self._embedder = embedder
-            self._is_semantic = is_semantic
-            return self._embedder
-        except Exception:
-            return None
+    @property
+    def _is_semantic(self) -> bool:
+        """实际服务方的语义性 —— 嵌入器已构建时以它为准，否则退回注入时的提示值。
+
+        做成 property 是因为 `app/core/knowledge_init.py:79` 与 API 层都按属性读它，
+        而"旗标"在延迟构建下会永远停在 false（那是另一种谎）。
+        """
+        real = getattr(self._embedder, "is_semantic", None)
+        if real is not None:
+            return bool(real)
+        return bool(self._semantic_hint)
+
+    @_is_semantic.setter
+    def _is_semantic(self, value: bool) -> None:
+        self._semantic_hint = bool(value)
+
+    def get_embedder(self) -> Any:
+        """嵌入器访问点。
+
+        Task 3 起容器一定会注入 `LazyEmbedder`；这里只在**直接构造** KnowledgeService
+        （脚本/测试）时兜底，兜底对象同样是延迟构建的包装器，不会在取用点加载模型，
+        也不会静默换成哈希嵌入。
+        """
+        if self._embedder is None and self._container is not None:
+            try:
+                self._embedder = self._container.embedder()
+            except Exception as e:  # noqa: BLE001 - 容器缺注册时自建延迟包装器
+                logger.warning("容器的 embedder 服务不可用，改用延迟包装器: %s", e)
+        if self._embedder is None:
+            from app.core.config import get_settings
+            from app.infrastructure.vector.store import LazyEmbedder
+
+            self._embedder = LazyEmbedder(get_settings().embedding_provider)
+        return self._embedder
 
     def _invalidate_bm25_index(self) -> None:
         """标记BM25索引需要重建。CRUD操作后调用。"""
         self._bm25_index["initialized"] = False
 
     async def sync_all_vectors(self) -> int:
-        """同步所有DB条目到向量库。返回同步条数。"""
+        """重建向量索引，返回**真实写入条数**。
+
+        Task 3 起的语义：
+          - 索引不可用 → 抛 `VectorUnavailable`(503)。以前这里 `logger.warning`
+            之后 `return 0`，`/knowledge/reindex` 于是对管理员显示
+            `{"indexed": 0, "status": "ok"}` —— 那是"索引死了"最像"重建完成"的时刻。
+          - 逐批写入保留容错（一批坏不拖垮整批），但批次失败要计数、要打点，
+            且**一条都没写进去却有失败批次**时同样上抛 503。
+        """
         if self.repo is None:
+            logger.warning("repo 未注入，向量同步无事可做")
             return 0
         vs = self._get_vector_store()
-        if vs is None:
-            logger.warning("向量库不可用,跳过向量同步")
-            return 0
+        state = self._vector_state()
+        if not state["available"]:
+            raise VectorUnavailable(
+                f"向量索引不可用，重建无法开始：{state['last_error'] or '未知原因'}",
+                details={
+                    "embedding": state.get("embedding"),
+                    "count": state.get("count"),
+                    "op": "sync_all_vectors",
+                },
+            )
 
         from sqlalchemy import select
 
@@ -679,29 +862,53 @@ class KnowledgeService:
         from app.infrastructure.models import KnowledgeItem
 
         count = 0
-        try:
-            async with get_session_context() as session:
-                result = await session.execute(select(KnowledgeItem))
-                items = list(result.scalars().all())
+        failed_batches = 0
+        last_failure: str | None = None
+        async with get_session_context() as session:
+            result = await session.execute(select(KnowledgeItem))
+            items = list(result.scalars().all())
 
-                batch_size = 50
-                for i in range(0, len(items), batch_size):
-                    batch = items[i:i + batch_size]
-                    docs = []
-                    for item in batch:
-                        docs.append({
-                            "id": str(item.id),
-                            "content": f"{item.title}\n{item.content}",
-                            "metadata": {"title": item.title, "category": item.category},
-                        })
-                    try:
-                        await vs.add_documents(docs)
-                        count += len(docs)
-                    except Exception as e:
-                        logger.warning("向量批量写入失败(batch %d): %s", i // batch_size, e)
+            batch_size = 50
+            for i in range(0, len(items), batch_size):
+                batch = items[i:i + batch_size]
+                docs = []
+                for item in batch:
+                    docs.append({
+                        "id": str(item.id),
+                        "content": f"{item.title}\n{item.content}",
+                        "metadata": {"title": item.title, "category": item.category},
+                    })
+                try:
+                    written = await vs.add_documents(docs)
+                except VectorUnavailable as e:
+                    failed_batches += 1
+                    last_failure = e.message
+                    logger.error("向量批量写入失败(batch %d): %s", i // batch_size, e.message)
+                    continue
+                except Exception as e:  # noqa: BLE001 - 逐批容错，但记账后可见
+                    failed_batches += 1
+                    last_failure = f"{type(e).__name__}: {e}"
+                    logger.error(
+                        "向量批量写入失败(batch %d): %s", i // batch_size, e, exc_info=True
+                    )
+                    continue
+                count += written
+                if written != len(docs):
+                    last_failure = f"batch {i // batch_size}: 期望 {len(docs)} 条，实际 {written} 条"
+                    logger.error("向量批量写入数量不符: %s", last_failure)
 
-            logger.info("向量索引同步完成: %d 条", count)
-            self._invalidate_bm25_index()
-        except Exception as e:
-            logger.error("向量同步失败: %s", e, exc_info=True)
+        self._invalidate_bm25_index()
+        if failed_batches and count == 0:
+            self._last_vector_error = last_failure
+            raise VectorUnavailable(
+                f"向量索引重建失败：{failed_batches} 个批次全部失败，0 条写入。"
+                f"最后原因：{last_failure}",
+                details={"failed_batches": failed_batches, "op": "sync_all_vectors"},
+            )
+        self._last_vector_error = last_failure if failed_batches else None
+        logger.info(
+            "向量索引同步完成: %d 条（失败批次 %d）",
+            count,
+            failed_batches,
+        )
         return count

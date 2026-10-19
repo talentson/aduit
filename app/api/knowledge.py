@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -286,14 +287,20 @@ async def get_knowledge_stats(
 
         g = None
         graph_stats = {"entities": 0, "relations": 0}
+        # 图谱统计取不到 ≠ 图谱是空的：这两种答案必须能在响应里分辨出来。
+        graph_error: str | None = None
         try:
             from app.core.knowledge_graph import get_global_graph
             g = get_global_graph()
             graph_stats = g.stats()
         except AppError:
             raise
-        except Exception:
-            pass
+        except Exception as e:  # noqa: BLE001 - 兜底保留，但不再 `pass`
+            graph_error = f"{type(e).__name__}: {e}"
+            logger.warning(
+                "知识图谱统计不可用，本轮按 0 上报（graph_status=unavailable，"
+                "不是\"图谱里没有\"）: %s", graph_error
+            )
 
         total = int(stats.get("total", 0) or stats.get("total_items", 0) or 0)
         categories = []
@@ -310,10 +317,15 @@ async def get_knowledge_stats(
             "total_items": total,
             "categories": categories,
             "by_category": by_category,
+            # vector_status / vector_detail 来自 vector_store.state()
+            # （available + 条数 + 最后错误），不再由 `_initialized` 旗标推导。
             "vector_status": stats.get("vector_status", "unknown"),
-            "semantic_embedding": getattr(svc, "_is_semantic", False),
+            "vector_detail": stats.get("vector_detail", {}),
+            "semantic_embedding": stats.get("semantic_embedding", getattr(svc, "_is_semantic", False)),
             "bm25_ready": svc._bm25_index.get("initialized", False),
             "graph_stats": graph_stats,
+            "graph_status": "ok" if graph_error is None else "unavailable",
+            "graph_error": graph_error,
         }
         return api_success(data=data)
     except AppError:
@@ -700,7 +712,7 @@ async def bulk_delete_items(
 # 知识库升级新增端点 (2026-07-02)
 # ──────────────────────────────────────────────────────────
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class QARequest(BaseModel):
@@ -764,6 +776,10 @@ class InitStatusResponse(BaseModel):
     bm25_ready: bool
     graph_stats: dict
     errors: list[str]
+    # Phase 2 Task 3: 来自 vector_store.state() 的原始快照
+    # （available / embedding / count / last_error），供运维分辨
+    # "空索引""索引死了""没匹配上"三种答案。
+    vector_detail: dict[str, Any] = Field(default_factory=dict)
 
 
 @router.post("/qa", summary="知识库智能问答")
@@ -1066,14 +1082,17 @@ async def init_status(
         stats = await svc.get_stats(session)
         g = None
         graph_stats = {"entities": 0, "relations": 0}
+        errors: list[str] = []
         try:
             from app.core.knowledge_graph import get_global_graph
             g = get_global_graph()
             graph_stats = g.stats()
         except AppError:
             raise
-        except Exception:
-            pass
+        except Exception as e:  # noqa: BLE001 - 兜底保留，但记账到 errors，不再 `pass`
+            reason = f"{type(e).__name__}: {e}"
+            logger.warning("知识图谱统计不可用，本轮按 0 上报（init-status.errors 已记账）: %s", reason)
+            errors.append(f"graph_stats: {reason}")
 
         is_init = False
         try:
@@ -1082,18 +1101,29 @@ async def init_status(
                 is_init = initializer.is_initialized
         except AppError:
             raise
-        except Exception:
-            pass
+        except Exception as e:  # noqa: BLE001 - 兜底保留，但要说清楚读不到
+            reason = f"{type(e).__name__}: {e}"
+            logger.warning("知识库初始化器状态读不到，按未初始化上报: %s", reason)
+            errors.append(f"initializer: {reason}")
+
+        vector_detail = stats.get("vector_detail", {})
+        last_vector_error = vector_detail.get("last_error") or getattr(
+            svc, "_last_vector_error", None
+        )
+        if last_vector_error:
+            # 索引死了必须在 errors 里点名，不能只让 vector_status 说 unavailable
+            errors.append(f"vector: {last_vector_error}")
 
         payload = InitStatusResponse(
             initialized=is_init,
             total_items=int(stats.get("total_items", stats.get("total", 0)) or 0),
             categories={c.get("name", ""): c.get("count", 0) for c in stats.get("categories", []) if isinstance(c, dict)},
             vector_status=stats.get("vector_status", "unknown"),
-            semantic_embedding=getattr(svc, "_is_semantic", False),
+            semantic_embedding=bool(stats.get("semantic_embedding", getattr(svc, "_is_semantic", False))),
             bm25_ready=svc._bm25_index.get("initialized", False),
             graph_stats=graph_stats,
-            errors=[],
+            errors=errors,
+            vector_detail=vector_detail,
         )
         return api_success(data=payload.model_dump())
     except AppError:

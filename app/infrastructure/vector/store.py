@@ -6,32 +6,59 @@ R9 重构 (2026-06-23):
   - asyncio.Lock 保护 initialize,防止并发重复初始化(P1)
   - 新增 aclose(),修复资源泄漏(P1)
   - add_documents 改用 upsert,避免 ID 冲突
+
+Phase 2 Task 3 (2026-10-19) —— "接线"与"不许说谎":
+  此前的状态：`container.py` 传的是 `embedding_fn=None`，那句"延迟注入"没有实现，
+  于是 collection 用的是 **Chroma 自带的默认嵌入函数**，仓库里那个 embedder 一次
+  都没被调用过；同时 `search()` 在 `not self._available` 时 `return []`、
+  `add_documents()` 静默 return —— 调用方分不清"没匹配上""索引是空的""索引死了"。
+  现在：
+  - 嵌入器由 `LazyEmbedder` 注入（容器构造不加载模型，见该类 docstring）；
+  - 读写两侧都**显式**传 embeddings/query_embeddings，Chroma 的默认嵌入函数
+    没有机会被调用（`_ExplicitEmbeddingsOnly` 会在被调用时抛 503，而不是下载 ONNX）；
+  - 索引不可用 → `VectorUnavailable`(HTTP 503)，不再是空列表、不再是静默跳过；
+  - `initialize()` 仍然永不抛（启动不该因为索引挂掉而失败），但失败原因必须
+    留在 `state()["last_error"]` 里读得到；
+  - `add_documents()` 返回真实写入条数（Task 4 要的是真值计数，不是"尝试了几次"）。
 """
+
 from __future__ import annotations
 
 import asyncio
+import functools
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 # R1: NumPy 2.0 compatibility - chromadb 0.4.x uses np.float_ which was removed.
 # Add alias before importing chromadb so it can import successfully.
 try:
     import numpy as _np
+
     if not hasattr(_np, "float_"):
         _np.float_ = _np.float64
     if not hasattr(_np, "int_"):
         _np.int_ = _np.int64
-except ImportError:
+except ImportError:  # pragma: no cover - numpy 未安装时保持原样
     pass
 
+from app.core.exceptions import ServiceError, ServiceUnavailableError
 from app.core.logging import get_logger
+from app.core.offload import run_blocking
 
 logger = get_logger("audit.vector")
+
+COLLECTION_NAME = "audit_knowledge"
+# 单次 Chroma 调用/嵌入调用的上限。嵌入模型冷启动可能上百秒，那发生在
+# `LazyEmbedder._ensure()`（独立线程），不受这个超时约束。
+VECTOR_OP_TIMEOUT_SECONDS: float = 60.0
+# "仓库没有接线"时 Chroma 的实际服务方，state() 用它作为可读的字面值。
+CHROMA_DEFAULT_EMBEDDING = "chroma-default"
 
 
 class ChromaDBPool:
     """Simple ChromaDB connection pool."""
+
     def __init__(self):
         self._healthy = False
 
@@ -48,16 +75,174 @@ class ChromaDBPool:
 chromadb_pool = ChromaDBPool()
 
 
-class ChromaVectorStore:
-    """Minimal ChromaDB wrapper.
+class VectorUnavailable(ServiceUnavailableError):
+    """向量索引不可用 —— 显式 503。
 
-    R9 重构要点:
-      - 构造:仅记录路径、container,不发任何网络/IO
-      - initialize(): 第一次调用时才尝试连接 chroma,asyncio.Lock 保护
-      - 任何步骤失败 → self._available=False,后续操作透明降级
-      - is_ready 属性供健康检查使用
-      - 新增 delete_documents / update_documents / aclose
-      - search 时使用自定义 embedding_fn(若存在)
+    为什么单独一个类型：`search()` 曾经 `return []`、`add_documents()` 曾经静默
+    `return`，于是"索引死了"在 API 上长成"没有匹配""已写入"两种假象。审计产品里
+    这属于说谎，所以这里选择**显式失败**。
+
+    503 而不是 500：这是依赖不可用（缺 chromadb / 嵌入端点挂了 / 持久目录坏了），
+    运维修好依赖就恢复；真正的代码 bug 仍走 `service_error(...)`（500）。
+    继承 `ServiceUnavailableError`（→ `ServiceError` → `AppError`），所以既有
+    `except ServiceError` 的调用点语义不变，`code` 仍是 `service_unavailable`。
+    """
+
+    def __init__(
+        self, message: str = "向量索引不可用", details: dict[str, Any] | None = None
+    ):
+        super().__init__(message=message, service="vector_store", details=details)
+
+
+class LazyEmbedder:
+    """把 `create_embedder()` 推迟到第一次真正要 embedding 的时候。
+
+    为什么是包装器而不是在容器里直接建模型：`create_embedder()` 里
+    "载入 SentenceTransformer" 是秒级 IO，服务不可达时还会抛。把它放进
+    `container._vector()` 等于让"嵌入端点没起"变成"应用起不动"，也毁掉容器
+    现有的懒加载契约（同理 `app/core/offload.py` 的模块级 `get_settings()`
+    曾在生产启动诊断上炸过一次，commit a08d336）。
+
+    建不出来时把异常文本存进 `last_error` 并**继续抛**（`VectorUnavailable`）
+    —— "索引死了"必须是读得见的状态，不是启动期的一次崩溃。
+    """
+
+    #: 构建失败后的冷却时间（秒）：模型加载是秒级工作，冷却期内直接复用
+    #: 上次的失败原因，避免每个请求都重试一遍下载。
+    build_retry_cooldown: float = 30.0
+
+    def __init__(self, provider: str = "auto", *, model_name: str | None = None) -> None:
+        self._provider = provider or "auto"
+        self._model_name = model_name
+        self._inner: Any = None
+        self._is_semantic: bool | None = None
+        self._last_error: str | None = None
+        self._retry_after: float = 0.0
+
+    # ─── 可观测属性（state()/health() 读这些，不读 _initialized） ───
+    @property
+    def provider(self) -> str:
+        return self._provider
+
+    @property
+    def built(self) -> bool:
+        return self._inner is not None
+
+    @property
+    def last_error(self) -> str | None:
+        return self._last_error
+
+    @property
+    def is_semantic(self) -> bool | None:
+        """None = 还没建过，语义与否无从谈起（不假装知道）。"""
+        if self._inner is None:
+            return None
+        return bool(self._is_semantic)
+
+    @property
+    def provider_label(self) -> str:
+        """当前实际服务方的名字。未构建时是 `unbuilt:<provider>`，
+        绝不是 `chroma-default` —— 那意味着容器根本没接线。"""
+        if self._inner is not None:
+            return _embedder_label(self._inner, default=f"lazy:{self._provider}")
+        return f"unbuilt:{self._provider}"
+
+    @property
+    def dimension(self) -> int:
+        return int(getattr(self._inner, "dimension", 0) or 0)
+
+    # ─── 构建 ───
+    def _build(self) -> tuple[Any, bool]:
+        from app.knowledge.embedder import create_embedder
+
+        return create_embedder(self._model_name, provider=self._provider)
+
+    async def _ensure(self) -> Any:
+        if self._inner is not None:
+            return self._inner
+        loop = asyncio.get_running_loop()
+        if self._last_error is not None and loop.time() < self._retry_after:
+            raise VectorUnavailable(
+                f"嵌入器仍处于构建冷却期（provider={self._provider}）：{self._last_error}；"
+                f"{max(0.0, self._retry_after - loop.time()):.0f}s 后重试。",
+                details={"provider": self._provider, "embedding": self.provider_label},
+            )
+        try:
+            # 建模型是同步阻塞 IO：进线程池，不碰事件循环。
+            inner, is_semantic = await loop.run_in_executor(None, self._build)
+        except VectorUnavailable:
+            raise
+        except Exception as e:  # noqa: BLE001 - 必须把任意失败变成 503
+            self._last_error = f"{type(e).__name__}: {e}"
+            self._retry_after = loop.time() + self.build_retry_cooldown
+            logger.error(
+                "嵌入器构建失败（provider=%s），向量索引进入显式不可用状态: %s",
+                self._provider,
+                self._last_error,
+                exc_info=True,
+            )
+            raise VectorUnavailable(
+                f"嵌入器构建失败（provider={self._provider}）：{self._last_error}",
+                details={"provider": self._provider},
+            ) from e
+        self._inner = inner
+        self._is_semantic = bool(is_semantic)
+        self._last_error = None
+        logger.info("嵌入器已构建: %s (semantic=%s)", self.provider_label, self._is_semantic)
+        return inner
+
+    # ─── 调用面（与原 embedder 协议同形，查询侧无需改动） ───
+    async def embed(self, text: str) -> list[float]:
+        inner = await self._ensure()
+        return await inner.embed(text)
+
+    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        inner = await self._ensure()
+        batch = getattr(inner, "embed_batch", None)
+        if callable(batch):
+            return await batch(texts)
+        return [await inner.embed(t) for t in texts]
+
+
+def _embedder_label(embedder: Any, *, default: str = "unknown") -> str:
+    """嵌入器自报家门；没有 `provider_label` 时退回类型名，绝不返回空。"""
+    label = getattr(embedder, "provider_label", None)
+    if isinstance(label, str) and label:
+        return label
+    return getattr(type(embedder), "__name__", default) or default
+
+
+class _ExplicitEmbeddingsOnly:
+    """交给 Chroma collection 的"哨兵"嵌入函数 —— 本 store 永远显式传 embeddings。
+
+    存在的唯一理由：不给 collection 回落到 `DefaultEmbeddingFunction` 的机会
+    （R1 的记录是它会下载 79MB ONNX 模型并在事件循环里同步跑）。一旦被调用，
+    说明有调用方绕过了显式 embeddings 契约，那已经是缺陷 —— 立即 503，
+    而不是悄悄用一套和仓库 embedder 不同空间的向量把索引污染掉。
+    """
+
+    def __init__(self) -> None:
+        self.name = "explicit-embeddings-only"
+
+    def __call__(self, input: Sequence[str]) -> list[list[float]]:
+        raise VectorUnavailable(
+            "向量索引拒绝隐式嵌入：调用方必须显式提供 embeddings。"
+            "（回落到 Chroma 默认嵌入函数会让"
+            "\"仓库的 embedder\"与\"索引里的向量空间\"不是一回事，且从未被记录。）"
+        )
+
+
+class ChromaVectorStore:
+    """Minimal ChromaDB wrapper —— 状态可读、失败显式。
+
+    契约:
+      - 构造:仅记录路径与嵌入器,不发任何网络/IO,不加载模型
+      - initialize(): 第一次调用时才连接 chroma;失败**不抛**,只把原因写进
+        `state()["last_error"]` 并把 `_available` 置 False
+      - search/add_documents/delete_documents/update_documents:索引不可用即
+        抛 `VectorUnavailable`(503)。返回 `[]` 从此只代表一件事:索引活着且没匹配上
+      - state(): {available, initialized, embedding, count, last_error}
+        count = -1 表示"读不到"（坏），0 表示"空"（可用但没条目）
     """
 
     def __init__(
@@ -68,13 +253,18 @@ class ChromaVectorStore:
     ):
         self._persist_dir = persist_dir
         self._embedding_fn = embedding_fn
+        # scripts/import_knowledge_batch.py 仍按位置传第二个参数；保留形参位，
+        # 但服务路径上的嵌入器由 `embedding_fn` 单点决定，不从 container 反查。
         self._container = container
-        self._collection = None
+        self._collection: Any = None
         self._initialized = False
         self._available = False  # 真实可用性(initialize 成功才 True)
         self._init_lock = asyncio.Lock()  # R9: 保护 initialize
-        self._client = None  # R9: 持有 client 引用,供 aclose 使用
+        self._client: Any = None  # R9: 持有 client 引用,供 aclose 使用
+        self._last_error: str | None = None
+        self._count: int = -1  # -1 = 读不到(索引坏/未初始化), 0 = 空索引
 
+    # ─── 状态 ───
     @property
     def is_ready(self) -> bool:
         """健康检查属性 - 已初始化且可用。"""
@@ -84,10 +274,63 @@ class ChromaVectorStore:
         """外部可查询真实可用性。"""
         return self._available
 
-    async def initialize(self, *, env: str | None = None, debug: bool | None = None, auto_repair: bool = True):
-        """延迟初始化:失败不抛,标记 _available=False。
+    def _embedding_label(self) -> str:
+        if self._embedding_fn is None:
+            return CHROMA_DEFAULT_EMBEDDING
+        return _embedder_label(self._embedding_fn, default="custom")
 
-        R9: asyncio.Lock 保护,防止并发重复初始化。
+    def state(self) -> dict[str, Any]:
+        """索引的真实状态 —— 全部来自 `_available`/条数/最后错误，不来自旗标。
+
+        键固定为 {available, initialized, embedding, count, last_error}。
+        `count` 为 -1 表示读不到（不可用或计数失败），与"空索引"的 0 区分开。
+        """
+        embedder_error = getattr(self._embedding_fn, "last_error", None)
+        return {
+            "available": bool(self._available and self._collection is not None),
+            "initialized": bool(self._initialized),
+            "embedding": self._embedding_label(),
+            "count": self._count if self._available else -1,
+            "last_error": self._last_error or embedder_error,
+        }
+
+    def _fail(self, message: str, *, op: str = "") -> VectorUnavailable:
+        """记录原因并返回要抛的异常（调用点 `raise self._fail(...)`）。"""
+        self._last_error = message
+        logger.error(
+            "向量索引故障(op=%s): %s | embedding=%s persist_dir=%s",
+            op or "-",
+            message,
+            self._embedding_label(),
+            self._persist_dir,
+        )
+        return VectorUnavailable(
+            message,
+            details={"op": op or None, "embedding": self._embedding_label()},
+        )
+
+    def _require_available(self, op: str) -> None:
+        if self._available and self._collection is not None:
+            return
+        reason = self._last_error or "向量索引未初始化成功"
+        raise VectorUnavailable(
+            f"向量索引不可用（{op}）：{reason}。"
+            "此时检索结果为空代表\"索引死了\"，不是\"没有匹配\"。",
+            details={"op": op, "embedding": self._embedding_label(), "available": False},
+        )
+
+    # ─── 初始化 ───
+    async def initialize(
+        self,
+        *,
+        env: str | None = None,
+        debug: bool | None = None,
+        auto_repair: bool = True,
+    ):
+        """延迟初始化:**永不抛**,失败即 `available=False` 且原因留在 state()。
+
+        启动不该因为索引挂掉而失败（`main.py` 的 lifespan 依赖这一点），
+        但"降级"不等于"看不出来"：`last_error` 与 503 就是它的可见性。
         """
         if self._initialized:
             return
@@ -100,6 +343,7 @@ class ChromaVectorStore:
                 if auto_repair:
                     try:
                         from app.core.chroma_health import auto_repair_if_needed
+
                         if env is None:
                             env = os.environ.get("ENV", "development")
                         if debug is None:
@@ -107,215 +351,222 @@ class ChromaVectorStore:
                         auto_repair_if_needed(self._persist_dir, env=env, debug=debug)
                     except ImportError as e:
                         logger.warning("chroma_health module unavailable, skip self-check (non-fatal): %s", e)
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001 - 自检失败不该阻止初始化
                         logger.warning("chroma self-check skipped (non-fatal): %s", e)
 
                 import chromadb
-                self._client = chromadb.PersistentClient(path=self._persist_dir)
 
-                collection_kwargs: dict[str, Any] = {"name": "audit_knowledge"}
-                if self._embedding_fn is not None:
-                    try:
-                        ef = _CustomEmbeddingWrapper(self._embedding_fn)
-                        collection_kwargs["embedding_function"] = ef
-                    except Exception as e:
-                        logger.warning("Custom embedding function setup failed, using default: %s", e)
-
-                self._collection = self._client.get_or_create_collection(**collection_kwargs)
+                self._client = await run_blocking(
+                    chromadb.PersistentClient,
+                    self._persist_dir,
+                    timeout=VECTOR_OP_TIMEOUT_SECONDS,
+                    label="chroma.client",
+                )
+                self._collection = await self._chroma_call(
+                    "create",
+                    self._client.get_or_create_collection,
+                    name=COLLECTION_NAME,
+                    embedding_function=_ExplicitEmbeddingsOnly(),
+                )
 
                 self._initialized = True
                 self._available = True
+                self._last_error = None
                 chromadb_pool.mark_healthy()
-                logger.info("Vector store initialized at %s", self._persist_dir)
-            except Exception as e:
-                # 永不抛 — 失败即不可用,记录日志让外部走降级
-                self._initialized = True  # 标记已尝试,避免反复重试
+                logger.info(
+                    "Vector store initialized at %s (embedding=%s)",
+                    self._persist_dir,
+                    self._embedding_label(),
+                )
+                await self._refresh_count()
+            except Exception as e:  # noqa: BLE001 - 永不抛：失败即显式不可用
+                self._initialized = True  # 标记已尝试,避免每次请求重建 client
                 self._available = False
+                self._collection = None
+                self._count = -1
+                self._last_error = f"{type(e).__name__}: {e}"
                 chromadb_pool.mark_unhealthy()
-                logger.warning(
-                    "Vector store init failed (degraded): %s | persist_dir=%s",
-                    e, self._persist_dir,
+                logger.error(
+                    "Vector store init failed → 显式不可用（search/写入返回 503，"
+                    "不再伪装成空结果）: %s | persist_dir=%s",
+                    self._last_error,
+                    self._persist_dir,
+                    exc_info=True,
                 )
 
-    async def search(self, query: str, top_k: int = 10) -> list[dict]:
-        """检索 — 不可用时返回空列表,不抛异常。
+    async def _chroma_call(self, op: str, fn: Callable[..., Any], **kwargs: Any) -> Any:
+        """同步 Chroma 调用统一经 `run_blocking` 出事件循环（Task 1 的出口）。"""
+        try:
+            return await run_blocking(
+                functools.partial(fn, **kwargs),
+                timeout=VECTOR_OP_TIMEOUT_SECONDS,
+                label=f"chroma.{op}",
+            )
+        except VectorUnavailable:
+            raise
+        except ServiceError as e:
+            # run_blocking 的错误文案是"文档解析失败"那一族的措辞，这里按向量索引
+            # 的口径重述，并把真实原因留在 details 里。
+            cause = e.__cause__ if e.__cause__ is not None else e
+            raise self._fail(
+                f"向量索引{op}调用失败（{type(cause).__name__}: {cause}）", op=op
+            ) from e
 
-        R9: 若注入了自定义 embedding_fn,使用它对 query 做 embedding,
-            确保查询向量与写入向量在同一空间。
+    async def _refresh_count(self) -> int:
+        """把条数取回来；取不到就是 -1（坏），不是 0（空）。"""
+        if not (self._available and self._collection is not None):
+            self._count = -1
+            return -1
+        try:
+            self._count = int(await self._chroma_call("count", self._collection.count))
+        except VectorUnavailable:
+            self._count = -1
+        return self._count
+
+    # ─── 嵌入：只用仓库自己的嵌入器 ───
+    async def _embed(self, texts: Sequence[str], *, op: str) -> list[list[float]]:
+        items = list(texts)
+        if not items:
+            return []
+        fn = self._embedding_fn
+        if fn is None:
+            raise self._fail(
+                "向量索引未接线嵌入器（embedding_fn=None）：现在写入会落到 Chroma 的"
+                "默认嵌入函数上，检索侧却用仓库的向量空间 —— 拒绝这种混合索引。",
+                op=op,
+            )
+        try:
+            batch = getattr(fn, "embed_batch", None)
+            if callable(batch):
+                raw = await batch(items)
+            else:
+                raw = [await fn.embed(t) for t in items]
+        except VectorUnavailable:
+            raise
+        except Exception as e:  # noqa: BLE001 - 嵌入端点的任意故障都要变 503
+            raise self._fail(
+                f"嵌入生成失败（{type(e).__name__}: {e}）；"
+                "不允许补零向量继续写入 —— 零向量在索引里产生的距离会伪装成结果。",
+                op=op,
+            ) from e
+
+        vecs = [list(v) for v in raw]
+        if len(vecs) != len(items):
+            raise self._fail(
+                f"嵌入器返回 {len(vecs)} 条向量，但输入 {len(items)} 条文本", op=op
+            )
+        dims = {len(v) for v in vecs}
+        if dims == {0} or any(not v for v in vecs):
+            raise self._fail("嵌入器返回空向量，拒绝写入索引", op=op)
+        if len(dims) > 1:
+            raise self._fail(f"同一批次向量维度不一致: {sorted(dims)}", op=op)
+        if all(all(x == 0.0 for x in v) for v in vecs):
+            raise self._fail(
+                "嵌入器返回全零向量（服务不可达时补零的旧降级形态），拒绝写入索引："
+                "零向量之间的距离会让每条检索都\"看着像结果\"。",
+                op=op,
+            )
+        return vecs
+
+    # ─── 读写 ───
+    async def search(self, query: str, top_k: int = 10) -> list[dict]:
+        """检索。
+
+        返回 `[]` 只表示"索引可用且没有匹配"；索引坏了抛 `VectorUnavailable`(503)。
+        查询向量必须由仓库的嵌入器生成，保证与写入侧同一向量空间。
         """
         if not self._initialized:
             await self.initialize()
-        if not self._available or not self._collection:
-            return []
-        try:
-            # R9: 若有自定义 embedding_fn,手动生成 query embedding
-            if self._embedding_fn is not None:
-                try:
-                    query_emb = await self._embedding_fn.embed(query)
-                    results = self._collection.query(
-                        query_embeddings=[query_emb],
-                        n_results=top_k,
-                    )
-                except Exception as e:
-                    logger.warning("custom query embedding failed, fallback to text: %s", e)
-                    results = self._collection.query(query_texts=[query], n_results=top_k)
-            else:
-                results = self._collection.query(query_texts=[query], n_results=top_k)
-
-            items = []
-            if results and results.get("ids"):
-                for i, doc_id in enumerate(results["ids"][0]):
-                    items.append({
+        self._require_available("search")
+        query_emb = await self._embed([query], op="search")
+        results = await self._chroma_call(
+            "query",
+            self._collection.query,
+            query_embeddings=query_emb,
+            n_results=max(1, int(top_k)),
+        )
+        items: list[dict] = []
+        if results and results.get("ids"):
+            for i, doc_id in enumerate(results["ids"][0]):
+                items.append(
+                    {
                         "id": doc_id,
                         "content": results["documents"][0][i] if results.get("documents") else "",
                         "metadata": results["metadatas"][0][i] if results.get("metadatas") else {},
                         "score": results["distances"][0][i] if results.get("distances") else 0,
-                    })
-            return items
-        except Exception as e:
-            logger.error("Vector search failed: %s", e)
-            return []
+                    }
+                )
+        return items
 
-    async def add_documents(self, documents: list[dict]) -> None:
-        """添加文档 — 不可用时静默跳过。
+    async def add_documents(self, documents: list[dict]) -> int:
+        """写入(upsert 语义),返回**真实写入条数**。
 
-        R9: 改用 upsert,避免 ID 冲突导致重复或报错。
+        索引不可用时抛 `VectorUnavailable`(503)。曾经的静默 `return` 让上层把
+        "这条知识已经进索引"当成事实,而索引里根本没有它。
         """
         if not self._initialized:
             await self.initialize()
-        if not self._available or not self._collection:
-            return
-        try:
-            ids = [str(d["id"]) for d in documents]
-            docs = [d["content"] for d in documents]
-            metadatas = [d.get("metadata", {}) for d in documents]
+        self._require_available("add_documents")
+        if not documents:
+            return 0
 
-            # R9: 使用 upsert 替代 add,避免 ID 冲突
-            # 若有自定义 embedding_fn,ChromaDB collection 已配置 wrapper,会自动调用
-            self._collection.upsert(ids=ids, documents=docs, metadatas=metadatas)
-        except Exception as e:
-            logger.error("Vector add failed: %s", e)
+        ids = [str(d["id"]) for d in documents]
+        docs = [d["content"] for d in documents]
+        metadatas = [d.get("metadata", {}) for d in documents]
+        embeddings = await self._embed(docs, op="add_documents")
 
-    async def delete_documents(self, ids: list[str]) -> None:
-        """R9: 删除文档 — 同步删除向量库中的对应记录,防止陈旧嵌入。
+        await self._chroma_call(
+            "upsert",
+            self._collection.upsert,
+            ids=ids,
+            documents=docs,
+            metadatas=metadatas,
+            embeddings=embeddings,
+        )
+        await self._refresh_count()
+        return len(ids)
 
-        不可用时静默跳过。
+    async def delete_documents(self, ids: list[str]) -> int:
+        """R9: 删除文档 —— 同步删掉向量库记录,防止陈旧嵌入。
+
+        索引不可用时抛 `VectorUnavailable`(503)：静默跳过等于让"DB 已删、索引还在"
+        这种不一致状态无人可见。返回删除请求的条数。
         """
         if not self._initialized:
             await self.initialize()
-        if not self._available or not self._collection:
-            return
-        try:
-            str_ids = [str(i) for i in ids]
-            self._collection.delete(ids=str_ids)
-            logger.debug("Deleted %d documents from vector store", len(str_ids))
-        except Exception as e:
-            logger.error("Vector delete failed: %s", e)
+        self._require_available("delete_documents")
+        if not ids:
+            return 0
+        str_ids = [str(i) for i in ids]
+        await self._chroma_call("delete", self._collection.delete, ids=str_ids)
+        await self._refresh_count()
+        logger.debug("Deleted %d documents from vector store", len(str_ids))
+        return len(str_ids)
 
-    async def update_documents(self, documents: list[dict]) -> None:
-        """R9: 更新文档 — upsert 语义(删除旧 + 写入新)。
-
-        不可用时静默跳过。
-        """
-        if not self._initialized:
-            await self.initialize()
-        if not self._available or not self._collection:
-            return
-        # upsert 已在 add_documents 中实现,直接复用
-        await self.add_documents(documents)
+    async def update_documents(self, documents: list[dict]) -> int:
+        """R9: 更新文档 —— upsert 语义(删除旧 + 写入新)。"""
+        return await self.add_documents(documents)
 
     async def aclose(self) -> None:
-        """R9: 关闭资源 — 释放 ChromaDB client。
+        """R9: 关闭资源 —— 释放 ChromaDB client。
 
-        在应用关闭时由 lifespan 调用。
+        在应用关闭时由 lifespan 调用。重置旗标,让下一次 `initialize()` 真的重来
+        （测试与"依赖装好了想热恢复"都走这条路）。
         """
-        try:
-            # ChromaDB PersistentClient 无显式 close,但释放引用让 GC 回收
-            self._collection = None
-            self._client = None
-            self._initialized = False
-            self._available = False
-            logger.info("Vector store closed")
-        except Exception as e:
-            logger.warning("Vector store close failed (non-fatal): %s", e)
+        self._collection = None
+        self._client = None
+        self._initialized = False
+        self._available = False
+        self._count = -1
+        chromadb_pool.mark_unhealthy()
+        logger.info("Vector store closed")
 
 
-class _HashEmbeddingFunction:
-    """R1: 无下载的哈希嵌入函数 — 替代 DefaultEmbeddingFunction。
-
-    DefaultEmbeddingFunction 会下载 79MB ONNX 模型,在网络慢时阻塞事件循环。
-    本类用 hashlib 生成确定性向量,无需任何下载,立即可用。
-
-    注意: 哈希嵌入的语义质量不如真实嵌入模型,仅用于开发/降级模式。
-    生产环境应配置真实 LLM embedding (通过 container 注入)。
-    """
-
-    def __init__(self, dim: int = 384):
-        self._dim = dim
-        self.name = "hash-embedding-function"
-
-    def __call__(self, input: list[str]) -> list[list[float]]:
-        import hashlib
-        import struct
-        results = []
-        for text in input:
-            h = hashlib.sha256(text.encode("utf-8")).digest()
-            while len(h) < self._dim * 4:
-                h += hashlib.sha256(h).digest()
-            vec = []
-            for i in range(self._dim):
-                val = struct.unpack_from("<I", h, i * 4)[0]
-                vec.append((val / 0xFFFFFFFF) * 2.0 - 1.0)
-            results.append(vec)
-        return results
-
-
-class _CustomEmbeddingWrapper:
-    """R9: 将自定义 embedding_fn 包装为 ChromaDB 兼容的 EmbeddingFunction。
-
-    ChromaDB 的 collection 在 add/query 时会调用 embedding_function(input)。
-    我们把自定义 fn 包装为同步调用接口(ChromaDB 内部会处理 async)。
-    """
-
-    def __init__(self, embedding_fn: Callable[[str], Any], dim: int = 384):
-        self._fn = embedding_fn
-        self._dim = dim
-        self._inferred_dim: int | None = None
-        self.name = "custom-embedding-wrapper"
-
-    def _zero_vec(self) -> list[float]:
-        dim = self._inferred_dim or self._dim
-        return [0.0] * dim
-
-    def __call__(self, input: list[str]) -> list[list[float]]:
-        """ChromaDB 调用接口 — 同步批量 embedding。
-
-        注意:自定义 fn 可能是 async 的,但 ChromaDB 要求同步。
-        这里用 asyncio.run 转换;若已在事件循环内,降级为同步调用。
-        """
-        import asyncio as _asyncio
-        results = []
-        for text in input:
-            try:
-                emb = self._fn(text)
-                # 若返回 coroutine,尝试同步获取结果
-                if _asyncio.iscoroutine(emb):
-                    try:
-                        _asyncio.get_running_loop()
-                        # 已在事件循环内 — 无法 run,降级为空向量
-                        logger.warning("Cannot await async embedding in running loop, return zero vector")
-                        results.append(self._zero_vec())
-                    except RuntimeError:
-                        # 无运行循环,可以 run
-                        vec = _asyncio.run(emb)
-                        if self._inferred_dim is None and vec:
-                            self._inferred_dim = len(vec)
-                        results.append(vec)
-                else:
-                    if self._inferred_dim is None and emb:
-                        self._inferred_dim = len(emb)
-                    results.append(emb)
-            except Exception as e:
-                logger.warning("Custom embedding failed for one doc: %s", e)
-                results.append(self._zero_vec())
-        return results
+__all__ = [
+    "CHROMA_DEFAULT_EMBEDDING",
+    "ChromaDBPool",
+    "ChromaVectorStore",
+    "LazyEmbedder",
+    "VectorUnavailable",
+    "chromadb_pool",
+]

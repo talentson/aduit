@@ -4,9 +4,18 @@
   - LRU 缓存(进程内)
   - 批量 embedding 接口
   - 与 LLM provider 解耦
-  - 失败 fallback 到零向量
   - SentenceTransformerEmbedder: 本地语义嵌入模型
-  - HashEmbedding: 降级哈希嵌入
+  - OllamaEmbedder: 本机 Ollama 嵌入端点
+  - HashEmbedding: **显式选择**的非语义嵌入
+
+Phase 2 Task 3 (2026-10-19) 改掉的两个谎:
+  1. `create_embedder()` 曾经 `except Exception: pass` 然后返回 `HashEmbedding(384)`
+     —— 语义嵌入没起来，调用方拿到的是"看起来能用"的哈希向量，索引里从此是垃圾距离，
+     而没有任何一处能看出来。现在：`auto` 失败即抛，只有显式
+     `EMBEDDING_PROVIDER=hash` 才允许哈希路径（并 WARNING 说明检索质量受限）。
+  2. 嵌入端点不可达时 `[0.0] * dim` 的零向量降级（`CachedEmbedder.embed` /
+     `embed_batch`）。零向量进了索引之后距离计算全是垃圾，却和真结果长成一样。
+     现在原样上抛，由调用侧（`app/infrastructure/vector/store.py`）变成显式 503。
 """
 from __future__ import annotations
 
@@ -21,7 +30,12 @@ logger = logging.getLogger(__name__)
 
 
 class Embedder(Protocol):
-    """Embedding 协议 - 任意实现者只需提供 embed/embed_batch。"""
+    """Embedding 协议 - 任意实现者只需提供 embed/embed_batch。
+
+    `provider_label` 是 Task 3 加的身份要求：状态上报（`ChromaVectorStore.state()`、
+    `/health`、`/knowledge/stats`）要说得出"现在到底是哪个嵌入器在服务"，
+    实现者不声明时由 `_embedder_label()` 退回类型名。
+    """
 
     async def embed(self, text: str) -> list[float]: ...
     async def embed_batch(self, texts: list[str]) -> list[list[float]]: ...
@@ -47,9 +61,10 @@ class CachedEmbedder:
         # R14: H-13 - register for coordinated cache invalidation
         try:
             from app.infrastructure.cache import register_cache
+
             register_cache(self)
-        except Exception:
-            pass
+        except Exception as e:  # noqa: BLE001 - 缓存注册失败不影响嵌入本身
+            logger.warning("嵌入缓存未能登记到全局缓存失效器（不影响嵌入，仅影响统一清理）: %s", e)
 
     def _key(self, text: str) -> str:
         return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
@@ -63,11 +78,9 @@ class CachedEmbedder:
                 self.hits += 1
                 return self._cache[key]
         # 不在锁内 await - 避免长时间持有
-        try:
-            vec = await self._embedder.embed(text)
-        except Exception as e:
-            logger.warning("Embedding生成失败，使用零向量降级: %s", e, exc_info=True)
-            vec = [0.0] * self._default_dimension
+        # Task 3: 失败**原样上抛**。旧实现补 `[0.0] * dim` 并缓存起来，于是嵌入端点
+        # 挂过一次之后，这个文本在全进程范围内都带着一条零向量，检索距离全是垃圾。
+        vec = await self._embedder.embed(text)
         with self._lock:
             if key not in self._cache:
                 if len(self._cache) >= self._max_size:
@@ -96,15 +109,17 @@ class CachedEmbedder:
             try:
                 computed = await self._embedder.embed_batch([t for _, t in to_compute])
             except Exception as e:
-                logger.warning("批量Embedding生成失败，尝试逐个生成: %s", e, exc_info=True)
-                # 失败 → 逐个 fallback
+                logger.warning("批量Embedding生成失败，改为逐条生成: %s", e, exc_info=True)
+                # 失败 → 逐个重试；**任何一条仍然失败就上抛**（旧实现补零向量）。
                 computed = []
                 for i, t in to_compute:
                     try:
                         computed.append(await self._embedder.embed(t))
                     except Exception as e2:
-                        logger.warning("单条Embedding生成失败(index=%d)，使用零向量降级: %s", i, e2)
-                        computed.append([0.0] * self._default_dimension)
+                        logger.error(
+                            "单条Embedding生成失败(index=%d)，上抛而不是补零向量: %s", i, e2
+                        )
+                        raise
             with self._lock:
                 for (i, t), vec in zip(to_compute, computed, strict=False):
                     results[i] = vec
@@ -119,6 +134,13 @@ class CachedEmbedder:
     @property
     def dimension(self) -> int:
         return getattr(self._embedder, "dimension", self._default_dimension)
+
+    @property
+    def provider_label(self) -> str:
+        inner = getattr(self._embedder, "provider_label", None)
+        if isinstance(inner, str) and inner:
+            return f"cached({inner})"
+        return f"cached({type(self._embedder).__name__})"
 
     def stats(self) -> dict[str, int]:
         # R14: M-3 - all dict access guarded by self._lock
@@ -139,10 +161,20 @@ class CachedEmbedder:
 
 
 class HashEmbedding:
-    """基于 SHA256 哈希的伪嵌入 - 降级方案,无语义但保证维度一致。"""
+    """基于 SHA256 哈希的伪嵌入 —— **显式选择**的非语义嵌入。
+
+    维度一致、无需依赖，但没有语义：相近说法不会靠近。它只能由
+    `EMBEDDING_PROVIDER=hash` 明确选中（`create_embedder` 会 WARNING 提示
+    "检索质量受限、索引需重建"），不再作为语义嵌入失败后的静默兜底 ——
+    那条路会让索引里的距离看起来像结果，实际是垃圾。
+    """
 
     def __init__(self, dim: int = 384):
         self._dim = dim
+
+    @property
+    def provider_label(self) -> str:
+        return f"hash-{self._dim}"
 
     async def embed(self, text: str) -> list[float]:
         return self._hash_vector(text)
@@ -172,7 +204,8 @@ class SentenceTransformerEmbedder:
     """基于 sentence-transformers 的本地语义嵌入。
 
     使用 paraphrase-multilingual-MiniLM-L12-v2 模型(384维,多语言支持)。
-    首次使用时自动加载模型,失败时抛出异常供上层降级。
+    首次使用时自动加载模型,失败时**抛出** —— 上层据此把索引标成不可用，
+    不存在"换个嵌入器继续跑"的静默路径（Phase 2 Task 3 / N15）。
     """
 
     def __init__(self, model_name: str = "paraphrase-multilingual-MiniLM-L12-v2"):
@@ -181,6 +214,10 @@ class SentenceTransformerEmbedder:
         self._load_lock = Lock()
         self._dim = 384
         self._load_attempted = False
+
+    @property
+    def provider_label(self) -> str:
+        return f"sentence-transformers:{self._model_name}"
 
     def _ensure_loaded(self) -> None:
         if self._model is not None:
@@ -211,7 +248,10 @@ class SentenceTransformerEmbedder:
             except Exception as e:
                 err_msg = str(e)
                 if "connect" in err_msg.lower() or "timeout" in err_msg.lower() or "max retries" in err_msg.lower() or "offline" in err_msg.lower():
-                    logger.info("SentenceTransformer 模型不可用(网络/离线),降级到HashEmbedding")
+                    logger.error(
+                        "SentenceTransformer 模型不可用(网络/离线)：%s —— 语义嵌入就此失败，"
+                        "不会降级到 HashEmbedding（索引会被标为不可用）", e
+                    )
                 else:
                     logger.warning("SentenceTransformer 模型加载失败: %s", e)
                 raise
@@ -239,30 +279,151 @@ class SentenceTransformerEmbedder:
         try:
             self._ensure_loaded()
             return self._model is not None
-        except Exception:
+        except Exception as e:  # noqa: BLE001 - 可用性查询本身不能抛
+            logger.warning("SentenceTransformer 不可用: %s: %s", type(e).__name__, e)
             return False
 
 
-def create_embedder(model_name: str | None = None) -> tuple[Any, bool]:
-    """创建嵌入器,优先使用SentenceTransformer,失败降级HashEmbedding。
+class OllamaEmbedder:
+    """走本机 Ollama 的 `/api/embeddings`（`settings.ollama_base_url`）。
+
+    与 `app/infrastructure/llm/provider.py:638` 的 `OllamaProvider.embed` 同一个
+    端点、同一份模型配置（`ollama_embed_model`），但**不依赖 LLM 管理器**：
+    嵌入与聊天是两条独立的依赖，容器里把它们搅在一起是 Task 3 之前
+    "延迟注入"从未落地的原因之一。
+
+    失败语义：端点不可达 / 非 2xx / 响应缺 `embedding` → 一律抛 `RuntimeError`。
+    这里没有"返回零向量"的分支，也没有静默换嵌入器；错误文本会进到
+    `ChromaVectorStore.state()["last_error"]`，`/health` 与 `/knowledge/stats` 读得到。
+    """
+
+    def __init__(
+        self,
+        base_url: str = "http://localhost:11434",
+        model: str = "nomic-embed-text",
+        *,
+        timeout_seconds: float = 30.0,
+        transport: Any = None,
+    ) -> None:
+        self._base_url = (base_url or "").rstrip("/")
+        self._model = model
+        self._timeout = float(timeout_seconds)
+        self._transport = transport  # 仅测试注入（httpx.MockTransport）
+        self._dim = 0
+
+    @property
+    def provider_label(self) -> str:
+        return f"ollama:{self._model}"
+
+    @property
+    def dimension(self) -> int:
+        return self._dim
+
+    async def _post(self, payload: dict[str, Any]) -> Any:
+        import httpx
+
+        kwargs: dict[str, Any] = {"timeout": self._timeout}
+        if self._transport is not None:
+            kwargs["transport"] = self._transport
+        async with httpx.AsyncClient(**kwargs) as client:
+            return await client.post(f"{self._base_url}/api/embeddings", json=payload)
+
+    async def embed(self, text: str) -> list[float]:
+        payload = {"model": self._model, "prompt": text}
+        try:
+            response = await self._post(payload)
+            response.raise_for_status()
+            body = response.json()
+        except Exception as e:  # noqa: BLE001 - 统一成一条可读的嵌入失败
+            raise RuntimeError(
+                f"Ollama 嵌入请求失败（{self._base_url} model={self._model}）："
+                f"{type(e).__name__}: {e}"
+            ) from e
+        vec = body.get("embedding") if isinstance(body, dict) else None
+        if not isinstance(vec, list) or not vec:
+            raise RuntimeError(
+                f"Ollama 嵌入响应没有可用向量（{self._base_url} model={self._model}）："
+                f"{str(body)[:200]}"
+            )
+        self._dim = len(vec)
+        return [float(x) for x in vec]
+
+    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        # /api/embeddings 一次一条 prompt；逐条调用，任何一条失败就上抛（不补零）。
+        return [await self.embed(t) for t in texts]
+
+    async def aclose(self) -> None:
+        """无长连接客户端（每次 `_post` 自建），保留同名方法便于统一清理。"""
+        return None
+
+
+#: `embedding_provider` 的合法取值 —— 写在代码里，配置校验与错误提示共用。
+EMBEDDING_PROVIDERS: tuple[str, ...] = ("auto", "ollama", "hash")
+
+
+def create_embedder(
+    model_name: str | None = None,
+    *,
+    provider: str | None = None,
+) -> tuple[Any, bool]:
+    """按 `settings.embedding_provider` 建嵌入器。失败**上抛**，不再静默换嵌入器。
+
+    Args:
+        model_name: 仅对语义路径（sentence-transformers）有意义的模型名。
+        provider: `auto` | `ollama` | `hash`；None 时取 settings.embedding_provider。
 
     Returns:
-        (embedder, is_semantic): embedder实例和是否为语义嵌入
+        (embedder, is_semantic)
+
+    Raises:
+        ValueError: provider 不在 `EMBEDDING_PROVIDERS` 里（写错配置不许"顺手降级"）。
+        RuntimeError: 语义路径建不起来（模型缺失/下载不了/端点不可用）。
     """
-    if model_name:
-        try:
-            st = SentenceTransformerEmbedder(model_name)
-            st._ensure_loaded()
-            return st, True
-        except Exception as e:
-            logger.warning("语义嵌入模型不可用(%s),使用哈希嵌入降级: %s", model_name, e)
+    resolved = (provider or _configured_provider() or "auto").strip().lower()
+    if resolved not in EMBEDDING_PROVIDERS:
+        raise ValueError(
+            f"embedding_provider={resolved!r} 不是可用取值，可选 {EMBEDDING_PROVIDERS}。"
+            "拼错的配置不会被当成降级许可。"
+        )
+
+    if resolved == "hash":
+        logger.warning(
+            "正在使用哈希嵌入（非语义），检索质量受限，索引需重建"
+            "（embedding_provider=hash；语义嵌入不可用时请勿依赖此项）"
+        )
+        return HashEmbedding(384), False
+
+    if resolved == "ollama":
+        from app.core.config import get_settings
+
+        s = get_settings()
+        return (
+            OllamaEmbedder(base_url=s.ollama_base_url, model=s.ollama_embed_model),
+            True,
+        )
+
+    # auto：尝试语义嵌入，失败即报错（Phase 2 Task 3 起不再静默退回哈希）。
     try:
-        st = SentenceTransformerEmbedder()
+        st = SentenceTransformerEmbedder(model_name) if model_name else SentenceTransformerEmbedder()
         st._ensure_loaded()
         return st, True
-    except Exception:
-        pass
-    return HashEmbedding(384), False
+    except Exception as e:
+        raise RuntimeError(
+            f"语义嵌入不可用（embedding_provider=auto, model={model_name or '默认多语言模型'}）："
+            f"{type(e).__name__}: {e}。"
+            "已取消『静默退回哈希嵌入』，因为那会让索引里的距离伪装成结果而无人可见。"
+            "可选：安装 sentence-transformers 或提供模型；或 EMBEDDING_PROVIDER=ollama"
+            "（需本机 Ollama 与 ollama_embed_model）；或明确接受非语义检索时设 "
+            "EMBEDDING_PROVIDER=hash 并重建索引。"
+        ) from e
+
+
+def _configured_provider() -> str:
+    """读 settings.embedding_provider —— 只能在**调用时**读，模块导入期取值会把
+    配置故障带进 `import app.main`（offload.py 的同类坑，见 commit a08d336）。"""
+    from app.core.config import get_settings
+
+    return str(getattr(get_settings(), "embedding_provider", "auto") or "auto")
 
 
 def cosine_similarity(a: list[float], b: list[float]) -> float:
@@ -282,9 +443,11 @@ def cosine_similarity(a: list[float], b: list[float]) -> float:
 
 
 __all__ = [
+    "EMBEDDING_PROVIDERS",
     "Embedder",
     "CachedEmbedder",
     "HashEmbedding",
+    "OllamaEmbedder",
     "SentenceTransformerEmbedder",
     "create_embedder",
     "cosine_similarity",

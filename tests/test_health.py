@@ -87,11 +87,112 @@ class TestHealthCheckerLLM:
 
 
 class TestHealthCheckerEmbedding:
-    def test_embedding_status_without_container(self):
-        c = HealthChecker(container=None)
-        s = c._check_embedding()
-        assert s.name == "embedding"
-        assert s.status in ("unavailable", "ready", "initializing", "error")
+    """`_check_embedding()` 的判据必须来自 `vector_store.state()`，不是旗标。
+
+    这里原来写的是 `s.status in ("unavailable", "ready", "initializing", "error")`
+    —— 四个值全收，等于没有断言：索引死了（`unavailable`）也从这条测试上绿过去。
+    Phase 2 Task 3 起逐项钉死，且把"unavailable 必须是失败"写进断言里。
+    """
+
+    class _Store:
+        def __init__(self, state):
+            self._state = state
+
+        def state(self):
+            return dict(self._state)
+
+    class _Container:
+        def __init__(self, store):
+            self._store = store
+
+        def has(self, name):
+            return True
+
+        def vector_store(self):
+            return self._store
+
+    def test_no_container_is_unavailable_not_ready(self):
+        s = HealthChecker(container=None)._check_embedding()
+        assert s.status == "unavailable"
+        assert s.details["available"] is False
+
+    def test_broken_index_reports_unavailable(self):
+        """旧实现的形状：`_initialized=True` 就报 ready，还去读不存在的 `_backend`。"""
+        store = self._Store({
+            "available": False,
+            "initialized": True,
+            "embedding": "chroma-default",
+            "count": -1,
+            "last_error": "ModuleNotFoundError: No module named 'chromadb'",
+        })
+        s = HealthChecker(container=self._Container(store))._check_embedding()
+        assert s.status == "unavailable", "初始化过但不可用 ≠ ready"
+        assert "chromadb" in (s.message or "")
+        assert s.details["count"] == -1
+        assert s.details["embedding"] == "chroma-default"
+
+    def test_never_initialized_reports_initializing(self):
+        store = self._Store({
+            "available": False,
+            "initialized": False,
+            "embedding": "unbuilt:auto",
+            "count": -1,
+            "last_error": None,
+        })
+        s = HealthChecker(container=self._Container(store))._check_embedding()
+        assert s.status == "initializing"
+
+    def test_healthy_index_reports_ready_with_reality(self):
+        store = self._Store({
+            "available": True,
+            "initialized": True,
+            "embedding": "ollama:nomic-embed-text",
+            "count": 3524,
+            "last_error": None,
+        })
+        s = HealthChecker(container=self._Container(store))._check_embedding()
+        assert s.status == "ready"
+        assert s.details == {
+            "available": True,
+            "embedding": "ollama:nomic-embed-text",
+            "count": 3524,
+            "last_error": None,
+        }
+
+    def test_empty_index_is_ready_not_unavailable(self):
+        """空索引与坏索引是两个答案：count=0 且 available=True → ready。"""
+        store = self._Store({
+            "available": True,
+            "initialized": True,
+            "embedding": "hash-384",
+            "count": 0,
+            "last_error": None,
+        })
+        s = HealthChecker(container=self._Container(store))._check_embedding()
+        assert s.status == "ready"
+        assert s.details["count"] == 0
+
+    def test_state_read_failure_is_error_not_ready(self):
+        class _Boom:
+            def state(self):
+                raise RuntimeError("state() 读不出来")
+
+        s = HealthChecker(container=self._Container(_Boom()))._check_embedding()
+        assert s.status == "error"
+        assert s.status != "ready"
+
+    def test_vector_store_check_also_comes_from_state(self):
+        store = self._Store({
+            "available": False,
+            "initialized": True,
+            "embedding": "unbuilt:auto",
+            "count": -1,
+            "last_error": "boom",
+        })
+        s = HealthChecker(container=self._Container(store))._check_vector_store()
+        assert s.status == "unhealthy"
+        assert s.details["embedding"] == "unbuilt:auto"
+
 
 
 class TestUptime:
