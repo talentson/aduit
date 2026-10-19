@@ -418,11 +418,20 @@ async def test_lazy_embedder_failure_is_loud_and_bounded(monkeypatch) -> None:
     assert attempts["n"] == 1, f"冷却期内不应重复触发秒级模型加载：{attempts['n']} 次"
 
 
-async def test_ollama_embedder_reports_unreachable_endpoint(tmp_path) -> None:
-    """provider=ollama 时用的是 httpx 真调用；不可达必须抛，不返回零向量。
+async def test_ollama_embedder_surfaces_http_500(tmp_path) -> None:
+    """provider=ollama 时用的是 httpx 真调用；HTTP 500 必须抛可读的 RuntimeError。
 
     注：这里用 `httpx.MockTransport` 桩掉传输层（不是新依赖，requirements 里
     已有 httpx），主机上并没有 Ollama 可打。
+
+    F-2：旧断言是 `pytest.raises(Exception)` + `assert not isinstance(exc.value,
+    IndexError)` —— 任何异常都能通过，连它注释里声称要防的"解析出零向量"都不归它管
+    （那种假成功根本不抛异常，`raises` 会直接判失败）。这里按实现改成真断言：
+    `OllamaEmbedder.embed` 把 `raise_for_status()` 的失败统一包成 `RuntimeError`
+    （`app/knowledge/embedder.py:331-341`），消息形如
+    `Ollama 嵌入请求失败（{base_url} model={model}）：{内层异常类型名}: {内层消息}`，
+    所以定位信息只有状态码/URL/模型名这几样 —— 响应体文本不在里面（`raise_for_status`
+    不带 body），断言只写实现真给得出的东西。
     """
     import httpx
 
@@ -454,9 +463,72 @@ async def test_ollama_embedder_reports_unreachable_endpoint(tmp_path) -> None:
         model="nomic-embed-text",
         transport=httpx.MockTransport(_down),
     )
-    with pytest.raises(Exception) as exc:
+    with pytest.raises(RuntimeError) as exc:
         await emb2.embed("预算法")
-    assert not isinstance(exc.value, IndexError)  # 不是"解析出零向量"那种假成功
+    message = str(exc.value)
+    # 不是裸 RuntimeError(...)：包装层要能指出是哪条嵌入请求、哪个端点、哪个模型挂了
+    assert message.startswith("Ollama 嵌入请求失败（"), message
+    assert "http://127.0.0.1:1" in message, message
+    assert "nomic-embed-text" in message, message
+    assert "500" in message, message
+    assert "HTTPStatusError" in message, message
+    # 旧降级的形状（补零向量继续用）不许以任何形式回到这条路径上
+    assert emb2.dimension == 0, "失败之后不得把维度记成'已经拿到过向量'"
+
+
+async def test_ollama_embedder_reports_unreachable_endpoint(
+    fake_chroma: FakeClient, hash_provider: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F-2 新增：真的"端点不可达"（`httpx.ConnectError`），不是 HTTP 500。
+
+    这条才是"索引死了读得见"的正题：不可达 → `OllamaEmbedder` 上抛可读 `RuntimeError`
+    → `store._embed` 把任意嵌入故障变成 503 并把原因写进 `state()["last_error"]`，
+    检索**不会**长成 `[]`（"没匹配上"）。
+    """
+    import httpx
+
+    from app.knowledge.embedder import OllamaEmbedder
+
+    def _refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused")
+
+    def _make_ollama_transport_embedder() -> OllamaEmbedder:
+        return OllamaEmbedder(
+            base_url="http://127.0.0.1:1",
+            model="nomic-embed-text",
+            transport=httpx.MockTransport(_refuse),
+        )
+
+    # 1) 直接打嵌入器：失败上抛，原因里带端点与模型，读得出来是哪条依赖挂了
+    emb = _make_ollama_transport_embedder()
+    with pytest.raises(RuntimeError) as exc:
+        await emb.embed("预算法 第十四条")
+    message = str(exc.value)
+    assert "ConnectError" in message, message
+    assert "connection refused" in message, message
+    assert "http://127.0.0.1:1" in message, message
+    assert "nomic-embed-text" in message, message
+
+    # 2) 走完整链路：LazyEmbedder 接线 + store，原因必须落到 state() 里可读
+    monkeypatch.setattr(
+        "app.knowledge.embedder.create_embedder",
+        lambda model_name=None, *, provider=None: (_make_ollama_transport_embedder(), True),
+    )
+    vs = get_container().vector_store()
+    await vs.initialize()
+    assert vs.state()["available"] is True, vs.state()
+    lazy = LazyEmbedder("ollama")
+    monkeypatch.setattr(vs, "_embedding_fn", lazy)
+
+    with pytest.raises(VectorUnavailable):
+        await vs.search("预算法 第十四条", top_k=3)
+
+    state = vs.state()
+    assert "connection refused" in (state["last_error"] or ""), state
+    assert "ConnectError" in (state["last_error"] or ""), state
+    # 挂了的是哪个嵌入器也要读得出来（不是 "chroma-default"、不是 "unknown"）
+    assert state["embedding"] == "ollama:nomic-embed-text", state
+    assert lazy.built is True, "端点不可达 ≠ 构建失败：模型没下载、连接才失败"
 
 
 # ─── D. 健康检查读真值 ───
