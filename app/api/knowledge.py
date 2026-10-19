@@ -937,7 +937,31 @@ async def upload_knowledge_files(
                     tmp_path = upload_dir / f"kb_upload_{_uuid.uuid4().hex}{ext}"
                     # 写盘（整份文档的字节）走解析线程池；extract_text 内部本来就
                     # 是 run_blocking，所以这一段没有一个同步 IO 留在事件循环上。
-                    await run_blocking(tmp_path.write_bytes, content, label="knowledge.upload.write")
+                    try:
+                        await run_blocking(
+                            tmp_path.write_bytes, content, label="knowledge.upload.write"
+                        )
+                    except AppError as we:
+                        # 逐文件容错（修复轮 1 F-1）：`run_blocking` 把线程里的任何异常
+                        # （磁盘满、权限、只读挂载）统一翻成 503 形状的 `AppError`，
+                        # 而旧姿势 `except AppError: raise` 会让**一份写不进盘的文件
+                        # 否决整批导入**（同批其余文件连解析都不会开始）。失败原因进本端点
+                        # 既有的 skip/reason 记账：不静默、不升级成整批 503。
+                        logger.warning("跳过无法落盘的导入文件 %s: %s", filename, we)
+                        errors.append(f"{filename}: {we.message}")
+                        skipped += 1
+                        results.append({
+                            "filename": filename,
+                            "status": "skipped",
+                            "reason": f"落盘失败: {we.message}",
+                            "category": file_category,
+                        })
+                        try:
+                            tmp_path.unlink()
+                        except OSError:
+                            # 半截临时文件的清理：能删就删，删不掉也不能把它变成整批的错
+                            pass
+                        continue
                     try:
                         text = await doc_svc.extract_text(str(tmp_path))
                     except AppError as pe:

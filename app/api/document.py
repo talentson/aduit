@@ -1022,6 +1022,7 @@ async def upload_batch_documents(
                 chunks.append(chunk)
             content = b"".join(chunks)
 
+            zip_failure: str | None = None
             if auto_extract_zip and suffix in (".zip",):
                 try:
                     # zipfile 解压 + 逐条目落盘是同步阻塞的：整块进解析线程池
@@ -1043,10 +1044,20 @@ async def upload_batch_documents(
                             "extracted_count": extracted_count,
                         })
                         continue
-                except AppError:
-                    raise
+                except AppError as ae:
+                    # 逐文件容错（修复轮 1 F-1）：`run_blocking` 把线程里抛出的**任何**
+                    # 异常（`zipfile.BadZipFile` 在内）统一翻成 503 形状的
+                    # `ServiceUnavailableError`（`AppError` 子类）。旧姿势是
+                    # `except AppError: raise`，于是一份坏压缩包把整批请求、包括同批
+                    # 还没落盘的那些文件，一起带走了 —— 与本 Phase 的可用性目标相反，
+                    # 也是 Phase 1 修复轮 1 F3 已清过两类的回归。
+                    # 改动前的退路（warning + 保存原始文件）保持不变，只是失败原因现在
+                    # 还要进响应，不静默。单文件端点没有"整批"可保，那边的 503 契约不动。
+                    logger.warning("ZIP解压失败，直接保存原文件: %s", ae)
+                    zip_failure = str(ae.message)
                 except Exception as ze:
                     logger.warning("ZIP解压失败，直接保存原文件: %s", ze)
+                    zip_failure = str(ze)
 
             file_id = str(_uuid.uuid4())
             clean_name = Path(file.filename).name
@@ -1054,9 +1065,41 @@ async def upload_batch_documents(
             target_path = (project_dir / safe_name).resolve()
             if not str(target_path).startswith(str(project_dir.resolve())):
                 raise HTTPException(400, "非法文件名")
-            size = await run_blocking(
-                _write_upload_bytes_sync, target_path, content, label="upload_batch.write"
-            )
+            try:
+                size = await run_blocking(
+                    _write_upload_bytes_sync, target_path, content, label="upload_batch.write"
+                )
+            except AppError as we:
+                # 同一形状的第二处：写盘失败也只是这一个文件的事。
+                logger.warning("批量上传落盘失败 %s: %s", file.filename, we)
+                write_reason = f"保存失败: {we.message}"
+                if zip_failure is not None:
+                    write_reason = (
+                        f"压缩包解压失败: {zip_failure}；作为退路的原始文件也未能保存: {we.message}"
+                    )
+                results.append({
+                    "filename": file.filename,
+                    "status": "failed",
+                    "error": write_reason,
+                    "project_id": project_id,
+                })
+                total_failed += 1
+                continue
+            if zip_failure is not None:
+                # 解压没成功，但用户传的字节保住了：两条事实都要在响应里看得见 ——
+                # 这一条为什么失败、以及它现在以什么形态躺在哪里。
+                results.append({
+                    "id": file_id,
+                    "filename": file.filename,
+                    "status": "failed",
+                    "error": f"压缩包解压失败: {zip_failure}",
+                    "saved_as_raw": True,
+                    "size": size,
+                    "file_path": str(target_path),
+                    "project_id": project_id,
+                })
+                total_failed += 1
+                continue
             results.append({
                 "id": file_id,
                 "filename": file.filename,
@@ -1066,8 +1109,14 @@ async def upload_batch_documents(
                 "project_id": project_id,
             })
             total_success += 1
-        except AppError:
-            raise
+        except AppError as ae:
+            # 逐文件容错的兜底：这个 try 包住的是"**这一个文件**的全流程"，
+            # 所以 503 形状的失败在这里同样只该牺牲自己，而不是否决整批。
+            # （写成 `except AppError: raise` 时，循环里任何一次
+            # `run_blocking` 失败都会让其余文件根本不会被处理。）
+            logger.error("批量上传文件失败 %s: %s", file.filename, ae, exc_info=True)
+            results.append({"filename": file.filename, "status": "failed", "error": str(ae.message)})
+            total_failed += 1
         except Exception as e:
             logger.error("批量上传文件失败 %s: %s", file.filename, e)
             results.append({"filename": file.filename, "status": "failed", "error": str(e)})
