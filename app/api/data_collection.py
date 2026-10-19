@@ -38,10 +38,11 @@ from fastapi.responses import StreamingResponse
 
 from app.api.deps import get_current_user
 from app.api.response import api_success
-from app.core.exceptions import AppError
+from app.core.exceptions import AppError, ServiceUnavailableError
 from app.core.logging import get_logger
+from app.core.offload import run_blocking
 from app.core.permissions import Action, Resource, require_action
-from app.services.data_collector import get_data_collector
+from app.services.data_collector import get_data_collector, with_thread_scoped_collector
 
 logger = get_logger("audit.api.data_collection")
 
@@ -49,6 +50,33 @@ router = APIRouter()
 
 UPLOAD_SESSIONS: dict[str, dict] = {}
 DATA_SOURCES: dict[str, dict] = {}
+
+
+# ─── 同步工作单元（P2-1：只能经 run_blocking 调用，且必须用线程专属 collector） ───
+
+
+def _import_file_with_scoped_collector_sync(
+    file_path: str, data_type_hint: str = "auto", original_filename: str = ""
+) -> dict:
+    """在线程内完成一次导入：新建本线程专属 collector → import_file → 关闭连接。
+
+    为什么必须新开实例而不是复用 `get_data_collector()` 单例：该对象持有自己的
+    sqlite 连接（`app/services/data_collector.py` 的 `self._connections`），
+    `check_same_thread=False` 只关掉报错、不给线程安全性；单例 + 解析线程池
+    = 两个线程共用一条连接。先例见 `app/api/sync_tasks.py:110-112`。
+    """
+    with with_thread_scoped_collector() as dc:
+        return dc.import_file(
+            file_path,
+            data_type_hint=data_type_hint,
+            original_filename=original_filename,
+        )
+
+
+def _detect_industry_sync() -> dict:
+    """行业检测同样是 sqlite 扫描（`list_tables` + 逐表 `get_table_preview`）。"""
+    with with_thread_scoped_collector() as dc:
+        return dc.detect_industry()
 
 
 @router.get("/capabilities", summary="获取数据采集能力清单")
@@ -103,14 +131,22 @@ async def upload_data(
     industry_hint: str = Form(default=""),
     user: dict = Depends(get_current_user),
 ):
-    dc = get_data_collector()
     suffix = Path(file.filename or "upload.bin").suffix.lower()
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
         content = await file.read()
         tmp.write(content)
         tmp_path = tmp.name
     try:
-        result = dc.import_file(tmp_path, data_type_hint=data_type_hint, original_filename=file.filename or "")
+        # P2-1：导入整体走解析线程池，并用**本线程专属**的 collector。
+        # 单例 `get_data_collector()` 在这里不能再用了——它持有 sqlite 连接，
+        # 而连接现在会被别的解析线程同时使用（见 with_thread_scoped_collector）。
+        result = await run_blocking(
+            _import_file_with_scoped_collector_sync,
+            tmp_path,
+            data_type_hint,
+            file.filename or "",
+            label="data_collection.import_file",
+        )
     finally:
         try:
             Path(tmp_path).unlink()
@@ -121,8 +157,10 @@ async def upload_data(
     result["filename"] = file.filename
     result["upload_time"] = datetime.utcnow().isoformat() + "Z"
     result["project_name"] = project_name
-    industry = dc.detect_industry()
-    result["industry_detection"] = industry
+    # 行业检测 = 全表扫描 + 逐表 preview，同样是 sqlite 工作
+    result["industry_detection"] = await run_blocking(
+        _detect_industry_sync, label="data_collection.detect_industry"
+    )
     return api_success(data=result)
 
 
@@ -134,7 +172,6 @@ async def batch_upload(
     industry_hint: str = Form(default=""),
     user: dict = Depends(get_current_user),
 ):
-    dc = get_data_collector()
     results = []
     total_tables = 0
     total_rows = 0
@@ -146,7 +183,13 @@ async def batch_upload(
             tmp.write(content)
             tmp_path = tmp.name
         try:
-            r = dc.import_file(tmp_path, original_filename=uf.filename or "")
+            r = await run_blocking(
+                _import_file_with_scoped_collector_sync,
+                tmp_path,
+                "auto",
+                uf.filename or "",
+                label="data_collection.batch_import",
+            )
             results.append({
                 "filename": uf.filename,
                 "status": r.get("status", "completed"),
@@ -157,6 +200,14 @@ async def batch_upload(
             })
             total_tables += len(r.get("tables", []))
             total_rows += r.get("total_rows", 0)
+        except ServiceUnavailableError as pe:
+            # 逐文件容错（Task 1 F3 口径）：`run_blocking` 把线程里的任何异常
+            # 统一翻成 503 `ServiceUnavailableError`，而它是 `AppError` 的子类 ——
+            # 若让它落到下面的 `except AppError: raise`，一份坏文件就会否决整批。
+            # 改前的行为是"记 failed、整批继续"，这里必须显式接住才不回归。
+            logger.warning("批量导入跳过无法处理的文件 %s: %s", uf.filename, pe)
+            errors.append({"filename": uf.filename, "error": str(pe)})
+            results.append({"filename": uf.filename, "status": "failed", "error": str(pe)})
         except AppError:
             raise
         except Exception as e:
@@ -167,7 +218,9 @@ async def batch_upload(
                 Path(tmp_path).unlink()
             except OSError:
                 pass
-    industry = dc.detect_industry()
+    industry = await run_blocking(
+        _detect_industry_sync, label="data_collection.batch_detect_industry"
+    )
     return api_success(data={
         "batch_id": f"batch-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}",
         "total_files": len(files),

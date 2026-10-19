@@ -860,5 +860,273 @@ async def test_initialize_from_a_parse_thread_does_not_queue_a_second_slot(
     )
 
 
+# ─── Task 2 B1：线程专属 collector / bank_flow / bid_review 的线程安全与挪出循环 ───
+
+
+def _csv_bytes() -> bytes:
+    return "交易日期,摘要,收入金额,支出金额\n2026-01-01,拨款,100.00,\n2026-01-02,采购,,50.00\n".encode(
+        "utf-8-sig"
+    )
+
+
+def test_thread_scoped_collector_is_fresh_and_closes_itself(
+    isolated_settings,
+) -> None:
+    """B1：`with_thread_scoped_collector()` 每次新建、退出即关、且绝不碰全局单例。
+
+    `UniversalDataCollector` 自带 sqlite 连接（`_connections`），
+    `sqlite3.connect(check_same_thread=False)` 只是**不报错**，不给线程安全；
+    线程里复用 `get_data_collector()` 单例 = 两个解析线程共用一条连接。
+    """
+    from app.services.data_collector import get_data_collector, with_thread_scoped_collector
+
+    singleton = get_data_collector()
+
+    with with_thread_scoped_collector() as dc:
+        assert dc is not singleton, "线程里发出去的还是全局单例"
+        assert dc.list_tables() is not None          # 连接真的建起来了
+        first = dc
+    assert first._closed is True, "退出上下文没关连接"
+
+    with with_thread_scoped_collector() as dc2:
+        assert dc2 is not first, "两次进入复用了同一个 collector（连接会跨请求悬挂）"
+
+    # close() 的幂等性是上面 finally 的前提，这里直接钉住
+    first.close()
+    first.close()
+    with pytest.raises(RuntimeError):
+        first._get_conn()
+
+
+def test_data_collection_upload_imports_off_the_loop_on_its_own_collector(
+    client, auth_headers, isolated_settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B1：`/data-collection/upload` 的导入与行业检测都不得在事件循环上跑。"""
+    from app.services.data_collector import UniversalDataCollector, get_data_collector
+
+    calls: list[tuple[str, str, object]] = []
+    real_import = UniversalDataCollector.import_file
+    real_detect = UniversalDataCollector.detect_industry
+
+    def spy_import(self, file_path, *a, **kw):
+        calls.append(("import_file", threading.current_thread().name, self))
+        return real_import(self, file_path, *a, **kw)
+
+    def spy_detect(self, *a, **kw):
+        calls.append(("detect_industry", threading.current_thread().name, self))
+        return real_detect(self, *a, **kw)
+
+    monkeypatch.setattr(UniversalDataCollector, "import_file", spy_import)
+    monkeypatch.setattr(UniversalDataCollector, "detect_industry", spy_detect)
+    singleton = get_data_collector()
+
+    r = client.post(
+        "/api/v1/data-collection/upload",
+        headers=auth_headers,
+        files={"file": ("拨款流水.csv", _csv_bytes(), "text/csv")},
+    )
+    assert r.status_code == 200, f"{r.status_code} {r.text[:300]}"
+    assert {c[0] for c in calls} == {"import_file", "detect_industry"}, (
+        f"导入或行业检测没被走到，用例是空的: {calls}"
+    )
+    for kind, thread, instance in calls:
+        assert thread.startswith("parse"), f"{kind} 仍在事件循环上跑: {thread}"
+        assert instance is not singleton, f"{kind} 用了全局单例 collector（跨线程共用连接）"
+        assert getattr(instance, "_closed", False) is True, f"{kind} 的 collector 没关连接"
+
+    # 单例本身必须还是可用状态：线程专属实例关掉的是自己的连接，不是共享对象
+    assert singleton._closed is False
+    assert singleton.list_tables() is not None
+
+
+def test_data_collection_batch_upload_survives_one_failing_file(
+    client, auth_headers, isolated_settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B1 的容错回归防线：`run_blocking` 把异常翻成 503，而 503 是 AppError 子类。
+
+    端点原有的 `except AppError: raise` 会把它当"不该吞的错"整批 503 ——
+    那正是 Task 1 F3 清掉过的缺陷。这里钉住：坏文件记 failed，整批照样 200。
+    """
+    from app.services.data_collector import UniversalDataCollector
+
+    real_import = UniversalDataCollector.import_file
+
+    def flaky(self, file_path, *a, **kw):
+        if b"BOOM" in Path(file_path).read_bytes():
+            raise RuntimeError("模拟导入崩溃")
+        return real_import(self, file_path, *a, **kw)
+
+    monkeypatch.setattr(UniversalDataCollector, "import_file", flaky)
+
+    r = client.post(
+        "/api/v1/data-collection/batch-upload",
+        headers=auth_headers,
+        files=[
+            ("files", ("拨款.csv", _csv_bytes(), "text/csv")),
+            ("files", ("坏文件.csv", b"BOOM,1,2\n", "text/csv")),
+        ],
+    )
+    assert r.status_code == 200, f"一份坏文件否决了整批: {r.status_code} {r.text[:300]}"
+    data = r.json()["data"]
+    by_name = {i["filename"]: i for i in data["results"]}
+    assert set(by_name) == {"拨款.csv", "坏文件.csv"}, f"条目丢了: {sorted(by_name)}"
+    assert by_name["拨款.csv"]["status"] == "completed"
+    assert by_name["拨款.csv"]["table_count"] >= 1
+    assert by_name["坏文件.csv"]["status"] == "failed"
+    assert "模拟导入崩溃" in by_name["坏文件.csv"]["error"]
+    assert len(data["errors"]) == 1
+
+
+def test_bank_flow_import_runs_off_the_loop_on_the_parse_pool(
+    client, auth_headers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B1：`/bank-flow/import` 的 Excel/CSV 解析进解析池（无嵌套风险的那两类）。"""
+    from app.services.bank_flow_analyzer import BankFlowAnalyzer
+
+    seen: list[str] = []
+    real_csv = BankFlowAnalyzer.parse_csv
+
+    def spy_csv(self, path, *a, **kw):
+        seen.append(threading.current_thread().name)
+        return real_csv(self, path, *a, **kw)
+
+    monkeypatch.setattr(BankFlowAnalyzer, "parse_csv", spy_csv)
+
+    r = client.post(
+        "/api/v1/bank-flow/import",
+        headers=auth_headers,
+        files={"file": ("流水.csv", _csv_bytes(), "text/csv")},
+    )
+    assert r.status_code == 200, f"{r.status_code} {r.text[:300]}"
+    assert seen, "parse_csv 没被调用，用例没测到东西"
+    assert seen[0].startswith("parse"), f"银行流水解析仍占着事件循环: {seen[0]}"
+    body = r.json()["data"]
+    assert body["transactions_imported"] == 2, f"解析结果不对: {body}"
+
+
+def test_bank_flow_ocr_branches_do_not_hold_a_parse_slot(
+    client, auth_headers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B1 测量结论的形状锁：PDF/图片导入的外壳**不许**占解析池槽位。
+
+    `BankFlowAnalyzer._parse_pdf_with_ocr` / `_parse_image_with_ocr`
+    （app/services/bank_flow_analyzer.py:517,540）会在自己所在线程里
+    `asyncio.run(DocumentService.extract_text(...))`，而 `extract_text` 内部
+    就是 `run_blocking` → 解析池。外层再占一个槽位就成了"持一等二"，
+    实测 4 个并发（= 默认 parse_max_workers）时 4 个导入全部超时，
+    **且之后解析池探针仍然失败**（文档/知识库/数据采集一起陪葬）：
+
+        [A 全程 run_blocking] n=4: 4.01s, 异常=4, 之后解析池探针=-2.00s
+        [B 外壳走 to_thread ] n=4: 0.51s, 异常=0, 之后解析池探针=0.05s
+
+    所以这两类走"外壳不占池"的写法。本用例只钉形状：既不在 MainThread（循环）上，
+    也不在 parse* 线程上。Phase 3 若拆掉那两个 asyncio.run，这条要跟着改回
+    `startswith("parse")`，不是删掉。
+    """
+    from app.services.bank_flow_analyzer import BankFlowAnalyzer
+
+    seen: list[str] = []
+    real_pdf = BankFlowAnalyzer.parse_pdf
+
+    def spy_pdf(self, path):
+        seen.append(threading.current_thread().name)
+        return real_pdf(self, path)
+
+    monkeypatch.setattr(BankFlowAnalyzer, "parse_pdf", spy_pdf)
+
+    r = client.post(
+        "/api/v1/bank-flow/import",
+        headers=auth_headers,
+        files={"file": ("对账单.pdf", b"%PDF-1.4\n", "application/pdf")},
+    )
+    assert r.status_code == 200, f"{r.status_code} {r.text[:300]}"
+    assert seen, "parse_pdf 没被调用，用例没测到东西"
+    assert seen[0] != "MainThread", "扫描件导入仍在事件循环上阻塞"
+    assert not seen[0].startswith("parse"), (
+        f"外壳占了解析池槽位（{seen[0]}）：内层 OCR 再排一次就是自锁"
+    )
+
+
+async def test_bid_review_batch_analysis_is_offloaded_and_serialized(
+    isolated_settings, admin_user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B1：投标批量分析既不能占循环，也必须串行（共享可变对象）。
+
+    用 AsyncClient 而不是 `client` fixture：要的是**同循环上的两个并发请求**，
+    TestClient 的 portal 测不出交叠。判据两条：
+      1. `analyze_batch` 落在解析线程（不是 MainThread）；
+      2. enter/exit 事件绝不交叠 —— 少了那把 `asyncio.Lock`，
+         两个请求会在池里真的同时跑（这里每次 sleep 0.1s，交叠必现）。
+    """
+    from httpx import ASGITransport, AsyncClient
+
+    import app.api.bid_review as bid_api
+    from app.main import create_app
+    from app.services import bid_doc_parser
+
+    # 两个进程级单例绑的是"第一次构造时的 upload_dir"，全量跑时那是别的临时目录
+    monkeypatch.setattr(bid_doc_parser, "_parser_instance", None)
+    monkeypatch.setattr(bid_doc_parser, "_analyzer_instance", None)
+
+    events: list[tuple[str, str]] = []
+    real_analyze = bid_api._analyze_bid_batch_sync
+
+    def traced(analyzer, project_name, documents):
+        name = threading.current_thread().name
+        events.append(("enter", name))
+        time.sleep(0.1)
+        out = real_analyze(analyzer, project_name, documents)
+        events.append(("exit", name))
+        return out
+
+    monkeypatch.setattr(bid_api, "_analyze_bid_batch_sync", traced)
+
+    app = create_app()
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test", timeout=60.0
+        ) as ac:
+            login = await ac.post("/api/v1/auth/login", json=admin_user)
+            assert login.status_code == 200, f"登录失败: {login.status_code} {login.text[:200]}"
+            headers = {"Authorization": f"Bearer {login.json()['data']['access_token']}"}
+
+            responses = await asyncio.gather(
+                *(
+                    ac.post(
+                        "/api/v1/bid-review/documents/upload",
+                        headers=headers,
+                        data={"project_name": f"项目{i}"},
+                        files=[
+                            (
+                                "files",
+                                (f"甲公司{i}_标书.txt", f"投标人：甲公司{i}".encode(), "text/plain"),
+                            )
+                        ],
+                    )
+                    for i in range(3)
+                )
+            )
+
+    bad = [(r.status_code, r.text[:200]) for r in responses if r.status_code != 200]
+    assert not bad, f"批量上传里有非 200 的: {bad[:2]}"
+    assert len([e for e in events if e[0] == "enter"]) == 3, (
+        f"3 个请求里只有 {len(events)} 个事件落进了被测代码，用例是空的"
+    )
+    for kind, name in events:
+        assert name != "MainThread", f"{kind} 仍在事件循环上跑"
+        assert name.startswith("parse"), f"{kind} 没进解析池，线程名: {name}"
+
+    depth = 0
+    max_depth = 0
+    for kind, _name in events:
+        depth += 1 if kind == "enter" else -1
+        assert depth >= 0, f"事件序列不合法（先 exit 后 enter）: {events}"
+        max_depth = max(max_depth, depth)
+    assert max_depth == 1, (
+        f"两次 analyze_batch 交叠了（最大并发 {max_depth}）：共享指纹对象被并发读写，"
+        f"结果取决于调度顺序。事件序列: {events}"
+    )
+
+
 
 

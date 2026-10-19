@@ -46,6 +46,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from pathlib import Path
 
@@ -68,8 +69,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, get_db, get_db_transaction
 from app.api.response import api_success
 from app.core.errors import not_found
-from app.core.exceptions import AppError
+from app.core.exceptions import AppError, ServiceUnavailableError
 from app.core.logging import get_logger
+from app.core.offload import run_blocking
 from app.core.permissions import Action, Resource, require_action
 from app.infrastructure.models import Project
 from app.services.bid_collusion import (
@@ -1066,6 +1068,43 @@ async def delete_report(
 _batch_results: dict[str, dict] = {}
 _bid_documents: dict[str, dict] = {}
 
+# 共享可变对象的串行化锁（P2-1 修复轮 B1）。
+# 这**不是**防重入的装饰品：`BidBatchAnalyzer.analyze_batch()`
+# (app/services/bid_doc_parser.py:571) 在比对前会就地改写文档对象上的指纹
+# （`ei.fingerprint.bidder_name = doc.bidder_name`），而那些 `ParsedBidDocument`
+# 同时被进程级 dict `_bid_documents` 持有、被 `get_bid_batch_analyzer()` 这个
+# 单例（其 `img_detector` 就是 `get_image_similarity_detector()` 的进程级单例，
+# app/services/bid_doc_parser.py:79）反复读取。两次 analyze_batch 并发跑就是
+# "一边改写共享指纹、一边拿它们算相似度"，结果取决于调度顺序。
+# 解析本身已经挪进线程池（见下面两个 _*_sync），循环里的 await 不再天然串行，
+# 所以这把锁是唯一的串行点。
+_batch_analysis_guard = asyncio.Lock()
+
+
+def _save_bid_upload_sync(parser, fileobj, filename: str, bidder_name: str):
+    """/documents/upload 的"解析 + 图片落盘"单元，同步跑在解析线程里。
+
+    `parser.save_upload` 是 `async def`，但它内部零 await 的同步阻塞占绝对多数
+    （fitz 逐页提图、`img_save.write_bytes`、指纹计算、OCR 兜底），把它留在事件
+    循环上就还是 P2-1。本仓不允许改 `app/services/bid_doc_parser.py`（不在本轮
+    文件范围），所以这里用线程内的 `asyncio.run` 驱动那个协程——形状与
+    `app/services/bank_flow_analyzer.py:517` 的既有写法一致。
+
+    线程内自建 loop 不会把活儿再甩回解析池：`OcrRegistry.initialize()` 检测到
+    调用方已在解析线程里时直接跑同步核心
+    （`app/services/ocr/registry.py` 的 `_caller_is_already_off_the_loop`），
+    而 `OcrBackendAdapter.recognize` 用的是**本临时 loop 自己的** executor。
+    Phase 3 把 `save_upload` 改成真同步函数后，这层壳就该删掉。
+    """
+    return asyncio.run(parser.save_upload(fileobj, filename, bidder_name=bidder_name))
+
+
+def _analyze_bid_batch_sync(analyzer, project_name: str, documents: list) -> dict:
+    """同上：`analyze_batch` 是 `async def` 但内部**一个 await 都没有**
+    （纯 CPU 的两两指纹比对 + 元数据/文本/报价检查），所以只能在线程里
+    `asyncio.run` 驱动它。真正的收益是那份 O(n²) 比对不再占着事件循环。"""
+    return asyncio.run(analyzer.analyze_batch(project_name, documents))
+
 ALLOWED_BID_EXTENSIONS = {".pdf", ".docx", ".doc", ".xlsx", ".xls",
                           ".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".tif",
                           ".txt", ".csv"}
@@ -1103,9 +1142,23 @@ async def upload_bid_documents(
             elif "-" in stem and len(stem.split("-")[0]) <= 20:
                 bidder_name = stem.split("-", 1)[0]
 
-            doc = await parser.save_upload(uf.file, original_name, bidder_name=bidder_name)
+            doc = await run_blocking(
+                _save_bid_upload_sync,
+                parser,
+                uf.file,
+                original_name,
+                bidder_name,
+                label="bid_review.save_upload",
+            )
             parsed_docs.append(doc)
             _bid_documents[doc.doc_id] = _doc_to_dict(doc)
+        except ServiceUnavailableError as pe:
+            # 逐文件容错（Task 1 F3 口径）：`run_blocking` 把线程里的任何异常统一
+            # 翻成 503 `ServiceUnavailableError`，而它是 `AppError` 的子类——若落到
+            # 下面的 `except AppError: raise`，一份坏标书就会否决整批上传。
+            # 改前的行为是"记 error、整批继续"，这条分支是为了不回归才存在的。
+            logger.warning("批量上传跳过无法解析的文件 %s: %s", uf.filename, pe)
+            errors.append({"file": uf.filename, "error": str(pe)})
         except AppError:
             raise
         except Exception as e:
@@ -1113,7 +1166,17 @@ async def upload_bid_documents(
             errors.append({"file": uf.filename, "error": str(e)})
 
     analyzer = get_bid_batch_analyzer()
-    batch_result = await analyzer.analyze_batch(project_name, parsed_docs)
+    # 共享可变对象必须串行：见 `_batch_analysis_guard` 的注释。锁要包住整个
+    # analyze_batch（包括它对指纹 bidder_name 的就地改写与被它读取的进程级检测器），
+    # 但不包括下面的 `_batch_to_dict`/记账——那部分只读，留在锁外以免无谓排队。
+    async with _batch_analysis_guard:
+        batch_result = await run_blocking(
+            _analyze_bid_batch_sync,
+            analyzer,
+            project_name,
+            parsed_docs,
+            label="bid_review.analyze_batch",
+        )
     batch_dict = _batch_to_dict(batch_result)
     _batch_results[batch_result.batch_id] = batch_dict
 

@@ -38,6 +38,8 @@ import sqlite3
 import uuid as _uuid
 import zipfile
 from collections import defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
@@ -2030,3 +2032,39 @@ def get_data_collector() -> UniversalDataCollector:
     if _collector is None:
         _collector = UniversalDataCollector()
     return _collector
+
+
+@contextmanager
+def with_thread_scoped_collector() -> Iterator[UniversalDataCollector]:
+    """给线程内用：每次进入返回**本线程专属**的 collector。
+
+    为什么不能复用 `get_data_collector()` 的单例：`UniversalDataCollector` 自己
+    持有 sqlite 连接（`self._connections`，`_get_conn()` 里
+    `sqlite3.connect(..., check_same_thread=False)`，见 :192/:228 那两处连接状态），
+    而 `check_same_thread=False` 只是**关掉跨线程使用的报错**，并不让一条
+    sqlite3 连接变成线程安全：两个线程共用一条连接会在游标/事务层面互相踩，
+    WAL 下表现为随机的 `database is locked` 或脏读半提交。端点把这些导入丢进
+    解析线程池（`app/core/offload.py`）之后并发是常态，不能再共用单例。
+    仓库里已有正确先例：`app/api/sync_tasks.py:110-112` 就是"每个线程新建一个"。
+
+    为什么不做成 thread-local 缓存而是"每次新建"：导入是一次性动作，连接的
+    建立成本（`mkdir` + `sqlite3.connect` + PRAGMA）毫秒级，换来的是
+    "用完即关、不留悬挂连接"——线程池的线程是长期复用的，thread-local 会把
+    上一个请求的写事务带进下一个请求。
+
+    数据本身不会因为换了实例而丢失：所有实例都指向同一个
+    `<upload_dir>/data_collection/databases/default.db`，表与 `_table_meta`
+    都在文件里，异步侧的单例继续用它的连接读同一批表。
+
+    **只给线程内用**：这是同步上下文管理器，`finally` 里的 `close()` 会关掉
+    连接并把实例置为已关闭（`_get_conn()` 之后调用会抛 RuntimeError）。
+    异步侧继续走 `get_data_collector()` 单例，不要 `with` 它。
+
+    `close()` 的幂等性已核实（`:195-204`：`if self._closed: return`，
+    且 `__exit__`/`__del__` 本来就可能二次调用），所以这里直接依赖它。
+    """
+    collector = UniversalDataCollector()
+    try:
+        yield collector
+    finally:
+        collector.close()

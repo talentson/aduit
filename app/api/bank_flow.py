@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -18,8 +19,11 @@ from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Reques
 
 from app.api.deps import get_current_user
 from app.api.response import api_success
+from app.core.config import get_settings
+from app.core.errors import unavailable
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
+from app.core.offload import run_blocking
 from app.services.bank_flow_analyzer import (
     get_bank_flow_analyzer,
     result_to_dict,
@@ -31,6 +35,53 @@ router = APIRouter(dependencies=[Depends(get_current_user)])
 
 _analysis_results: dict[str, dict] = {}
 _imported_flows: dict[str, dict] = {}
+
+
+def _import_budget_seconds() -> float:
+    """一次导入的调用方预算，来自 `settings.bank_flow_import_timeout_seconds`。
+
+    为什么要有这个配置而不是沿用 `run_blocking` 的 90s 默认值：`parse_pdf` /
+    `parse_image` 的扫描件分支要把整份文件交给 OCR（逐页、每页受
+    `ocr_timeout_seconds` 约束），90s 对一份几十页的扫描对账单并不宽裕；
+    而"预算不够"必须是**显式 503**，不是把超时关掉。实测正常规模（3000 行）：
+    excel 单次 0.79s、4 并发共 1.84s，csv 单次 0.32s、4 并发共 0.98s，
+    默认 120s 有充分余量。
+    """
+    return float(get_settings().bank_flow_import_timeout_seconds)
+
+
+async def _parse_in_non_pool_thread(fn, path: str, label: str) -> list:
+    """把 `parse_pdf` / `parse_image` 挪出事件循环，但**外壳不占解析池槽位**。
+
+    为什么这两个分支不能像 excel/csv 那样直接 `run_blocking`：
+    `BankFlowAnalyzer.parse_pdf` 走到扫描件分支时，会在**自己所在的线程里**
+    `asyncio.run(DocumentService.extract_text(...))`
+    （`app/services/bank_flow_analyzer.py:517,540`），而 `extract_text` 内部
+    就是 `run_blocking` → 专用解析池。外层若也占一个解析池槽位，就变成
+    "持有一个槽位、等第二个槽位"。本机 `parse_max_workers=4`、内层 0.5s、
+    调用方预算 4s 实测（脚本见报告）:
+
+        [A 全程 run_blocking] n=4: 4.01s, 异常=4, 之后解析池探针=-2.00s
+        [B 外壳走 to_thread ] n=4: 0.51s, 异常=0, 之后解析池探针=0.05s
+
+    A 形状下 4 个并发导入不只自己全部超时，还把**整个解析池**卡到内层超时为止
+    ——文档、知识库、数据采集的解析一起陪葬。所以这里让"等待的外壳"落在默认
+    executor（它只是阻塞等待，不做 CPU 活），真正的解析工作仍然只有内层那一次
+    进解析池：槽位不嵌套，超时照样生效，`_import_budget_seconds()` 到点仍是
+    显式 503。Phase 3 把那两个 `asyncio.run` 拆掉之后，这条应该回归统一的
+    `run_blocking`。
+    """
+    budget = _import_budget_seconds()
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(fn, path), timeout=budget)
+    except TimeoutError as e:
+        logger.error("银行流水解析超时（%s，上限 %.0fs）: %s", label, budget, e, exc_info=True)
+        raise unavailable(
+            "bank_flow_import",
+            f"银行流水解析超时（{label}，超过 {budget:.0f} 秒未完成）。"
+            "请缩小文件或用带文本层的对账单；服务本身仍在运行。",
+            details={"label": label, "timeout_seconds": budget},
+        ) from e
 
 
 def _ok(**kwargs) -> dict:
@@ -66,14 +117,24 @@ async def import_bank_flow(
             tmp.write(content)
             tmp_path = tmp.name
         try:
+            budget = _import_budget_seconds()
             if suffix in (".xlsx", ".xls"):
-                transactions = analyzer.parse_excel(tmp_path)
+                # 纯同步 CPU（pandas），没有嵌套风险 → 直接进解析池
+                transactions = await run_blocking(
+                    analyzer.parse_excel, tmp_path, timeout=budget, label="bank_flow.parse_excel"
+                )
             elif suffix == ".csv":
-                transactions = analyzer.parse_csv(tmp_path)
+                transactions = await run_blocking(
+                    analyzer.parse_csv, tmp_path, timeout=budget, label="bank_flow.parse_csv"
+                )
             elif suffix == ".pdf":
-                transactions = analyzer.parse_pdf(tmp_path)
+                transactions = await _parse_in_non_pool_thread(
+                    analyzer.parse_pdf, tmp_path, "bank_flow.parse_pdf"
+                )
             elif suffix in (".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".tif", ".webp"):
-                transactions = analyzer.parse_image(tmp_path)
+                transactions = await _parse_in_non_pool_thread(
+                    analyzer.parse_image, tmp_path, "bank_flow.parse_image"
+                )
             else:
                 raise HTTPException(400, f"不支持的文件格式: {suffix}，支持的格式：Excel(.xlsx/.xls)、CSV、PDF、图片(.png/.jpg/.jpeg/.bmp/.tiff/.webp)")
         finally:

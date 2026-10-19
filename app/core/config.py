@@ -338,6 +338,24 @@ class Settings(BaseSettings):
         "排队时间计入调用方超时（back-pressure 是有意的）",
     )
 
+    # Phase 2 Task 2 B1: 银行流水导入（Excel/CSV/PDF/扫描件）的调用方预算。
+    # 为什么不沿用 run_blocking 的 90s 默认值：扫描件对账单要把整份文件交给 OCR
+    # （逐页，每页另受 ocr_timeout_seconds 约束），90s 对几十页的扫描件并不宽裕。
+    # 到点是显式 503（app/core/errors.py:55 unavailable），不是把超时关掉。
+    bank_flow_import_timeout_seconds: int = Field(
+        default=120, ge=5, le=1800,
+        description="一次银行流水导入（含扫描件 OCR 路线）的调用方超时上限；"
+        "解析排队时间同样计入该预算",
+    )
+
+    # Phase 2 Task 2 B2: 进程数策略（app/main.py 的 workers 依据数据库类型决定）
+    # SQLite + WORKERS>1 = 启动拒绝：链式留痕依赖 app/services/chain_audit.py 的
+    # 进程内锁，且 PostgreSQL advisory lock 缺口仍未闭合（KNOWN_GAPS N46）。
+    workers: int = Field(
+        default=1, ge=1,
+        description="uvicorn 进程数；仅 PostgreSQL 可以 >1，SQLite 下 >1 直接拒绝启动",
+    )
+
     # ─── 日志 ───
     log_level: str = "INFO"
     # Phase 1 Task 4: 审计留痕的权威记录是数据库里的哈希链
