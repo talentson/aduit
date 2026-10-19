@@ -9,10 +9,12 @@
 """
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid as _uuid
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
@@ -27,7 +29,13 @@ from app.api.schemas import (
 from app.core.config import get_settings
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
+from app.core.offload import run_blocking
 from app.services.document_service import DocumentService
+
+if TYPE_CHECKING:
+    from PIL.Image import Image as PILImage
+
+    from app.services.ocr.registry import OcrRegistry
 
 logger = get_logger("audit.document")
 router = APIRouter(dependencies=[Depends(get_current_user)])
@@ -82,6 +90,114 @@ def _validate_file_extension(filename: str, allowed: frozenset[str]) -> str:
             f"不支持的文件类型: {suffix} (允许: {', '.join(sorted(allowed))})",
         )
     return suffix
+
+
+# ─── 同步工作单元（P2-1：以下函数都是同步阻塞的，只能经 run_blocking 调用） ───
+
+
+def _pdf_ocr_pages_sync(
+    registry: OcrRegistry, file_path: str, max_pages: int
+) -> tuple[list[str], str | None]:
+    """/documents/process 的扫描件 PDF 兜底：拆页 + 逐页识别，整块离线跑。
+
+    为什么这两步必须成对留在同一个同步函数里：`convert_from_path` 起 poppler 子进程
+    把每页渲染成位图，逐页识别是 CPU 密集；把它们留在事件循环上，`workers=1` 时
+    一份扫描版 PDF 就能把整站心跳一起拖死。而"拆页 → 逐页 OCR"又是一个整体：
+    拆开各挪一次线程，预算（`ocr_timeout_seconds + 30`）就盖不住全流程了。
+
+    逐页识别直接调后端的同步核心 `_recognize_sync`（`OcrBackendAdapter.recognize()`
+    在 executor 里包的就是它）。本函数已经跑在解析线程里，再 `await` 一次等于把活儿
+    甩回事件循环的默认 executor——那个池同进程还服务 embeddings/同步任务，与 offload
+    用专用池隔离阻塞工作的初衷相反；registry 至今只有 async 门面（`recognize` /
+    `recognize_text`），没有公开的同步入口，所以这里读它的 `_backends`。
+
+    刻意没有复刻的行为：单页失败时的热备降级（`OcrRegistry._try_fallback`）——它会
+    惰性创建并 `prepare()` 其它后端、改 registry 的共享状态，把这套动作搬进解析线程
+    正是本任务要避免的共享可变对象问题。识别不出来的页与今天一致：跳过该页、整篇继续。
+    """
+    from pdf2image import convert_from_path
+
+    images: list[PILImage] = convert_from_path(
+        file_path,
+        first_page=1,
+        last_page=max_pages,
+    )
+    active_name = registry.active_backend
+    if active_name is None:
+        # 与 registry.recognize 的"无可用后端"分支一致：不识别、也不算 used_ocr
+        logger.warning("无可用 OCR 后端，跳过 PDF 逐页识别: %s", file_path)
+        return [], None
+    backend = registry._backends.get(active_name)
+    if backend is None:
+        logger.warning("OCR 后端 %s 未初始化，跳过 PDF 逐页识别", active_name.value)
+        return [], None
+
+    page_texts: list[str] = []
+    backend_label: str | None = None
+    for img in images:
+        try:
+            r = backend._recognize_sync(img)
+        except Exception as e:
+            # 与 registry.recognize 的异常分支一致：这一页作废，整篇继续
+            logger.warning("OCR 后端 %s 调用异常: %s", active_name.value, e)
+            continue
+        if r.is_success:
+            page_texts.append(r.text)
+            backend_label = r.backend.value
+    return page_texts, backend_label
+
+
+def _extract_zip_members_sync(
+    content: bytes, project_dir: Path, project_id: str
+) -> tuple[list[dict[str, Any]], int]:
+    """upload-batch 的压缩包分支：zipfile 解压 + 逐条目落盘（同步，整块离线跑）。
+
+    保留原有记账形状：跳过目录条目、跳过白名单外后缀、zip-slip 防护
+    （解析后的绝对路径必须仍在 project_dir 内），返回逐条目结果与成功条数。
+    """
+    import io
+    import zipfile
+
+    base = str(project_dir.resolve())
+    items: list[dict[str, Any]] = []
+    extracted_count = 0
+    with zipfile.ZipFile(io.BytesIO(content)) as zf:
+        for member in zf.namelist():
+            if member.endswith("/"):
+                continue
+            member_suffix = Path(member).suffix.lower()
+            if member_suffix not in ALLOWED_DOCUMENT_EXTENSIONS:
+                continue
+            member_data = zf.read(member)
+            member_name = Path(member).name
+            file_id = str(_uuid.uuid4())
+            safe_name = f"{file_id}_{member_name}"
+            target_path = (project_dir / safe_name).resolve()
+            if not str(target_path).startswith(base):
+                continue
+            target_path.write_bytes(member_data)
+            stat = target_path.stat()
+            items.append({
+                "id": file_id,
+                "filename": member_name,
+                "relative_path": member,
+                "status": "success",
+                "size": stat.st_size,
+                "project_id": project_id,
+                "source": "zip_extracted",
+            })
+            extracted_count += 1
+    return items, extracted_count
+
+
+def _write_upload_bytes_sync(target_path: Path, content: bytes) -> int:
+    """upload-batch 的单文件落盘 + 取尺寸（同步 IO，只能经 run_blocking 调）。
+
+    路径合法性（zip-slip / 非法文件名）必须在调用方判完再进来：这里抛出去会被
+    `run_blocking` 统一翻成 503，而"非法文件名"是 400。
+    """
+    target_path.write_bytes(content)
+    return int(target_path.stat().st_size)
 
 
 @router.post("/upload")
@@ -348,23 +464,25 @@ async def process_document(
             from app.services.ocr import get_ocr_registry
             registry = await get_ocr_registry()
             if suffix == ".pdf":
-                # PDF: 拆页 → OCR
+                # PDF: 拆页 → 逐页 OCR，整块交给解析线程池（P2-1 收尾）
                 try:
-                    from pdf2image import convert_from_path
-                    images = convert_from_path(
+                    page_texts, ocr_backend_name = await run_blocking(
+                        _pdf_ocr_pages_sync,
+                        registry,
                         file_info["file_path"],
-                        first_page=1,
-                        last_page=max_pages,
+                        max_pages,
+                        label="process.pdf_ocr",
+                        # 为什么是 ocr_timeout_seconds + 30：`ocr_timeout_seconds`
+                        # (config.py:331) 的语义是"单次识别"的上限，而本单元是
+                        # "poppler 拆页 + 最多 max_pages 次识别"，还要算上专用池排队；
+                        # +30 秒的那份余量给全流程包一个 deadline，既不放松单次识别的
+                        # 语义，也让"配了 ocr_timeout_seconds 却零调用点"到此为止。
+                        timeout=settings.ocr_timeout_seconds + 30,
                     )
-                    page_texts: list[str] = []
-                    for img in images:
-                        r = await registry.recognize(img)
-                        if r.is_success:
-                            page_texts.append(r.text)
-                            ocr_backend = r.backend.value
                     if page_texts:
                         text = "\n--- Page Break ---\n".join(page_texts)
                         used_ocr = True
+                        ocr_backend = ocr_backend_name
                 except AppError:
                     raise
                 except Exception as e:
@@ -911,36 +1029,17 @@ async def upload_batch_documents(
 
             if auto_extract_zip and suffix in (".zip",):
                 try:
-                    import io
-                    import zipfile
-                    extracted_count = 0
-                    with zipfile.ZipFile(io.BytesIO(content)) as zf:
-                        for member in zf.namelist():
-                            if member.endswith('/'):
-                                continue
-                            member_suffix = Path(member).suffix.lower()
-                            if member_suffix not in ALLOWED_DOCUMENT_EXTENSIONS:
-                                continue
-                            member_data = zf.read(member)
-                            member_name = Path(member).name
-                            file_id = str(_uuid.uuid4())
-                            safe_name = f"{file_id}_{member_name}"
-                            target_path = (project_dir / safe_name).resolve()
-                            if not str(target_path).startswith(str(project_dir.resolve())):
-                                continue
-                            target_path.write_bytes(member_data)
-                            stat = target_path.stat()
-                            results.append({
-                                "id": file_id,
-                                "filename": member_name,
-                                "relative_path": member,
-                                "status": "success",
-                                "size": stat.st_size,
-                                "project_id": project_id,
-                                "source": "zip_extracted",
-                            })
-                            extracted_count += 1
-                            total_success += 1
+                    # zipfile 解压 + 逐条目落盘是同步阻塞的：整块进解析线程池
+                    extracted_items, extracted_count = await run_blocking(
+                        _extract_zip_members_sync,
+                        content,
+                        project_dir,
+                        project_id,
+                        label="upload_batch.zip_extract",
+                    )
+                    for item in extracted_items:
+                        results.append(item)
+                        total_success += 1
                     if extracted_count > 0:
                         results.append({
                             "filename": file.filename,
@@ -960,13 +1059,14 @@ async def upload_batch_documents(
             target_path = (project_dir / safe_name).resolve()
             if not str(target_path).startswith(str(project_dir.resolve())):
                 raise HTTPException(400, "非法文件名")
-            target_path.write_bytes(content)
-            stat = target_path.stat()
+            size = await run_blocking(
+                _write_upload_bytes_sync, target_path, content, label="upload_batch.write"
+            )
             results.append({
                 "id": file_id,
                 "filename": file.filename,
                 "status": "success",
-                "size": stat.st_size,
+                "size": size,
                 "file_path": str(target_path),
                 "project_id": project_id,
             })
@@ -1021,6 +1121,10 @@ async def list_project_documents(
         if not search_dir.exists():
             continue
         for f in search_dir.rglob("*"):
+            # rglob 的遍历本身是同步的（每条目一次 stat），逐个解析也在文件系统上；
+            # 每条目先让出一拍，长目录扫描才能被心跳打断。解析本身走
+            # `DocumentService.extract_text`（内部已是 run_blocking 的专用解析池）。
+            await asyncio.sleep(0)
             if not f.is_file() or f.name.startswith("."):
                 continue
             suffix = f.suffix.lower().lstrip(".")

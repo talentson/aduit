@@ -902,6 +902,10 @@ async def ai_generate_evidence(
     seen_files = set()
     for scan_dir in project_dirs_to_scan:
         for f in scan_dir.rglob("*"):
+            # 目录遍历与逐文件解析都不许独占事件循环：每条目先让出一拍，
+            # 长目录扫描才能被心跳/健康检查打断。解析走
+            # `DocumentService.extract_text`（内部已是 run_blocking 专用解析池）。
+            await asyncio.sleep(0)
             if not f.is_file() or f.name.startswith("."):
                 continue
             if str(f.resolve()) in seen_files:
@@ -1300,6 +1304,8 @@ async def generate_implementation_plan(
             if not sd.exists():
                 continue
             for f in sd.rglob('*'):
+                # 同 ai-generate：逐条目让出循环，解析本身走 run_blocking 专用池
+                await asyncio.sleep(0)
                 if not f.is_file() or f.name.startswith('.'):
                     continue
                 if str(f.resolve()) in seen:

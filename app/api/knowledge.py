@@ -7,6 +7,7 @@ R2 重构:
 """
 from __future__ import annotations
 
+import asyncio
 import time
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -38,6 +39,7 @@ from app.api.schemas import (
 from app.core.errors import bad_request, not_found, service_error
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
+from app.core.offload import run_blocking
 from app.core.permissions import Action, Resource, require_action
 from app.services.knowledge_service import KnowledgeService
 
@@ -887,6 +889,9 @@ async def upload_knowledge_files(
         results: list[dict] = []
 
         for file in files:
+            # 逐个文件的落盘/解析都是同步工作：每条目先让出一拍，
+            # 一次导入几十个文件时心跳与健康检查仍可插进来
+            await asyncio.sleep(0)
             if not hasattr(file, "filename") or not file.filename:
                 continue
             filename = file.filename
@@ -930,7 +935,9 @@ async def upload_knowledge_files(
                     upload_dir = Path(doc_svc._upload_dir)
                     upload_dir.mkdir(parents=True, exist_ok=True)
                     tmp_path = upload_dir / f"kb_upload_{_uuid.uuid4().hex}{ext}"
-                    tmp_path.write_bytes(content)
+                    # 写盘（整份文档的字节）走解析线程池；extract_text 内部本来就
+                    # 是 run_blocking，所以这一段没有一个同步 IO 留在事件循环上。
+                    await run_blocking(tmp_path.write_bytes, content, label="knowledge.upload.write")
                     try:
                         text = await doc_svc.extract_text(str(tmp_path))
                     except AppError as pe:

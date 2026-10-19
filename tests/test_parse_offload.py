@@ -6,6 +6,7 @@ import io
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -363,3 +364,181 @@ def test_knowledge_upload_skips_bad_file_and_keeps_good(
     assert results["法规.docx"]["status"] in ("skipped", "error")
     assert "模拟解析崩溃" in results["法规.docx"]["reason"]
     assert any("模拟解析崩溃" in e for e in data["errors"])
+
+
+# ─── Task 2 Step 1：端点层的批量循环不得占死事件循环 ───
+
+
+async def test_twenty_concurrent_parses_do_not_starve_the_loop(
+    isolated_settings, admin_user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """20 份"慢解析"同时在跑时，同一个事件循环上的心跳协程必须照常跳。
+
+    打的是 `/documents/process` 的扫描件兜底：`pdf2image.convert_from_path`（起 poppler
+    子进程逐页渲染）+ 逐页 OCR 在修复前是直接串在协程里的，`workers=1` 时一份扫描版
+    PDF 能把整站心跳一起拖死。Task 1 只把 `DocumentService` 内部挪出了循环，这个端点
+    自己那份重复实现的 OCR 循环没被覆盖 —— 本用例钉的就是它。
+
+    为什么这里不断言 P99：量的只是"心跳有没有跳"。P99 < 200ms 归 Step 5 的
+    `scripts/prove_event_loop_responsiveness.py`，对着真实 uvicorn 量。
+
+    为什么用 `httpx.AsyncClient(ASGITransport(app))` 而不是 `client`/`auth_headers`
+    fixture：那两个是 `TestClient`，内部自己起一个 portal（独立线程 + 独立事件循环）。
+    把 20 个并发请求压进同一个 portal，量到的是客户端自己的排队噪声，而不是服务端
+    这个循环有没有被占死 —— 和"不在这里断言 P99"是同一个理由。AsyncClient 必须跑在
+    **心跳所在的同一个 loop** 上，所以登录也在这个用例里现场做一次（`auth_headers`
+    拿到的 token 属于 TestClient 那个 loop 的装配，不通用；见分派说明的替代路径）。
+    """
+    import sys
+    import types
+
+    from httpx import ASGITransport, AsyncClient
+
+    from app.main import create_app
+    from app.services.document_service import DocumentService
+
+    ocr_units: list[object] = []
+
+    def slow_convert(_path, *_a, **_k):
+        ocr_units.append(_path)
+        time.sleep(0.2)          # 同步阻塞，形状与 pdf2image 逐页渲染一致
+        return ["<fake-page-image>"]
+
+    def no_text_layer(_self, _path):
+        return ""               # 无文本层：把请求推进 OCR 兜底分支
+
+    async def service_ocr_disabled(_self, _path):
+        return ""               # 服务内部的 OCR 兜底先关掉，只测端点这一层
+
+    monkeypatch.setitem(
+        sys.modules, "pdf2image", types.SimpleNamespace(convert_from_path=slow_convert)
+    )
+    monkeypatch.setattr(DocumentService, "_extract_pdf_text_sync", no_text_layer, raising=False)
+    monkeypatch.setattr(
+        DocumentService, "_ocr_pdf_pages_async", service_ocr_disabled, raising=False
+    )
+
+    app = create_app()
+    stamps: list[float] = []
+    stop = asyncio.Event()
+
+    async def heartbeat() -> None:
+        while not stop.is_set():
+            await asyncio.sleep(0.01)
+            stamps.append(time.perf_counter())
+
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test", timeout=60.0
+        ) as ac:
+            login = await ac.post("/api/v1/auth/login", json=admin_user)
+            assert login.status_code == 200, f"登录失败: {login.status_code} {login.text[:200]}"
+            token = login.json()["data"]["access_token"]
+            headers = {"Authorization": f"Bearer {token}"}
+
+            # 先把 OCR registry 的惰性初始化做掉：`get_ocr_registry()` 第一次会在
+            # 事件循环上 import paddleocr/easyocr/tesseract（秒级的同步导入，
+            # app/services/ocr/registry.py:90 的事，不在本任务文件范围）。
+            # 它与被测对象（"端点批量循环有没有占死 loop"）无关，不该混进测量。
+            from app.services.ocr import get_ocr_registry
+
+            await get_ocr_registry()
+
+            hb = asyncio.create_task(heartbeat())
+            try:
+                responses = await asyncio.gather(
+                    *(
+                        ac.post(
+                            "/api/v1/documents/process",
+                            headers=headers,
+                            files={"file": (f"scan{i}.pdf", b"%PDF-1.4\n", "application/pdf")},
+                        )
+                        for i in range(20)
+                    )
+                )
+            finally:
+                stop.set()
+                await hb
+
+    bad = [(r.status_code, r.text[:200]) for r in responses if r.status_code != 200]
+    assert not bad, f"20 份解析里有非 200 的: {bad[:3]}"
+    # 先证明这 20 次请求真的走到了被钉的那段代码，否则下面的断言全是空的
+    assert len(ocr_units) == 20, f"OCR 兜底只被调到 {len(ocr_units)}/20 次，用例没测到东西"
+
+    ticks = len(stamps)
+    # 20 份 0.2s 的渲染并发 ⇒ 至少 ~0.2s 墙钟；这期间每 10ms 一跳应得 ~20 跳以上。
+    assert ticks >= 15, f"事件循环被解析占死：只跳了 {ticks} 次"
+    # 光数跳数还不够：心跳每被唤醒一次只 +1，被 20×0.2s 分段占死的循环照样能凑够 15
+    # （落地前第一版就是这么"绿"的，据此改成测空洞）。实测对照 ——
+    #   修复前：9 个 >200ms 的空洞，最长 1807ms（最慢 5 个 [1807,405,404,402,202] ms）
+    #   修复后：0 个 >200ms 的空洞，最长 122ms（其余都在 25ms 内）
+    gaps = sorted(
+        (stamps[i] - stamps[i - 1] for i in range(1, len(stamps))),
+        reverse=True,
+    )
+    worst_gap = gaps[0] if gaps else 0.0
+    median_gap = gaps[len(gaps) // 2] if gaps else 0.0
+    # 判定口径要说清楚，别把环境抖动算成缺陷：
+    #   反复占死（本缺陷的形状）= 每个请求都堵一下 ⇒ 一堆 >200ms 的空洞；
+    #   一次性抖动（OS 调度 / 日志刷新 / 磁盘同步）= 最多冒一两个。
+    # 所以这里同时看数量、中位数和绝对上限，三个一起才既红得下来又不至于随机飘。
+    long_gaps = [g for g in gaps if g > 0.2]
+    assert len(long_gaps) <= 2, (
+        f"事件循环被同步工作反复占死：{len(long_gaps)} 个 >200ms 的心跳空洞，"
+        f"最长 {worst_gap * 1000:.0f}ms，中位 {median_gap * 1000:.0f}ms，"
+        f"最慢 5 个间隔 {[round(g * 1000) for g in gaps[:5]]} ms"
+    )
+    assert median_gap < 0.05, (
+        f"心跳中位间隔 {median_gap * 1000:.0f}ms：循环几乎一直在忙"
+    )
+    assert worst_gap < 0.8, (
+        f"事件循环被同步工作占死：心跳最长 {worst_gap * 1000:.0f}ms 没跳"
+    )
+
+
+def test_upload_batch_zip_branch_keeps_per_member_accounting(
+    client, auth_headers, isolated_settings
+) -> None:
+    """upload-batch 的 zip 分支整体进线程池后，逐条目记账形状一个字不许变。
+
+    这条是被 Step 2 的重构逼出来的：`_extract_zip_members_sync` 把"边解边 append"
+    改成了"返回条目列表再由端点记账"，仓里没有别的用例碰过这个分支。
+    钉三件事：白名单外条目不落盘、`relative_path`/`source`/`size` 原样、
+    汇总条目按解压条数计数（`success` 不含汇总本身）。
+    """
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("报告/审计.txt", "多支付工程款 1.2 万元")
+        zf.writestr("附件.docx", b"not-a-real-docx")
+        zf.writestr("恶意.exe", b"MZ")          # 白名单外：必须被跳过，不许落盘
+    zip_bytes = buf.getvalue()
+
+    r = client.post(
+        "/api/v1/documents/upload-batch",
+        headers=auth_headers,
+        files=[("files", ("材料.zip", zip_bytes, "application/zip"))],
+        data={"project_id": "zipcase", "auto_extract_zip": "true"},
+    )
+    assert r.status_code == 200, f"{r.status_code} {r.text[:300]}"
+    data = r.json()["data"]
+    by_name = {i["filename"]: i for i in data["items"] if "filename" in i}
+
+    assert "审计.txt" in by_name and "附件.docx" in by_name, f"条目丢了: {sorted(by_name)}"
+    assert "恶意.exe" not in by_name, "白名单外条目被解压落盘了"
+    assert by_name["审计.txt"]["relative_path"] == "报告/审计.txt"
+    assert by_name["审计.txt"]["source"] == "zip_extracted"
+    assert by_name["审计.txt"]["size"] == len("多支付工程款 1.2 万元".encode())
+    assert by_name["材料.zip"]["extracted_count"] == 2
+    assert data["success"] == 2, f"汇总条目不该算进 success: {data['success']}"
+
+    project_dir = Path(isolated_settings.upload_dir) / "project_zipcase"
+    saved = list(project_dir.rglob("*审计.txt"))
+    assert len(saved) == 1, f"落盘结果不对: {saved}"
+    assert saved[0].read_text(encoding="utf-8") == "多支付工程款 1.2 万元"
+    assert not list(project_dir.rglob("*恶意.exe")), "白名单外条目在磁盘上留了文件"
+
+
+
