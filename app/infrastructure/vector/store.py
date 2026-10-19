@@ -203,6 +203,35 @@ class LazyEmbedder:
             return await batch(texts)
         return [await inner.embed(t) for t in texts]
 
+    async def aclose(self) -> None:
+        """回收 `inner` 持有的资源（Phase 2 Task 4 修复轮 1 / F-4）。
+
+        为什么这件事必须有人做：`OllamaEmbedder` 从 Task 4 起持有长命
+        `httpx.AsyncClient`（批量重建复用连接），旧实现每次 `async with` 自关，
+        所以"连接池谁回收"是本 diff **新引入**的责任。容器把同一个 LazyEmbedder
+        同时交给 store 与 knowledge_service（`container.py` 的
+        `embedding_fn=container.get("embedder")`），所以回收点放在 store 的
+        `aclose()` 里，lifespan 的 `_shutdown_vector_store` 就是那条关停路径。
+
+        关完之后 `_inner` 归 `None`：一个客户端已关闭的嵌入器继续报告
+        `built=True` 就是下一次请求的 500，而不是"复用同一个模型"。
+        """
+        inner, self._inner = self._inner, None
+        self._is_semantic = None
+        closer = getattr(inner, "aclose", None)
+        if not callable(closer):
+            return
+        try:
+            await closer()
+        except Exception as e:  # noqa: BLE001 - 回收失败要看得见，但不能带走整个关停
+            self._last_error = f"嵌入器资源回收失败: {type(e).__name__}: {e}"
+            logger.error(
+                "嵌入器 aclose 失败（provider=%s），连接池可能仍未回收: %s",
+                self._provider,
+                e,
+                exc_info=True,
+            )
+
 
 def _embedder_label(embedder: Any, *, default: str = "unknown") -> str:
     """嵌入器自报家门；没有 `provider_label` 时退回类型名，绝不返回空。"""
@@ -567,11 +596,30 @@ class ChromaVectorStore:
         return await self.add_documents(documents)
 
     async def aclose(self) -> None:
-        """R9: 关闭资源 —— 释放 ChromaDB client。
+        """R9: 关闭资源 —— 释放 ChromaDB client，并回收它**持有**的嵌入器（F-4）。
 
-        在应用关闭时由 lifespan 调用。重置旗标,让下一次 `initialize()` 真的重来
+        在应用关闭时由 lifespan 调用（`app/main.py::_shutdown_vector_store`）。
+        重置旗标,让下一次 `initialize()` 真的重来
         （测试与"依赖装好了想热恢复"都走这条路）。
+
+        为什么这里必须管嵌入器：Task 4 起 `OllamaEmbedder` 持有长命
+        `httpx.AsyncClient`（批量重建复用连接），而 `embedder.aclose()` 在 app 代码里
+        原本**零调用点** —— 那是本 diff 新引入的回收面。容器把同一个嵌入器实例交给
+        store 与 knowledge_service，所以 store 的关停就是它的关停路径；
+        回收失败不阻断关停，但会留在 `state()["last_error"]` 里读得到。
         """
+        fn = self._embedding_fn
+        closer = getattr(fn, "aclose", None)
+        if callable(closer):
+            try:
+                await closer()
+            except Exception as e:  # noqa: BLE001 - 回收失败要说出来，但不能带走整个关停
+                self._last_error = f"嵌入器回收失败: {type(e).__name__}: {e}"
+                logger.error(
+                    "向量库关停时嵌入器 aclose 失败，连接池可能仍未回收: %s",
+                    e,
+                    exc_info=True,
+                )
         self._collection = None
         self._client = None
         self._initialized = False

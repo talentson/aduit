@@ -821,6 +821,58 @@ def test_knowledge_init_summary_does_not_say_completed_when_it_failed() -> None:
     assert "初始化完成" not in msg4, msg4
 
 
+# ─── F-4：长命 AsyncClient 必须有关停路径 ───
+
+
+async def test_closing_the_store_closes_the_async_client_its_embedder_holds(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    """`app/knowledge/embedder.py` 现在持有长命 `AsyncClient`，旧实现每次 `async with` 自关，
+    所以这是**本 diff 新引入**的回收面：`aclose()` 在 app 代码里曾经无人调用它。
+
+    断的是"关掉 store 之后那个 client 是 closed 状态"——回收路径接通即可，
+    不动 `embed_batch` 的复用逻辑（那条已有计数型断言）。
+    """
+    import httpx
+
+    from app.infrastructure.vector.store import ChromaVectorStore, LazyEmbedder
+    from app.knowledge.embedder import OllamaEmbedder
+
+    made: list[Any] = []
+
+    class TrackingClient(httpx.AsyncClient):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            made.append(self)
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"embedding": [0.25] * 16})
+
+    monkeypatch.setattr(httpx, "AsyncClient", TrackingClient)
+    emb = OllamaEmbedder(
+        base_url="http://127.0.0.1:1",
+        model="nomic-embed-text",
+        transport=httpx.MockTransport(_handler),
+    )
+    monkeypatch.setattr(
+        "app.knowledge.embedder.create_embedder", lambda *a, **kw: (emb, True)
+    )
+    lazy = LazyEmbedder("ollama")
+    vs = ChromaVectorStore(persist_dir=str(tmp_path / "chroma"), embedding_fn=lazy)
+
+    await lazy.embed("《预算法》第十四条")
+    assert len(made) == 1, made
+    assert made[0].is_closed is False, "刚建好就该是活的"
+
+    await vs.aclose()
+    assert made[0].is_closed is True, (
+        "store 关掉了，但它持有的 embedder 的 AsyncClient 还活着：连接池泄漏"
+    )
+    # 回收之后 LazyEmbedder 不再假装自己还是建好的
+    assert lazy.built is False, "aclose 之后不该继续把已关闭的 inner 当可用"
+    assert vs._embedding_fn is lazy, "aclose 不该把接线过的嵌入器丢掉"
+
+
 def test_search_response_fields_are_backward_compatible() -> None:
     """新字段必须是可选的：旧调用方只给 total/results 也不能破。"""
     from app.api.schemas import KnowledgeSearchResponse
