@@ -919,8 +919,11 @@ async def ai_generate_evidence(
                         pass
                     text_parts.append(f"[文档: {rel_path}]\n{text}")
                     seen_files.add(str(f.resolve()))
-            except AppError:
-                raise
+            except AppError as pe:
+                # 逐文件容错：一份坏文件不得否决整批扫描（Phase 2 可用性目标）。
+                # 解析失败（Task 1 起为显式 503 AppError）在这里显式记账并跳过；
+                # 本端点是聚合文本、没有逐条目响应结构，可见性落在 warning 日志。
+                logger.warning("跳过无法解析的文件 %s: %s", f.name, pe)
             except Exception as e:
                 logger.debug("提取文档文本失败 %s: %s", f.name, e)
 
@@ -1308,10 +1311,12 @@ async def generate_implementation_plan(
                     if text and text.strip():
                         text_parts.append(f'[资料: {f.name}]\n{text[:10000]}')
                         seen.add(str(f.resolve()))
-                except AppError:
-                    raise
-                except Exception:
-                    pass
+                except AppError as pe:
+                    # 逐文件容错：一份坏文件不得否决整批扫描（Phase 2 可用性目标）。
+                    # 聚合式端点无逐条目结构，失败原因显式进 warning 日志，不静默。
+                    logger.warning('跳过无法解析的文件 %s: %s', f.name, pe)
+                except Exception as e:
+                    logger.debug('提取文档文本失败 %s: %s', f.name, e)
                 if len('\n\n'.join(text_parts)) > 50000:
                     break
         project_materials_text = '\n\n'.join(text_parts)[:50000]

@@ -1045,8 +1045,13 @@ async def list_project_documents(
                         text = await svc.extract_text(str(f))
                         doc_info["text"] = text[:50000]
                         doc_info["text_length"] = len(text)
-                    except AppError:
-                        raise
+                    except AppError as pe:
+                        # 逐文件容错：一份坏文件不得否决整批请求（Phase 2 可用性目标）。
+                        # 仍然显式记账——这一条自己带失败原因，不静默变空串。
+                        logger.warning("跳过无法解析的文件 %s: %s", f.name, pe)
+                        doc_info["text"] = ""
+                        doc_info["text_length"] = 0
+                        doc_info["parse_error"] = str(pe.message)
                     except Exception as te:
                         logger.debug("提取文本失败 %s: %s", f.name, te)
                         doc_info["text"] = ""

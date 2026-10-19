@@ -933,6 +933,19 @@ async def upload_knowledge_files(
                     tmp_path.write_bytes(content)
                     try:
                         text = await doc_svc.extract_text(str(tmp_path))
+                    except AppError as pe:
+                        # 逐文件容错：一份坏文件不得否决整批导入（Phase 2 可用性目标）。
+                        # 显式失败原因进本端点既有的 skip/reason 记账，不静默、不升级为 503。
+                        logger.warning("跳过无法解析的文件 %s: %s", filename, pe)
+                        errors.append(f"{filename}: {pe.message}")
+                        skipped += 1
+                        results.append({
+                            "filename": filename,
+                            "status": "skipped",
+                            "reason": f"解析失败: {pe.message}",
+                            "category": file_category,
+                        })
+                        continue
                     finally:
                         try:
                             tmp_path.unlink()
