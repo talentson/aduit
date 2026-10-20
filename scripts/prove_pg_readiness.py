@@ -8,7 +8,7 @@ Phase 1 全程在 SQLite 上验证，`docker-compose.prod.yml` 与 CI 里写了
 整个 schema 被回滚，因为 `run_async_migrations()` 没 commit —— 已由 `0e45299` 修），
 所以这里每一项都要**打出命令与真实结果**，任何一项 FAIL/BLOCKED 都非零退出。
 
-覆盖范围（6A 交付的是骨架 + 迁移全流程 + 索引存在性 + FK 三例）：
+覆盖范围（6A 交付骨架 + 迁移全流程 + 索引存在性 + FK 三例；6B 把 F 组从 BLOCKED 填成实测）：
 
     A 连得上 PG            select version()
     B 迁移全流程           upgrade head → downgrade base → upgrade head → alembic check
@@ -19,7 +19,8 @@ Phase 1 全程在 SQLite 上验证，`docker-compose.prod.yml` 与 CI 里写了
                            （"只在 PG 有意义"的清单在 SQLite 上会被静默忽略，这是最容易骗人的地方）
     E FK 三例（N54/N42）    reports.project_id 凭空值必须被拒；audit_findings 必须**没有** FK
                            且凭空值必须被接受；全库 FK 约束数必须等于 7
-    F 链的并发与空洞（N46） 6B 的刀口，本骨架显式报 BLOCKED，不给绿的
+    F 链的并发与空洞（N46） 6B 交付：回滚不留洞（无残迹，不需旗标）+ 8 路并发写链
+                           （要真并发提交，跟 B 组一样受 --allow-destructive 管）
 
 退出码（三态必须可区分，理由同 `scripts/verify_audit_chain.py` 的 R9 裁定）：
 
@@ -51,9 +52,9 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sqlalchemy import text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.engine.url import make_url
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXIT_ALL_PASS = 0
@@ -80,6 +81,9 @@ REQUIRED_PG_INDEXES = (
     "ix_query_stats_created",
 )
 REQUIRED_PG_EXTENSIONS = ("pg_trgm", "unaccent")
+# F2 的并发度：与 tests/test_chain_concurrency.py 的 CONCURRENCY 同一个数字，
+# 两侧测的必须是同一件事，否则"脚本 PASS"与"用例 PASS"会各说各话。
+CONCURRENCY = 8
 
 
 @dataclass
@@ -349,6 +353,180 @@ async def _sql_items(url: str) -> tuple[list[Check], dict[str, object]]:
     return checks, obs
 
 
+async def _chain_items(url: str, *, allow_destructive: bool) -> list[Check]:
+    """F 组：链号回滚不留洞（N46）与 8 路并发写链 —— Task 6B 交付的判据本体。
+
+    6A 的骨架在这里只放了两条 BLOCKED，因为那时"回滚吃掉号"在 PG 上是实测到的坏行为
+    （一次性库上 `[a1, a2, (a3 真回滚), a4]` → `seqs=[1,2,4]` +
+    `verify_chain ok=False / reason=seq_gap`，而且写第 4 行时 `prev_hash` 已按"读不到前驱"
+    记成空串提交）。现在号由 `audit_seq_counter` 在同一事务里发，两条都必须真跑真判，
+    **不许改成 skip 蒙过去**（三态里 skip 与 PASS 只差一个词，后果差一整条证据链）。
+
+    F1 刻意做成**不留残迹**的：整支四步脚本跑在一个外层事务里，第三条用 SAVEPOINT 回滚，
+    收尾把外层事务整个回滚 —— 于是它不需要 `--allow-destructive` 也能给出真 PASS/FAIL，
+    而库里一行探针都不留（用小计数字验证并把数字打出来）。
+    F2 必须让 8 个事务**真并发地提交**才能测到串行化，做不到无残迹，所以它跟着 B 组
+    一起受 `--allow-destructive` 管；没给旗标就是 BLOCKED + 缺什么。
+    """
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from app.infrastructure.audit_models import AuditEvent
+    from app.services.chain_audit import ChainAuditLogger, verify_chain
+
+    probe_secret = "prove-pg-readiness-chain-probe-secret-0123456789"
+    checks: list[Check] = []
+    engine = create_async_engine(url, pool_pre_ping=True, pool_size=CONCURRENCY + 2, max_overflow=0)
+    try:
+        async with engine.connect() as conn:
+            present = (
+                await conn.execute(
+                    text(
+                        "select count(*) from information_schema.tables where table_schema='public' "
+                        "and table_name in ('audit_events', 'audit_seq_counter')"
+                    )
+                )
+            ).scalar()
+        if int(present or 0) < 2:
+            detail = (
+                "目标库上 audit_events / audit_seq_counter 不齐（查到 "
+                f"{present} 张）—— 链号分配器需要迁移 2026_10_20_audit_seq_allocation"
+            )
+            for label in (
+                "chain_rollback_leaves_no_seq_gap(N46)",
+                "chain_concurrent_writes_verify_ok",
+            ):
+                checks.append(
+                    Check(
+                        label,
+                        "BLOCKED",
+                        detail,
+                        "DATABASE_URL=… python -m alembic upgrade head",
+                        hints=["缺什么：把目标库升到 head（含 6B 那条迁移）再跑本脚本。"],
+                    )
+                )
+            return checks
+
+        maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        log = ChainAuditLogger(secret=probe_secret)
+
+        # ── F1：写两条 → 第三条 SAVEPOINT 真回滚 → 第四条落库，号必须没被吃掉 ──
+        async with maker() as outer:
+            tx = await outer.begin()
+            count_before = int((await outer.scalar(select(func.count()).select_from(AuditEvent))) or 0)
+            base = int((await outer.scalar(select(func.max(AuditEvent.seq)))) or 0)
+            await log.log(outer, action="n46_a1", username="probe")
+            await log.log(outer, action="n46_a2", username="probe")
+            nested = await outer.begin_nested()
+            await log.log(outer, action="n46_a3-rolled-back", username="probe")
+            await nested.rollback()
+            await log.log(outer, action="n46_a4", username="probe")
+            new_seqs = list(
+                await outer.scalars(
+                    select(AuditEvent.seq)
+                    .where(AuditEvent.seq > base)
+                    .order_by(AuditEvent.seq.asc())
+                )
+            )
+            report = await verify_chain(outer, secret=probe_secret)
+            await tx.rollback()
+
+        async with maker() as residue:
+            count_after = int((await residue.scalar(select(func.count()).select_from(AuditEvent))) or 0)
+
+        expected = [base + 1, base + 2, base + 3]
+        f1_ok = new_seqs == expected and report.ok and count_after == count_before
+        checks.append(
+            Check(
+                "chain_rollback_leaves_no_seq_gap(N46)",
+                "PASS" if f1_ok else "FAIL",
+                (
+                    f"外层 base={base}，第三条真回滚后新行 seq={new_seqs}（应为 {expected}）；"
+                    f"verify_chain ok={report.ok} total={report.total} reason={report.reason}；"
+                    f"外层事务回滚后库内行数 {count_before} → {count_after}（探针不留残迹）"
+                ),
+                "tests/test_chain_concurrency.py::test_rolled_back_audit_write_leaves_no_seq_gap_on_pg",
+                hints=[]
+                if f1_ok
+                else [
+                    "号被回滚吃掉 == N46 复发：一次普通回滚会在链上留下一个不是删除造成的"
+                    "永久空洞。查 next_event_seq() 是否还走 audit_seq_counter 的 UPDATE … RETURNING。"
+                ],
+            )
+        )
+
+        # ── F2：8 路并发（各自事务、各自连接）写完链必须整条验得过 ──
+        label = "chain_concurrent_writes_verify_ok"
+        if not allow_destructive:
+            checks.append(
+                Check(
+                    label,
+                    "BLOCKED",
+                    "未执行：本项要让 8 个事务真并发提交到目标库（清空 audit_events 后重写），"
+                    "做不到无残迹，所以与 B 组同一条规矩。",
+                    "--allow-destructive",
+                    hints=["缺什么：确属一次性库时显式加 --allow-destructive；缺它就不算验过。"],
+                )
+            )
+            return checks
+
+        async with maker() as s:
+            async with s.begin():
+                await s.execute(delete(AuditEvent))
+                await s.execute(text("delete from audit_seq_counter"))
+
+        async def one(index: int) -> int:
+            async with maker() as s:
+                async with s.begin():
+                    return await log.log(s, action=f"concurrent_{index}", username="probe")
+
+        written = sorted(await asyncio.gather(*(one(i) for i in range(CONCURRENCY))))
+        async with maker() as s:
+            seqs = list(await s.scalars(select(AuditEvent.seq).order_by(AuditEvent.seq.asc())))
+            report2 = await verify_chain(s, secret=probe_secret)
+
+        f2_ok = (
+            written == list(range(1, CONCURRENCY + 1))
+            and seqs == list(range(1, CONCURRENCY + 1))
+            and report2.ok
+            and report2.total == CONCURRENCY
+        )
+        checks.append(
+            Check(
+                label,
+                "PASS" if f2_ok else "FAIL",
+                (
+                    f"8 路并发（每路自己的事务与连接）：log() 返回 {written}，"
+                    f"落库 seq={seqs}，verify_chain ok={report2.ok} total={report2.total} "
+                    f"reason={report2.reason} broken_at={report2.broken_at}"
+                ),
+                "tests/test_chain_concurrency.py::test_concurrent_chain_writes_verify_ok_on_pg",
+                hints=[]
+                if f2_ok
+                else [
+                    "分叉/空洞/prev_hash 空串都说明串行化不对：pg_advisory_xact_lock 必须在"
+                    "读 prev_hash 之前拿到并覆盖到 INSERT 完成（范围实测见 "
+                    "test_advisory_xact_lock_covers_the_previous_row_read_on_pg）。"
+                ],
+            )
+        )
+    except Exception as exc:  # noqa: BLE001 - 跑不成必须点名并 FAIL，绝不静默跳过
+        for label in (
+            "chain_rollback_leaves_no_seq_gap(N46)",
+            "chain_concurrent_writes_verify_ok",
+        ):
+            checks.append(
+                Check(
+                    label,
+                    "FAIL",
+                    f"{type(exc).__module__}.{type(exc).__name__}: {str(exc).splitlines()[0][:220]}",
+                    "F 组链上探针",
+                )
+            )
+    finally:
+        await engine.dispose()
+    return checks
+
+
 async def _run(args: argparse.Namespace) -> int:
     url, note = _resolve_url(args)
     if url is None:
@@ -406,20 +584,8 @@ async def _run(args: argparse.Namespace) -> int:
     sql_checks, obs = await _sql_items(url)
     checks.extend(sql_checks)
 
-    # F 组：链的并发与空洞（N46）—— 6B 的刀口，这里只占位，绝不伪装成绿
-    for label, why in (
-        ("chain_rollback_leaves_no_seq_gap(N46)", "next_event_seq 事务内分配尚未交付"),
-        ("chain_concurrent_writes_verify_ok", "pg_advisory_xact_lock 与 8 路并发用例尚未交付"),
-    ):
-        checks.append(
-            Check(
-                label,
-                "BLOCKED",
-                f"6B 未交付：{why}。SQLite 上 sqlite_autoincrement 的行为已有 Phase 1 用例，"
-                "PG 侧的空洞现象已在报告里如实记录（N46），修法不在本骨架里。",
-                "tests/test_chain_concurrency.py（Task 6B）",
-            )
-        )
+    # F 组：链的并发与空洞（N46）—— Task 6B 交付，真跑真判（见 _chain_items 的 docstring）
+    checks.extend(await _chain_items(url, allow_destructive=args.allow_destructive))
 
     width = max(len(c.name) for c in checks)
     n_pass = n_fail = n_blocked = 0
@@ -446,7 +612,7 @@ async def _run(args: argparse.Namespace) -> int:
     if n_blocked:
         print("结论: 没有 FAIL，但有 BLOCKED —— 缺的东西已逐条写明，这不是绿灯。")
         return EXIT_BLOCKED
-    print("结论: 全部 PASS（A/B/C/D/E 组）。链上并发（F 组）归 6B，不在本骨架的判据里。")
+    print("结论: 全部 PASS（A/B/C/D/E/F 组，含链上的回滚与 8 路并发）。")
     return EXIT_ALL_PASS
 
 
