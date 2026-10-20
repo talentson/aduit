@@ -164,6 +164,37 @@ def _record_title(record: dict, record_id: str) -> str:
     return str(record.get("title") or record.get("name") or record.get("issue") or f"审查记录 {record_id}")
 
 
+def _apply_server_handle(record: dict, *, handle: str, body: dict, endpoint: str, user: dict | None) -> dict:
+    """把响应与落库里的 `id` 钉在**服务端句柄**上（Phase 2 Task 5 修复轮 F-2 裁定）。
+
+    形状病在这里：三条登记端点都返回 `{…, **body}`，body 自带 `id` 时 `data.id` 会被客户端
+    那个值覆盖，**而行存在服务端 `ref_id` 下** —— 调用方拿响应里的 id 去 `GET /reports/{id}`
+    落到 `status="unknown"` 兜底体、`DELETE` 删 0 行、列表里也搜不到。本任务立的裁定是
+    "交出去的句柄必须 GET 得到"，所以句柄只能有一份权威。
+
+    **为什么不反过来**（拿 body 的 id 当 `ref_id`）：`bid_review_artifacts` 的唯一键是
+    `kind + ref_id`，**不含 `project_id`** —— 两个项目各自用一个自报句柄（例如都叫
+    "2026年审计报告"）就会**静默覆盖掉对方的产物**。幽灵句柄是取不回来，那个是丢别人的数据。
+
+    这是**对外可见的行为变化**（调用方原来拿到自己写进去的 id，现在拿到能查回来的那一个），
+    所以不许静默替换：替换过就 `logger.warning` 留痕，口径见 `docs/KNOWN_GAPS.md` 9-B。
+    """
+    declared = body.get("id")
+    declared_text = str(declared).strip() if declared is not None else ""
+    if declared_text and declared_text != handle:
+        logger.warning(
+            "客户端自报句柄已被服务端句柄替换: endpoint=%s 客户端自报=%r 服务端句柄=%s user=%s"
+            "（响应与库里的 id 一律认服务端句柄；唯一键 kind+ref_id 不含 project_id，"
+            "采信客户端句柄会让跨项目撞车静默覆盖别人的产物）",
+            endpoint,
+            declared,
+            handle,
+            (user or {}).get("id"),
+        )
+    record["id"] = handle
+    return record
+
+
 def _record_severity(record: dict) -> str:
     """取记录里的严重度**原文**（缺省 medium）。
 
@@ -875,10 +906,18 @@ async def create_full_review_record(
 
     句柄仍是 `fr-<时间戳>`；`project_id` 只作过滤键，**不像 `audit_findings` 那样
     退化成运行句柄**（N42 那一重含义是结论表独有的，产物表的 project_id 可空）。
+    **响应与库里的 `id` 一律是服务端那个句柄**（修复轮 F-2）：body 自带 `id` 时它会被替换掉并
+    打 warning，因为交出去的句柄必须 GET 得到，而客户端的编号在库里没有对应行。
     鉴权与过去一致（只要登录），本任务不动权限面。
     """
     record_id = f"fr-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
-    record = {"id": record_id, "status": "pending", "created_at": datetime.utcnow().isoformat() + "Z", **body}
+    record = _apply_server_handle(
+        {"status": "pending", "created_at": datetime.utcnow().isoformat() + "Z", **body},
+        handle=record_id,
+        body=body,
+        endpoint="POST /full-review/records",
+        user=user,
+    )
     await save_artifact(
         session,
         kind=KIND_FULL_REVIEW,
@@ -1061,13 +1100,24 @@ async def create_record(
 ):
     """登记一条审查记录：**过去这里哪儿都不写**（铸一个 `rec-` 句柄就返回，幽灵记录）。
 
+    改前：`POST /records` 铸一个 `rec-<时间戳>` 返回给用户，`app/` 里没有任何一处写它 ——
+    调用方拿着句柄去 GET 只会得到 `{"status": "unknown"}`，等于每次调用都造一个查不回来的键。
     Task 5B 的裁定是**写入 `full_review` 并保留句柄**，不是改成 410 —— 调用方手里那个
     句柄必须能 GET 到，否则这条端点每次返回都在制造一个查不回来的键。
-    回归用例：`test_post_records_handle_is_getable_not_a_ghost`
-    （断言"返回的句柄必须能 GET 到"，两处：`/records/{id}` 与 `/full-review/records/{id}`）。
+    修复轮 F-2 把同一条裁定补完：body 自带 `id` 时**也要用服务端句柄**（原来 `**body` 会把它
+    覆盖成客户端那个编号，于是"返回的句柄 GET 得到"在这条路径上又破了），替换时打 warning 留痕。
+    回归用例：`test_post_records_handle_is_getable_not_a_ghost` 与
+    `test_record_response_handle_is_the_server_one`（断两条 GET 路径都查得回且 `status != "unknown"`，
+    并用 `_fetch_row` 断库里的 `ref_id` 就是响应给的那个）。
     """
     record_id = f"rec-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
-    record = {"id": record_id, "status": "pending", "created_at": datetime.utcnow().isoformat() + "Z", **body}
+    record = _apply_server_handle(
+        {"status": "pending", "created_at": datetime.utcnow().isoformat() + "Z", **body},
+        handle=record_id,
+        body=body,
+        endpoint="POST /records",
+        user=user,
+    )
     await save_artifact(
         session,
         kind=KIND_FULL_REVIEW,
@@ -1176,6 +1226,11 @@ async def create_report(
     旧实现把 dict 赋值放在门禁之后，而门禁只读不写；换成落库之后，写必须发生在
     一个会提交的事务里（服务层只 `flush()` 不 `commit()`，提交权属于调用方）。
 
+    句柄（修复轮 F-2）：`data.id` **恒为服务端铸出的 `rpt-<时间戳>`**，body 自带别的 `id` 时
+    它会被替换掉并打 warning —— 原来是 `**body` 把它覆盖成客户端自报的编号，而行存在服务端
+    `ref_id` 下，于是"返回的句柄必须 GET 得到"这条裁定在这条路径上形同虚设。
+    不采信客户端编号的理由见 `_apply_server_handle`（唯一键 `kind+ref_id` 不含 `project_id`）。
+
     两件如实的局限（口径见 docs/KNOWN_GAPS.md N55，本轮**不**臆造门禁）：
     * 请求体里**没有** `project_id` 时这份文书照旧产出 —— 这一列承载项目句柄的方式
       只有这一处（前端表单 `frontend/src/modules/bid-review/pages/Reports.tsx` 的
@@ -1201,7 +1256,13 @@ async def create_report(
             user.get("id"),
         )
     report_id = f"rpt-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
-    report = {"id": report_id, "status": "completed", "created_at": datetime.utcnow().isoformat() + "Z", **body}
+    report = _apply_server_handle(
+        {"status": "completed", "created_at": datetime.utcnow().isoformat() + "Z", **body},
+        handle=report_id,
+        body=body,
+        endpoint="POST /reports",
+        user=user,
+    )
     await save_artifact(
         session,
         kind=KIND_REPORT,

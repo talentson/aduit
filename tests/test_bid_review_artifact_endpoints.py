@@ -19,6 +19,7 @@ R1（Phase 1 Task 3 的教训，逐字沿用）：`import app.infrastructure.bid
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 from urllib.parse import quote
 
@@ -74,6 +75,35 @@ async def _seed(kind: str, refs: list[str], *, project_id: str | None = None, **
                 payload=body,
                 project_id=project_id,
             )
+
+
+# ─── 修复轮 F-2 的共用姿势：body 自报句柄，判据一律认服务端给的那个 ───
+
+
+async def _post_with_self_reported_id(
+    client: TestClient,
+    headers: dict[str, str],
+    path: str,
+    client_id: str,
+) -> str:
+    """POST 一个 body 自带 `id` 的请求，返回**响应里给的句柄**并当场断它就是服务端那个。
+
+    三条端点共用这一份姿势，是为了让"响应给的句柄必须 GET 得到"这条裁定在
+    `/reports`、`/records`、`/full-review/records` 上都同样成立，而不是一条治好了另两条留着。
+    """
+    r = client.post(
+        f"{BR}{path}",
+        json={"id": client_id, "title": "句柄对照", "content": "正文", "project_name": "句柄对照工程"},
+        headers=headers,
+    )
+    assert r.status_code == 200, f"{path}: {r.status_code} {r.text[:300]}"
+    created = r.json()["data"]
+    handle = str(created["id"])
+    assert handle != client_id, (
+        f"{path} 的响应把客户端自报的 {client_id!r} 原样还回来了 —— 那个值在库里没有对应行"
+    )
+    assert handle.startswith(("rpt-", "rec-", "fr-")), f"{path} 的句柄形状变了: {handle}"
+    return handle
 
 
 # ═══════════════════════ 工作项 2：compliance_result ═══════════════════════
@@ -721,24 +751,69 @@ async def test_report_delete_hard_removes_the_row_and_keeps_the_fallback_shape(
     ), "下载文件名头与迁移前的兜底形状不一致"
 
 
-async def test_report_payload_keeps_the_handle_the_client_holds(
-    client: TestClient, auth_headers: dict[str, str]
-) -> None:
-    """body 里自带 `id` 时，响应与库里的 payload 都**不能**被行主键换掉（5A 的 setdefault 裁定）。
+async def test_report_response_handle_is_the_server_one(client: TestClient, auth_headers: dict[str, str]) -> None:
+    """**句柄以服务端为准**（修复轮 F-2 裁定）：body 自带 `id` 时响应/库里都得是服务端那一个。
 
-    迁移前是 `_reports[report_id] = report`（`report["id"]` 可以被 body 覆盖成别的值），
-    今天必须还是这个形状：`payload_of()` 只在该 payload 自己没有 `id` 时才补 ref_id。
+    改前这条端点返回 `{..., **body}`，body 里的 `id` 会**覆盖**掉服务端铸出的句柄，
+    而行存在服务端 `ref_id` 下 —— 调用方拿着响应里的 id 去 GET 落到 `status="unknown"`
+    兜底体、DELETE 删 0 行、列表里也搜不到（幽灵句柄，只是这次是客户端自己送进来的）。
+    旧用例 `assert data["id"] == "rpt-业务方给的编号"` 是**假断言**：那句在查不到的兜底体上
+    同样成立（兜底体直接回 `id=请求里的 id`），而且一次库都没查。现在三条判据都要能证伪。
     """
-    r = client.post(
-        f"{BR}/reports",
-        json={"id": "rpt-业务方给的编号", "title": "句柄对照", "content": "正文"},
-        headers=auth_headers,
+    handle = await _post_with_self_reported_id(client, auth_headers, "/reports", "rpt-业务方给的编号")
+
+    row = await _fetch_row("report", handle)
+    assert row is not None, f"响应给的句柄 {handle} 在库里没有对应行"
+    assert row.ref_id == handle, "库里的 ref_id 不是响应里给的那个句柄"
+    assert payload_of(row)["id"] == handle, "payload 里的 id 还被客户端自报的值占着"
+
+    got = client.get(f"{BR}/reports/{handle}", headers=auth_headers)
+    assert got.status_code == 200
+    data = got.json()["data"]
+    assert data["id"] == handle, "GET 回来的 id 不是响应里给的那个句柄"
+    assert data["status"] != "unknown", "拿响应给的句柄去 GET 仍落到 unknown 兜底体"
+
+    listed = client.get(f"{BR}/reports", params={"page_size": 100}, headers=auth_headers).json()["data"]["items"]
+    assert handle in {i.get("id") for i in listed}, "列表里搜不到自己刚登记的报告"
+
+
+async def test_record_response_handle_is_the_server_one(client: TestClient, auth_headers: dict[str, str]) -> None:
+    """`POST /records` 同一条裁定：body 自报 `id` 不许顶掉服务端句柄（两条 GET 路径都要认）。"""
+    handle = await _post_with_self_reported_id(client, auth_headers, "/records", "rec-业务方给的编号")
+
+    row = await _fetch_row("full_review", handle)
+    assert row is not None, f"响应给的句柄 {handle} 在库里没有对应行"
+    assert row.ref_id == handle
+
+    for path in (f"{BR}/records/{handle}", f"{BR}/full-review/records/{handle}"):
+        g = client.get(path, headers=auth_headers)
+        assert g.status_code == 200, f"{path} → {g.status_code}"
+        assert g.json()["data"]["id"] == handle, f"{path} 回来的 id 不是响应给的那个"
+        assert g.json()["data"]["status"] != "unknown", f"{path} 仍把刚登记的记录说成不存在"
+
+
+async def test_full_review_record_response_handle_is_the_server_one(
+    client: TestClient, auth_headers: dict[str, str], caplog: pytest.LogCaptureFixture
+) -> None:
+    """`POST /full-review/records` 同一条裁定，外加**留痕**：替换过客户端自报句柄必须打 warning。
+
+    这是对外可见的行为变化（调用方原来拿到自己写进去的 id，现在拿到能查回来的那一个），
+    所以不许静默替换 —— 见 `docs/KNOWN_GAPS.md` 9-B 的"第三处契约变化"。
+    """
+    with caplog.at_level(logging.WARNING, logger="audit.api.bid_review"):
+        handle = await _post_with_self_reported_id(
+            client, auth_headers, "/full-review/records", "fr-业务方给的编号"
+        )
+
+    row = await _fetch_row("full_review", handle)
+    assert row is not None and row.ref_id == handle
+    g = client.get(f"{BR}/full-review/records/{handle}", headers=auth_headers)
+    assert g.json()["data"]["id"] == handle
+    assert g.json()["data"]["status"] != "unknown"
+    assert "客户端自报句柄已被服务端句柄替换" in caplog.text, (
+        f"替换没有留痕: {caplog.text[-400:]}"
     )
-    assert r.status_code == 200
-    created = r.json()["data"]
-    assert created["id"] == "rpt-业务方给的编号", "响应里的 id 被换掉了"
-    got = client.get(f"{BR}/reports/{created['id']}", headers=auth_headers)
-    assert got.json()["data"]["id"] == "rpt-业务方给的编号"
+
 
 
 # ═══════════════════ 工作项 5：batch_result 接线 + dict 清零守卫 ═══════════════════
