@@ -262,19 +262,29 @@ def resolve_worker_count(settings: Settings) -> int:
     """进程数策略（Phase 2 Task 2 B2）：SQLite 只能 1 个进程，且 >1 是**启动拒绝**。
 
     为什么不"允许但警告"，也不改成自动降级到 1：
-      1. SQLite 是单写者文件库，多进程只会互相抢同一把文件写锁（`busy_timeout=5000`
-         到点就是 `database is locked`），这是 `docker-entrypoint.sh:47-49` 与
+      1. SQLite 是单写者文件库，多进程只会互相抢同一把文件写锁（`busy_timeout=30000`
+         —— 实测在 `app/infrastructure/database.py:71` 的 PRAGMA 清单里，到点就是
+         `database is locked`），这是 `docker-entrypoint.sh:47-49` 与
          `Dockerfile:18-21` 早就承认过的事实——原来 `--workers` 硬编码 2 而默认库是
          SQLite，正是那条冲突。
-      2. 更要紧的是**证据链**：`app/services/chain_audit.py` 的审计哈希链靠**进程内**
-         锁串行化链号分配与追加。多 worker = 两个进程各自持一把互不可见的锁，
-         同 seq 双写/链断裂就回来了（Phase 1 清掉的那类缺陷）。
-         PostgreSQL 侧的 advisory lock 方案仍未落地（docs/KNOWN_GAPS.md **N46**），
-         所以这条限制今天是真的还在，不是历史包袱。
+      2. 更要紧的是**证据链**：`app/services/chain_audit.py` 的审计哈希链要求
+         "取号 → 读 `seq-1` → INSERT" 整段被一把**跨进程可见**的锁罩住。
+         **PG 侧那把锁今天已经落地并实测过**（Phase 2 Task 6B：`acquire_chain_write_lock()`
+         用事务级 `pg_advisory_xact_lock`，键见 `CHAIN_ADVISORY_LOCK_KEY`；
+         用例 `tests/test_chain_concurrency.py`，真机判据 `scripts/prove_pg_readiness.py`
+         的 F/G 组），所以"advisory lock 未落地"这句话**从 2026-10-20 起就不成立了**。
+         它落地的是 **PG** 那一半：同一个函数在 SQLite 上是刻意的 **no-op**
+         （SQLite 没有这个原语，docstring 自己写着串行化只剩"单写者库 + 引擎级 busy_timeout"），
+         而 `_write_lock()` 那把进程内锁**按事件循环分桶**、跨连接与跨进程都不管事 ——
+         所以 SQLite + 多进程仍是两个进程各持一把互不可见的锁，同 seq 双写/链断裂
+         就回来了（Phase 1 清掉的那类缺陷，N46 记的坏形状）。
       3. 静默降级到 1 更糟：运维在编排里写了 `WORKERS=4`，进程却只跑 1 个，
          容量假设与故障域都错了还没人知道——必须让它起不来、看得见。
 
-    PostgreSQL 时按 `settings.workers` 走（N46 闭合之前不要把生产切到 >1）。
+    PostgreSQL 时按 `settings.workers` 走 —— 但那道放行**今天没有吞吐数字**：
+    链写锁持到调用方 COMMIT，多 worker 下它就是一个没人量过的全局排队点
+    （**N76**：需要一条"N 个并发写 × M 个 worker"的测量；在那之前不许对外说
+    "链支持多 worker 并发写"，今天被证明的只是单进程 8 路并发的正确性）。
 
     两个执行点：`run()` 无条件调用本函数；`create_app()` 经
     `enforce_worker_policy_at_startup()` 只在生产形态调用（边界为什么这么画，
@@ -290,12 +300,15 @@ def resolve_worker_count(settings: Settings) -> int:
         raise RuntimeError(
             f"SQLite 部署下拒绝启动多进程：WORKERS={requested} > 1，而 DATABASE_URL 指向 SQLite"
             f"（{settings.database_url.split('://', 1)[0]}://…）。"
-            "原因不是性能而是证据：审计哈希链的串行化依赖 app/services/chain_audit.py 的"
-            "**进程内**锁，多进程会各自持锁并发追加同一条链（docs/KNOWN_GAPS.md N46，"
-            "PostgreSQL advisory lock 尚未实现）；SQLite 本身也只有单写者，"
+            "原因不是性能而是证据：审计哈希链要求取号与追加被跨进程可见的锁罩住，"
+            "而 PG 侧那把 pg_advisory_xact_lock（app/services/chain_audit.py 的 "
+            "acquire_chain_write_lock，Task 6B 已落地并实测）在 SQLite 上是刻意 no-op，"
+            "chain_audit 的 _write_lock() 又是按事件循环分桶的进程内锁 —— 多进程会各自"
+            "持锁并发追加同一条链（docs/KNOWN_GAPS.md N46 的 (ii) 已在 PG 闭合，"
+            "SQLite 这一半没有对应原语）；SQLite 本身也只有单写者，"
             "多个进程只会抢同一把文件写锁。"
             "处置：单机 SQLite 请设 WORKERS=1；确需多进程先把 DATABASE_URL 切到 "
-            "postgresql+asyncpg:// 并等 N46 闭合。"
+            "postgresql+asyncpg://，并按 docs/KNOWN_GAPS.md N76 补一次多 worker 吞吐测量。"
         )
     return 1
 
@@ -598,7 +611,8 @@ def run() -> None:
     # Phase 2 Task 2 B2：这里原来是硬编码 `workers=1`（注释只写"避免 SQLite 锁"）。
     # 现在按 `resolve_worker_count()` 决定：SQLite 必须 1 且 WORKERS>1 直接拒绝启动，
     # PostgreSQL 才尊重 settings.workers。拒绝的理由是证据链而不是性能，
-    # 见该函数的 docstring（chain_audit 的进程内锁 + KNOWN_GAPS N46）。
+    # 见该函数的 docstring（SQLite 侧没有跨进程可见的链锁；PG 侧那把
+    # pg_advisory_xact_lock 已由 Task 6B 落地并实测，剩下的账是 N76 的多 worker 吞吐）。
     workers = resolve_worker_count(settings)
     uvicorn.run(
         app,

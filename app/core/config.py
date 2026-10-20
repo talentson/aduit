@@ -357,8 +357,9 @@ class Settings(BaseSettings):
     )
 
     # Phase 2 Task 2 B2: 进程数策略（app/main.py 的 workers 依据数据库类型决定）
-    # SQLite + WORKERS>1 = 启动拒绝：链式留痕依赖 app/services/chain_audit.py 的
-    # 进程内锁，且 PostgreSQL advisory lock 缺口仍未闭合（KNOWN_GAPS N46）。
+    # SQLite + WORKERS>1 = 启动拒绝：链式留痕要求取号与追加被跨进程可见的锁罩住，
+    # 而 PG 侧那把 pg_advisory_xact_lock（KNOWN_GAPS N46 的 (ii)，Task 6B 已落地并实测）
+    # 在 SQLite 上是刻意 no-op。今天仍没数字的是多 worker 下的吞吐（KNOWN_GAPS N76）。
     workers: int = Field(
         default=1, ge=1,
         description="uvicorn 进程数；仅 PostgreSQL 可以 >1，SQLite 下 >1 直接拒绝启动",

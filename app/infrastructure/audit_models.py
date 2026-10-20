@@ -13,7 +13,7 @@ app/api/bid_review.py 的模块级 dict 里，进程重启或崩溃即静默清�
   2. 没有项目上下文时（bid_review 的历史 payload 就没有），它退化为
      **该运行/记录自身的 ID**（检测 ID、筛查 ID、记录 ID）。
 这样 `list_findings(session, project_id=detection_id)` 才能成为历史端点的查找路径。
-这是有意留下的债，Phase 2 要把它拆成 `project_id` / `run_id` 两列。
+这是有意留下的债；**Phase 2 没有拆列**（判据与顺序见 KNOWN_GAPS.md 的 N42 与 N54 尾句：先拆列 → 再清孤儿 → 才谈加 FK），拆列属 Phase 3。
 
 `audit_events` 是防篡改审计轨迹（Phase 1 Task 4 / docs/KNOWN_GAPS.md P1-1）：每行的
 HMAC 覆盖自身全部字段 + 上一行的 hash，所以改内容、删中间行、换密钥都会让
