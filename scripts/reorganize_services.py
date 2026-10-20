@@ -22,7 +22,6 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Optional
 
 SERVICES_DIR = Path(__file__).resolve().parents[1] / "app" / "services"
 
@@ -253,10 +252,8 @@ def dry_run_reorganize():
     grouped = set()
     moved = []
     for subdir, stems in GROUPINGS.items():
-        target_dir = SERVICES_DIR / subdir
         for stem in stems:
             src = SERVICES_DIR / f"{stem}.py"
-            target_dir / f"{stem}.py"
             if src.exists():
                 grouped.add(stem)
                 importer_count = len(importers.get(stem, set()))

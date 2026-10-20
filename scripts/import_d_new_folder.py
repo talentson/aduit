@@ -202,7 +202,6 @@ def scan_d_folder(root: Path) -> list[tuple[Path, str, str, str, str, list[str]]
             stats["scanned"] += 1
             p = Path(dirpath) / fn
             ext = p.suffix.lower()
-            fn.lower()
             if fn.startswith("~$"):
                 continue
             if ext not in SUPPORTED_EXTS:

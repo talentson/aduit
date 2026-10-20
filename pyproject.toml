@@ -197,7 +197,7 @@ no_implicit_optional = true
 plugins = ["pydantic.mypy"]
 exclude = [
     "tests/",
-    "scripts/archived/",
+    "scripts/archive/",
     "scripts/evaluation/",
     "migrations/",
     "data/",
