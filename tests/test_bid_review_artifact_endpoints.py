@@ -12,6 +12,13 @@
   - 工作项 4：`report` + 真分页 + 下载字节一致对照
   - 工作项 5：`batch_result` + 五个 dict 清零 + 真实重启证明
 
+修复轮 1（Phase 2 Task 5 评审后的收口）在本文件里追加的判据：
+  - F-2：`/reports`、`/records`、`/full-review/records` 三条登记端点**响应给的句柄必须就是库里那行**
+    （`test_*_response_handle_is_the_server_one`，共用 `_post_with_self_reported_id`）
+  - F-3：`/documents/upload` 的**两个短事务** —— 分析开跑时文档元数据已提交、其它写者写得进，
+    分析失败时文档还能按 `GET /documents/{doc_id}` 取回
+  - F-5：恒真断言、`cap=500` 触顶、裸 SQL 判据（见文件末尾一节）
+
 R1（Phase 1 Task 3 的教训，逐字沿用）：`import app.infrastructure.bid_models` 必须早于
 数据库首次初始化，否则非生产环境的 `create_all(checkfirst=True)` 建不出这张表。
 所有用例走 `isolated_settings` / `client`（临时目录里的 sqlite 文件），绝不读写 data/。
@@ -867,6 +874,152 @@ async def test_batch_result_is_persisted_and_both_readers_read_the_table(
     md = m.json()["data"]
     assert set(md) == {"batch_id", "matches", "total"}
     assert md["total"] == len(md["matches"])
+
+
+# ─── 修复轮 F-3：上传路径的两个短事务（写锁不跨过批量分析）───
+
+
+def _temp_db_path(isolated_settings: Any) -> str:
+    url = isolated_settings.database_url
+    assert url.startswith("sqlite+aiosqlite:///"), f"这条用例的前提是临时 sqlite 文件: {url}"
+    return url.replace("sqlite+aiosqlite:///", "")
+
+
+async def test_upload_commits_document_metadata_before_the_batch_analysis(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    reset_bid_parser: None,
+    monkeypatch: pytest.MonkeyPatch,
+    isolated_settings: Any,
+) -> None:
+    """**两个短事务的形状**（评审 Important #3）：分析开跑时，文档元数据已经提交、
+    且另一条连接此刻**写得进**。
+
+    判据不是"最后能查到"（那连 upsert 都测不出事务边界），而是在 `analyze_batch` 那一刻
+    从**另一条 sqlite 连接**当场读/写：
+      * `count(*) … kind='document'` 必须已经是 1 —— 改前它是 0，因为逐文件 `save_artifact`
+        只 `flush()`，提交发生在整个请求结束（`app/api/deps.py` 的 `get_db_transaction`），
+        所以整个解析/比对时长内这条请求**占着 WAL 写锁**；
+      * 同一时刻 `BEGIN IMMEDIATE` + INSERT 必须成功 —— 改前它会 `database is locked`
+        （配置是 `busy_timeout=30000`/`timeout=30`，超过就是 500）。
+    探针那一行用完即删，不给库里留垃圾产物。
+    """
+    import sqlite3
+
+    from app.api import bid_review as bid_api
+
+    db_path = _temp_db_path(isolated_settings)
+    seen: dict[str, Any] = {}
+    real = bid_api._analyze_bid_batch_sync
+
+    def probe(analyzer: Any, project_name: str, documents: list) -> dict:
+        # isolation_level=None：完全手工控制事务，不让驱动偷偷插 BEGIN 影响判据
+        conn = sqlite3.connect(db_path, timeout=2, isolation_level=None)
+        try:
+            seen["document_rows"] = conn.execute(
+                "select count(*) from bid_review_artifacts where kind='document'"
+            ).fetchone()[0]
+            try:
+                conn.execute("begin immediate")
+                conn.execute(
+                    "insert into bid_review_artifacts"
+                    " (id, kind, ref_id, title, project_name, status, payload_json, created_at)"
+                    " values ('f3-lock-probe','report','f3-lock-probe','探针','探针','completed','{}',"
+                    " '2026-10-20 00:00:00')"
+                )
+                conn.execute("commit")
+                seen["concurrent_write"] = "ok"
+            except sqlite3.Error as e:
+                seen["concurrent_write"] = f"{type(e).__name__}: {e}"
+                try:
+                    conn.execute("rollback")
+                except sqlite3.Error as e2:
+                    seen["probe_rollback"] = f"{type(e2).__name__}: {e2}"
+            return real(analyzer, project_name, documents)
+        finally:
+            # 探针那一行用完即删；删不掉本身就是"写锁还在这条请求手里"的证据
+            try:
+                conn.execute("begin immediate")
+                conn.execute("delete from bid_review_artifacts where id='f3-lock-probe'")
+                conn.execute("commit")
+            except sqlite3.Error as e3:
+                seen["probe_cleanup"] = f"{type(e3).__name__}: {e3}"
+            finally:
+                conn.close()
+
+    monkeypatch.setattr(bid_api, "_analyze_bid_batch_sync", probe)
+
+    r = client.post(
+        f"{BR}/documents/upload",
+        data={"project_name": "两个短事务工程"},
+        files=[("files", ("甲公司A_报价.txt", "投标人：甲公司A".encode(), "text/plain"))],
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text[:400]
+    assert seen, "探针没有被调用，这条用例就没有任何判据"
+    assert seen["document_rows"] == 1, (
+        f"批量分析开跑时文档元数据还没提交（读到 {seen['document_rows']} 行）："
+        "写事务仍然跨在最慢的一段上"
+    )
+    assert seen["concurrent_write"] == "ok", (
+        f"分析期间本进程的其它写者被挡在外面: {seen['concurrent_write']}"
+    )
+    assert "probe_cleanup" not in seen, (
+        f"探针的收尾写也被挡住了（写锁仍在请求手里）: {seen.get('probe_cleanup')}"
+    )
+    data = r.json()["data"]
+    assert data["parsed_count"] == 1, data.get("errors")
+    row = await _fetch_row("batch_result", data["batch_id"])
+    assert row is not None, "第二个短事务没把批量结果写进去"
+
+
+async def test_document_metadata_survives_a_failed_batch_analysis(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    reset_bid_parser: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """分析失败时**文档已经登记**且还能按 `GET /documents/{doc_id}` 取回（F-3 的新保证）。
+
+    改前那份元数据住在进程级 dict、由 `get_db_transaction` 在请求结束时统一提交，
+    所以 `analyze_batch` 一抛异常，整个请求回滚，**整批文档一条都不留**。
+    响应形状沿用既有的失败条目（`errors` 里的 `{"file", "error"}` + `error_count`），
+    分析派生的那几个键给 `null` 而不是 0/空列表 —— "没算"与"算了没发现"必须是两个答案。
+    """
+    from app.api import bid_review as bid_api
+
+    def boom(analyzer: Any, project_name: str, documents: list) -> dict:
+        raise RuntimeError("探针：批量分析故意失败")
+
+    monkeypatch.setattr(bid_api, "_analyze_bid_batch_sync", boom)
+
+    r = client.post(
+        f"{BR}/documents/upload",
+        data={"project_name": "分析失败的工程"},
+        files=[
+            ("files", ("甲公司A_报价.txt", "投标人：甲公司A".encode(), "text/plain")),
+            ("files", ("乙公司B_报价.txt", "投标人：乙公司B".encode(), "text/plain")),
+        ],
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, f"分析失败把整条请求打成了 {r.status_code}：{r.text[:300]}"
+    data = r.json()["data"]
+    assert data["parsed_count"] == 2, "文档解析成功了却没被登记"
+    assert data["batch_id"] is None, "分析没跑完却交出一个批次句柄"
+    assert data["risk_summary"] is None, "risk_summary 不许被伪造成 0 或空结构"
+    assert data["error_count"] == 1 and data["errors"][0]["error"], (
+        f"失败没有进既有的失败条目: {data['errors']}"
+    )
+
+    for doc in data["documents"]:
+        doc_id = doc["doc_id"]
+        assert await _fetch_row("document", doc_id) is not None, f"文档 {doc_id} 没留在库里"
+        g = client.get(f"{BR}/documents/{doc_id}", headers=auth_headers)
+        assert g.status_code == 200, f"分析失败后文档元数据取不回来: {g.status_code} {g.text[:200]}"
+        assert g.json()["data"]["doc_id"] == doc_id
+
+    listed = client.get(f"{BR}/documents/batch/no-such-batch", headers=auth_headers)
+    assert listed.status_code == 404, "失败的批次不该有行"
 
 
 async def test_batch_readers_return_404_for_an_unknown_handle(

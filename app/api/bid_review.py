@@ -1449,7 +1449,31 @@ async def upload_bid_documents(
     用户上传后那份元数据在任何响应里都取不回来（只在批量结果的 documents 数组里
     重复一份），所以本步同时新增 `GET /bid-review/documents/{doc_id}`。图片字节仍然
     只在磁盘上（`{upload_dir}/bid_review/images/`），落库的是元数据，不放大 payload。
+
+    **两个短事务**（Phase 2 Task 5 修复轮 F-3，评审 Important #3）：写锁不再跨过批量分析。
+    改前的形状是"逐文件 `save_artifact`（服务层 `flush()` → 真 INSERT）在循环里，提交发生在
+    整个请求结束"（`app/api/deps.py` 的 `get_db_transaction`），而**之后**才跑
+    `analyze_batch` —— 于是一次大标书批次的解析/比对时长内，这条请求一直占着 SQLite 的 WAL
+    写锁，本进程任何其它写者（另一条上传、结论登记、审计事件）都要排队，配置是
+    `busy_timeout=30000`/`timeout=30`（`app/infrastructure/database.py`），超过就是
+    `database is locked` 500。今天的形状：
+      1. 循环只做解析；解析完成后在**一个短事务**里把 N 行 `document` 元数据写完并提交；
+      2. 批量分析在**任何写事务之外**跑（`_batch_analysis_guard()` 的串行窗口与写锁无关）；
+      3. 分析结果在**另一个短事务**里写 `batch_result` 并提交。
+    带来的新保证（有用例钉住 `test_document_metadata_survives_a_failed_batch_analysis`）：
+    **分析失败时文档元数据已经在库里**，还能按 `GET /bid-review/documents/{doc_id}` 取回
+    （改前是 dict + 请求级提交，分析抛异常就整批不留）。
+
+    两处如实的说明：
+    * 这里**不**用注入的那个 `session` 写产物（它的提交属于请求结束，正是本条要拆开的东西），
+      而是就地 `get_container().database().transaction()` 开短事务；依赖注入的形状不动。
+    * **行为变化**：分析整体失败从"抛出去（503/500）"改为 **200 + 既有的失败条目形状** ——
+      `errors` 里一条 `{"file": "批量分析（项目名）", "error": 原因}`、`error_count` 计入，
+      分析派生的 `batch_id/findings_summary/risk_summary/image_matches/metadata_matches/
+      text_similarity_groups/price_findings` 一律 `null`。给 `null` 而不是 0/空列表，是因为
+      "没算"与"算了没发现"必须是两个答案（N15 同一条口径）；没有第三种信封。
     """
+    from app.core.container import get_container
     from app.services.bid_doc_parser import ParsedBidDocument, get_bid_batch_analyzer, get_bid_doc_parser
 
     parser = get_bid_doc_parser()
@@ -1480,16 +1504,6 @@ async def upload_bid_documents(
                 label="bid_review.save_upload",
             )
             parsed_docs.append(doc)
-            await save_artifact(
-                session,
-                kind=KIND_DOCUMENT,
-                ref_id=doc.doc_id,
-                title=f"{doc.bidder_name or '未识别投标人'} - {doc.filename}",
-                payload=_doc_to_dict(doc),
-                project_name=project_name,
-                status="completed" if doc.parse_success else "failed",
-                user_id=(user or {}).get("id"),
-            )
         except ServiceUnavailableError as pe:
             # 逐文件容错（Task 1 F3 口径）：`run_blocking` 把线程里的任何异常统一
             # 翻成 503 `ServiceUnavailableError`，而它是 `AppError` 的子类——若落到
@@ -1503,29 +1517,90 @@ async def upload_bid_documents(
             logger.error("上传文档处理失败 %s: %s", uf.filename, e, exc_info=True)
             errors.append({"file": uf.filename, "error": str(e)})
 
+    # ── 短事务 1：N 行 document 元数据在这里就提交（修复轮 F-3）──
+    # 不用注入的 session：它的提交属于请求结束，而那正是本条要拆开的东西。
+    async with get_container().database().transaction() as tx:
+        for doc in parsed_docs:
+            await save_artifact(
+                tx,
+                kind=KIND_DOCUMENT,
+                ref_id=doc.doc_id,
+                title=f"{doc.bidder_name or '未识别投标人'} - {doc.filename}",
+                payload=_doc_to_dict(doc),
+                project_name=project_name,
+                status="completed" if doc.parse_success else "failed",
+                user_id=(user or {}).get("id"),
+            )
+
+    documents_out = [
+        {"doc_id": d.doc_id, "filename": d.filename, "bidder_name": d.bidder_name,
+         "file_type": d.file_type, "file_size": d.file_size,
+         "images_extracted": len(d.extracted_images),
+         "text_length": len(d.text_content), "ocr_used": d.ocr_used,
+         "parse_success": d.parse_success, "error": d.error}
+        for d in parsed_docs
+    ]
+
     analyzer = get_bid_batch_analyzer()
     # 共享可变对象必须串行：见 `_batch_analysis_guard` 的注释。锁要包住整个
     # analyze_batch（包括它对指纹 bidder_name 的就地改写与被它读取的进程级检测器），
     # 但不包括下面的 `_batch_to_dict`/记账——那部分只读，留在锁外以免无谓排队。
-    async with _batch_analysis_guard():
-        batch_result = await run_blocking(
-            _analyze_bid_batch_sync,
-            analyzer,
+    # F-3：这个窗口现在**不与任何写事务重叠**（上面那个短事务已经提交完了）。
+    batch_result = None
+    try:
+        async with _batch_analysis_guard():
+            batch_result = await run_blocking(
+                _analyze_bid_batch_sync,
+                analyzer,
+                project_name,
+                parsed_docs,
+                label="bid_review.analyze_batch",
+            )
+    except Exception as e:
+        # 可见失败：记 error（带 exc_info）+ 进既有的失败条目 + 状态照常返回，
+        # 而不是把已经提交的文档元数据一起带走。AppError 的消息已经是人话，
+        # 其它异常带上类型名，免得一个 `''` 之类的空消息把原因吃掉。
+        logger.error(
+            "批量分析失败，但文档元数据已登记在库（%d 条，可按 GET /bid-review/documents/{doc_id} 取回）: project=%s",
+            len(parsed_docs),
             project_name,
-            parsed_docs,
-            label="bid_review.analyze_batch",
+            exc_info=True,
         )
+        reason = str(e) if isinstance(e, AppError) else f"{type(e).__name__}: {e}"
+        errors.append({"file": f"批量分析（{project_name}）", "error": reason})
+
+    if batch_result is None:
+        # 分析没跑完就不交批次句柄，分析派生的键一律 null ——
+        # "没算"与"算了没发现"必须是两个答案（不许伪造 0/空结构）。
+        return _ok(
+            batch_id=None,
+            project_name=project_name,
+            total_files=len(files),
+            parsed_count=len(parsed_docs),
+            error_count=len(errors),
+            errors=errors,
+            documents=documents_out,
+            findings_summary=None,
+            risk_summary=None,
+            image_matches=None,
+            metadata_matches=None,
+            text_similarity_groups=None,
+            price_findings=None,
+        )
+
+    # ── 短事务 2：批量结果在另一个短事务里提交 ──
     batch_dict = _batch_to_dict(batch_result)
-    await save_artifact(
-        session,
-        kind=KIND_BATCH_RESULT,
-        ref_id=batch_result.batch_id,
-        title=f"批量分析 {project_name}",
-        payload=batch_dict,
-        project_name=project_name,
-        status="completed",
-        user_id=(user or {}).get("id"),
-    )
+    async with get_container().database().transaction() as tx:
+        await save_artifact(
+            tx,
+            kind=KIND_BATCH_RESULT,
+            ref_id=batch_result.batch_id,
+            title=f"批量分析 {project_name}",
+            payload=batch_dict,
+            project_name=project_name,
+            status="completed",
+            user_id=(user or {}).get("id"),
+        )
 
     findings_summary = {
         "image_match_groups": batch_result.risk_summary["image_match_groups"],
@@ -1546,12 +1621,7 @@ async def upload_bid_documents(
         parsed_count=len(parsed_docs),
         error_count=len(errors),
         errors=errors,
-        documents=[{"doc_id": d.doc_id, "filename": d.filename, "bidder_name": d.bidder_name,
-                    "file_type": d.file_type, "file_size": d.file_size,
-                    "images_extracted": len(d.extracted_images),
-                    "text_length": len(d.text_content), "ocr_used": d.ocr_used,
-                    "parse_success": d.parse_success, "error": d.error}
-                   for d in parsed_docs],
+        documents=documents_out,
         findings_summary=findings_summary,
         risk_summary=batch_result.risk_summary,
         image_matches=batch_result.image_matches,
