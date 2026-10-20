@@ -99,8 +99,12 @@ def _init_repo(tmp_path: Path) -> Path:
 
 
 def _row_for(output: str, check: str) -> str:
-    """从 main() 打出来的那行里取 verdict（`PASS  core.hooksPath  …`）。"""
-    m = re.search(rf"^(\w+)\s+{re.escape(check)}\b", output, re.M)
+    """从 main() 打出来的那行里取 verdict（`PASS  core.hooksPath  …`）。
+
+    词形允许括号：R33(c) 新增的 `FIXABLE(local)` 带括号，原来的 `(\\w+)` 读不到它，
+    会给出"输出里没有这一条"这种**误导诊断**（评审 Minor）。
+    """
+    m = re.search(rf"^([\w()]+)\s+{re.escape(check)}\b", output, re.M)
     assert m, f"输出里没有 {check} 这一条：\n{output}"
     return m.group(1)
 
@@ -391,3 +395,51 @@ def test_the_self_check_still_names_the_wrapper_it_checks() -> None:
 
 if __name__ == "__main__":  # pragma: no cover
     raise SystemExit("请用 pytest 跑：pytest tests/test_check_hooks.py -q")
+
+
+# ─── 退出码排序与结论的可测性（评审 R33(c) 的残留：FIXABLE 盖住授权类 BLOCKED）───
+
+
+def test_row_reader_can_find_a_fixable_row() -> None:
+    """`FIXABLE(local)` 带括号 —— 行读取器必须认得它，否则下次钉 FIXABLE 行的人会拿到假诊断。"""
+    mod = _load_check_hooks()
+    assert _row_for(f"{mod.FIXABLE}  interpreter  缺 venv\n", "interpreter") == mod.FIXABLE
+
+
+def test_machine_absence_outranks_local_fixability_in_exit_code() -> None:
+    """一次运行里同时有"这台机器缺东西"和"这个位置没建 venv"时，退出码必须认前者（3）。
+
+    排序反过来的话，`--no-verify` 的许可证会被一件本地琐事吞掉 —— 而 §10.4 明写那张清单
+    不许往任一方向改。
+    """
+    mod = _load_check_hooks()
+    rep = mod.Report()
+    rep.add(mod.FIXABLE, "interpreter", "这个位置没有 venv：python -m venv .venv")
+    rep.add(mod.BLOCKED, "shell", "这台机器没有 sh/bash（机器缺失类）")
+    assert rep.exit_code() == mod.EXIT_BLOCKED
+    assert [c for c, _ in rep.authorizing()] == ["shell"]
+
+
+def test_conclusion_still_names_the_license_when_exit_code_is_taken_by_fail(capsys) -> None:
+    """FAIL 优先占退出码时，结论**不许**把授权类 BLOCKED 藏起来（一次运行不能自相矛盾）。"""
+    mod = _load_check_hooks()
+    rep = mod.Report()
+    rep.add(mod.FAIL, "wrapper-bytes", "包装文件坏了")
+    rep.add(mod.BLOCKED, "shell", "这台机器没有 sh/bash")
+    mod._print_conclusion(rep, mod.EXIT_FAIL)
+    out = capsys.readouterr().out
+    assert "GATE BROKEN" in out
+    assert "授权类 BLOCKED" in out and "shell" in out
+    assert "控制器裁定" in out, "这种混合态要交上来裁，不能让脚本替运维决定"
+
+
+def test_fixable_only_conclusion_denies_the_license(capsys) -> None:
+    """只有 FIXABLE 时：念"这个位置跑不起来 + 两条命令的出路"，并且明说不授权。"""
+    mod = _load_check_hooks()
+    rep = mod.Report()
+    rep.add(mod.FIXABLE, "interpreter", "这个位置没有 venv：python -m venv .venv")
+    mod._print_conclusion(rep, mod.EXIT_FAIL)
+    out = capsys.readouterr().out
+    assert "GATE NOT RUNNABLE HERE" in out
+    assert "不授权 --no-verify" in out
+    assert "授权类 BLOCKED" not in out

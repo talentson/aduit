@@ -206,10 +206,20 @@ class Report:
         return self.verdicts(BLOCKED)
 
     def exit_code(self) -> int:
-        if self.verdicts(FAIL) or self.verdicts(FIXABLE):
+        """退出码的排序：**FAIL > BLOCKED(授权类) > FIXABLE > 全绿**。
+
+        为什么 FIXABLE 不能排在 BLOCKED 前面（评审 R33(c) 的残留）：`FIXABLE` 是"这个位置
+        两条命令就能补上"，`BLOCKED` 是"这台机器缺东西、这里才是能授权 --no-verify 的那一格"。
+        如果本地可修的那一格把机器缺失那一格盖住，一次运行就会同时"报告里有授权绕过"、
+        "结论里说不授权"，而 §10.4 明写那个清单不许往任一方向改。排序改成先认 BLOCKED 之后，
+        授权信息永远不会被"你没建 venv"这种本地琐事吞掉。
+        """
+        if self.verdicts(FAIL):
             return EXIT_FAIL
         if self.verdicts(BLOCKED):
             return EXIT_BLOCKED
+        if self.verdicts(FIXABLE):
+            return EXIT_FAIL
         return EXIT_ALL_PASS
 
 
@@ -294,7 +304,12 @@ def _check_gitattributes(rep: Report, root: Path) -> None:
     proc = _run(["git", "check-attr", "eol", "--", str(WRAPPER_REL)], root, _env_with_override(root))
     value = proc.stdout.strip().rsplit(": ", 1)[-1]
     if proc.returncode != 0:
-        rep.add(BLOCKED, "gitattributes", f"`git check-attr` exit {proc.returncode}：{_tail(proc)}")
+        # 这条以前记 BLOCKED —— 而 BLOCKED 正是 §10.4 里唯一能授权 --no-verify 的那一格。
+        # `git check-attr` 非零不是"这台机器缺东西"（git 在前面几条里已经证明可用），而是这个
+        # 仓的属性查询回答不了，属于"探测器自己说不清"，记成授权类等于凭空发一张许可证。
+        # R33(c) 的四类里没有它，所以改成 FAIL +  remedy。（评审 Minor）
+        rep.add(FAIL, "gitattributes", f"`git check-attr` exit {proc.returncode}：{_tail(proc)}"
+                                       " —— 这不是缺东西，是探测失败；先让 git 能回答 eol 查询再重跑。")
     elif value == "lf":
         rep.add(PASS, "gitattributes", f"eol={value}（由 .gitattributes 第 10 行的 `* text=auto eol=lf` 覆盖，未另加规则）")
     else:
@@ -462,6 +477,47 @@ def _check_guard_actually_runs(rep: Report, root: Path, interpreter: str) -> Non
         rep.add(PASS, "guard-runs", _tail(proc, 200))
 
 
+def _print_conclusion(rep: Report, code: int) -> None:
+    """结论怎么印。**单独成函数是为了能被测到**（评审 Minor：`GATE NOT RUNNABLE HERE`
+    这句以前只活在一次性 harness 里，而 §10.2 的两条分支全靠它说话）。
+
+    三条规矩在这里一起钉住：
+    1. `EXIT_BLOCKED` 才念"可以授权 --no-verify"，且逐条点名缺的是什么；
+    2. `FIXABLE` 永不进授权集合，念出来时也明说它不授权；
+    3. 退出码被 FAIL/FIXABLE 占掉时，如果这一跑里**同时**有授权类 BLOCKED，
+       必须照 §10.4 念出来并交给控制器裁定 —— 不许让退出码替它闭嘴。
+    """
+    if code == EXIT_ALL_PASS:
+        noise = [check for check, _ in rep.verdicts(SKIP)]
+        print("结论：GATE ACTIVE。提交必须不带 --no-verify；红了就去修文件，不是绕门禁。"
+              + (f"（{', '.join(noise)} 是预期噪声：它既不算通过也不算缺东西，更不授权绕过。）" if noise else ""))
+        return
+    if code == EXIT_BLOCKED:
+        named = "；".join(f"{check}：{detail[:60]}" for check, detail in rep.authorizing())
+        print(f"结论：GATE BLOCKED —— 这台机器缺什么已逐条写明：{named}\n"
+              "只有此时允许 --no-verify，且提交信息要点名 scripts/check_hooks.py 报的这条 BLOCKED"
+              "（docs/OPERATIONS.md 10.4）。SKIP/INFO/FIXABLE 不在这个集合里，它们不是绕过的理由。")
+        return
+
+    fixable = rep.verdicts(FIXABLE)
+    broken = rep.verdicts(FAIL)
+    if broken:
+        print("结论：GATE BROKEN —— 门禁没在跑或被改坏了（上面 FAIL 逐条）。修钩子/配置，不要用 --no-verify 把这条藏起来。")
+    else:
+        print("结论：GATE NOT RUNNABLE HERE —— 这个位置的门禁跑不起来（上面 FIXABLE 逐条）。"
+              "缺的是两条命令就能补上的本地安装，不是这台机器不可用。")
+    if fixable:
+        for check, detail in fixable:
+            print(f"  本地可修：{check} —— {detail}")
+        print("  FIXABLE 这一类**不在 10.4 的授权清单里，不授权 --no-verify**；按上面的命令装完再重跑本脚本。")
+    authorizing = rep.authorizing()
+    if authorizing:
+        named = "；".join(f"{check}：{detail[:60]}" for check, detail in authorizing)
+        print(f"  另：本次还有 {len(authorizing)} 条**授权类 BLOCKED**（{named}）。"
+              "它按 10.4 是可以授权 --no-verify 的那一类，但当前退出码被 FAIL/FIXABLE 占了 ——"
+              "这种情况要控制器裁定，不要自己拿它当绕过理由。")
+
+
 def main(argv: list[str]) -> int:
     if len(argv) > 1:
         print(f"用法：{argv[0]}（没有别的开关——加一个开关就等于造第二种口径）", file=sys.stderr)
@@ -489,27 +545,7 @@ def main(argv: list[str]) -> int:
     counts = {v: len(rep.verdicts(v)) for v in (PASS, FAIL, FIXABLE, BLOCKED, SKIP, INFO)}
     print(f"\n小计：PASS={counts[PASS]} FAIL={counts[FAIL]} FIXABLE={counts[FIXABLE]} "
           f"BLOCKED={counts[BLOCKED]} SKIP={counts[SKIP]} INFO={counts[INFO]} → exit {code}")
-    if code == EXIT_ALL_PASS:
-        noise = [check for check, _ in rep.verdicts(SKIP)]
-        print("结论：GATE ACTIVE。提交必须不带 --no-verify；红了就去修文件，不是绕门禁。"
-              + (f"（{', '.join(noise)} 是预期噪声：它既不算通过也不算缺东西，更不授权绕过。）" if noise else ""))
-    elif code == EXIT_BLOCKED:
-        named = "；".join(f"{check}：{detail[:60]}" for check, detail in rep.authorizing())
-        print(f"结论：GATE BLOCKED —— 这台机器缺什么已逐条写明：{named}\n"
-              "只有此时允许 --no-verify，且提交信息要点名 scripts/check_hooks.py 报的这条 BLOCKED"
-              "（docs/OPERATIONS.md 10.4）。SKIP/INFO/FIXABLE 不在这个集合里，它们不是绕过的理由。")
-    else:
-        fixable = rep.verdicts(FIXABLE)
-        broken = rep.verdicts(FAIL)
-        if broken:
-            print("结论：GATE BROKEN —— 门禁没在跑或被改坏了（上面 FAIL 逐条）。修钩子/配置，不要用 --no-verify 把这条藏起来。")
-        else:
-            print("结论：GATE NOT RUNNABLE HERE —— 这个位置的门禁跑不起来（上面 FIXABLE 逐条）。"
-                  "缺的是两条命令就能补上的本地安装，不是这台机器不可用。")
-        if fixable:
-            for check, detail in fixable:
-                print(f"  本地可修：{check} —— {detail}")
-            print("  FIXABLE 这一类**不在 10.4 的授权清单里，不授权 --no-verify**；按上面的命令装完再重跑本脚本。")
+    _print_conclusion(rep, code)
     return code
 
 
