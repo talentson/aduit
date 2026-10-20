@@ -629,7 +629,17 @@ vi.mock('../../../api', async (importOriginal) => {
 - [ ] **Step 3: 跑绿**：`npx vitest run` → 0 failed。若仍有红，逐条判"测试错还是实现错"，每条保留/改动的理由写报告。**不许**用 `.skip`/删断言/改期望值凑绿；**不许**为了绿给组件加可选链（那会把契约错误藏进运行时容错）。
 
 - [ ] **Step 4: N67 的类型与文档**
-- `frontend/src/api/knowledge.ts:131` 今天写的是 `api.post<{ indexed: number; status: string }>`。后端真实返回是 `app/api/knowledge.py:1113-1120`：`{**counts, "indexed": counts["written"], "status": status}`，`counts` = `{requested, written, collection_count, mismatch}`（已实测，别改口说 `indexed` 不存在——它是 `written` 的同义别名，注释里写着保留原因）。**N67(a) 的实际危害是前端类型只拿到 2/5 个字段**：`mismatch`/`collection_count` 在类型上不可见，于是"没核对上"这个结论前端读不到。补齐这 4 个字段 + `status` 的取值集合（`ok`/`empty`/`unverified`/失败时非 2xx），并写明 503 走 `unavailable` 信封（Phase 2 的 `VectorUnavailable`）。
+- `frontend/src/api/knowledge.ts:131` 今天写的是 `api.post<{ indexed: number; status: string }>`。后端真实返回是 `app/api/knowledge.py:1113-1120`：`{**counts, "indexed": counts["written"], "status": status}`，`counts` = `{requested, written, collection_count, mismatch}`（已实测，别改口说 `indexed` 不存在——它是 `written` 的同义别名，注释里写着保留原因）。**N67(a) 的实际危害是前端类型只拿到 2/5 个字段**：`mismatch`/`collection_count` 在类型上不可见，于是"没核对上"这个结论前端读不到。补齐这 4 个字段 + `status` 的取值集合。**取值的真话（两处纠正，都记在台账）**：
+`app/services/knowledge_service.py:80-108` 的 `reindex_status()` 会返回**四个**值
+`ok` / `empty` / `unverified` / `mismatch`（控制器先前写"只有三个"是因为 grep 窗口 `-A14` 只扫到
+docstring 前三条 bullet，没看到 `:106-107` 的 `return "mismatch"`）。而调用方
+`app/api/knowledge.py:1093` 的分流条件是 `mismatch > 0 or collection_count < 0` ——
+**这两个条件正好覆盖 `mismatch` 与 `unverified` 两种状态**，所以 **2xx 上只可能看见 `ok` 或 `empty`**
+（控制器第一版改写把 `unverified` 也留在 2xx 集合里，是同一个截断毛病的第二次，由 Task 3 修复轮的实现者指出、
+控制器复测 `:1093` 后更正）。类型里四个值都列上仍然对（那是同一个函数的取值域），但必须写明
+"成功分支只会出现 `ok`/`empty`，读到 `unverified`/`mismatch` 的那条路必然是 503"，
+否则以后有人写 `if (status === 'mismatch')` 去读成功响应就是一段 TS 抓不到的死代码。
+并写明 503 走 `unavailable` 信封（Phase 2 的 `VectorUnavailable`，`data` = `{service, requested, written, collection_count, mismatch, status}`，**没有** `indexed`）。
 - `frontend/src/api/bid-review.ts:101` 的 `/bid-review/records` 响应补 `truncated: boolean`，并给 `total` 写上"下界"语义（Phase 2 Task 5 收口时后端就是这么定义的）。
 - `docs/API_DOMAINS.md:105` 那一行补响应形状与 503 语义（"空结果 ≠ 索引可用"）。
 - `docs/KNOWN_GAPS.md` 的 N67 标 ✅（附 `npx tsc --noEmit` 与后端 `:1113-1120` 的字段对照证据）。

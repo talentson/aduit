@@ -42,12 +42,23 @@ const { mockKnowledgeGraphAPI, mockMessage } = vi.hoisted(() => {
 })
 
 // 手写常量对象的 mock 会在真实 API 加方法时静默漏掉它（本文件 16 条红的根因：
-// knowledgeGraphAPI.getRelationTypes 真实存在于 src/api/knowledge.ts:270，
+// knowledgeGraphAPI.getRelationTypes 真实定义在 `src/api/knowledge.ts`，
 // 而这里的 mock 只有 getGraph/search 两个键，vi.mock 又把整个 barrel 替换掉了，
-// 于是组件 KnowledgeGraph.tsx:98 那次调用打成 undefined → TypeError 炸掉整棵树）。
-// 改成从真实模块派生：真实导出里每个函数都得到一个 vi.fn() stub，测试需要断言的那几个
-// 再用 hoisted mock 覆盖回去 —— 这样 API 面增删不会再把组件调用打成 undefined，
-// "API 加了一个方法"从此在结构上不可能再产出 `not a function` 这一类整页崩。
+// 于是组件里那次调用打成 undefined → TypeError 炸掉整棵树）。
+// 改成从真实模块派生：真实导出是清单，测试需要断言的那几个再用 hoisted 实例覆盖回去 ——
+// 这样 API 面增删不会再把组件调用打成 undefined，"API 加了一个方法"从此在结构上
+// 不可能再产出 `not a function` 这一类整页崩。
+//
+// **这个循环到底做了什么，按导出种类说清（评审 R31-2，别再凭一句顺口话理解它）**：
+//   - 对象型导出（`knowledgeGraphAPI`、`knowledgeAPI`、…、以及 `api` 这个 axios 实例）：
+//     逐个键遍历，**是函数的键**换成 `vi.fn()` 桩，非函数属性原样保留。
+//     副作用要如实写明：`api` 也被摊成了一个桩袋，它的 `.get/.post` 一律返回 emptyPayload()，
+//     所以任何"从 barrel 里拿 `api` 直接用"的代码在本套件里拿到的不是真客户端。
+//   - **顶层函数型导出**（`subscribeSSE` / `subscribeTaskProgress` / `connectWS`，见 `api/index.ts`）：
+//     走 else 分支**原样穿透，没有被 stub** —— 组件真去调用它们时会开真的 SSE/WebSocket 句柄。
+//     本组件不调它们，所以今天没有影响；但下一个用这个 mock 的文件要自己判断要不要覆盖。
+//   - 桩的默认返回值是各 API 组返回形状的下确界（列表/图谱/关系类型都先给空集），
+//     且**每次调用新建一份**：共用同一个对象的话，谁改了载荷就会串到别的用例上。
 vi.mock('../../../api', async (importOriginal) => {
   const actual = (await importOriginal()) as Record<string, unknown>
   const stubbed: Record<string, unknown> = {}
@@ -88,14 +99,16 @@ vi.mock('../../../api', async (importOriginal) => {
 })
 
 // Mock i18next
+// 字典里**只留本套件的断言真的引用的键**（评审 R31-4/Minor #8）。
+// 上一版还挂着 `searchPlaceholder`/`noData`/`nodeDetail`/`noMatch` 四条死键：它们让这份
+// mock 看起来像在描述组件，实际上没有任何用例读到 —— 读代码的人会照着它推断"页面上有这些文字"，
+// 而 `translations[key] || key` 的兜底又会把没列出的键渲染成原始 key，两边都不报错。
+// 要加断言就同时加键；不在这里维护一份"页面文案大全"。
 const mockT = (key: string) => {
   const translations: Record<string, string> = {
     'knowledge.graph.title': '知识图谱',
     'knowledge.graph.subtitle': '可视化审计知识关系',
     'knowledge.graph.settings': '设置',
-    'knowledge.graph.searchPlaceholder': '搜索节点...',
-    'knowledge.graph.noData': '暂无数据',
-    'knowledge.graph.nodeDetail': '节点详情',
     'knowledge.graph.nodeId': '节点ID',
     'knowledge.graph.nodeName': '节点名称',
     'knowledge.graph.nodeType': '节点类型',
@@ -105,7 +118,6 @@ const mockT = (key: string) => {
     'knowledge.graph.action': '行为',
     'knowledge.graph.fund': '资金',
     'knowledge.graph.loadFailed': '加载知识图谱失败',
-    'knowledge.graph.noMatch': '未找到匹配的节点',
     'knowledge.graph.searchFailed': '搜索失败',
     'common.search': '搜索',
     'common.refresh': '刷新',
@@ -148,7 +160,11 @@ const mockEdges = [
   { src: '3', dst: '2', type: '涉及', weight: 1 },
 ]
 
-const mockStats = { entities: 3, relations: 2, types: 3, orphan_entities: 0 }
+// stats 的数字**故意不与 mockNodes/mockEdges 的长度相同**（评审 R31-6）：
+// entities=3=len(nodes)、relations=2=len(edges) 时，"统计卡显示 3"这条断言分不出
+// 组件是**透传 data.stats**（`KnowledgeGraph.tsx:116`）还是在**自己数节点** ——
+// 一旦后端改成"stats 与节点数不一致"（分页/抽样都会这样），这条断言就再也守不住任何东西。
+const mockStats = { entities: 7, relations: 5, types: 4, orphan_entities: 1 }
 
 const graphPayload = (nodes = mockNodes, edges = mockEdges, stats = mockStats) => ({ nodes, edges, stats })
 
@@ -230,24 +246,29 @@ describe('KnowledgeGraph Page', () => {
       })
     })
 
-    it('应该正确渲染节点', async () => {
+    it('应该把返回的图谱数据消费进统计卡', async () => {
       const { container } = render(<KnowledgeGraph />)
       await waitFor(() => {
         expect(mockKnowledgeGraphAPI.getGraph).toHaveBeenCalled()
       })
-      // 节点画在 canvas 上，DOM 里查不到节点名 —— 可核对的是渲染载体在场，
-      // 以及返回的 nodes 真的进了统计（实体数 3），说明数据被组件消费了。
+      // canvas 是无条件渲染的（`KnowledgeGraph.tsx:565`），这一行只证明"渲染载体在场"，
+      // **不要把它读成节点被画出来了** —— 节点画在 canvas 里，DOM 查不到（评审 R31-5）。
+      // 真正有判别力的是下面这条：mockStats.entities=7 而 mockNodes 只有 3 个，
+      // 显示 7 才证明组件透传的是 data.stats，显示 3 就是在自己数节点（R31-6）。
       expect(container.querySelector('canvas')).not.toBeNull()
       const entityStat = screen.getByText('实体').parentElement as HTMLElement
       await waitFor(() => {
-        expect(within(entityStat).getByText('3')).toBeInTheDocument()
+        expect(within(entityStat).getByText('7')).toBeInTheDocument()
       })
     })
 
-    it('应该显示节点类型标签', async () => {
+    it('应该显示类型图例', async () => {
       render(<KnowledgeGraph />)
       await waitFor(() => {
-        // 类型图例来自组件里的 NODE_TYPE_CONFIG，mockNodes 的三个类型都在图例内
+        // 这三条打的是**图例卡**：它无条件映射组件里的 NODE_TYPE_CONFIG
+        // （`KnowledgeGraph.tsx:593-598`），与 mockNodes 里放了什么类型无关 ——
+        // 所以这条测的是图例在场，**不是**"节点的类型标签被正确渲染"（评审 R31-1）。
+        // 真要绑定节点数据的路径在实体搜索 → 实体详情那条用例里。
         expect(screen.getByText('法规')).toBeInTheDocument()
         expect(screen.getByText('案例')).toBeInTheDocument()
         expect(screen.getByText('人员')).toBeInTheDocument()
@@ -376,17 +397,22 @@ describe('KnowledgeGraph Page', () => {
 
   describe('mock 形状守卫', () => {
     it('真实 API 的每个方法在 mock 上都仍是函数（本任务 16 条红的复现判据）', async () => {
-      const mocked = (await import('../../../api')) as {
-        knowledgeGraphAPI: Record<string, unknown>
-      }
-      const actual = (await vi.importActual('../../../api')) as {
-        knowledgeGraphAPI: Record<string, unknown>
-      }
-      // 正向：真实模块是清单，清单上每个函数都得在 mock 上有一个函数 ——
-      // 这条红了就说明有人又把手写常量对象塞回来了（getRelationTypes 那次就是这么崩的）。
-      for (const key of Object.keys(actual.knowledgeGraphAPI)) {
-        expect(typeof actual.knowledgeGraphAPI[key], `真实 knowledgeGraphAPI.${key}`).toBe('function')
-        expect(typeof mocked.knowledgeGraphAPI[key], `mock knowledgeGraphAPI.${key}`).toBe('function')
+      const mocked = (await import('../../../api')) as Record<string, unknown>
+      const actual = (await vi.importActual('../../../api')) as Record<string, unknown>
+      // 守的是**全部导出组**，不只 knowledgeGraphAPI（评审 R31-3）：
+      // 只圈一组的话，"补全 knowledgeGraphAPI、把 knowledgeAPI 整个删掉"的手写 mock 能同时骗过两条守卫，
+      // 而本组件自己就调 `knowledgeAPI.ask`（`KnowledgeGraph.tsx:472`）—— 那正是 N91 记的隔壁文件那一族。
+      // 只比"真实值是函数"的键（Minor #12）：真实模块哪天加一个非函数常量，
+      // 这条守卫不该因为"它不是函数"而红。
+      const groups = Object.entries(actual).filter(([, members]) => members && typeof members === 'object')
+      expect(groups.length, 'barrel 里一个对象型导出组都没解析出来，守卫等于没跑').toBeGreaterThan(0)
+      for (const [group, members] of groups) {
+        const mockGroup = mocked[group] as Record<string, unknown> | undefined
+        expect(mockGroup, `mock 里整组 ${group} 不见了`).toBeTruthy()
+        for (const [key, value] of Object.entries(members as Record<string, unknown>)) {
+          if (typeof value !== 'function') continue
+          expect(typeof (mockGroup as Record<string, unknown>)[key], `mock ${group}.${key}`).toBe('function')
+        }
       }
     })
 
