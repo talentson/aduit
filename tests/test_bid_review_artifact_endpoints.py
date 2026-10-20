@@ -470,16 +470,20 @@ async def test_records_aggregate_reads_full_review_from_the_database(
     ids = {i.get("id") for i in data["items"]}
     assert {"fr-20261020000001", "fr-20261020000002"} <= ids, "库里播的全流程记录没进聚合视图"
     assert cpr_id in ids, "串标/合规结论那侧的读路径回归了"
-    assert data["total"] == len(data["items"]) or data["total"] >= len(data["items"])
+    # 修掉恒真式（评审 F-5#2）：`total == len(items) or total >= len(items)` 后半句把前半句
+    # 包住了，任何值都过。这里给得出实际的数：2 条 full_review + 1 条 compliance = 3。
+    assert data["total"] == 3, f"聚合视图的 total 不是三类来源的条数之和: {data['total']}"
+    assert len(data["items"]) == 3, f"page_size=100 时不该有条目被切掉: {len(data['items'])}"
 
 
-async def test_records_aggregate_is_bounded_and_honest(
+async def test_records_aggregate_shows_every_seeded_full_review(
     client: TestClient, auth_headers: dict[str, str]
 ) -> None:
-    """聚合视图的产物侧上限（`_AGGREGATE_CAP=500`）：501 条时视图只含 500 条，且不是无限读。
+    """25 条播种 → 聚合视图 25 条都在（这是"没漏条目"的判据，不是上限判据）。
 
-    过去 `dict.values()` 有多少给多少；落库后上限必须存在（服务层的
-    `MAX_PAGE_SIZE=200` 是端点级的，这里按页循环取到 cap）。
+    原名 `test_records_aggregate_is_bounded_and_honest` 的名字与 docstring 讲的是"501 条时
+    视图只含 500 条"，但这条用例播 25 条断 25 条 —— 名字与判据不符（评审 F-5#3）。
+    触顶那一半另有一条用例（`test_records_aggregate_caps_at_500_and_says_so`）。
     """
     refs = [f"fr-2026102000{i:04d}" for i in range(1, 26)]
     await _seed_full_review(refs)
@@ -487,6 +491,38 @@ async def test_records_aggregate_is_bounded_and_honest(
     items = r.json()["data"]["items"]
     got = [i for i in items if str(i.get("id", "")).startswith("fr-2026102000")]
     assert len(got) == 25, f"25 条播种应当全部出现在视图里: {len(got)}"
+
+
+async def test_records_aggregate_caps_at_500_and_says_so(
+    client: TestClient, auth_headers: dict[str, str], caplog: pytest.LogCaptureFixture
+) -> None:
+    """**`_AGGREGATE_CAP=500` 那条分支今天第一次被测**（评审 F-5#3）：播 501 条 →
+    视图只含 500 条，且 `app/api/bid_review.py` 的 `_load_full_review_payloads` 那条
+    `logger.warning` 必须出现 —— "只看到最近 500 条"不许被读成"一共就这些"。
+
+    取数走端点已有的路径（`_load_full_review_payloads` 内部按页调 `list_artifacts`，
+    页长被服务层的 `MAX_PAGE_SIZE=200` 夹住，所以 501 条要三页才取满 500）。
+    为了让用例好写而去改生产上限是不做的（评审点名的另一条）。
+    """
+    import logging
+
+    refs = [f"fr-20261020{i:06d}" for i in range(1, 502)]
+    await _seed_full_review(refs)
+
+    with caplog.at_level(logging.WARNING, logger="audit.api.bid_review"):
+        r = client.get(f"{BR}/records", params={"page": 1, "page_size": 100}, headers=auth_headers)
+    assert r.status_code == 200, r.text[:200]
+    data = r.json()["data"]
+    fr_items = [i for i in data["items"] if str(i.get("id", "")).startswith("fr-20261020")]
+    assert len(fr_items) == 100, f"本页就是 page_size 条: {len(fr_items)}"
+    assert data["total"] == 501, (
+        f"`total` 必须是库里真实的条数 501，而不是被上限夹过之后交出去的 500 —— "
+        f"把截断读成完整正是这条用例要防的（实测 total={data['total']}）"
+    )
+    assert data["truncated"] is True, f"触顶没有在响应里说出口: {data.get('truncated')}"
+    assert "只取了最近 500 条" in caplog.text, (
+        f"触顶没有留痕: {caplog.text[-400:]}"
+    )
 
 
 async def test_delete_full_review_record_hard_removes_the_row(
@@ -1033,6 +1069,72 @@ async def test_batch_readers_return_404_for_an_unknown_handle(
         r = client.get(path, headers=auth_headers)
         assert r.status_code == 404, f"{path} → {r.status_code} {r.text[:200]}"
         assert "no-such-batch" in r.text
+
+
+# ─── 修复轮 F-5#5：把服务层的循环断开 —— 裸 SQL 直接数表 ───
+
+
+async def test_raw_sql_count_sees_what_the_endpoints_wrote(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """端点测试的 DB 判据以前**全部**经过服务层 `get_artifact`（`_fetch_row`），
+    对服务层自己的谓词是循环的（评审 F-5#5）。这里用**裸 SQL** 数行，谁都不借。
+
+    判据形状：三条端点各写一行（compliance_result / full_review / report）之后，
+    `SELECT count(*) FROM bid_review_artifacts` 必须正好看到 3 行，
+    且 `kind`/`ref_id`/`status` 这些**谓词层**的值直接从表里读出来。
+    """
+    from sqlalchemy import text
+
+    cc = client.post(f"{BR}/compliance/check", json={"project_name": "裸SQL对照"}, headers=auth_headers)
+    assert cc.status_code == 200, cc.text[:200]
+    cc_id = cc.json()["data"]["check_id"]
+    fr = client.post(f"{BR}/records", json={"project_name": "裸SQL对照"}, headers=auth_headers)
+    assert fr.status_code == 200, fr.text[:200]
+    fr_id = fr.json()["data"]["id"]
+    rp = client.post(
+        f"{BR}/reports", json={"title": "裸SQL对照报告", "content": "正文"}, headers=auth_headers
+    )
+    assert rp.status_code == 200, rp.text[:200]
+    rp_id = rp.json()["data"]["id"]
+
+    async with get_container().database().session() as session:
+        total = int(await session.scalar(text("select count(*) from bid_review_artifacts")))
+        per_kind = {
+            str(row[0]): int(row[1])
+            for row in (
+                await session.execute(
+                    text("select kind, count(*) from bid_review_artifacts group by kind")
+                )
+            ).all()
+        }
+        handles = {
+            str(row[0])
+            for row in (
+                await session.execute(
+                    text(
+                        "select ref_id, kind from bid_review_artifacts"
+                        " where kind in ('compliance_result','full_review','report')"
+                    )
+                )
+            ).all()
+        }
+        stored_status = {
+            str(row[0]): str(row[1])
+            for row in (
+                await session.execute(
+                    text("select ref_id, status from bid_review_artifacts")
+                )
+            ).all()
+        }
+
+    assert total == 3, f"裸 SQL 数出来的行数不是 3: {total} / {per_kind}"
+    assert per_kind == {"compliance_result": 1, "full_review": 1, "report": 1}, per_kind
+    assert {cc_id, fr_id, rp_id} == handles, "表里的 ref_id 与三条响应给的句柄不是同一批"
+    # status 走词表（F-4b）之后，这三条端点写进去的值也必须是词表内的，而且确实是表里那一列
+    assert stored_status[fr_id] == "pending", f"登记的记录在表里的 status 不是 pending: {stored_status[fr_id]}"
+    assert stored_status[rp_id] == "completed"
+    assert stored_status[cc_id] == "completed"
 
 
 def test_no_module_level_dict_is_left_as_storage() -> None:

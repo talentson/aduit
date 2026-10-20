@@ -1058,13 +1058,19 @@ async def _load_full_review_payloads(
             break
         collected.extend(payload_of(row) for row in rows)
         page += 1
-    if total > len(collected):
+    limited = collected[:cap]
+    # 触顶判据是"库里的条数 > 本次真的交出去的条数"。写成 `total > len(collected)` 会漏：
+    # 按页取数会一次多取一页（501 条时 collected 攒到 600 才停），600 > 501 为假，
+    # 于是**截断了却不留痕**（第一次被测出来，见 tests/test_bid_review_artifact_endpoints.py::
+    # test_records_aggregate_caps_at_500_and_says_so）。
+    truncated = total > len(limited)
+    if truncated:
         logger.warning(
             "审查记录聚合视图里的 full_review 只取了最近 %d 条（库里该类共 %d 条）",
-            len(collected),
+            len(limited),
             total,
         )
-    return collected[:cap], total
+    return limited, total
 
 
 @router.get("/records", summary="审查记录列表")
@@ -1079,16 +1085,33 @@ async def list_records(
     （`bid_review_artifacts`，kind=full_review）。Phase 2 Task 5B 之后这个列表
     **不再读进程内存**，重启后照样能列出来；两侧各自的上限见 `_AGGREGATE_CAP`
     与 `list_findings(limit=500)`。
+
+    **响应里的 `truncated` 只说 full_review 那一侧**（它按页取、可能触 `_AGGREGATE_CAP`）。
+    结论那一侧同样是 `limit=500` 截着取，但今天既不比较总数也不置旗标 —— 别把
+    `truncated: false` 读成"整个视图一条没少"。补那一侧要先决定 `total` 的口径
+    （库里真实数 vs 视图可示数），登记在案，不在本次修复轮里顺手改。
     """
     all_records: list[dict] = []
     for kind in _RECORD_KINDS:
         rows = await list_findings(session, module=_MODULE, kind=kind, limit=500)
         all_records.extend(legacy_payload(r) for r in rows)
-    full_reviews, _ = await _load_full_review_payloads(session)
+    full_reviews, full_review_total = await _load_full_review_payloads(session)
     all_records.extend(full_reviews)
     all_records.sort(key=lambda x: x.get("created_at", ""), reverse=True)
     start = (page - 1) * page_size
-    return _ok(items=all_records[start:start + page_size], total=len(all_records), page=page, page_size=page_size)
+    # `total` 是"库里共有多少条"，不是"这次交出去多少条"。以前这里是
+    # `total=len(all_records)`，而 all_records 里的 full_review 那一侧被 `_AGGREGATE_CAP`
+    # 夹过 —— 501 条时响应会报 `total=500`，把**截断**说成**完整**，正是本函数 docstring
+    # 立誓要防的那件事。截断与否另外用 `truncated` 明说（新增键，不动既有键）。
+    truncated = full_review_total > len(full_reviews)
+    total = len(all_records) + max(0, full_review_total - len(full_reviews))
+    return _ok(
+        items=all_records[start : start + page_size],
+        total=total,
+        page=page,
+        page_size=page_size,
+        truncated=truncated,
+    )
 
 
 @router.post("/records")
@@ -1300,7 +1323,8 @@ def _report_download_response(report_id: str, report: dict) -> Response:
     非字符串走 `str()`、文件名 `f"{title}.txt"` 经 `quote()` 后放进
     `filename*=UTF-8''…`。对照用例
     `test_download_bytes_match_the_pre_migration_renderer` 把改前的实现原样抄了一份当参照，
-    覆盖 字符串 / dict / 只有 summary / 非字符串 四种报告形状，而不是只断"能下载"。
+    覆盖 **六种**报告形状（中文字符串正文 / dict 正文 / 只有 summary / list 正文 /
+    非字符串正文 / 标题含需百分号编码的字符与空格），而不是只断"能下载"。
     """
     title = report.get("title", f"审查报告-{report_id}")
     content = report.get("content") or report.get("summary") or ""
