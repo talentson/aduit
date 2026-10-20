@@ -203,3 +203,12 @@ def reset_global_state():
         reset_guard()
     except Exception:
         pass
+    # N66（Phase 2 Task 5B）：`app/core/knowledge_init._global_initializer` 是模块级单例，
+    # 而"已经播种过了"这个判据（`KnowledgeInitializer._initialized`）挂在**实例**上。
+    # 上面已经把 engine/container 换成新临时库了，却没人把这个实例丢掉，于是同一进程里
+    # **第二条**走 `client` fixture 的用例拿到一个空的临时库、lifespan 直接跳过播种，
+    # 断言照样全绿（实测：`/api/v1/knowledge/stats` 的 total 第一条 >0、第二条 ==0）。
+    # 这里刻意不包 try/except —— 播种复位失败必须让套件红，静默跳过就是本条缺陷的成因。
+    from app.core.knowledge_init import reset_global_initializer
+
+    reset_global_initializer()
