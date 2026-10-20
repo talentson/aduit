@@ -442,3 +442,71 @@ $ .venv/Scripts/python.exe -c "print('hi')"                      → hi
 在这台机器的 bash 上，`env` 配**相对路径**的 Windows 可执行文件会什么都不跑还回 0 ——
 "命令成功了"而实际什么都没执行，正是本任务要消灭的形状。临时改环境请用行内形式
 `VAR=value .venv/Scripts/python.exe …`，或者写绝对路径。
+
+---
+
+## 9. CI 的本机镜像：`scripts/ci_local.py`（Phase 3 Task 2）
+
+`.github/workflows/main-ci.yml` 608 行、10 个 job，**从来没有 runner 跑过**（本仓无远端、本机无
+docker）。这一节回答的是"CI 会跑什么、在这台机器上跑出来是什么结论"，一条命令即可复核。
+
+### 9.1 怎么用
+
+```bash
+.venv/Scripts/python.exe -X utf8 scripts/ci_local.py --list           # 看清单（不执行任何东西）
+.venv/Scripts/python.exe -X utf8 scripts/ci_local.py --list --json     # 同一份清单的机器可读形状
+.venv/Scripts/python.exe -X utf8 scripts/ci_local.py --job code-quality
+.venv/Scripts/python.exe -X utf8 scripts/ci_local.py --job security-scan   # 今天 exit 1（真红）
+```
+
+`--job` 的名字只能是 YAML 里的 10 个 job 名之一；**YAML 那边每个 job 的检查类 run 步骤现在就是
+一行 `python -X utf8 scripts/ci_local.py --job <name>`**，所以 CI 与本机会得出同一结论。
+
+### 9.2 退出码口径（与 `prove_pg_readiness.py` / `prove_migration_paths.py` 一致）
+
+| 码 | 含义 | 注意 |
+|---|---|---|
+| 0 | 没有阻断性 FAIL、也没有 BLOCKED | 只有 `blocking=False` 的步骤失败时也返回 0（镜像 YAML 的 `continue-on-error`），输出里会写 `FAIL(非阻断)` 并进小计 |
+| 1 | 至少一条**阻断性** FAIL | 这就是 CI 会红的地方 |
+| 3 | 没有 FAIL，但有 BLOCKED | **不是绿灯**：缺什么已逐条写在输出里 |
+| 2 | 用法错误（job 名不在清单里） | |
+
+### 9.3 本机今天的实测结论（2026-10-20）
+
+| job | 本机结论 | 原因 |
+|---|---|---|
+| `code-quality` | ruff / mypy / check_type_debt 三条 PASS；`ruff format --check` 非阻断 FAIL（403/413 文件待重排）；install 镜像 BLOCKED → **exit 3**（见 KNOWN_GAPS N82） | 格式化基线未建立 |
+| `frontend-checks` | eslint PASS（0 errors / 259 warnings）、tsc PASS、`npx vitest run` **FAIL** → **exit 1** | vitest 是 Phase 3 Task 2 **新增**的检查，红归 Task 4 |
+| `security-scan` | pip-audit **FAIL**（`Found 149 known vulnerabilities in 8 packages`）、bandit **FAIL**（2 处 HIGH B324）、safety BLOCKED（没装）、install 镜像 BLOCKED → **exit 1** | N79 / N81 |
+| `unit-tests` | 4 条全 BLOCKED → **exit 3**，pytest 一条都没跑 | 它的 PostgreSQL 是 `localhost:5432` 的 service 容器，本机没有（R4 / N80） |
+| `integration-tests` | schema gate / 两条 pytest / 起服务 = BLOCKED；新增的 `prove_migration_paths.py` 实跑后按子脚本的三态映射成 BLOCKED → **exit 3** | 同上；PG 停着 |
+| `repo-hygiene` | PASS → **exit 0** | `git diff --staged --name-only` + `main-ci.yml` 那份黑名单正则 |
+| `docker-build` / `deploy-staging` / `deploy-production` / `generate-changelog` | 全部 BLOCKED → **exit 3**，且**从不执行任何命令**（`argv=None`） | 本机无 docker、无 AWS 凭据、无 release 事件；本地绝不跑部署/公网（契约测试钉住这条） |
+
+### 9.4 两个必须知道的开关
+
+* **PG 复测开关**：`CI_LOCAL_PG_URL=postgresql+asyncpg://audit_test:…@127.0.0.1:5433/…`
+  会让 `unit-tests` / `integration-tests` 的可达性探针与注入的 `DATABASE_URL` 一起改指本机
+  临时实例（8.2 起法）。不设时默认指 CI 那套 `localhost:5432`，本机就是 BLOCKED。
+  **本脚本永远不自己去起 PostgreSQL，也永远不降回 SQLite 报 PASS。**
+* **git 的 `safe.directory`**：`_job_env()` 给每个子进程注入
+  `GIT_CONFIG_COUNT=1 / GIT_CONFIG_KEY_0=safe.directory / GIT_CONFIG_VALUE_0=*`。
+  这不是形式主义：同一台机器、同一个 `git.EXE`，实测去掉这三个变量后
+  `git diff --staged --name-only` 返回 **rc=129**（`error: unknown option 'staged'` —— 因为
+  仓库根本没能被认下来），注入后 **rc=0**。也就是说没有这句注入，`repo-hygiene` 在本机就是
+  一条假红。脚本**从不写全局 git 配置**，也从不把 git 调用失败记成 PASS。
+
+### 9.5 跑完会留下什么
+
+`bandit -o bandit-report.json`（`main-ci.yml` 的 artifact 路径，同名保留）与
+`type-annotation-debt.md`（原来是 `… | tee`，本机由脚本落盘）会写在仓库根，
+**两者都不在 `.gitignore` 里**：提交前确认 `git status` 里没有它们。
+`integration-tests` 会调 `scripts/prove_migration_paths.py`，它只在
+`C:/Users/admin/backups/` 下建一次性库，`data/audit.db` 全程只读（脚本自己打印首尾 md5 对比）。
+
+### 9.6 改哪一边
+
+改 CI 会跑什么 = 改 `scripts/ci_local.py` 的 `STEPS`。YAML 里不该再出现测试命令本体；
+`tests/test_ci_local_contract.py` 钉住两件事：两边的 job 键集合相等、部署类 job 的每条 step
+`argv is None`。step 名里的 `(:NN)` 是**改造前**的 YAML 行号，只当溯源用，行号漂了不会变红。
+
