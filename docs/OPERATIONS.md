@@ -926,3 +926,67 @@ Task 3 主交付那次则相反 —— `fix end of files` 当场改写了 `docs/
 `docs/KNOWN_GAPS.md`、把提交拦下，重新 `git add` 之后第二次提交才过（取证见
 `.superpowers/sdd/2026-10-20-phase3-landing-readiness/task-3-report.md` §4(a)）。
 **这两件事合起来才是本节该说的话：改写即失败，失败之后是补 `git add`，不是绕门禁。**
+
+---
+
+## 11. 备份的可验证性：`scripts/verify_backup.py`（Phase 3 Task 6 / KNOWN_GAPS N22）
+
+"有备份"此前等于"我记得拷过"。这一节把它变成一条命令能校验的东西。脚本**严格只读**：
+绝不写目标目录、绝不打印任何文件内容（`pre-scrub-dotenv`、`pre-scrub-secret_key` 这类
+文件只按哈希校验、按名字出现在输出里）；哈希流式分块 4 MiB，633 MB 的 bundle 也不整读进内存。
+
+### 11.1 那一条命令
+
+```
+cd D:\工作\audit
+.venv/Scripts/python.exe -X utf8 scripts/verify_backup.py --root "C:/Users/admin/backups/audit-2026-10-17"
+# NAS 挂上之后，加 --nas-dir "Z:/audit-2026-10-17"（不给时默认探测占位挂载点 Z:/<备份集名>）
+```
+
+校验口径按真实备份里那份清单定（实测）：`<sha256><双空格><相对路径><可选 " (括注)">`、
+CRLF；同时接受 GNU 二进制模式 `<hash> *<path>`。逐行判据与用例一一对应，
+见 `tests/test_verify_backup.py`（10 条，全 `tmp_path`，不碰仓库状态/网络/`data/audit.db`）。
+
+### 11.2 PASS / FAIL / BLOCKED 在这里各是什么意思
+
+- **退出码**：`0` 全部 PASS；`1` 至少一项 FAIL；`3` 没有 FAIL 但有 BLOCKED。
+  与 9.2 的三态同口径；**本脚本没有 2/4 态**，别与 6.2/8.3 的 `verify_audit_chain.py`
+  四态混读。
+- **PASS**：清单条目与磁盘文件逐字节一致；第三副本存在且逐项一致；台账自检
+  （声明==实发，沿用 `prove_pg_readiness.py` 的 `check_ledger_complete` 模式）通过。
+- **FAIL**：改一个字节、缺 `SHA256SUMS.txt`（**缺清单判 FAIL，不是跳过**——验不了的
+  备份不是备过的备份）、磁盘有而清单无（"备份只备了一半"）、清单有而磁盘无、
+  清单行解析不了、NAS 可达但第三副本缺项/不符。
+- **BLOCKED**：NAS 探测不可达（只按 `Path.exists()` 判定，绝不按 `net use` 的 GBK
+  中文文本判定），输出点名缺的前置并给出 11.4 的占位挂载命令。
+
+只有 FAIL=0 且 `nas_third_copy` 行 PASS 时，才允许对外说「已备份」。
+
+### 11.3 今天（2026-10-21）的真实档位实测
+
+`--root C:/Users/admin/backups/audit-2026-10-17` 实跑 **exit 1**：
+`小计: PASS=5 FAIL=213 BLOCKED=1`。唯一入清单的 `all-refs-final.bundle`
+（633,490,855 字节）逐字节验证 **PASS**；其余 213 个文件（含 `all-refs.bundle`、
+`pre-scrub-full.bundle`、`working-tree.patch`、`untracked/` 全树）**不在清单里，内容
+未经任何校验**——按 N97 入账，不许用"我记得都拷了"盖过去。完整 223 行输出见
+`.superpowers/sdd/2026-10-20-phase3-landing-readiness/task-6-report.md` §3。
+
+### 11.4 NAS 第三副本：BLOCKED 与挂载步骤（占位，无任何口令入库）
+
+本机 `net use` 空表、无 Z: 盘，`nas_third_copy` 如实 BLOCKED。挂载步骤（运维在
+交互终端执行，**口令绝不写进本仓任何文件、脚本、计划任务或本文档**）：
+
+```
+net use Z: \\NAS-HOST\audit-backup /user:<账号> <口令：当场输入>
+.venv/Scripts/python.exe -X utf8 scripts/verify_backup.py --root "C:/Users/admin/backups/audit-2026-10-17" --nas-dir "Z:/audit-2026-10-17"
+```
+
+（`NAS-HOST`/`audit-backup` 是占位符，拿到真实 NAS 主机名与共享名后替换。）
+`--nas-dir` 指向的目录里第三副本逐项哈希一致，`nas_third_copy` 才转 PASS。
+
+### 11.5 语义限定（读结论前先读这段）
+
+verify_backup 的 PASS 证明的是**清单所描述那份快照的内容完整性**（"2026-10-17 的
+字节没变"），**不证明存在新鲜的备份**：清单之后拷进去的文件会 FAIL，但"该拷而未拷"
+它不回答。快照之后仓库又前进了几十个提交——是否现在重打一份 bundle 并生成完整清单，
+是运维的决定（按 N98 挂账；本任务刻意没有自己跑 `git bundle`）。
