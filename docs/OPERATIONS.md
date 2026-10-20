@@ -780,80 +780,117 @@ PROBE_COMMIT_EXIT=1        # 提交没有发生，HEAD 未移动
 `Exit 0` —— 完整输出（含 10.1 两条对照、红的拒绝、绿的提交、`--all-files` 的真实结论）记在
 `.superpowers/sdd/2026-10-20-phase3-landing-readiness/task-3-report.md`。
 
-### 10.6 `pre-commit run --all-files` 今天会红；而 `scripts/` 的存量**按文件**决定要不要挡你
+### 10.6 什么会挡你：按文件说（2026-10-21 修复轮 2 重测）
 
-先分开两件事：`--all-files` 是**存量体检**，钩子（`hook-impl`）是**逐提交、逐文件**的判据。
-`--all-files` 今天红是事实（2026-10-21 只读复测）：
+先分开两件事：`--all-files` 是**存量体检**，钩子（`hook-impl`）是**逐提交、逐暂存文件**的判据。
+本节只管后者 —— "我这次提交会不会被挡"。
 
-```bash
-.venv/Scripts/python.exe -X utf8 -m pre_commit run --all-files            # 会改写文件，别随便跑
-.venv/Scripts/python.exe -X utf8 -m ruff check --output-format=json scripts/   # 只读，取的是同一份事实
+#### 机制：钩子改写了你的文件，这次提交就是 Failed（与退出码无关）
+
+`.venv/Lib/site-packages/pre_commit/commands/run.py:205-210`（pre-commit 4.7.0，逐字）：
+
+```python
+        # if the hook makes changes, fail the commit
+        files_modified = diff_before != diff_after
+
+        if retcode or files_modified:
+            status = 'Failed'
 ```
 
-红全部落在存量上：~~ruff 在 `scripts/` 报 **591** 条~~（**Task 5 已清零**，2026-10-21 实测
-`ruff check scripts/` = All checks passed；591 里 21 条 invalid-syntax 是 `target-version=py311`
-造成的假错，其余为机械项与 29 条真 F821，见 N88(c) 收口注记），另有
-bandit 2 处 HIGH（N81）、pip-audit 149 条（N79）、`check-yaml` 3 个 `kubernetes/*.yaml` 多文档、
-`check-json` 在 `frontend/.eslintrc.json` 解析失败、`detect-private-key` 命中
-`tests/test_security.py` 的私钥形状夹具。**不许**为了让它好看而收窄
-`.pre-commit-config.yaml` 的 `files:` 或删守卫 —— ruff 那笔存量已由 Phase 3 Task 5 清完（N88(c)），
-其余各条仍在账上（N81/N79）。
+同一件事在 `:235` 又写了一遍：`return files_modified or bool(retcode), diff_after`。
+**所以"会被改写、但会放行"这一档根本不存在** —— 钩子只要动了文件，pre-commit 就把那条守卫判成
+Failed、提交不发生。本仓 ruff 那条额外带 `--exit-non-zero-on-fix`（`.pre-commit-config.yaml:31`），
+那是**第二重**，不是唯一的一重；就算某条改写型钩子自己回 0，`files_modified` 这一重照样红。
 
-#### 一句被 R27 判为错的旧话
+#### 今天实测：三件事分别挡什么（HEAD `ba32d55`，Task 5 落地之后）
 
-本节原先写"逐提交的门禁只看这次改的文件，因此这批存量不会挡正常提交"。**这句不成立**：
-门禁确实只看暂存的文件，但它是**按文件**逐个交给 ruff 的 —— 一个带存量硬项的文件被暂存，
-那次提交就被这个文件挡住。`--fix` 修不掉的项（`F821` 未定义名 29 条、`invalid-syntax` 21 处、`E722`
-bare-except 5 条、`UP035`/`UP031` 这类要人判断的改写 30 条，另加 `B007`/`E701`/`E702`/`E741`/`I001` 等）
-会让钩子既**改写你的文件**又**回非零**：
-
-* ruff 带 `--fix` ⇒ 它先把该文件里**能自动修的那部分**改掉（改动落在你的工作区，超出你这次的意图）；
-* 剩下的硬项 ⇒ `exit 1` ⇒ 提交被拒。
-
-**而 ruff 的 FAIL 不是 10.4 那张表里的任何一条 BLOCKED，所以它不授权 `--no-verify`。**
-政策上今天没有"合法的"第三条路：既不能绕，也不能靠 `--fix` 把硬项洗掉。
-
-> **Task 5 收口注记（2026-10-21 实测）**：上面这段描述的时点是 `scripts/` 尚有 591 条的现状。
-> Task 5 已把它清到 0（含 29 条 F821 真 bug、24 条 UP035、11 条 B007、5 条 E722 等逐条判修，
-> 无 noqa、无删文件），并把门禁口径 `ruff check app/ tests/ alembic/` 扩成
-> `app/ tests/ alembic/ scripts/`（`scripts/ci_local.py` 的 `code-quality` ruff 步骤）——
-> **今天起 `scripts/` 里的文件没有任何 ruff 硬项可挡**；下面的"22 个文件"名单随之作废，
-> 保留仅为历史取证。重测口径用上面那条只读命令（现应回 All checks passed）。
-
-2026-10-21 实测的分布（`.venv/Scripts/python.exe -X utf8 -m ruff check --output-format=json scripts/`，
-按 `fix` 字段与 `fix.applicability` 分类）：591 条里 **449 条**有 safe 修复、**34 条**只有 unsafe 修复、
-**108 条根本没有修复**。有硬项因而**会挡提交的文件是 22 个**（另有 47 个文件只有可自动修的项，
-暂存它们时钩子会改写但会放行）：
+1. **ruff（`files: ^(app|tests|scripts)/`）：今天一条都不挡。**
+   `ruff check scripts/` 与 `ruff check app/ tests/ alembic/ scripts/` 都是 `All checks passed!`
+   （exit 0，2026-10-21 实测）。也就是：**既没有"修不掉的硬项"文件，也没有"只有可自动修项"的文件**
+   —— ruff 这一路今天没有任何东西可改写，也没有任何东西可硬挡。
+2. **两条会改写的卫生守卫才是今天的"挡提交"集合。**
+   `fix end of files` 会改写 **130** 个、`trim trailing whitespace` **31** 个、两者合并 **158** 个
+   （`git ls-files` 共 814 个文件，其中 805 个是 `types: [text]` 的文本文件；两条同时命中 3 个）。
+   暂存这 158 个之一 ⇒ 钩子改写它 ⇒ `- files were modified by this hook` ⇒ **Failed ⇒ 提交不发生**；
+   但它**不要求你改代码**，见下一节的两个动作。分布（按顶层目录）：
 
 ```
-scripts/seed.py 28 条硬项（0 条可自动修）        scripts/build_sft_dataset.py 19
-scripts/ollama_check.py 6    scripts/quick_start.py 6    scripts/scan_dependencies.py 6
-scripts/scheduled/daily_quality_inspection.py 6
-scripts/check_knowledge_consistency.py 4  scripts/import_d_new_folder.py 4
-scripts/reorganize_services.py 4        以及 14 个 1-3 条的（generate_ait_dataset.py、
-import_all_audit_docs.py、validate_audit_rules.py、verify_bank_pdf.py、…）
+frontend 51   .trae 27   docs 11   test_reports 10   data 8   document_versions 8
+(仓根) 6   monitoring 6   scripts 5   tests 5   knowledge_base 4   kubernetes 3
+archive 2   examples 2   .devcontainer/.github/.planning/alembic/app/audit_data/
+deploy/rectification_data/static/test_data 各 1
 ```
 
-（名单会随 Task 5 的推进变，重测就是上面那条只读命令。）
+   `app|tests|scripts` 那 11 个点名（逐条实测哪一条守卫命中）：
+   `fix end of files` 命中 8 个 —— 缺结尾换行的 `tests/test_api.py`、`scripts/dev_start.bat`、
+   `scripts/verify/verify_integration.py`；末尾多一个空行的 `app/api/document.py`、
+   `tests/test_knowledge_rag.py`、`tests/test_parse_offload.py`（多 4 行）、
+   `tests/test_vector_wiring.py`，以及以 CRLF 空行收尾的 `tests/test_vector_reindex.py`；
+   `trim trailing whitespace` 命中 3 个 —— `scripts/start_all_services.bat`、
+   `scripts/start_production.sh`、`scripts/stop_service.bat`。
+   **测量办法**（本轮**没有**跑 `--all-files`，那会改写工作区）：把两条钩子的**已安装实现**
+   （`~/.cache/pre-commit/repo59ellusv/pre_commit_hooks/{end_of_file_fixer,trailing_whitespace_fixer}.py`）
+   对每个 tracked 文件的**临时副本**跑一遍，仓库文件一个没动 —— 判据与钩子实跑同源，
+   `types: [text]` 也按同一规则（前 1024 字节含 NUL 即跳过）模拟。
+3. **判定型守卫的存量红（要人改代码，改写救不了）**：`check-yaml` 3 个 `kubernetes/*.yaml` 多文档
+   （`yaml.safe_load` 复现 `ComposerError: expected a single document in the stream`）、
+   `check-json` 在 `frontend/.eslintrc.json`（`JSONDecodeError: Expecting property name enclosed in
+   double quotes: line 2 column 3 (char 4)`）、`detect-private-key` 命中 `tests/test_security.py`
+   的私钥形状夹具、`bandit` 2 处 HIGH B324（N81）；pip-audit 149 条（N79，在 CI 不在钩子）。
+   **暂存到这些文件就是硬挡**，重新 `git add` 也过不去，只能改文件或按下面的决定规则走。
 
-#### 运维决定规则（碰到那 22 个文件之一时只有两条路；Task 5 后该名单已清空，规则保留备新硬项）
+#### 钩子改写了我的文件：两个动作（不是 `--no-verify`）
 
-1. **先清那个文件**：把它的硬项按 Phase 3 Task 5 / N88(c) 的口径修干净再提交 —— 默认走这条。
-   只改你因手的部分可以接受（"这次顺带把 seed.py 的 28 条 F821 清了"是正常 diff，不是越界）。
+1. `git add <被改写的那些文件>` —— 修正已经在**工作区**里了，钩子改的正是你要提交的那份内容；
+2. 再 `git commit`（**不带 `--no-verify`**）—— 同一批守卫这次 `Passed`。
+
+本轮实测的一次红（探针 `docs/_hook_rewrite_probe.md`，一行尾随空白；不带 `--no-verify`，HEAD 未移动）：
+
+```
+fix end of files.........................................................Passed
+trim trailing whitespace.................................................Failed
+- hook id: trailing-whitespace
+- exit code: 1
+- files were modified by this hook
+
+Fixing docs/_hook_rewrite_probe.md
+```
+
+随后重新 `git add` 该文件、按同一批守卫重跑：`trim trailing whitespace....Passed`、
+`fix end of files....Passed`、整体 exit 0 —— 第 2 步一定过得去。探针当场 `git reset HEAD` + `rm`，
+没有留下提交，也没有绕过任何一次钩子。
+**改写型的 Failed 不是 10.4 那张表里的任何一条 BLOCKED**，所以它不授权 `--no-verify`；
+它授权的动作只有一个：重新 `git add`。
+
+#### 两句先后被推翻的话（数字的出处与时间）
+
+* "逐提交的门禁只看这次改的文件，因此这批存量不会挡正常提交" —— 被 **R27** 判为错
+  （2026-10-21 修复轮 1）：门禁按**文件**判，一个带硬项的文件被暂存就挡住那次提交。
+* "另有 47 个文件只有可自动修的项，暂存它们时钩子会改写**但会放行**" —— 被 **R33(a)** 判为错（本轮）：
+  机制不存在（见本节第一段），而且那组 **69 / 47 / 22** 的数是 **Task 5 落地之前**量的
+  （当时 `ruff check --output-format=json scripts/` 报 591 条 = 449 条有 safe 修复 + 34 条只有
+  unsafe 修复 + 108 条没有修复；其中 22 个文件带修不掉的硬项、47 个文件只有可自动修的项）。
+  Task 5 已把 `scripts/` 清到 0（N88(c) 收口注记），**今天的实况是上面那一组**：
+  ruff 可挡 0 条、改写型集合 158 个文件。旧数字留在这里只为取证，不许再当成"今天的状态"引用。
+
+#### 运维决定规则（保留，用于未来重新出现的硬项）
+
+1. **先清那个文件**：按 Phase 3 Task 5 / N88(c) 的口径把那条判据在它里面清干净再提交 —— 默认走这条。
+   顺带改动可以接受（"这次把 X.py 的 F821 清了"是正常 diff，不是越界）。
 2. **控制器显式批准的例外**：只有这一条能让你带着硬项提交，而且它**不是** `--no-verify` 的授权：
-   要提交就得由控制器当场裁定并写进提交信息（点名是哪个文件、哪几条硬项、批准人、为什么这一轮不清）。
+   要提交就得由控制器当场裁定并写进提交信息（点名文件、硬项、批准人、为什么这一轮不清）。
    没有这样一条裁定，就把红当成"该修文件"的信号，而不是障碍。
 
-把"暂存区里混进一个未清理的文件"当成常态去放宽钩子（收窄 `files:`、加 `exclude:`、
-`--no-verify`）是把 N18 刚收口的洞重新挖开，本任务之后不再接受。
+把"暂存区里混进一个未清理的文件"当成常态去放宽钩子（收窄 `.pre-commit-config.yaml` 的 `files:`、
+加 `exclude:`、或 `--no-verify`）是把 N18 刚收口的洞重新挖开，本任务之后不再接受。
 
-#### 为什么 c82c7af / 583fa87 / a7b735b 这三条不带 `--no-verify` 也能过
+#### 为什么最近的提交（含本轮这几条）不带 `--no-verify` 也能过
 
-**不是因为门禁不看 `scripts/`，是因为它们碰的正好是已合规的那一小撮。**实测
-（`git show --stat` + 只读 ruff）：`c82c7af` 改 `scripts/ci_local.py` 与
-`tests/test_ci_local_contract.py`；`583fa87` 改 `scripts/prove_migration_paths.py`、
-`tests/test_migration_idempotent_replay.py`、`docs/KNOWN_GAPS.md`；`a7b735b` 改的是前端两个
-`src/api/*`、一份 `KnowledgeGraph.test.tsx` 与两份文档 —— 这几个 Python 文件
-`ruff check` 回 `All checks passed!`（2026-10-21 复测，5 个文件一起跑），
-而 `tests/` 与 `app/` 两个目录整体存量是 0。换句话说：**逐提交门禁今天能放行，
-靠的是"没人暂存那 22 个文件"，不是靠任何豁免**。谁暂存了，就被挡 —— 那是设计行为。
+**不是门禁不看 `scripts/`，也不是任何豁免：是暂存的文件恰好不在上面两个集合里**
+（既不是那 158 个改写型文件之一，也没有判定型硬项）。本轮交付前把四个交付文件
+（`docs/OPERATIONS.md`、`docs/KNOWN_GAPS.md`、`scripts/check_hooks.py`、`tests/test_check_hooks.py`）
+逐个用同一套只读判据核过：都不在改写集合里，`ruff check` 也回 `All checks passed!`。
+Task 3 主交付那次则相反 —— `fix end of files` 当场改写了 `docs/OPERATIONS.md` 与
+`docs/KNOWN_GAPS.md`、把提交拦下，重新 `git add` 之后第二次提交才过（取证见
+`.superpowers/sdd/2026-10-20-phase3-landing-readiness/task-3-report.md` §4(a)）。
+**这两件事合起来才是本节该说的话：改写即失败，失败之后是补 `git add`，不是绕门禁。**
