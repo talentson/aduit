@@ -29,6 +29,13 @@ PG 专属用例只在给了 PG 目标库时跑（见 `_pg_url()`），SQLite 上
 目标库：**只允许一次性库**。用例会把 `audit_events`（以及有 `audit_seq_counter` 时连它
 一起）清空后重写，所以 `TEST_PG_DATABASE_URL` 指向的库必须是可丢弃的，绝不要指向
 `data/audit.db` 或任何有真实留痕的库（本仓的 dev 库 md5 门禁见 docs/KNOWN_GAPS.md N71）。
+两侧用例**都自带目标库**（`_pg_database()` / `_sqlite_database(tmp_path)`），不读容器：
+容器今天指向哪一边，取决于谁来跑套件、CI 的 job 是哪一种，把这层不确定性引进来就会出现
+"在 CI 的 PG job 上跑 SQLite 对照用例"这种当场红的形状。
+另：brief Step 3 给的 `_is_pg()` 片段是 `get_settings(_env_file=None)`，实测
+`TypeError: get_settings() got an unexpected keyword argument '_env_file'`
+（`app/core/config.py:627` 是 `@lru_cache` 包住的零参函数，构造参数透传到不到里面那层
+`Settings()`）—— 本文件不需要这个判断，所以那段替代品也没留。
 """
 
 from __future__ import annotations
@@ -41,7 +48,6 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.core.container import get_container
 from app.infrastructure.audit_models import AuditEvent
 from app.infrastructure.database import Base, Database
 from app.services.chain_audit import (
@@ -72,18 +78,23 @@ def _pg_url() -> str | None:
     return None
 
 
-def _is_pg() -> bool:
-    """当前容器指向的是不是 PG（决定 SQLite 对照用例是否要跑）。
+def _sqlite_database(tmp_path) -> Database:
+    """本文件自己的 SQLite 目标库（临时目录里一个全新文件）。
 
-    brief 里那支 `_is_pg()` 写的是 `get_settings(_env_file=None)`，实测直接
-    `TypeError: get_settings() got an unexpected keyword argument '_env_file'`
-    （`app/core/config.py:627` 是被 `@lru_cache` 包住的零参函数，构造参数只透传到
-    里面的 `Settings()` 那一层，传不进去）。这里读容器当下真正生效的那份 settings：
-    跑过 `isolated_settings` 之后它就是那条临时 SQLite。
+    为什么不复用 `isolated_settings` + 容器：那样这三条对照用例的引擎**取决于容器指向**，
+    CI 的 PG job（`DATABASE_URL=postgresql+…`）会把它们变成"在 PG 上跑 SQLite 对照"而当场红。
+    自己建 Database 之后，两侧对照用例都是"自带目标库、自带口令形状"，跑什么引擎与
+    环境变量无关，也不可能有碰 `data/audit.db` 的余地。
     """
-    from app.core.config import get_settings
-
-    return get_settings().database_url.startswith("postgresql")
+    settings = Settings(
+        _env_file=None,
+        env="test",
+        database_url=f"sqlite+aiosqlite:///{tmp_path / 'chain_concurrency.db'}",
+        secret_key=SECRET,
+        llm_provider="mock",
+        debug=False,
+    )
+    return Database(settings)
 
 
 needs_pg = pytest.mark.skipif(
@@ -184,32 +195,38 @@ async def test_next_event_seq_rollback_returns_the_number_on_pg() -> None:
     assert after == 4, f"被回滚的那次分配把号吃掉了：下一个号是 {after}（应为 4）"
 
 
-async def test_next_event_seq_rollback_returns_the_number_on_sqlite(isolated_settings) -> None:  # noqa: B008 - pytest 依赖注入写法
+async def test_next_event_seq_rollback_returns_the_number_on_sqlite(tmp_path) -> None:
     """同一条分配语句在 SQLite 上必须给出同样的数字（两引擎共用一支脚本）。"""
-    db = get_container().database()
-    await _wipe(db)
-    got, after = await _allocate_three_then_rollback_one(db)
+    db = _sqlite_database(tmp_path)
+    try:
+        await _wipe(db)
+        got, after = await _allocate_three_then_rollback_one(db)
+    finally:
+        await db.close()
 
     assert got == [1, 2, 3], got
     assert after == 4, f"被回滚的那次分配把号吃掉了：下一个号是 {after}（应为 4）"
 
 
-async def test_next_event_seq_creates_its_own_counter_row(isolated_settings) -> None:  # noqa: B008 - pytest 依赖注入写法
+async def test_next_event_seq_creates_its_own_counter_row(tmp_path) -> None:
     """计数器行不存在时自己补一行（`create_all` 建的新库没有迁移里那句 INSERT）。
 
     这一条刻意把 `next_event_seq()` 与迁移解耦：库里只有一张**空的** `audit_seq_counter`
     时也必须从 1 开始，而不是 `scalar_one()` 找不到行而炸。
     """
-    db = get_container().database()
-    await _wipe(db)
-    async with db.transaction() as session:
-        first = await next_event_seq(session)
-        second = await next_event_seq(session)
-        stored = (
-            await session.execute(
-                text("select value from audit_seq_counter where name = 'audit_events'")
-            )
-        ).scalar()
+    db = _sqlite_database(tmp_path)
+    try:
+        await _wipe(db)
+        async with db.transaction() as session:
+            first = await next_event_seq(session)
+            second = await next_event_seq(session)
+            stored = (
+                await session.execute(
+                    text("select value from audit_seq_counter where name = 'audit_events'")
+                )
+            ).scalar()
+    finally:
+        await db.close()
 
     assert (first, second) == (1, 2), (first, second)
     assert int(stored) == 2, stored
@@ -299,30 +316,33 @@ async def test_rolled_back_audit_write_does_not_stick_the_pg_sequence() -> None:
     assert seq_name is None, f"seq 仍挂着序列 {seq_name!r}"
 
 
-async def test_rolled_back_audit_write_leaves_no_seq_gap_on_sqlite(isolated_settings) -> None:  # noqa: B008 - pytest 依赖注入写法
+async def test_rolled_back_audit_write_leaves_no_seq_gap_on_sqlite(tmp_path) -> None:
     """同一支四步脚本在 SQLite 上必须同样成立（不得因为改到 PG 而把 SQLite 做差）。
 
     SQLite 侧这条不是"对照着好看"：改完之后两个引擎走的是**同一条**分配语句
     （`UPDATE … RETURNING`），所以它是新实现的主要回归防线，而不是旧行为的存档。
     `needs_pg` 的跳过理由指向的就是这里。
     """
-    assert not _is_pg(), "本条是 SQLite 对照用例，容器指向 PG 时应走 needs_pg 那两条"
-    await _wipe(get_container().database())
-    log = ChainAuditLogger(secret=SECRET)
+    db = _sqlite_database(tmp_path)
+    try:
+        await _wipe(db)
+        log = ChainAuditLogger(secret=SECRET)
 
-    async with get_container().database().transaction() as session:
-        await log.log(session, action="a1", username="u")
-        await log.log(session, action="a2", username="u")
+        async with db.transaction() as session:
+            await log.log(session, action="a1", username="u")
+            await log.log(session, action="a2", username="u")
 
-    async with get_container().database().session() as session:
-        await log.log(session, action="a3-rolled-back", username="u")
-        await session.rollback()
+        async with db.session() as session:
+            await log.log(session, action="a3-rolled-back", username="u")
+            await session.rollback()
 
-    async with get_container().database().transaction() as session:
-        await log.log(session, action="a4", username="u")
+        async with db.transaction() as session:
+            await log.log(session, action="a4", username="u")
 
-    async with get_container().database().session() as session:
-        seqs, report = await _read_chain(session)
+        async with db.session() as session:
+            seqs, report = await _read_chain(session)
+    finally:
+        await db.close()
 
     assert seqs == [1, 2, 3], f"SQLite 上回滚消费掉了号：{seqs}"
     assert report["ok"] is True, report
@@ -450,7 +470,7 @@ async def test_wiping_rows_but_keeping_the_counter_is_a_reportable_chain_head_on
     assert report["broken_at"] == 3, report
 
 
-async def test_concurrent_chain_writes_verify_ok_on_sqlite(isolated_settings) -> None:  # noqa: B008 - pytest 依赖注入写法
+async def test_concurrent_chain_writes_verify_ok_on_sqlite(tmp_path) -> None:
     """同一支 8 路并发脚本在 SQLite 上也要全绿（新分配器不能把 SQLite 做差）。
 
     要说清楚它**证明不了**什么：SQLite 是单写者库，并发写由库自己排成一条队，
@@ -458,12 +478,14 @@ async def test_concurrent_chain_writes_verify_ok_on_sqlite(isolated_settings) ->
     的作用；它守的是"分配语句与两趟 flush 在 SQLite 上同样成立、且不比改前差"。
     数据库级串行化那一半只能由上面那条 PG 用例证明。
     """
-    assert not _is_pg(), "本条是 SQLite 对照用例"
-    db = get_container().database()
-    await _wipe(db)
-    seqs_written = await asyncio.gather(*(_write_one(db, i) for i in range(CONCURRENCY)))
-    async with db.session() as session:
-        seqs, report = await _read_chain(session)
+    db = _sqlite_database(tmp_path)
+    try:
+        await _wipe(db)
+        seqs_written = await asyncio.gather(*(_write_one(db, i) for i in range(CONCURRENCY)))
+        async with db.session() as session:
+            seqs, report = await _read_chain(session)
+    finally:
+        await db.close()
 
     assert sorted(seqs_written) == list(range(1, CONCURRENCY + 1)), seqs_written
     assert seqs == list(range(1, CONCURRENCY + 1)), f"链上不连续：{seqs}"

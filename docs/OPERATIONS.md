@@ -289,6 +289,38 @@ Task 6A 交出去时注定是 `3`：F 组（链的空洞与并发）归 6B。读
 小计: PASS=0 FAIL=1 BLOCKED=6     退出码 1
 ```
 
+### 8.4b Task 6B 之后：F 组已经变成实测，还多了一个环境变量（2026-10-20）
+
+上面 8.4 那份是 **6A 的历史快照**，两处数字今天已经不一样，别照抄：
+
+* `alembic check` 的日志不再出现 `audit_events_seq_seq`（迁移 `2026_10_20_audit_seq_allocation`
+  把 `audit_events.seq` 的 SERIAL 默认值与序列摘掉了 —— 实测 psql：
+  `column_default` 为空、`pg_get_serial_sequence('audit_events','seq')` 返回 NULL、
+  `information_schema.sequences` 里 `audit_events%` 剩 0 条），只剩 `query_stats_id_seq`；
+* `domain_table_count` 从 17 → **18**（新增 `audit_seq_counter`），下限 15 不变；
+* 原先两条 BLOCKED（`chain_rollback_leaves_no_seq_gap(N46)`、
+  `chain_concurrent_writes_verify_ok`）现在是真跑真判的 PASS，全量小计
+  `PASS=17 FAIL=0 BLOCKED=0`、**exit 0**（改前是 `PASS=15 FAIL=0 BLOCKED=2`、exit 3）。
+  F1 无残迹（外层事务回滚，实测库内行数 `8 → 8`），F2 要 8 个事务真并发提交，
+  所以与 B 组一样受 `--allow-destructive` 管；不给旗标时 F2 仍是 BLOCKED（不是 skip）。
+
+链本身在 PG 上的并发/回滚行为还有一批 pytest 用例（`tests/test_chain_concurrency.py`），
+它们靠第三个变量找目标库，**同样只许指向一次性库**：
+
+```bash
+cd <仓库根>
+./pgsql/bin/createdb.exe -w -h 127.0.0.1 -p 5433 -U audit_test audit_6b_mig < /dev/null
+export TEST_PG_DATABASE_URL="postgresql+asyncpg://audit_test:$(tr -d '\r\n' < "$PGHOME/pgpass")@127.0.0.1:5433/audit_6b_mig"
+DATABASE_URL="$TEST_PG_DATABASE_URL" .venv/Scripts/python.exe -X utf8 -m alembic upgrade head   # 用例要 head 形状（含 audit_seq_counter）
+.venv/Scripts/python.exe -X utf8 -m pytest tests/test_chain_concurrency.py -q -p no:cacheprovider
+# → 10 passed：4 条打到 TEST_PG_DATABASE_URL，6 条各自在 tmp 里新建 SQLite，与 DATABASE_URL 指向无关
+```
+
+`TEST_PG_DATABASE_URL` 取不到时那四条**跳过**（reason 里点名 SQLite 侧已被哪几条用例覆盖）。
+上面第二条命令故意把 `DATABASE_URL` 也指到 PG：这六条 SQLite 对照用例**自带临时库**，
+所以它们在 CI 的 PG job 上同样成立 —— 这一点是实测过的，不是推出来的。
+脚本与用例都绝不把 `data/audit.db` 当目标库。
+
 ### 8.5 收尾（这台机器上留下的东西必须能清干净，见 KNOWN_GAPS N73）
 
 ```bash
