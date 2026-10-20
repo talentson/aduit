@@ -689,6 +689,12 @@ detect-private-key / check-added-large-files / bandit；`ruff-format` 在 manual
 本脚本**刻意不进** `scripts/ci_local.py` 的 STEPS：9.6 的口径是"ci_local 的步骤只能来自
 `main-ci.yml` 的 job"，自己加一条 step 就是发明步骤。它是给运维的，不是给 CI 的判据。
 
+它是"门禁静默不在"的唯一探测器，所以它自己也得有测试 —— `tests/test_check_hooks.py`（R28）钉住
+四件今天只能靠人肉发现的事：新克隆没设 `core.hooksPath` 必须是 FAIL 而不是"可绕过"、包装删掉
+注入行必须被 `wrapper-bytes` 抓住、`.pre-commit-config.yaml` 里提交路径上的守卫 id 集合不许缩小、
+以及索引忙只能记 SKIP（`rep.authorizing()` 必须为空）。跑法：
+`.venv/Scripts/python.exe -X utf8 -m pytest tests/test_check_hooks.py -q`（11 条、秒级、不联网）。
+
 ### 10.4 `--no-verify` 现在是被禁止的，不是被默认的
 
 规则：**本仓每条提交都必须跑钩子。** Phase 3 之前"每条提交都 `--no-verify`"的批准（裁定 R12）
