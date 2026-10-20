@@ -228,6 +228,14 @@ data/*.db
 
 # Security reports
 security_report.json
+# scripts/ci_local.py 与其镜像命令的产物（Phase 3 Task 2 修复轮 R20：
+# `--job code-quality` 每次往仓根写 type-annotation-debt.md，bandit 写 bandit-report.json，
+# 原先既没 gitignore 也没进 hygiene 黑名单 → `git add -A` 会把它们提交且门禁一声不响）。
+type-annotation-debt.md
+bandit-report.json
+safety-report.json
+# ci_local 的镜像 argv 现在会产出这两份（R19 补回 --cov-report=xml/html），unit-tests 的
+# upload-artifact/codecov 步骤要的就是它们；已在 Testing 段 gitignore，这里只点名不重复。
 
 # === QW-1 v2: R0+ 运行时产物（2026-06-17 增补）===
 data/.secret_key

@@ -15,33 +15,58 @@ run 步骤现在只是一行 `python -X utf8 scripts/ci_local.py --job <name>`�
 退出码（与 `scripts/prove_pg_readiness.py` / `scripts/prove_migration_paths.py` 同口径，
 **三态必须可区分，BLOCKED 绝不能被读成绿灯**）：
 
-    0 = 没有阻断性 FAIL、也没有 BLOCKED
+    0 = 没有阻断性 FAIL，且**检查类**步骤一条 BLOCKED 都没有
     1 = 至少一条**阻断性** FAIL
-    3 = 没有 FAIL，但有 BLOCKED —— 缺什么已逐条写明，这不是绿灯
+    3 = 没有 FAIL，但有 BLOCKED 的**检查类**步骤 —— 缺什么已逐条写明，这不是绿灯
     2 = 用法错误（`--job` 的名字不在 STEPS 里）
+
+步骤分两种（裁定 R15；它替代上一轮记在 KNOWN_GAPS N82 的"runner 上永远不绿"那笔账）：
+  * `provision=False`（默认）= **检查类**，它的 FAIL/BLOCKED 决定退出码。
+  * `provision=True` = **环境准备类的镜像**（apt-get / pip install / npm ci / codecov 上传 /
+    bash 起服务）。这些动作在 CI 上是 runner 在调用本脚本**之前**就做完的，而本机受"不新增/
+    升级依赖"的硬约束只能是 `argv=None` 的 BLOCKED —— 所以它们的 BLOCKED **不参与退出码**，
+    否则 `code-quality` 在 runner 上三条真检查全 PASS 也永远拿不到 0（上一轮实测正是这个形状）。
+    它们照样逐条打印、照样进 `小计`，两边的步骤数仍然可核对；只是不再决定颜色。
+    刻意**没有**做 `--checks-only` 这类开关：那会造出两种方言（R15 已裁）。
 
 非阻断步骤（`blocking=False`）镜像的是 YAML 的 `continue-on-error: true`（`main-ci.yml:78`）：
 失败照样打印 `FAIL(非阻断)` 并进小计，但**不改变退出码** —— GitHub Actions 对
 continue-on-error 步骤就是这么判的，把它算成红灯等于凭空加一道门禁。
 
+"看着像过、其实没有对象"的形状另有专门判定（裁定 R17）：打 `PASS(无对象)`（`NO_OBJECT`）而不是
+`PASS`。`repo-hygiene` 的 `git diff --staged` 在 `actions/checkout` 之后**结构上必定是空索引**，
+所以那条 job 的退出码 0 从来不等于"卫生检查通过了"；runner 侧用
+`--base "$GITHUB_SHA^..$GITHUB_SHA"` 给它一个真对象，本机没有对象时结论行会明说这是空跑
+（KNOWN_GAPS N85）。
+
+可执行性是在 **import 期**按本机解析的（`_module_argv` / `_npx_argv` / `_git_argv`）：同一个提交
+在不同机器上的"可执行步骤数"不同（本机没装 safety → 那条 BLOCKED；runner 装了 → 真跑）。
+`--list --json` 的 `machine_dependent` 段把这件事写成机器可读的声明 —— 步骤数不是跨机器常量（R20）。
+
 本机今天（2026-10-20）的真实结论：
-  * `code-quality` 通过（`ruff format --check` 那条是非阻断 FAIL：基线未建立）。
+  * `code-quality` **退出码 0**：`ruff` / `mypy` / `check_type_debt` 三条真检查 PASS，
+    `ruff format --check` 是非阻断 FAIL（基线未建立），那条 install 镜像 BLOCKED 但是
+    provision（不参与退出码）。上一轮它是 3，就是因为这条规则还没定下来（R15）。
   * `security-scan` **退出码 1** —— `pip-audit` 实测 `Found 149 known vulnerabilities in 8
     packages`（KNOWN_GAPS N79），`bandit -ll` 实测 2 处 HIGH B324（N81），两条都是真红；
     `safety` 本机没装 → BLOCKED（不许拿 pip-audit 顶成第二条判据）。
-  * `unit-tests` / `integration-tests` 整组 BLOCKED —— 它们的 PostgreSQL 是
+  * `unit-tests` / `integration-tests` 整组 BLOCKED（**仍是退出码 3**：BLOCKED 的是检查类步骤，
+    不是 provision）—— 它们的 PostgreSQL 是
     `main-ci.yml:131-144`/`:246-258` 的 service 容器（`localhost:5432`），本机没有；
     **不许降回 SQLite 再报成 PASS**（裁定 R4 / KNOWN_GAPS N80：`.env.test` 全仓无人读，
     `app/core/config.py:403/:412` 只认 `.env`，所以那两个 job 今天跑的一直是默认 SQLite）。
   * `frontend-checks` 的 `npx vitest run` 是 FAIL（基线 16 failed / 55 passed / 1 skipped，
     归 Task 4）。这一条是**本计划新增**的 YAML 步骤，YAML 今天并没有它。
+  * `repo-hygiene` 在空索引下打 `PASS(无对象)`（R17）—— 退出码 0 但结论行不是"检查通过"。
   * `docker-build` / `deploy-staging` / `deploy-production` / `generate-changelog` 全部
     BLOCKED 且**从不执行任何命令**（`argv is None`）—— 本地绝不去跑 docker/aws/kubectl/公网。
 
-已知代价（KNOWN_GAPS N82）：apt-get / pip install / npm ci 这类**环境准备**步骤在 YAML 里保留
-（它们不是检查），但在本脚本里只能是 `argv=None` 的 BLOCKED 镜像 —— 于是 runner 上调用本脚本的
-job 也会拿到退出码 3（"缺东西，没验成"），永远拿不到 0。今天这条流水线没有 runner 能跑，所以
-先把这笔账如实记下，不在这里靠"CI 上特殊处理"把它抹平（那正是本任务要消灭的两套事实）。
+install / apt-get / npm ci / codecov 上传 / bash 起服务这些**环境准备**步骤在 YAML 里保留
+（它们不是检查），在本脚本里按裁定 R15 登记成 `provision=True` 的 `argv=None` 镜像：本机跑不了
+（硬约束禁止装东西），CI 上又已经在调用本脚本之前由 runner 做完了。上一轮把它们的 BLOCKED 也算进
+退出码，于是 `code-quality` 这类 job 在 runner 上恒为 3、永远不绿（那是计划自身的缺陷，KNOWN_GAPS
+N82 记的就是它）；本轮把"provision 的 BLOCKED 不参与判定"定成规则，N82 同时改写成"已裁定的设计
+决定 + 改了什么"。做法是**给步骤加种类字段**，不是加 `--checks-only` 开关（开关=两种方言）。
 
 环境变量注入（裁定 R4 的本机等价物）：`_job_env()` 给 `unit-tests`/`integration-tests` 起的
 每个子进程注入与 YAML job 级 `env:` 同一组变量，其中 `DATABASE_URL` 必须是
@@ -49,6 +74,17 @@ job 也会拿到退出码 3（"缺东西，没验成"），永远拿不到 0。�
 `ValidationError: database_url 必须以 sqlite+aiosqlite:/// 或 postgresql+asyncpg:// 开头`）。
 控制者要把这两个 job 指到本机 5433 的临时实例上复测，只需设
 `CI_LOCAL_PG_URL=postgresql+asyncpg://…@127.0.0.1:5433/…`，探针与注入的 URL 一起跟着走。
+
+Task 1 的 `scripts/prove_migration_paths.py` 作为 `integration-tests` 的一条 step 被调起，它读的是
+**自己那一组环境变量**（裁定 R16：上一轮 `_job_env()` 一个都没导出，于是那条 step 在 CI 上永远
+BLOCKED —— 而脚本的 PG 探测默认端口是 5433，service 容器在 5432，两个数对不上）：
+`PROVE_MIG_PG_URL`（一次性 PG 库，由本脚本的 `_pg_url()` 生成，所以跟着 `CI_LOCAL_PG_URL` 走）、
+`PROVE_MIG_SCRATCH_DIR`（绝对、存在、POSIX 安全的一次性目录，由 `tempfile` 派生）、
+`PROVE_MIG_PYTHON`（= `sys.executable`，脚本自己也是这个默认，导出只是为了让两侧显式同源）。
+它另外两组判据需要**破坏性动作**才能跑（P 组要在一次性库上 drop/create、T 组要一个真目标库），
+本机受"不起 PG / 不碰 data/audit.db"的硬约束**不解锁**，所以只有 runner 上（一次性 service
+容器）才给它 `--allow-destructive` + `PROVE_MIG_TARGET_URL`；本机那条如实 BLOCKED，
+不是 FAIL，也不是绿灯（`_ci_runner_only_args()`）。
 
 子进程一律用 `sys.executable`（谁启动本脚本就用谁的解释器），不碰 PATH 上那个没装本项目
 工具的 3.13 系统解释器；调用 `git` 的步骤注入 `GIT_CONFIG_COUNT/safe.directory`（本仓路径非
@@ -74,9 +110,11 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -89,11 +127,22 @@ PY = sys.executable
 PASS = "PASS"
 FAIL = "FAIL"
 BLOCKED = "BLOCKED"
+# R17：判据**没有对象**时不许读成 PASS（"空索引 + 黑名单 0 命中"= 什么都没验）。
+# 它既不是 FAIL（没有东西被证明是坏的）也不是 BLOCKED（步骤本身跑成了），所以给第四个值，
+# 在退出码口径里与 PASS 同权（不红、不 BLOCKED），但在小计与结论行里单独点名。
+NO_OBJECT = "PASS(无对象)"
 
 EXIT_ALL_PASS = 0
 EXIT_FAIL = 1
 EXIT_USAGE = 2
 EXIT_BLOCKED = 3
+
+# 这四组 job 在本地**永远**只能是 argv=None（裁定 R5 + 契约测试第②条钉住）：部署、镜像、
+# changelog。它们不是 provision（环境准备），所以它们的 BLOCKED 照旧进退出码 —— 本机
+# `--job deploy-production` 就是 exit 3，这是 brief Step 5 验收的形状，不许被 R15 顺手抹平。
+NEVER_MIRRORABLE_JOBS = frozenset(
+    {"docker-build", "deploy-staging", "deploy-production", "generate-changelog"}
+)
 
 # 表数下限的出处：.github/workflows/main-ci.yml:319（`test "$n" -ge 13`）。
 MIN_DOMAIN_TABLES = 13
@@ -104,12 +153,38 @@ DEFAULT_CI_PG_URL = "postgresql+asyncpg://test_user:test_password@localhost:5432
 PG_URL_OVERRIDE_ENV = "CI_LOCAL_PG_URL"
 LOCAL_PG_HINT_PORT = 5433
 
-STEP_TIMEOUT_S = 1800
+# 单步超时必须**小于**它所在 job 的 `timeout-minutes`，否则 runner 会先把整个 job 杀掉，
+# 本脚本这条"判据没跑完就是 FAIL"的口径在 CI 上永远轮不到触发（上一轮一刀切 1800s 就大于
+# 它镜像的 15/20/30 分钟，等于装饰 —— R20）。数值 = YAML 的 timeout-minutes×60 − 120s 余量。
+# 出处（改前坐标）：code-quality:48=15m / frontend-checks:91=15m / unit-tests:129=30m /
+# integration-tests:235=45m / security-scan:327=20m；deploy 类与 repo-hygiene 没有 timeout-minutes。
+_TIMEOUT_MARGIN_S = 120
+DEFAULT_STEP_TIMEOUT_S = 900  # 没有 timeout-minutes 的 job：要么秒回，要么本来就 argv=None
+JOB_TIMEOUT_S: dict[str, int] = {
+    "code-quality": 15 * 60 - _TIMEOUT_MARGIN_S,
+    "frontend-checks": 15 * 60 - _TIMEOUT_MARGIN_S,
+    "unit-tests": 30 * 60 - _TIMEOUT_MARGIN_S,
+    "integration-tests": 45 * 60 - _TIMEOUT_MARGIN_S,
+    "security-scan": 20 * 60 - _TIMEOUT_MARGIN_S,
+    "docker-build": 30 * 60 - _TIMEOUT_MARGIN_S,
+    "deploy-staging": 20 * 60 - _TIMEOUT_MARGIN_S,
+    "deploy-production": 30 * 60 - _TIMEOUT_MARGIN_S,
+}
+STEP_TIMEOUT_S = DEFAULT_STEP_TIMEOUT_S  # 兼容旧名字：schema_gate 内部子进程的缺省上限
 
-# repo-hygiene 的正则原样抄自 main-ci.yml:605，一个字都不改。
+
+def _step_timeout_s(job: str) -> int:
+    return JOB_TIMEOUT_S.get(job, DEFAULT_STEP_TIMEOUT_S)
+
+
+# repo-hygiene 的黑名单：前半组逐字抄自 main-ci.yml:605（一个字没改），后半组是 Phase 3
+# Task 2 修复轮 R20 追加的**本脚本自己的产物** —— `--job code-quality` 往仓根写
+# type-annotation-debt.md，bandit 写 bandit-report.json，原先两边都没挡：`git add -A` 会
+# 把它们提交进去而门禁一声不响。已同时加进 .gitignore（N86 记这笔账的其余半）。
 HYGIENE_PATTERN = (
     r"^(data/uvicorn|data/r.*_output|test_out.*\.txt|data/\.secret_key|data/\.startup_report"
-    r"|test_api\.py|test_analyze\.py|tests_e2e_audit\.py|diagnose_login\.py)"
+    r"|test_api\.py|test_analyze\.py|tests_e2e_audit\.py|diagnose_login\.py"
+    r"|type-annotation-debt\.md|bandit-report\.json|safety-report\.json)"
 )
 
 _ADMIN_PASSWORD_ENV = "DEFAULT_ADMIN_PASSWORD"
@@ -191,6 +266,65 @@ def _mask_url(url: str) -> str:
     return re.sub(r"://([^/@:]+):[^@]+@", r"://\1:***@", url)
 
 
+def _pg_owner(url: str) -> str:
+    """URL 里的用户名就是 owner：CI 是 `test_user`（service 容器的 POSTGRES_USER），
+    本机那台临时实例是 `initdb -U audit_test`。上一轮 `CREATE DATABASE … OWNER test_user`
+    写死，控制者按 OPERATIONS 8.2 用 CI_LOCAL_PG_URL 指到 5433 复测时撞的是
+    `role "test_user" does not exist` —— 那是一条由镜像自己造出来的红（R19）。"""
+    return urlsplit(url).username or "test_user"
+
+
+# ── Task 1 脚本的环境契约（裁定 R16）────────────────────────────
+# scripts/prove_migration_paths.py 读的是它自己那一组环境变量，不是 DATABASE_URL：
+#   PROVE_MIG_PG_URL / PROVE_PG_DATABASE_URL  → P 组的一次性 PG 库（postgresql+asyncpg://…）
+#   PROVE_MIG_TARGET_URL                       → T 组（运维目标库），不给就整组 BLOCKED
+#   PROVE_MIG_PYTHON                           → 跑 alembic 子进程的解释器（默认 sys.executable）
+#   PROVE_MIG_SCRATCH_DIR                      → 一次性 SQLite 副本目录（必须绝对且存在）
+# 它的 PG 探测默认端口是 5433（本机便携实例），service 容器在 5432 —— 只要显式导出
+# PROVE_MIG_PG_URL，那个 5433 的默认值就完全走不到，两边端口对不上的问题也随之消掉。
+PROVE_PG_URL_ENV = "PROVE_MIG_PG_URL"
+PROVE_TARGET_URL_ENV = "PROVE_MIG_TARGET_URL"
+PROVE_PYTHON_ENV = "PROVE_MIG_PYTHON"
+PROVE_SCRATCH_DIR_ENV = "PROVE_MIG_SCRATCH_DIR"
+# 本机默认**不**解锁破坏性动作（不起 PG、不 drop 任何库）；控制者明确要跑 P 组才自己设这个开关，
+# 且必须把 CI_LOCAL_PG_URL 指到一次性库。runner 上 service 容器本来就是一次性的，自动解锁。
+ALLOW_DESTRUCTIVE_ENV = "CI_LOCAL_ALLOW_DESTRUCTIVE"
+
+
+def _destructive_allowed() -> bool:
+    """PG 组的四步会 createdb/dropdb，目标库只允许是**一次性**库（service 容器或明确的 scratch 名）。"""
+    if os.environ.get(ALLOW_DESTRUCTIVE_ENV, "").strip() in {"1", "true", "True"}:
+        return True
+    return os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true"
+
+
+def _prove_scratch_dir() -> str:
+    """给 Task 1 脚本的一次性目录：`tempfile` 派生 → Windows 是 %LOCALAPPDATA%\\Temp、
+    POSIX 是 /tmp，两边都是绝对路径（脚本要求绝对且存在，否则 exit 4）。绝不落在仓库里。"""
+    scratch = Path(tempfile.gettempdir()) / "ci_local_prove_migration"
+    try:
+        scratch.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:  # 建不出来就退回系统临时目录本身（它必然存在）
+        print(f"[warn] 建不出 {scratch}（{type(exc).__name__}），改用 {tempfile.gettempdir()}")
+        return tempfile.gettempdir()
+    return scratch.as_posix()
+
+
+def _prove_migration_args() -> tuple[str, ...]:
+    """`prove_migration_paths.py` 的 argv。
+
+    本机只有 S/X 两组能判（T 组没有目标库、P 组没有可破坏的一次性 PG），脚本因此 exit 3，
+    本 step 按 `_verify_three_state` 映射成 BLOCKED —— 如实的红/缺不靠塞参数抹平。
+    runner 上有 postgres:16 service（一次性容器，POSTGRES_DB=test_db 由它自己建），才给
+    `--allow-destructive` + `PROVE_MIG_TARGET_URL`，让 P/T 两组也有真结论（R16：否则
+    `main-ci.yml` 顶部那句"CI 与本机同一组退出码"就是假话，而这条 step 在 CI 上永远 BLOCKED）。
+    """
+    argv = (PY, "-X", "utf8", str(PROVE_MIGRATION_PATHS))
+    if _destructive_allowed():
+        argv += ("--allow-destructive",)
+    return argv
+
+
 # ─────────────────────────────── 子进程 env（裁定 R4）───────────────────────────────
 def _job_env(job: str) -> dict[str, str]:
     """给本 job 起的每个子进程注入等价 env。
@@ -237,6 +371,15 @@ def _job_env(job: str) -> dict[str, str]:
                 "LLM_FALLBACK_PROVIDER": "mock",
             }
         )
+        # 裁定 R16：`Prove migration paths` 那条 step 调的是 Task 1 的脚本，它只认自己那一组
+        # 环境变量。上一轮这里一个都没导出 → 那条 step 在 CI 上永远 BLOCKED（P 组连不上库、
+        # 还拿 5433 的默认探测去对 5432 的 service 容器）。
+        env[PROVE_PG_URL_ENV] = _pg_url()
+        env[PROVE_PYTHON_ENV] = PY
+        env[PROVE_SCRATCH_DIR_ENV] = _prove_scratch_dir()
+        if _destructive_allowed():
+            # 一次性 service 容器：T 组判的就是这个库（跑在其它检查之后，不影响它们）。
+            env[PROVE_TARGET_URL_ENV] = _pg_url()
     return env
 
 
@@ -301,6 +444,12 @@ class Step:
     argv: tuple[str, ...] | None
     blocking: bool
     requires: str = ""
+    # R15：provision=True 是**环境准备类的镜像**（apt-get / pip install / npm ci / codecov 上传 /
+    # bash 起服务）。它在 runner 上先于本脚本发生、在本机受"不新增依赖"的硬约束跑不了，所以它的
+    # BLOCKED **不参与退出码**（照旧打印、照旧进小计，两边步骤数仍可核对）。检查类步骤保持默认
+    # False —— 它们的 FAIL/BLOCKED 才决定颜色。这不是"只判可执行步骤"的开关：种类登记在数据里，
+    # 只有一种运行方式、一套判定口径。
+    provision: bool = False
 
 
 Verdict = tuple[str, str]
@@ -316,21 +465,32 @@ _NOTES: dict[tuple[str, str], str] = {}
 _ARTIFACTS: dict[tuple[str, str], str] = {}
 
 
-def _verify_hygiene(proc: subprocess.CompletedProcess[str]) -> Verdict:
-    """main-ci.yml:602-608 的等价判据。git 调用失败**绝不记成 PASS**。"""
+def _verify_hygiene(proc: subprocess.CompletedProcess[str], object_desc: str = "暂存区") -> Verdict:
+    """main-ci.yml:602-608 的等价判据。git 调用失败**绝不记成 PASS**。
+
+    R17：`git diff --staged` 在 `actions/checkout` 之后结构上就是空索引，"0 个文件命中黑名单"
+    没有对象可判。那种结局打 `PASS(无对象)`（`NO_OBJECT`）而不是 `PASS`，结论行不会把它算成
+    验证通过；要给对象就用 `--base <rev-spec>`（runner 上比对 `$GITHUB_SHA^..$GITHUB_SHA`）。
+    """
     if proc.returncode != 0:
         tail = (proc.stdout + proc.stderr)[-600:]
         return (
             FAIL,
-            f"git diff --staged 调用失败 (exit {proc.returncode})：判据没跑成就是 FAIL，"
-            f"不许当成“没有文件被暂存”而放绿。输出末段：{tail}",
+            f"git diff 调用失败 (exit {proc.returncode})：判据没跑成就是 FAIL，"
+            f"不许当成“{object_desc}没有文件”而放绿。输出末段：{tail}",
         )
     files = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    if not files:
+        return (
+            NO_OBJECT,
+            f"{object_desc}里 0 个文件 —— 无对象可判：黑名单一条都没撞上，但这一条什么都没验证"
+            "（不是 PASS）。CI 侧要给对象：`--base \"$GITHUB_SHA^..$GITHUB_SHA\"`（R17 / N85）。",
+        )
     regex = re.compile(HYGIENE_PATTERN)
     hits = sorted(f for f in files if regex.match(f))
     if hits:
         return (FAIL, "运行时/脚本产物被暂存（main-ci.yml:606 的黑名单）：" + ", ".join(hits))
-    return (PASS, f"Hygiene OK（暂存 {len(files)} 个文件，无一命中 main-ci.yml:605 的黑名单）")
+    return (PASS, f"Hygiene OK（{object_desc}共 {len(files)} 个文件，无一命中 main-ci.yml:605 的黑名单）")
 
 
 def _verify_three_state(proc: subprocess.CompletedProcess[str]) -> Verdict:
@@ -368,16 +528,21 @@ def schema_gate() -> int:
     admin_dsn = urlunsplit(("postgresql", netloc, parts.path or "/test_db", "", ""))
     gate_dsn = urlunsplit(("postgresql", netloc, "/schema_gate", "", ""))
     gate_url = urlunsplit((parts.scheme or "postgresql+asyncpg", netloc, "/schema_gate", "", ""))
+    # owner 从 URL 的用户名取（R19）：CI 的 service 容器是 `test_user`，本机那台便携实例是
+    # `initdb -U audit_test`。上一轮写死 `OWNER test_user`，控制者按 OPERATIONS 8.2 复测时
+    # 撞的是 `role "test_user" does not exist` → 一条由镜像自己造出来的红。
+    owner_ident = '"' + _pg_owner(_pg_url()).replace('"', '""') + '"'
 
     async def _create_clean_db() -> None:
         conn = await asyncpg.connect(admin_dsn)
         try:
-            try:
-                await conn.execute("CREATE DATABASE schema_gate OWNER test_user;")
-                print("已建干净库 schema_gate（对应 main-ci.yml:313）")
-            except asyncpg.exceptions.DuplicateDatabaseError:
-                # CI 的一次性容器里不会已存在；真存在就不再重跑建库，后面的表数判据照样成立。
-                print("schema_gate 已存在，跳过 CREATE DATABASE（main-ci.yml:312 在 set -e 下会红，这里从宽）")
+            # 先 DROP 再 CREATE（R19，与 Task 1 的 R11 同一条规矩）：N12 这条门禁判的是
+            # "**全新库**跑完整迁移链条"，上一轮遇到 DuplicateDatabaseError 时"从宽"继续，
+            # 等于拿一个**已经迁移过**的库去验"全新库"—— 判据空过的同族病。
+            # `WITH (FORCE)` 要 PostgreSQL 13+（CI 是 postgres:16-alpine，本机便携实例 17.11）。
+            await conn.execute("DROP DATABASE IF EXISTS schema_gate WITH (FORCE);")
+            await conn.execute(f"CREATE DATABASE schema_gate OWNER {owner_ident};")
+            print(f"已建干净库 schema_gate（先 DROP IF EXISTS WITH (FORCE) 再 CREATE，OWNER={owner_ident}）")
         finally:
             await conn.close()
 
@@ -443,6 +608,7 @@ STEPS: dict[str, list[Step]] = {
             None,
             True,
             NO_NEW_DEPS + "（本 job 要的是 main-ci.yml:51-52 的 pip install -e \".[dev]\" 与 safety）",
+            provision=True,  # R15：runner 在调用本脚本之前已经装好了，它的 BLOCKED 不参与退出码
         ),
         Step(
             # 来自 main-ci.yml:59；范围 app/ tests/ alembic/ 是 YAML 注释(:55-57)定的，
@@ -491,6 +657,7 @@ STEPS: dict[str, list[Step]] = {
             None,
             True,
             NO_NEW_DEPS + "（含 frontend/package.json；CI 侧由 actions/setup-node@v4 + npm ci 完成）",
+            provision=True,
         ),
         Step(
             # 来自 main-ci.yml:121。
@@ -525,12 +692,14 @@ STEPS: dict[str, list[Step]] = {
             True,
             "apt-get 是 CI runner 的系统包装（tesseract-ocr/poppler-utils/libgl1…），本机 Windows 没有对应物；"
             "CI 侧由 main-ci.yml:165-174 完成",
+            provision=True,
         ),
         Step(
             "Install Python dependencies (:176-180)",
             None,
             True,
             NO_NEW_DEPS + "（本 job 要的是 pip install -e \".[dev]\" + pytest-json-report）",
+            provision=True,
         ),
         Step(
             # 来自 main-ci.yml:208-218。本机 pytest-cov/pytest-timeout/pytest-xdist 都已安装，
@@ -543,12 +712,15 @@ STEPS: dict[str, list[Step]] = {
             #     conftest 的 reset_global_state 没隔离 data/.secret_key、
             #     data/.generated_admin_password、chromadb_pool，xdist 并行必然竞态与 flaky。
             #     待单例改成可注入后可重开 -n auto。
-            #   * 未带 --cov-report=xml/html：那两份是 codecov 步骤(:220-227)的产物，
-            #     而该步骤本就 fail_ci_if_error: false，缺文件不会红。
+            #   * 未带 --cov-report=xml/html 的旧口径已在修复轮作废：YAML :211-229 仍上传
+            #     coverage.xml / htmlcov/ / .coverage，argv 里没有它们就是**无声丢掉两条 artifact**
+            #     （两处都 not-blocking，红不了，所以丢得看不见）。R19 选的修法是**补回 argv**，
+            #     不是把 YAML 那两个上传步骤标注成失效 —— 因为上传步骤在 YAML 侧本来就不是 ci_local
+            #     能镜像的东西，动它等于动环境准备类步骤。
             "Run unit tests: pytest --cov (:208-218)",
             _module_argv(
                 "pytest", "tests/", "-v", "--cov=app", "--cov-report=term-missing", "--cov-branch",
-                "--tb=short", "--timeout=120", "-n", "0",
+                "--cov-report=xml", "--cov-report=html", "--tb=short", "--timeout=120", "-n", "0",
             ),
             True,
             "pytest 未装（本机已装 pytest 8.4.2 + pytest-cov 4.1.0）",
@@ -557,7 +729,10 @@ STEPS: dict[str, list[Step]] = {
             "Upload coverage to Codecov (:220-227)",
             None,
             True,
-            "codecov 上传需要 CI 服务与出网（且 YAML :227 本就 continue-on-error）；本机不镜像外发上传",
+            "codecov 上传需要 CI 服务与出网（且 YAML :227 本就 continue-on-error）；本机不镜像外发上传。"
+            "它要的 coverage.xml/htmlcov/ 现在由上一条 pytest argv 真的产出（R19 补回），"
+            "不再是「上传步骤还在、产物早已不生成」的哑步骤",
+            provision=True,
         ),
     ],
     # ==================== integration-tests（main-ci.yml:241-356）====================
@@ -567,12 +742,14 @@ STEPS: dict[str, list[Step]] = {
             None,
             True,
             "apt-get 是 CI runner 的系统包装，本机 Windows 没有对应物；CI 侧由 main-ci.yml:272-277 完成",
+            provision=True,
         ),
         Step(
             "Install dependencies (:279-282)",
             None,
             True,
             NO_NEW_DEPS + "（本 job 要的是 pip install -e \".[dev]\"）",
+            provision=True,
         ),
         Step(
             # 来自 main-ci.yml:303-319（bash + psql 的多命令块）。判据本体在上面的
@@ -610,6 +787,7 @@ STEPS: dict[str, list[Step]] = {
             "本机手工复现："
             "`python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1`，"
             "等 /api/_health_ping 就绪后本 job 的 -m slow 那条前置探针即通过",
+            provision=True,
         ),
         Step(
             # 来自 main-ci.yml:346-348。
@@ -621,9 +799,16 @@ STEPS: dict[str, list[Step]] = {
         Step(
             # **本计划新增**（不是 YAML 原有）：Task 1 的 `scripts/prove_migration_paths.py` 在这里
             # 落地 —— Interfaces 里"Consumes Task 1"的落点。Step 4 会把它同时写进 YAML。
-            # 判据：全新 SQLite / data/audit.db 副本 / PG 三条迁移路径 + 表数 >= 13（同一 :319 口径）。
+            # 判据是 Task 1 修复轮之后的**四组**迁移路径（S 全新 SQLite / X 本仓开发库形状的副本 /
+            # T 运维目标库 / P PostgreSQL）+ 表数 >= 13（同一 :319 口径）；上一轮这里写的"三条路径"
+            # 在 `27119bf` 之后已经过期。
+            # 环境契约由 `_job_env("integration-tests")` 导出（R16：PROVE_MIG_PG_URL /
+            # PROVE_MIG_SCRATCH_DIR / PROVE_MIG_PYTHON），本机不解锁破坏性动作 → T/P 两组如实
+            # BLOCKED、子脚本 exit 3 → 本条按 `_verify_three_state` 映射成 BLOCKED（不是 FAIL，
+            # 也不是绿灯）。runner 上 service 容器是一次性的，才加 `--allow-destructive` +
+            # `PROVE_MIG_TARGET_URL`（`_prove_migration_args()`）。
             "Prove migration paths (本计划新增，消费 Task 1 脚本)",
-            (PY, "-X", "utf8", "scripts/prove_migration_paths.py"),
+            _prove_migration_args(),
             True,
             "缺少 scripts/prove_migration_paths.py",
         ),
@@ -636,6 +821,7 @@ STEPS: dict[str, list[Step]] = {
             True,
             NO_NEW_DEPS + "（本 job 要的是 bandit==1.9.4 / pip-audit==2.10.1 / safety；本机 bandit、"
             "pip-audit 已在 .venv，safety 不在）",
+            provision=True,
         ),
         Step(
             # 来自 main-ci.yml:385。**控制器已实测**：本机跑得到，结论是
@@ -679,6 +865,9 @@ STEPS: dict[str, list[Step]] = {
             # 来自 main-ci.yml:602-608：`git diff --staged --name-only` + :605 那份正则。
             # 注意 YAML :604 写作 `… 2>/dev/null || true` —— git 挂了它照样"Hygiene OK"，
             # 本机镜像不继承这个吞错：`_verify_hygiene` 里 git 非 0 直接判 FAIL。
+            # R17：`--staged` 在 checkout 之后**结构上必定是空索引**，所以那条判据常常没有对象；
+            # 空索引打 `PASS(无对象)`（不是 PASS），runner 侧用 `--base "$GITHUB_SHA^..$GITHUB_SHA"`
+            # 让它真判一次（KNOWN_GAPS N85）。
             "Block runtime artifacts (:602-608)",
             _git_argv("diff", "--staged", "--name-only"),
             True,
@@ -781,6 +970,7 @@ _INT_PYTEST = "Run in-process integration tests (:331-333)"
 _LIVE_PYTEST = "Run live-server e2e tests (:346-348)"
 _PROVE_STEP = "Prove migration paths (本计划新增，消费 Task 1 脚本)"
 _HYGIENE_STEP = "Block runtime artifacts (:602-608)"
+_HYGIENE_KEY = ("repo-hygiene", _HYGIENE_STEP)
 _FRONTEND_STEPS = ("Run ESLint (:121)", "Run TypeScript type check (:124)",
                    "Run frontend unit tests: npx vitest run (本计划新增，非 YAML 原有)")
 
@@ -821,13 +1011,24 @@ _PRECONDITIONS[("integration-tests", _PROVE_STEP)] = (_missing_file(PROVE_MIGRAT
 
 
 # ─────────────────────────────── 执行 ───────────────────────────────
-def _argv_text(step: Step) -> str:
-    if step.argv is None:
+def _argv_text(argv: tuple[str, ...] | None) -> str:
+    if argv is None:
         return "<本机不可镜像：无命令>"
-    return " ".join(str(part) for part in step.argv)
+    return " ".join(str(part) for part in argv)
 
 
-def _execute(job: str, step: Step) -> tuple[Verdict, float]:
+def _effective_argv(job: str, step: Step, base: str | None) -> tuple[str, ...] | None:
+    """真正要跑的那条 argv（`--base` 只改 repo-hygiene 那条）。
+
+    打印与执行共用它，否则会出现"命令行显示 --staged、实际跑的是区间 diff"这种
+    输出与动作不一致的形状 —— 那正是本任务要消灭的东西。
+    """
+    if base and (job, step.name) == _HYGIENE_KEY and step.argv is not None:
+        return (step.argv[0], "diff", "--name-only", base)
+    return step.argv
+
+
+def _execute(job: str, step: Step, base: str | None = None) -> tuple[Verdict, float]:
     key = (job, step.name)
     if step.argv is None:
         return ((BLOCKED, step.requires or "<requires 未填：本机不可镜像的东西必须写明缺什么>"), 0.0)
@@ -838,20 +1039,28 @@ def _execute(job: str, step: Step) -> tuple[Verdict, float]:
             # argv 已经建出来时不要把两句拼在一起（否则 unit-tests 会显得像"pytest 没装"）。
             return ((BLOCKED, f"前置不满足：{reason}"), 0.0)
 
+    argv = _effective_argv(job, step, base)
+    verifier = _VERIFIERS.get(key)
+    if base and key == _HYGIENE_KEY:
+        # R17：`--base <rev-spec>` 让 hygiene 判据有对象可判（runner 上 `$GITHUB_SHA^..$GITHUB_SHA`）。
+        verifier = partial(_verify_hygiene, object_desc=f"提交区间 {base} ")
+
     started = time.monotonic()
+    timeout_s = _step_timeout_s(job)
     try:
         proc = subprocess.run(
-            [str(part) for part in step.argv],
+            [str(part) for part in argv],
             cwd=str(_CWD.get(key, REPO_ROOT)),
             env=_job_env(job),
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=STEP_TIMEOUT_S,
+            timeout=timeout_s,
         )
     except subprocess.TimeoutExpired:
-        return ((FAIL, f"超过 {STEP_TIMEOUT_S}s 仍未结束 —— 判据没跑完就是 FAIL，不静默跳过"), time.monotonic() - started)
+        return ((FAIL, f"超过 {timeout_s}s 仍未结束（本 job 的 timeout-minutes 见 JOB_TIMEOUT_S）—— "
+                       f"判据没跑完就是 FAIL，不静默跳过"), time.monotonic() - started)
     except OSError as exc:
         return ((FAIL, f"命令无法启动：{type(exc).__name__}: {exc}"), time.monotonic() - started)
     elapsed = time.monotonic() - started
@@ -860,7 +1069,6 @@ def _execute(job: str, step: Step) -> tuple[Verdict, float]:
     if artifact:
         (REPO_ROOT / artifact).write_text(proc.stdout, encoding="utf-8")
 
-    verifier = _VERIFIERS.get(key)
     if verifier:
         verdict, detail = verifier(proc)
     elif proc.returncode == 0:
@@ -870,29 +1078,49 @@ def _execute(job: str, step: Step) -> tuple[Verdict, float]:
     return ((verdict, detail), elapsed)
 
 
-def _run_job_detailed(name: str, *, verbose: bool = True) -> list[tuple[Step, str, str, float]]:
+def _run_job_detailed(
+    name: str, *, verbose: bool = True, base: str | None = None
+) -> list[tuple[Step, str, str, float]]:
     """跑一个 job 的全部 step，返回 (Step, 判定, detail, 秒数)。`verbose=False` 时不打印。"""
     steps = STEPS[name]
+    # R18：这条守卫不是洁癖 —— `STEPS = {"code-quality": []}` 这种登记表会让下面那句
+    # `max(len(step.name) for step in steps)` 直接 ValueError 崩掉，而契约测试两条判据
+    # （jobs 集合相等 + 部署类 argv=None）全都会绿。空 job 现在当场 FAIL 式报错，不静默。
+    if not steps:
+        raise ValueError(f"STEPS[{name!r}] 是空的：这个 job 一条判据都没有，接线等于没接")
     if verbose:
-        print(f"\n=== ci_local --job {name}（{len(steps)} 条 step）===")
+        print(f"\n=== ci_local --job {name}（{len(steps)} 条 step，"
+              f"其中检查类 {sum(1 for s in steps if not s.provision)} 条、"
+              f"环境准备类 {sum(1 for s in steps if s.provision)} 条）===")
         print(f"解释器: {PY}")
         print(f"工作区: {REPO_ROOT}")
+        print(f"单步超时: {_step_timeout_s(name)}s（YAML 的 timeout-minutes×60 − {_TIMEOUT_MARGIN_S}s，"
+              "必须小于 runner 的 job 超时，否则这条超时形同装饰 —— R20）")
         injected = _job_env(name)
         if injected.get("DATABASE_URL"):
             print(f"注入 env（R4，与 YAML job 级 env: 同源）: DATABASE_URL={_mask_url(injected['DATABASE_URL'])}")
+        if name == "integration-tests":
+            # R16：那条 step 调的是 Task 1 的脚本，它只认 PROVE_MIG_* 这一组变量。
+            print("注入 env（R16，Task 1 脚本的环境契约）: "
+                  f"PROVE_MIG_PG_URL={_mask_url(injected.get('PROVE_MIG_PG_URL', ''))} "
+                  f"PROVE_MIG_SCRATCH_DIR={injected.get(PROVE_SCRATCH_DIR_ENV, '')} "
+                  f"PROVE_MIG_TARGET_URL={_mask_url(injected.get(PROVE_TARGET_URL_ENV, '')) or '（未给：本机不解锁破坏性动作，T 组如实 BLOCKED）'}")
         print("safe.directory: 已给每个子进程注入 GIT_CONFIG_COUNT=1（本仓路径非 ASCII；不注入时实测 "
               "git 认不下这个仓库 → rc=129 / dubious ownership，见 docs/OPERATIONS.md 9.4）")
+        if base:
+            print(f"repo-hygiene 判据对象: git diff --name-only {base}（--base，R17）")
 
     rows: list[tuple[Step, str, str, float]] = []
     width = max(len(step.name) for step in steps)
     for step in steps:
-        (verdict, detail), seconds = _execute(name, step)
+        (verdict, detail), seconds = _execute(name, step, base=base)
         rows.append((step, verdict, detail, seconds))
         if not verbose:
             continue
+        suffix = "（provision：不参与退出码）" if step.provision and verdict == BLOCKED else ""
         label = f"{verdict}(非阻断)" if verdict == FAIL and not step.blocking else verdict
-        print(f"\n[{label:11s}] {step.name:<{width}}  {seconds:6.1f}s")
-        for line in _argv_text(step).splitlines() or [""]:
+        print(f"\n[{label:11s}] {step.name:<{width}}  {seconds:6.1f}s{suffix}")
+        for line in _argv_text(_effective_argv(name, step, base)).splitlines() or [""]:
             print(f"           命令: {line}")
         for line in detail.splitlines():
             print(f"           {line}")
@@ -902,47 +1130,95 @@ def _run_job_detailed(name: str, *, verbose: bool = True) -> list[tuple[Step, st
     return rows
 
 
-def run_job(name: str) -> list[tuple[Step, str]]:
-    """Interfaces 里那条：返回本 job 每条 step 的 `PASS/FAIL/BLOCKED`（顺带把过程打印出来）。"""
-    return [(step, verdict) for step, verdict, _detail, _seconds in _run_job_detailed(name)]
+def run_job(name: str, base: str | None = None) -> list[tuple[Step, str]]:
+    """Interfaces 里那条：返回本 job 每条 step 的 `PASS/FAIL/BLOCKED`（顺带把过程打印出来）。
+
+    修复轮 R17 之后还可能出现第四个值 `PASS(无对象)`：判据跑了但没有对象可判，
+    它在退出码里与 PASS 同权，在结论行里单独点名。
+    """
+    return [(step, verdict) for step, verdict, _detail, _seconds in _run_job_detailed(name, base=base)]
 
 
 def _exit_code(results: list[tuple[Step, str]]) -> int:
-    """退出码只由**阻断性** FAIL 决定；非阻断 FAIL 镜像 continue-on-error，不进退出码。"""
+    """退出码由**阻断性 FAIL** 与**检查类** BLOCKED 决定。
+
+    两条例外各有出处：
+      * 非阻断 FAIL（`blocking=False`）镜像 YAML 的 `continue-on-error`，不进退出码；
+      * `provision=True` 的环境准备类 BLOCKED 不进退出码（裁定 R15）—— 那些动作在 runner 上
+        先于本脚本发生、在本机受"不新增依赖"的硬约束根本跑不了，把它们算成"缺东西没验成"
+        会让 `code-quality` 这类 job 在 CI 上恒为 3、永远拿不到 0。
+    """
     if any(step.blocking and verdict == FAIL for step, verdict in results):
         return EXIT_FAIL
-    if any(verdict == BLOCKED for _, verdict in results):
+    if any(not step.provision and verdict == BLOCKED for step, verdict in results):
         return EXIT_BLOCKED
     return EXIT_ALL_PASS
 
 
+def _check_blocked(results: list[tuple[Step, str]]) -> int:
+    return sum(1 for step, verdict in results if not step.provision and verdict == BLOCKED)
+
+
+def _provision_blocked(results: list[tuple[Step, str]]) -> int:
+    return sum(1 for step, verdict in results if step.provision and verdict == BLOCKED)
+
+
 def _conclusion(name: str, results: list[tuple[Step, str]]) -> str:
     n_pass = sum(1 for _, v in results if v == PASS)
+    n_noobj = sum(1 for _, v in results if v == NO_OBJECT)
     n_fail = sum(1 for _, v in results if v == FAIL)
     n_blocked = sum(1 for _, v in results if v == BLOCKED)
     soft = sum(1 for s, v in results if v == FAIL and not s.blocking)
     hard = n_fail - soft
+    check_blocked = _check_blocked(results)
+    prov_blocked = _provision_blocked(results)
+    code = _exit_code(results)
     print(
-        f"\n小计: PASS={n_pass} FAIL={n_fail} BLOCKED={n_blocked}"
+        # 小计把 provision 的 BLOCKED 照样数出来（R15：退出码不认它，但步骤数必须仍可核对）
+        f"\n小计: PASS={n_pass} {'PASS(无对象)=' + str(n_noobj) + ' ' if n_noobj else ''}"
+        f"FAIL={n_fail} BLOCKED={n_blocked}"
+        + (f"（其中环境准备类 provision BLOCKED={prov_blocked}，按 R15 不参与退出码；"
+           f"检查类 BLOCKED={check_blocked}）" if prov_blocked else "")
         + (f"（其中非阻断 FAIL={soft}，按 continue-on-error 口径不计退出码）" if soft else "")
         + f" ｜ job={name}"
     )
     if hard:
         return f"结论: 有 {hard} 条阻断性 FAIL —— 这就是 CI 今天会红的地方（逐条见上）。退出码 {EXIT_FAIL}。"
-    if n_blocked:
+    if check_blocked:
         return (
-            f"结论: 没有 FAIL，但有 {n_blocked} 条 BLOCKED —— 缺的东西已逐条写明，这不是绿灯。"
-            f"退出码 {EXIT_BLOCKED}。"
+            f"结论: 没有 FAIL，但有 {check_blocked} 条**检查类** BLOCKED —— 缺的东西已逐条写明，"
+            f"这不是绿灯。退出码 {EXIT_BLOCKED}。"
+        )
+    if n_noobj:
+        return (
+            f"结论: 检查类步骤没有 FAIL、也没有 BLOCKED，但其中 {n_noobj} 条是 {NO_OBJECT}"
+            f"（判据没有对象可判）—— 退出码 {code} 在这一条 job 上**不等于**验证通过，"
+            f"要它真判请给 --base（R17 / KNOWN_GAPS N85）。退出码 {code}。"
         )
     if soft:
         return (
             f"结论: 阻断项全部 PASS，另有 {soft} 条非阻断 FAIL（YAML continue-on-error 的暂缓，见口径行）。"
-            f"退出码 {EXIT_ALL_PASS}。"
+            + (f"{prov_blocked} 条环境准备类镜像 BLOCKED，不参与退出码。" if prov_blocked else "")
+            + f"退出码 {EXIT_ALL_PASS}。"
         )
-    return f"结论: 全部 PASS（本机镜像范围内没有 FAIL、没有 BLOCKED）。退出码 {EXIT_ALL_PASS}。"
+    return (
+        "结论: 检查类步骤全部 PASS"
+        + (f"（另有 {prov_blocked} 条环境准备类镜像 BLOCKED，不参与退出码，见 R15）" if prov_blocked else "")
+        + f"。退出码 {EXIT_ALL_PASS}。"
+    )
 
 
 def _json_payload() -> dict[str, object]:
+    # R20：可执行性是 import 期按**本机**解析的（_module_argv/_npx_argv/_git_argv 用
+    # find_spec / shutil.which）。同一个提交在装了 safety 的 runner 上与在本机上登记出的
+    # "可执行步骤数"不同。这件事必须写进机器可读输出，否则步骤数会被当成跨机器、跨提交的常量。
+    never_mirrorable_jobs = sorted(NEVER_MIRRORABLE_JOBS)
+    unresolved = [
+        f"{job}/{step.name}"
+        for job, steps in sorted(STEPS.items())
+        for step in steps
+        if step.argv is None and not step.provision and job not in NEVER_MIRRORABLE_JOBS
+    ]
     return {
         "jobs": sorted(STEPS),
         "steps": {
@@ -952,12 +1228,61 @@ def _json_payload() -> dict[str, object]:
                     "argv": list(step.argv) if step.argv is not None else None,
                     "blocking": step.blocking,
                     "requires": step.requires,
+                    # R15：provision=True 的 BLOCKED 不参与退出码（照旧打印、照旧进小计）。
+                    "provision": step.provision,
+                    "kind": "provision" if step.provision else "check",
                 }
                 for step in steps
             ]
             for job, steps in sorted(STEPS.items())
         },
+        "totals": {
+            "jobs": len(STEPS),
+            "steps": sum(len(v) for v in STEPS.values()),
+            "check_steps": sum(1 for v in STEPS.values() for s in v if not s.provision),
+            "provision_steps": sum(1 for v in STEPS.values() for s in v if s.provision),
+        },
+        "machine_dependent": {
+            "resolved_at": "import 期（find_spec / shutil.which），不是提交内容的一部分",
+            "interpreter": PY,
+            "never_mirrorable_jobs": never_mirrorable_jobs,
+            "check_steps_without_argv_on_this_machine": unresolved,
+            "note": (
+                "argv=null 有三类：① 上面这些 job 的部署/镜像类（永远 null，本地绝不执行）；"
+                "② provision=True 的环境准备类镜像；③ 本机没装那个工具的**检查类**步骤"
+                "（list 里列出的就是第③类，它们的条数随机器变）。所以 steps 总数与可执行条数"
+                "都不是跨机器的可比常量 —— 要跨机器比较请比 check 步骤的判定，不是步骤数。"
+            ),
+        },
     }
+
+
+def _human_list() -> None:
+    payload = _json_payload()
+    for job in sorted(STEPS):
+        steps = STEPS[job]
+        n_check = sum(1 for s in steps if not s.provision)
+        n_prov = len(steps) - n_check
+        print(f"{job}  ({len(steps)} steps = 检查类 {n_check} + 环境准备类 {n_prov})")
+        for step in steps:
+            mark = "本机不可镜像" if step.argv is None else "可执行"
+            kind = " [provision：BLOCKED 不参与退出码]" if step.provision else ""
+            blocking = "" if step.blocking else " [非阻断]"
+            print(f"  - [{mark}{blocking}{kind}] {step.name}")
+            if step.argv is None:
+                print(f"      缺什么: {step.requires}")
+    totals = payload["totals"]
+    machine = payload["machine_dependent"]
+    print(
+        f"\n共 {totals['jobs']} 个 job / {totals['steps']} 条 step"
+        f"（检查类 {totals['check_steps']}、环境准备类 {totals['provision_steps']}）；"
+        "键集合必须等于 main-ci.yml 的 jobs 键集合（tests/test_ci_local_contract.py 钉住）。"
+    )
+    print(
+        f"machine_dependent: argv 在 import 期按本机解析（解释器 {machine['interpreter']}）；"
+        f"本机没有工具的检查类步骤 {len(machine['check_steps_without_argv_on_this_machine'])} 条："
+        + (", ".join(machine["check_steps_without_argv_on_this_machine"]) or "无")
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -967,41 +1292,49 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--job", choices=sorted(STEPS), metavar="NAME", help="只跑指定 job（YAML 里的 job 名）")
     parser.add_argument("--list", action="store_true", help="列出 job 与 step（不执行任何命令）")
     parser.add_argument("--json", action="store_true", help="配合 --list 输出 JSON；配合 --job 输出结果 JSON")
+    # R17：给 repo-hygiene 一个判据对象。CI 侧 YAML 传 `--base "$GITHUB_SHA^..$GITHUB_SHA"`；
+    # 不给就是 `git diff --staged`，而 checkout 之后索引结构上为空 → 判据打 PASS(无对象)。
+    parser.add_argument(
+        "--base",
+        metavar="REV_SPEC",
+        default="",
+        help="repo-hygiene 的判据对象（git diff --name-only <rev-spec>，例如 $GITHUB_SHA^..$GITHUB_SHA）",
+    )
     args = parser.parse_args(argv)
 
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
 
+    base = args.base.strip() or None
+    if base and args.job != "repo-hygiene":
+        # 只有 hygiene 那条判据消费 rev-spec。把它悄悄接受下来 = 让别的 job 以为自己判过了。
+        print("--base 只对 --job repo-hygiene 有意义（其它 job 的判据对象不是 git diff）", file=sys.stderr)
+        return EXIT_USAGE
+
     if args.list:
         if args.json:
             print(json.dumps(_json_payload(), ensure_ascii=False, indent=2))
             return EXIT_ALL_PASS
-        for job in sorted(STEPS):
-            print(f"{job}  ({len(STEPS[job])} steps)")
-            for step in STEPS[job]:
-                mark = "本机不可镜像" if step.argv is None else "可执行"
-                blocking = "" if step.blocking else " [非阻断]"
-                print(f"  - [{mark}{blocking}] {step.name}")
-                if step.argv is None:
-                    print(f"      缺什么: {step.requires}")
-        print(
-            f"\n共 {len(STEPS)} 个 job / {sum(len(v) for v in STEPS.values())} 条 step；"
-            "键集合必须等于 main-ci.yml 的 jobs 键集合（tests/test_ci_local_contract.py 钉住）。"
-        )
+        _human_list()
         return EXIT_ALL_PASS
 
     if args.job:
         if args.json:
             # 只出 JSON，便于机器读；判定与人类输出走同一条 `_run_job_detailed`，不会两套口径。
-            rows = _run_job_detailed(args.job, verbose=False)
+            rows = _run_job_detailed(args.job, verbose=False, base=base)
+            pairs = [(step, verdict) for step, verdict, _, _ in rows]
             payload = {
                 "job": args.job,
-                "exit_code": _exit_code([(step, verdict) for step, verdict, _, _ in rows]),
+                "exit_code": _exit_code(pairs),
+                # 与 _conclusion 同口径：check 类的 BLOCKED 才决定 3，provision 的只登记不判色。
+                "check_blocked": _check_blocked(pairs),
+                "provision_blocked": _provision_blocked(pairs),
                 "steps": [
                     {
                         "name": step.name,
                         "verdict": verdict,
                         "blocking": step.blocking,
+                        "provision": step.provision,
                         "seconds": round(seconds, 2),
                         "detail": detail,
                     }
@@ -1010,7 +1343,7 @@ def main(argv: list[str] | None = None) -> int:
             }
             print(json.dumps(payload, ensure_ascii=False, indent=2))
             return payload["exit_code"]
-        results = run_job(args.job)
+        results = run_job(args.job, base=base)
         print(_conclusion(args.job, results))
         return _exit_code(results)
 

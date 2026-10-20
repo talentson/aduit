@@ -457,38 +457,62 @@ docker）。这一节回答的是"CI 会跑什么、在这台机器上跑出来�
 .venv/Scripts/python.exe -X utf8 scripts/ci_local.py --list --json     # 同一份清单的机器可读形状
 .venv/Scripts/python.exe -X utf8 scripts/ci_local.py --job code-quality
 .venv/Scripts/python.exe -X utf8 scripts/ci_local.py --job security-scan   # 今天 exit 1（真红）
+.venv/Scripts/python.exe -X utf8 scripts/ci_local.py --job repo-hygiene --base 'HEAD^..HEAD'
+                                                                       # 给 hygiene 一个判据对象
 ```
 
 `--job` 的名字只能是 YAML 里的 10 个 job 名之一；**YAML 那边每个 job 的检查类 run 步骤现在就是
 一行 `python -X utf8 scripts/ci_local.py --job <name>`**，所以 CI 与本机会得出同一结论。
+除 `--base`（只服务 `repo-hygiene`，见 9.3 那行的说明）之外刻意**没有任何模式开关** ——
+尤其没有 `--checks-only` 那类"只判可执行步骤"的开关：那等于造出第二种方言，两边又会各说各话。
 
 ### 9.2 退出码口径（与 `prove_pg_readiness.py` / `prove_migration_paths.py` 一致）
 
 | 码 | 含义 | 注意 |
 |---|---|---|
-| 0 | 没有阻断性 FAIL、也没有 BLOCKED | 只有 `blocking=False` 的步骤失败时也返回 0（镜像 YAML 的 `continue-on-error`），输出里会写 `FAIL(非阻断)` 并进小计 |
+| 0 | 没有阻断性 FAIL，且**检查类**步骤一条 BLOCKED 都没有 | `blocking=False` 的步骤失败也返回 0（镜像 YAML 的 `continue-on-error`），输出里写 `FAIL(非阻断)` 并进小计；`PASS(无对象)` 也算 0，但结论行会点名它不是验证通过 |
 | 1 | 至少一条**阻断性** FAIL | 这就是 CI 会红的地方 |
-| 3 | 没有 FAIL，但有 BLOCKED | **不是绿灯**：缺什么已逐条写在输出里 |
-| 2 | 用法错误（job 名不在清单里） | |
+| 3 | 没有 FAIL，但有 BLOCKED 的**检查类**步骤 | **不是绿灯**：缺什么已逐条写在输出里 |
+| 2 | 用法错误（job 名不在清单里 / `--base` 用在了别的 job 上） | |
+
+步骤分两种（裁定 R15，Phase 3 Task 2 修复轮）：`provision=True` 的是**环境准备类镜像**
+（apt-get、`pip install`、`npm ci`、codecov 上传、bash 起服务，共 9 条），`provision=False`
+的是**检查类**（26 条）。只有后者决定退出码。原因很具体：runner 在调用本脚本**之前**就已经把
+依赖装好了，那条 install 镜像在 CI 上也永远是 BLOCKED —— 上一轮把它算进退出码，于是
+`code-quality` 三条真检查全 PASS 仍拿 3、这份流水线永远不可能绿（KNOWN_GAPS N82 记的就是这个
+自造的死结，现在改写成"已裁定的设计决定"）。provision 的 BLOCKED **照旧逐条打印、照旧进小计**，
+所以两边的步骤数依旧可核对；它只是不再决定颜色。
+
+`PASS(无对象)`（`NO_OBJECT`）是第四个判定值，专门给"判据跑成了、但没有任何对象可判"的形状
+（现在只有 `repo-hygiene` 的空索引会打到它）。它不是 FAIL、也不是 BLOCKED，所以不改退出码，
+但它绝不进"全部 PASS"那句话里 —— 见 9.3 与 N85。
 
 ### 9.3 本机今天的实测结论（2026-10-20）
 
 | job | 本机结论 | 原因 |
 |---|---|---|
-| `code-quality` | ruff / mypy / check_type_debt 三条 PASS；`ruff format --check` 非阻断 FAIL（403/413 文件待重排）；install 镜像 BLOCKED → **exit 3**（见 KNOWN_GAPS N82） | 格式化基线未建立 |
+| `code-quality` | ruff / mypy / check_type_debt 三条检查 PASS；`ruff format --check` 非阻断 FAIL（403/413 文件待重排）；install 镜像 BLOCKED 但它是 provision → **exit 0**（上一轮这里是 3，见 N82 的裁定） | 格式化基线未建立；退出码口径见 9.2 |
 | `frontend-checks` | eslint PASS（0 errors / 259 warnings）、tsc PASS、`npx vitest run` **FAIL** → **exit 1** | vitest 是 Phase 3 Task 2 **新增**的检查，红归 Task 4 |
-| `security-scan` | pip-audit **FAIL**（`Found 149 known vulnerabilities in 8 packages`）、bandit **FAIL**（2 处 HIGH B324）、safety BLOCKED（没装）、install 镜像 BLOCKED → **exit 1** | N79 / N81 |
-| `unit-tests` | 4 条全 BLOCKED → **exit 3**，pytest 一条都没跑 | 它的 PostgreSQL 是 `localhost:5432` 的 service 容器，本机没有（R4 / N80） |
-| `integration-tests` | schema gate / 两条 pytest / 起服务 = BLOCKED；新增的 `prove_migration_paths.py` 实跑后按子脚本的三态映射成 BLOCKED → **exit 3** | 同上；PG 停着 |
-| `repo-hygiene` | PASS → **exit 0** | `git diff --staged --name-only` + `main-ci.yml` 那份黑名单正则 |
-| `docker-build` / `deploy-staging` / `deploy-production` / `generate-changelog` | 全部 BLOCKED → **exit 3**，且**从不执行任何命令**（`argv=None`） | 本机无 docker、无 AWS 凭据、无 release 事件；本地绝不跑部署/公网（契约测试钉住这条） |
+| `security-scan` | pip-audit **FAIL**（`Found 149 known vulnerabilities in 8 packages`）、bandit **FAIL**（2 处 HIGH B324）、safety BLOCKED（没装，检查类）→ **exit 1** | N79 / N81；install 镜像那条是 provision，不影响这里的 1 |
+| `unit-tests` | 4 条里 pytest 是**检查类**且 BLOCKED（另 3 条 apt-get/pip/codecov 是 provision）→ **exit 3**，pytest 一条都没跑 | 它的 PostgreSQL 是 `localhost:5432` 的 service 容器，本机没有（R4 / N80）。R15 之后它**仍然**是 3：BLOCKED 的是检查本身 |
+| `integration-tests` | schema gate / 两条 pytest = 检查类 BLOCKED；起服务 = provision BLOCKED；`prove_migration_paths.py` 实跑后按子脚本的三态映射成 BLOCKED → **exit 3** | 同上；PG 停着。那条 step 现在拿到 ci_local 导出的 `PROVE_MIG_*` 环境契约（R16），本机仍如实 BLOCKED（T/P 两组要目标库与破坏性动作） |
+| `repo-hygiene` | `git diff --staged` 空索引 → **`PASS(无对象)`**、退出码 0，但结论行写的是"不等于验证通过"；给对象（`--base 'HEAD^..HEAD'`）才打真 PASS | 上一轮这里被记成"唯一全绿的 job"，是**假门禁**：checkout 之后索引结构上就是空的（R17 / N85）。YAML 已改成带 `--base "$GITHUB_SHA^..$GITHUB_SHA"` |
+| `docker-build` / `deploy-staging` / `deploy-production` / `generate-changelog` | 全部 BLOCKED → **exit 3**，且**从不执行任何命令**（`argv=None`） | 本机无 docker、无 AWS 凭据、无 release 事件；本地绝不跑部署/公网（契约测试钉住这条）。这四组**不是** provision，所以 R15 不会把它们的 3 抹成 0 |
 
-### 9.4 两个必须知道的开关
+### 9.4 必须知道的开关
 
 * **PG 复测开关**：`CI_LOCAL_PG_URL=postgresql+asyncpg://audit_test:…@127.0.0.1:5433/…`
-  会让 `unit-tests` / `integration-tests` 的可达性探针与注入的 `DATABASE_URL` 一起改指本机
-  临时实例（8.2 起法）。不设时默认指 CI 那套 `localhost:5432`，本机就是 BLOCKED。
-  **本脚本永远不自己去起 PostgreSQL，也永远不降回 SQLite 报 PASS。**
+  会让 `unit-tests` / `integration-tests` 的可达性探针、注入的 `DATABASE_URL`、以及导给
+  Task 1 脚本的 `PROVE_MIG_PG_URL` **一起**改指本机临时实例（8.2 起法）。不设时默认指 CI 那套
+  `localhost:5432`，本机就是 BLOCKED。**本脚本永远不自己去起 PostgreSQL，也永远不降回 SQLite
+  报 PASS。** owner 也从这个 URL 的用户名取（本机实例是 `initdb -U audit_test`，上一轮写死
+  `test_user` 会把复测变成一条自己造的红 —— R19）。
+* **破坏性动作开关**：`CI_LOCAL_ALLOW_DESTRUCTIVE=1`。Task 1 脚本的 P 组要在一次性库上
+  createdb/dropdb、T 组要一个真目标库，本机默认**不解锁**（那两组因此如实 BLOCKED）；
+  GitHub runner 上（`GITHUB_ACTIONS=true`，PG 是一次性 service 容器）自动解锁。要复测 P/T 两组
+  就同时设 `CI_LOCAL_PG_URL` 指向**一次性**库并设本开关，别对任何真库做这件事。
+* **hygiene 的判据对象**：`--base <rev-spec>`（见 9.1/9.3）。不给就是 `git diff --staged`，
+  而那个索引在本机与 runner 上都是空的 → `PASS(无对象)`。
 * **git 的 `safe.directory`**：`_job_env()` 给每个子进程注入
   `GIT_CONFIG_COUNT=1 / GIT_CONFIG_KEY_0=safe.directory / GIT_CONFIG_VALUE_0=*`。
   这不是形式主义：同一台机器、同一个 `git.EXE`，实测去掉这三个变量后
@@ -498,15 +522,37 @@ docker）。这一节回答的是"CI 会跑什么、在这台机器上跑出来�
 
 ### 9.5 跑完会留下什么
 
-`bandit -o bandit-report.json`（`main-ci.yml` 的 artifact 路径，同名保留）与
-`type-annotation-debt.md`（原来是 `… | tee`，本机由脚本落盘）会写在仓库根，
-**两者都不在 `.gitignore` 里**：提交前确认 `git status` 里没有它们。
-`integration-tests` 会调 `scripts/prove_migration_paths.py`，它只在
-`C:/Users/admin/backups/` 下建一次性库，`data/audit.db` 全程只读（脚本自己打印首尾 md5 对比）。
+`bandit -o bandit-report.json`（`main-ci.yml` 的 artifact 路径，同名保留）、
+`type-annotation-debt.md`（原来是 `… | tee`，本机由脚本落盘）、`safety-report.json` 会写在仓库根。
+修复轮 R20 之后这三份**同时**进了 `.gitignore` 和 hygiene 的黑名单正则 —— 原先两边都没挡，
+`git add -A` 会静默把它们提交而门禁一声不响（本轮清理时确实删掉过一个自己跑出来的
+`type-annotation-debt.md`）。`unit-tests` 的 argv 现在带 `--cov-report=xml --cov-report=html`
+（R19 补回，YAML 那两个上传步骤要的就是它们），产出 `coverage.xml` / `htmlcov/` / `.coverage`，
+这三份本来就在 `.gitignore` 里。
+`integration-tests` 会调 `scripts/prove_migration_paths.py`，它的一次性 SQLite 库落在
+`PROVE_MIG_SCRATCH_DIR`（ci_local 给的是 `<系统临时目录>/ci_local_prove_migration/`；Task 1
+修复轮 R10 之后脚本自己的默认值是 `tempfile.gettempdir()`，Windows 与 POSIX 两边都是绝对路径 ——
+旧口径写的 `C:/Users/admin/backups/` 已经不存在了），`data/audit.db` 全程只读
+（脚本自己打印首尾 md5 对比）。
 
 ### 9.6 改哪一边
 
 改 CI 会跑什么 = 改 `scripts/ci_local.py` 的 `STEPS`。YAML 里不该再出现测试命令本体；
-`tests/test_ci_local_contract.py` 钉住两件事：两边的 job 键集合相等、部署类 job 的每条 step
-`argv is None`。step 名里的 `(:NN)` 是**改造前**的 YAML 行号，只当溯源用，行号漂了不会变红。
+`tests/test_ci_local_contract.py`（修复轮之后 14 条）钉住四类事：两边的 job 键集合相等、
+部署类 job 的每条 step `argv is None`、**每个 job 至少一条 step 且非部署 job 至少一条检查类**
+（空登记表 `STEPS = {"code-quality": []}` 以前能让前两条同时全绿，而 `--job code-quality`
+崩在 `max()` 上 —— R18）、**每个非部署 job 的 run 块里真的出现 `ci_local.py --job <name>`**
+（把 YAML 改回内联命令会立刻红；只做字符串包含、不比 argv，所以与裁定 R1/R2 不冲突）。
+另有 6 条常驻单元用例覆盖 `_exit_code` 的 provision 口径（R15）、`_verify_hygiene` 三条分支
+含空索引（R17）、`_verify_three_state` 的 0/1/3/4 映射、`_job_env` 的 git 注入与 `PROVE_MIG_*`
+契约（R16）、单步超时必须小于它镜像的 job 预算（R20）、schema gate 的 owner 取自 URL 且先
+`DROP … WITH (FORCE)`（R19）。step 名里的 `(:NN)` 是**改造前**的 YAML 行号，只当溯源用，
+行号漂了不会变红。
+
+### 9.7 `--job` 与 `--list` 之外还有别的开关吗
+
+只有 `--base`，而且只对 `--job repo-hygiene` 有意义（给那条判据一个对象；用在别的 job 上直接
+退出码 2）。没有 `--all`、没有 `--checks-only`、没有任何"跳过 BLOCKED"的模式：退出码口径必须
+与 YAML 一致，而"缺东西"必须永远还能被读成缺东西。R15 的 provision 规则是**登记在数据里的步骤
+种类**（`Step.provision`），不是运行时的第二种方言。
 

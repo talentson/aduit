@@ -2,18 +2,39 @@ name: Audit System CI/CD
 
 # =============================================================================
 # 改步骤请改 `scripts/ci_local.py` 的 STEPS，两边不能各写一套；
-# `tests/test_ci_local_contract.py` 会钉住两边的 job 集合。
+# `tests/test_ci_local_contract.py` 钉住三件事：两边的 job 集合相等、每个 job 至少一条 step、
+# 每个非部署 job 的 run 块里真的出现 `ci_local.py --job <name>`（改回内联命令就会红）。
 #
 # Phase 3 Task 2 起，本文件每个 job 的**检查类** run 步骤都只是一行
-# `python -X utf8 scripts/ci_local.py --job <name>`：CI 上与本机上同一条命令、同一份判据、
-# 同一组退出码（0=无 FAIL / 1=有 FAIL / 3=BLOCKED 但无 FAIL）。同源方向是单向的 ——
-# YAML 调用脚本，脚本不解析 YAML。
+# `python -X utf8 scripts/ci_local.py --job <name>`，退出码口径两边一致
+# （0=检查全过 / 1=有阻断性 FAIL / 2=用法错 / 3=有检查类 BLOCKED 但无 FAIL）。
+# 同源方向是单向的 —— YAML 调用脚本，脚本不解析 YAML。
+#
+# "同一条命令"是真的，"同一份判据"也是真的，但**不许**把它读成"任何时刻两边同一组退出码"。
+# 剩下的差异只有三处，每一处都写在这里而不是藏在实现里：
+#   1. 环境准备类步骤（apt-get / pip install / npm ci / codecov 上传 / bash 起服务）在脚本里登记
+#      成 `provision=True` 的镜像：runner 在调用本脚本之前就把它们做完了，本机受"不新增/升级依赖"
+#      的硬约束跑不了。它们的 BLOCKED 照旧打印、照旧进小计，但**不参与退出码**（裁定 R15；上一轮
+#      参与，于是本 job 三条真检查全 PASS 也恒为 3、永远不绿 —— KNOWN_GAPS N82 已改写成这条
+#      已裁定的决定）。没有 `--checks-only` 开关：开关等于两种方言。
+#   2. 依赖 runner 上那台一次性 `postgres:16` service 的步骤，在本机只能是 BLOCKED：
+#      `unit-tests` 的 pytest、`integration-tests` 的 schema gate / 两条 pytest / live e2e。
+#      脚本从不起 PostgreSQL，也绝不降回 SQLite 把这类步骤报成 PASS（裁定 R4 / N80）。
+#      `Prove migration paths` 那条读的是 Task 1 脚本自己的环境契约，由 ci_local 显式导出：
+#      `PROVE_MIG_PG_URL` / `PROVE_MIG_SCRATCH_DIR` / `PROVE_MIG_PYTHON`（裁定 R16 —— 上一轮一个
+#      都没导出，那条 step 在 CI 上永远 BLOCKED；而脚本没给连接串时的探测默认是 5433，本 service
+#      在 5432，两个数对不上）。只有在 runner 上（一次性容器，drop/create 都落在一次性的库）才
+#      追加 `--allow-destructive` + `PROVE_MIG_TARGET_URL`，让 P/T 两组也有真结论；本机不解锁
+#      破坏性动作，那两组如实 BLOCKED。
+#   3. 可执行性是脚本 import 期按**所在机器**解析的（工具装没装、npx/git 在不在 PATH），所以
+#      "可执行步骤数"随机器变；`--list --json` 的 `machine_dependent` 段把这件事写成机器可读声明。
+#      跨机器要比的是各条 check 的判定，不是步骤数。
 #   * 保留不动的是环境准备类步骤：setup-python/setup-node、apt-get、pip install、npm ci、
 #     services: postgres/redis、artifacts/codecov 上传，以及 deploy 那几个占位步骤。
 #   * step 名里的 (:NN) 是**改造前**本文件的实测行号，改后已漂移，只当溯源线索用。
-#   * 已知代价：那些"本机不可镜像"的环境步骤在 ci_local 里如实 BLOCKED，所以调用它的 job
-#     退出码是 3 而不是 0（详见 docs/OPERATIONS.md 与 KNOWN_GAPS N82）。这条流水线今天
-#     没有 runner 能跑（无远端），所以先记账，不在这里把它抹平。
+#   * 每个 job 的 `timeout-minutes` 就是 ci_local 那条 step 的超时上限的来源（减 120s 余量），
+#     改那里等于改判据能跑多久 —— 原先一刀切 1800s 大于这里的 15/20/30 分钟，那条超时永远
+#     轮不到触发（R20）。
 # =============================================================================
 
 on:
@@ -203,8 +224,10 @@ jobs:
       #          --timeout=120 -n 0   （原 :208-218）
       # 两处修正的历史仍在脚本注释里：移除 `-x`（首个失败即中止，永远看不到完整失败面）、
       # `-n auto` → `-n 0`（本项目是全局单例架构，xdist 并行必然竞态与 flaky）。
-      # coverage.xml/htmlcov 由 ci_local 侧不再产出（YAML 的 codecov 步骤本就
-      # fail_ci_if_error: false），要恢复就在脚本里加 --cov-report=xml/html。
+      # coverage.xml / htmlcov/ 由 ci_local 的 pytest argv 真的产出（修复轮 R19 补回
+      # `--cov-report=xml --cov-report=html`）—— 上一轮 argv 里没有它们，而下面两个上传步骤
+      # 照旧声明要收这两份，且都 not-blocking，于是丢失是无声的。要么补 argv（本轮选的这条），
+      # 要么把上传步骤标成已失效；留着步骤又不生成产物是最坏的那种"看起来有其实没有"。
       - name: Run unit tests (scripts/ci_local.py)
         run: python -X utf8 scripts/ci_local.py --job unit-tests
 
@@ -306,8 +329,13 @@ jobs:
       #     由 ci_local 的 schema_gate() 自己注入，判据与 `>= 13` 的口径逐字未改）
       #   pytest tests/ -m "integration and not slow" -v --tb=short -n 0 --timeout=180 （原 :333）
       #   pytest tests/ -m slow -v --tb=short -n 0 --timeout=180                       （原 :348）
-      #   python scripts/prove_migration_paths.py —— Phase 3 Task 2 **新增**（Task 1 的三条
-      #     迁移路径证据：全新 SQLite / data/audit.db 副本 / PG）
+      #   python scripts/prove_migration_paths.py —— Phase 3 Task 2 **新增**（Task 1 修复轮之后
+      #     是**四组**迁移路径证据：S 全新 SQLite / X 本仓开发库形状的副本 / T 运维目标库 /
+      #     P PostgreSQL，再加清单完整性自检；原先写的"三条路径"在 `27119bf` 之后已过期）。
+      #     它读的环境契约由 ci_local 显式导出：PROVE_MIG_PG_URL（本 job 的 service PG，5432）、
+      #     PROVE_MIG_SCRATCH_DIR（tempfile 派生的一次性目录）、PROVE_MIG_PYTHON（= sys.executable）；
+      #     runner 上还追加 --allow-destructive 与 PROVE_MIG_TARGET_URL，让 P/T 两组有真结论
+      #     （裁定 R16 —— 不导出的话这条 step 在 CI 上永远 BLOCKED）。
       # 为什么要放在起服务之后：-m slow 那两条需要 127.0.0.1:8000 上有真实服务。
       - name: Run integration checks (scripts/ci_local.py)
         run: python -X utf8 scripts/ci_local.py --job integration-tests
@@ -550,14 +578,23 @@ jobs:
           fetch-depth: 0
 
       # 判据本体在 scripts/ci_local.py 的 STEPS["repo-hygiene"]（`git diff --staged --name-only`
-      # + 原 :605 那份黑名单正则，一个字没改）。
+      # + 原 :605 那份黑名单正则，一个字没改；修复轮 R20 又在同一条正则**尾部**追加了三个脚本
+      # 自己的产物 —— type-annotation-debt.md / bandit-report.json / safety-report.json，它们同时
+      # 也进了 .gitignore：原先两边都没挡，`git add -A` 会静默把它们提交而门禁一声不响）。
       # 两点如实记录：(1) 原步骤写成 `git diff … 2>/dev/null || true`，git 自己挂了也会
       # "Hygiene OK" —— 脚本里不继承这个吞错，git 非 0 直接判 FAIL；(2) 本 job 原本没有
       # Python，现在它跑的是 Python 脚本，所以补 setup-python（只装解释器，不装项目依赖）。
+      #
+      # 为什么下面那行带 `--base`（裁定 R17）：`git diff --staged` 在 actions/checkout 之后
+      # **结构上必定是空索引** —— 0 个文件、黑名单 0 命中、退出码 0，而这条 job 是整份 workflow
+      # 里唯一能 exit 0 的。那不是"通过"，是"没有对象可判"，脚本对它打 `PASS(无对象)` 并在结论行
+      # 点名（KNOWN_GAPS N85）。runner 上真有对象可判的就是本次 push/release 的那个提交，所以显式
+      # 把判据对象给它：`$GITHUB_SHA^..$GITHUB_SHA`（本 job 的 checkout 是 fetch-depth: 0，HEAD^
+      # 取得到；只有仓库的第一个提交取不到，那一次会红在"git diff 调用失败"上 —— 如实红，不吞）。
       - name: Set up Python (to run scripts/ci_local.py)
         uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Block runtime artifacts (scripts/ci_local.py)
-        run: python -X utf8 scripts/ci_local.py --job repo-hygiene
+        run: python -X utf8 scripts/ci_local.py --job repo-hygiene --base "$GITHUB_SHA^..$GITHUB_SHA"
