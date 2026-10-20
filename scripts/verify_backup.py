@@ -398,7 +398,7 @@ def main(argv: list[str] | None = None) -> int:
     full, missing, duplicated, extra = _assemble_ledger(checks, declared)
     ledger_ok = not missing and not duplicated and not extra
     ledger_detail = (
-        f"声明 {len(declared)} 项（含本项），逐条出现且各出现一次。"
+        f"声明 {len(declared)} 项（静态 {len(PRE_CHECKS)} + 动态登记，不含本行自检自身），逐条出现且各出现一次。"
         if ledger_ok
         else f"声明 {len(declared)} 项：没跑到 {len(missing)} 项 {missing or ''}；"
         f"重复 {len(duplicated)} 项 {duplicated or ''}；未登记 {len(extra)} 项 {extra or ''}"
