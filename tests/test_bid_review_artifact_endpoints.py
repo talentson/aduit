@@ -1044,17 +1044,23 @@ async def test_document_metadata_survives_a_failed_batch_analysis(
     reset_bid_parser: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """分析失败时**状态码照旧是 5xx**，而文档元数据已经在库里、还能取回（F-3 的保证）。
+    """分析失败时**状态码照旧是 5xx**，而文档元数据已经在库里（F-3 的保证）。
 
     两笔判据都要在，缺一条就是半件事：
-    1. **失败必须按状态码说出口**。本仓唯一的消费者
+    1. **失败必须按状态码说出口**。本仓**运行时唯一**的消费者
        `frontend/src/modules/bid-review/pages/Collusion.tsx` 的失败链整条是按状态码建的
-       （`if (!resp.ok) throw`），并且全模块**没有一处读 `errors`**；它还无条件解引用
+       （`if (!resp.ok) throw`），并且全模块**没有一处读 `errors`**（`errors` 只在
+       `DocAnalysisResult` 里声明过）；它还无条件解引用
        `analysisResult.risk_summary.risk_level`。上一轮把这里改成 200 + 一堆 `null`，
        它就弹"分析完成"然后空指针崩渲染 —— 所以修复轮的裁定是**保留两个短事务、异常照常抛出**。
-    2. **元数据不跟着回滚**。改前那份元数据住在进程级 dict、由 `get_db_transaction`
-       在请求结束统一提交，`analyze_batch` 一抛就整批不留；现在第一个短事务已提交，
-       抛出之后 `GET /documents/{doc_id}` 仍然读得到，这是本轮新增的保证。
+       （`frontend/src/api/bid-review.ts:112-132` 是同一条 URL 的第二个封装，今天零调用点，
+       它的失败链也按状态码建。）
+    2. **元数据不跟着回滚**。两个年代要说清：dict 时代（Task 5B 之前）这条端点根本不写库，
+       元数据只住在本进程的 RAM 里，重启即无；5B 接线之后到修复轮 1 之前是"逐文件
+       `save_artifact` 只 `flush()`、提交发生在请求结束"，于是 `analyze_batch` 一抛就整批回滚不留。
+       现在第一个短事务在分析之前就提交了，抛出也带不走它 —— 按精确句柄
+       `GET /documents/{doc_id}` 仍然读得到。注意失败的 5xx 响应里**没有**句柄，而 `document`
+       一侧没有列表端点，所以这笔保证今天只对运维/裸 SQL 可见（收窄后的口径记在 9-B）。
     """
     from app.api import bid_review as bid_api
 

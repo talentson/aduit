@@ -1490,17 +1490,22 @@ async def upload_bid_documents(
       2. 批量分析在**任何写事务之外**跑（`_batch_analysis_guard()` 的串行窗口与写锁无关）；
       3. 分析结果在**另一个短事务**里写 `batch_result` 并提交。
     带来的新保证（有用例钉住 `test_document_metadata_survives_a_failed_batch_analysis`）：
-    **分析失败时文档元数据已经在库里**，还能按 `GET /bid-review/documents/{doc_id}` 取回
+    **分析失败时文档元数据已经在库里**，不会跟着请求一起回滚
     （改前是 dict + 请求级提交，分析抛异常就整批不留）。
 
     两处如实的说明：
     * 这里**不**用注入的那个 `session` 写产物（它的提交属于请求结束，正是本条要拆开的东西），
       而是就地 `get_container().database().transaction()` 开短事务；依赖注入的形状不动。
-    * **行为变化**：分析整体失败从"抛出去（503/500）"改为 **200 + 既有的失败条目形状** ——
-      `errors` 里一条 `{"file": "批量分析（项目名）", "error": 原因}`、`error_count` 计入，
-      分析派生的 `batch_id/findings_summary/risk_summary/image_matches/metadata_matches/
-      text_similarity_groups/price_findings` 一律 `null`。给 `null` 而不是 0/空列表，是因为
-      "没算"与"算了没发现"必须是两个答案（N15 同一条口径）；没有第三种信封。
+    * **状态码契约没有变**：分析整体失败仍然是 5xx（`run_blocking` 包成
+      `ServiceUnavailableError` → 503，其它异常 → 500），信封与抛出点也和拆事务之前一致。
+      修复轮 1 一度把它改成"200 + `errors` 一条 + 分析派生键一律 `null`"，被复审实测否掉：
+      本仓**运行时唯一**的消费者 `frontend/src/modules/bid-review/pages/Collusion.tsx` 的失败链
+      整条按状态码建（`if (!resp.ok) throw`），从不读 `errors`，还无条件解引用
+      `analysisResult.risk_summary.risk_level` —— 200 + `null` 会让它弹"分析完成"再崩渲染。
+      代价要写明白：5xx 的信封里没有 `doc_id`，而 `document` 这一类**没有列表端点**
+      （唯一的读取点是按精确 `doc_id` 的 `GET /bid-review/documents/{doc_id}`），所以失败那一次
+      调用方手里拿不到句柄，这笔"已经在库里"今天只能由运维/裸 SQL 兑现。
+      "要不要给 document 开一个列表端点"登记为残余，属另行裁定。
     """
     from app.core.container import get_container
     from app.services.bid_doc_parser import ParsedBidDocument, get_bid_batch_analyzer, get_bid_doc_parser
@@ -1588,7 +1593,8 @@ async def upload_bid_documents(
     except Exception:
         # 可见失败**并且照常抛出**。文档元数据已经在上一个短事务里提交了，所以这里抛出
         # 不会把它带走（这是 F-3 的全部保证，与状态码无关）；而把失败折算成 200 + 一堆
-        # `null` 会让本仓唯一的消费者（`frontend/src/modules/bid-review/pages/Collusion.tsx`）
+        # `null` 会让本仓**运行时唯一**的消费者（`frontend/src/modules/bid-review/pages/Collusion.tsx`；
+        # 另有 `frontend/src/api/bid-review.ts:112-132` 是同一条 URL 的第二个封装，今天零调用点）
         # 走 `data.code === 0` 分支、弹"分析完成"，然后在 `analysisResult.risk_summary.risk_level`
         # 上空指针崩渲染 —— 它的失败信号链整条是按状态码建的（`if (!resp.ok) throw`），
         # 全模块没有任何一处读 `errors`。控制者的 503/500 契约因此保持不变。
