@@ -11,9 +11,14 @@
     （见 app/services/finding_service.py），进程重启不再丢失结论。
     原先承载这三类结论的三个模块级 dict 已整体删除 —— 读路径都来自数据库后，
     留一份"写了不读"的缓存只会让人误判状态。
-  - 本步**未**迁移的仍是内存态：合规检查结果（/compliance/check）、全流程记录、
-    报告、投标文档批次。它们留给 Phase 2；`/records` 与 `/records/{id}` 因此
-    仍是"数据库 + 内存"的聚合视图。
+  - Phase 2 Task 5B 正在把剩下的过程产物逐类落库（表 `bid_review_artifacts`，
+    唯一读写口 `app/services/bid_artifact_service.py`）。本步已搬的两类：
+    **合规检查结果**（`/compliance/check` 的结果 + `/compliance/results` 的列表）与
+    **上传文档元数据**（并新增读取端点 `GET /bid-review/documents/{doc_id}` ——
+    那个 dict 历史上**只写不读**，用户上传后的元数据此前完全取不回来）。
+    仍未搬的三类（全流程记录、审查报告、投标文档批次）各自仍是本文件的模块级 dict，
+    由 5B 的后续工作项接手；`/records` 与 `/records/{id}` 因此仍是
+    "数据库 + 内存"的聚合视图。
   - 来源标记（R6）：本模块全部结论出自规则引擎，落库时恒为
     source="rule_engine" / llm_provider="none"，绝不伪造成 llm/hybrid/mock。
 
@@ -74,7 +79,17 @@ from app.core.exceptions import AppError, ServiceUnavailableError
 from app.core.logging import get_logger
 from app.core.offload import run_blocking
 from app.core.permissions import Action, Resource, require_action
+from app.infrastructure.bid_models import (
+    KIND_COMPLIANCE_RESULT,
+    KIND_DOCUMENT,
+)
 from app.infrastructure.models import Project
+from app.services.bid_artifact_service import (
+    get_artifact,
+    list_artifacts,
+    payload_of,
+    save_artifact,
+)
 from app.services.bid_collusion import (
     get_collusion_detector,
     get_evidence_chain_assessor,
@@ -120,8 +135,7 @@ _CONCLUSION_KIND = "detection"
 _RUN_KINDS: tuple[str, ...] = (ENVELOPE_KIND, _CONCLUSION_KIND)
 _RECORD_KINDS = ("collusion", "compliance")
 
-# ─── 仍是内存态的存储（Phase 2 迁移；本步只搬走三类结论）───
-_compliance_results: dict[str, dict] = {}
+# ─── 仍是内存态的存储（Phase 2 Task 5B 逐类落库中；合规检查结果与文档元数据已搬走）───
 _full_review_records: dict[str, dict] = {}
 
 
@@ -605,6 +619,7 @@ async def check_compliance(
     request: Request,
     body: dict = Body(default_factory=dict),
     user: dict | None = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
 ):
     """
     招投标合规检查，返回合规问题清单。
@@ -615,6 +630,11 @@ async def check_compliance(
       - 投标人资格条件是否排他
       - 中标通知书发放时效
       - 合同签订时效
+
+    结果按 `kind="compliance_result"` 写进 `bid_review_artifacts`（Phase 2 Task 5B）。
+    此前它住的是本模块的一个进程级 dict：进程一重启，`/compliance/results`
+    就返回空列表，调用方分不清"检查没做过"和"结果没了"。句柄仍是 `cc-<时间戳>`，
+    同一秒内的两次检查走服务层的 upsert（与旧 dict 的覆盖语义一致，不新增行为）。
     """
     issues = []
     body.get("project_type", "")
@@ -650,7 +670,17 @@ async def check_compliance(
         "project_name": body.get("project_name", ""),
         "created_at": datetime.utcnow().isoformat() + "Z",
     }
-    _compliance_results[check_id] = result_data
+    await save_artifact(
+        session,
+        kind=KIND_COMPLIANCE_RESULT,
+        ref_id=check_id,
+        title=f"合规检查 {str(body.get('project_name') or '').strip() or '未命名项目'}",
+        payload=result_data,
+        project_id=str(body.get("project_id") or "").strip() or None,
+        project_name=str(body.get("project_name") or "").strip(),
+        status="completed",
+        user_id=(user or {}).get("id"),
+    )
     return _ok(**result_data)
 
 
@@ -683,13 +713,22 @@ async def list_compliance_results(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
 ):
-    items = list(_compliance_results.values())
-    if project_id:
-        items = [i for i in items if i.get("project_id") == project_id]
-    items.sort(key=lambda x: x.get("check_id", ""), reverse=True)
-    start = (page - 1) * page_size
-    return _ok(items=items[start:start + page_size], total=len(items), page=page, page_size=page_size)
+    """合规检查结果列表（读 `bid_review_artifacts`，Phase 2 Task 5B）。
+
+    `total` 是全量条数、不是本页长度（服务层单独 count），排序改为
+    `created_at DESC, ref_id ASC`：句柄是 `cc-<秒级时间戳>`，所以顺序与过去的
+    `check_id` 逆序一致，多出来的 `ref_id` 只是同一秒内的确定性 tiebreak。
+    """
+    rows, total = await list_artifacts(
+        session,
+        kind=KIND_COMPLIANCE_RESULT,
+        project_id=project_id,
+        page=page,
+        page_size=page_size,
+    )
+    return _ok(items=[payload_of(row) for row in rows], total=total, page=page, page_size=page_size)
 
 
 @router.get("/compliance/records")
@@ -764,8 +803,12 @@ async def analyze_compliance(
     request: Request,
     body: dict = Body(default_factory=dict),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
 ):
-    return await check_compliance(request, body, user)
+    """与 `/compliance/check` 同一实现，因此同样把结果落进 `bid_review_artifacts`
+    （kind=compliance_result）。session 必须透传：漏掉它的话这条别名路径会写不进库，
+    而它的响应形状与 `/check` 一模一样，没人能看出少了一行。"""
+    return await check_compliance(request, body, user, session)
 
 
 @router.post("/compliance/analyze-stream")
@@ -1067,16 +1110,17 @@ async def delete_report(
 # ─── 批量投标文档上传与图片相似度检测 ───
 
 _batch_results: dict[str, dict] = {}
-_bid_documents: dict[str, dict] = {}
 
 # 共享可变对象的串行化锁（P2-1 修复轮 B1；锁本体见 F-5.3）。
 # 这**不是**防重入的装饰品：`BidBatchAnalyzer.analyze_batch()`
 # (app/services/bid_doc_parser.py:571) 在比对前会就地改写文档对象上的指纹
 # （`ei.fingerprint.bidder_name = doc.bidder_name`），而那些 `ParsedBidDocument`
-# 同时被进程级 dict `_bid_documents` 持有、被 `get_bid_batch_analyzer()` 这个
-# 单例（其 `img_detector` 就是 `get_image_similarity_detector()` 的进程级单例，
-# app/services/bid_doc_parser.py:79）反复读取。两次 analyze_batch 并发跑就是
+# 同时被 `get_bid_batch_analyzer()` 这个单例（其 `img_detector` 就是
+# `get_image_similarity_detector()` 的进程级单例，app/services/bid_doc_parser.py:79）
+# 反复读取，而两个请求并发时读的是**同一批文档对象**。两次 analyze_batch 并发跑就是
 # "一边改写共享指纹、一边拿它们算相似度"，结果取决于调度顺序。
+# （Phase 2 Task 5B：文档元数据落库后不再有进程级 dict 持有那些对象，但共享的
+#  是**单例检测器与文档对象本身**，所以这把锁的理由与形状都不变。）
 # 解析本身已经挪进线程池（见下面两个 _*_sync），循环里的 await 不再天然串行，
 # 所以这把锁是唯一的串行点。
 #
@@ -1139,10 +1183,17 @@ async def upload_bid_documents(
     project_name: str = Form(default="未命名项目"),
     files: list[UploadFile] = File(...),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
 ):
     """
     批量上传多家投标单位文档（支持PDF/Word/Excel/图片/文本格式）。
     每个文件名格式建议: 单位名称_文件名.扩展名，系统自动识别投标人名称。
+
+    每份解析成功的文档按 `kind="document"` 落一行元数据（Phase 2 Task 5B）。
+    过去那份文档元数据住在本模块的进程级 dict 里，是**唯一写入点、零读取点** ——
+    用户上传后那份元数据在任何响应里都取不回来（只在批量结果的 documents 数组里
+    重复一份），所以本步同时新增 `GET /bid-review/documents/{doc_id}`。图片字节仍然
+    只在磁盘上（`{upload_dir}/bid_review/images/`），落库的是元数据，不放大 payload。
     """
     from app.services.bid_doc_parser import ParsedBidDocument, get_bid_batch_analyzer, get_bid_doc_parser
 
@@ -1174,7 +1225,16 @@ async def upload_bid_documents(
                 label="bid_review.save_upload",
             )
             parsed_docs.append(doc)
-            _bid_documents[doc.doc_id] = _doc_to_dict(doc)
+            await save_artifact(
+                session,
+                kind=KIND_DOCUMENT,
+                ref_id=doc.doc_id,
+                title=f"{doc.bidder_name or '未识别投标人'} - {doc.filename}",
+                payload=_doc_to_dict(doc),
+                project_name=project_name,
+                status="completed" if doc.parse_success else "failed",
+                user_id=(user or {}).get("id"),
+            )
         except ServiceUnavailableError as pe:
             # 逐文件容错（Task 1 F3 口径）：`run_blocking` 把线程里的任何异常统一
             # 翻成 503 `ServiceUnavailableError`，而它是 `AppError` 的子类——若落到
@@ -1235,6 +1295,30 @@ async def upload_bid_documents(
         text_similarity_groups=batch_result.text_similarity_groups,
         price_findings=batch_result.price_findings,
     )
+
+
+@router.get("/documents/{doc_id}", summary="获取单份投标文档元数据")
+async def get_bid_document(
+    request: Request,
+    doc_id: str = FPath(...),
+    user: dict = Depends(require_action(Resource.DOCUMENT, Action.READ)),
+    session: AsyncSession = Depends(get_db),
+):
+    """按 `doc_id` 取回一份上传文档的元数据（Phase 2 Task 5B 新增读取端点）。
+
+    这条端点是本任务**新长的**：上传文档那份元数据历史上只有一个写入点、零个读取点，
+    除了上传响应里的那个 `documents` 数组，元数据再也取不回来。因为没有历史契约，
+    这里不复制"查不到就回一个 `status=unknown` 兜底 dict"那种坏形状（那正是
+    `/reports/{id}`、`/records/{id}` 今天让人把"数据没了"读成"从来没有过"的原因），
+    而是照批量结果那条端点的口径 **404**。
+
+    鉴权用矩阵里的 `(Resource.DOCUMENT, Action.READ)` = user/auditor/reviewer/admin/
+    superadmin，比同文件里那些"只要登录"的老读路由**更严**，不放宽任何既有权限。
+    """
+    row = await get_artifact(session, kind=KIND_DOCUMENT, ref_id=doc_id)
+    if row is None:
+        raise not_found("投标文档", doc_id)
+    return _ok(**payload_of(row))
 
 
 @router.get("/documents/batch/{batch_id}", summary="获取批量分析结果")
