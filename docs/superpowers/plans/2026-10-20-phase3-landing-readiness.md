@@ -240,7 +240,16 @@ def upgrade() -> None:
     bind = op.get_bind()
     if not has_table(bind, "audit_findings"):
         op.create_table("audit_findings", ...原样...)
-    require_columns(bind, "audit_findings", ("module", "project_id", "reviewed", "severity", "created_at"))
+    require_columns(bind, "audit_findings", (
+        # 清单必须等于 create_table 会建出的**全部**列 —— 不是其中几列。
+        # 本计划初稿在这里只列了 5 列（module/project_id/reviewed/severity/created_at），
+        # 而 `data/audit.db` 真正缺的是 reviewed_by/reviewed_at，正好在清单之外：
+        # 结果守卫"通过"了，库仍是 12 列，`select(AuditFinding)` 运行时 `no such column`。
+        # 评审（Issue 1）与控制器复测都确认了这条，Task 1 修复轮按 R8 改成全清单 + 缺列补齐。
+        "id", "project_id", "module", "kind", "severity", "title", "source",
+        "detail_json", "reviewed", "reviewed_by", "reviewed_at",
+        "created_by", "created_at", "llm_provider",
+    ))
     # 索引名一律沿用原文件里的那一个表达式：带 op.f() 的继续用 op.f()，
     # 裸名的继续裸名。守卫必须判"要建的那个名字"，判错名字等于没守卫。
     if not has_index(bind, "audit_findings", op.f("ix_audit_findings_module")):
