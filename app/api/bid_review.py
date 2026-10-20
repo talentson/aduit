@@ -12,13 +12,15 @@
     原先承载这三类结论的三个模块级 dict 已整体删除 —— 读路径都来自数据库后，
     留一份"写了不读"的缓存只会让人误判状态。
   - Phase 2 Task 5B 正在把剩下的过程产物逐类落库（表 `bid_review_artifacts`，
-    唯一读写口 `app/services/bid_artifact_service.py`）。本步已搬的两类：
-    **合规检查结果**（`/compliance/check` 的结果 + `/compliance/results` 的列表）与
+    唯一读写口 `app/services/bid_artifact_service.py`）。已搬的三类：
+    **合规检查结果**（`/compliance/check` 的结果 + `/compliance/results` 的列表）、
     **上传文档元数据**（并新增读取端点 `GET /bid-review/documents/{doc_id}` ——
-    那个 dict 历史上**只写不读**，用户上传后的元数据此前完全取不回来）。
-    仍未搬的三类（全流程记录、审查报告、投标文档批次）各自仍是本文件的模块级 dict，
-    由 5B 的后续工作项接手；`/records` 与 `/records/{id}` 因此仍是
-    "数据库 + 内存"的聚合视图。
+    那份元数据历史上**只写不读**，用户上传后完全取不回来）、
+    **全流程审查记录**（`/full-review/records*` 与 `/records*` 的读写删）。
+    `POST /records` 过去铸一个 `rec-` 句柄返回却哪儿都不写（幽灵记录），现在写进
+    `full_review` 并保留句柄，回归用例钉"返回的句柄必须能 GET 到"。
+    仍未搬的两类（审查报告、投标文档批次）各自仍是本文件的模块级 dict，
+    由 5B 的后续工作项接手。
   - 来源标记（R6）：本模块全部结论出自规则引擎，落库时恒为
     source="rule_engine" / llm_provider="none"，绝不伪造成 llm/hybrid/mock。
 
@@ -82,9 +84,12 @@ from app.core.permissions import Action, Resource, require_action
 from app.infrastructure.bid_models import (
     KIND_COMPLIANCE_RESULT,
     KIND_DOCUMENT,
+    KIND_FULL_REVIEW,
 )
 from app.infrastructure.models import Project
 from app.services.bid_artifact_service import (
+    MAX_PAGE_SIZE,
+    delete_artifact,
     get_artifact,
     list_artifacts,
     payload_of,
@@ -134,9 +139,6 @@ _RISK_LEVEL_TO_SEVERITY = {"高风险": "high", "中风险": "medium", "低风�
 _CONCLUSION_KIND = "detection"
 _RUN_KINDS: tuple[str, ...] = (ENVELOPE_KIND, _CONCLUSION_KIND)
 _RECORD_KINDS = ("collusion", "compliance")
-
-# ─── 仍是内存态的存储（Phase 2 Task 5B 逐类落库中；合规检查结果与文档元数据已搬走）───
-_full_review_records: dict[str, dict] = {}
 
 
 def _run_severity(payload: dict) -> str:
@@ -838,11 +840,16 @@ async def list_full_review_records(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
 ):
-    items = list(_full_review_records.values())
-    items.sort(key=lambda x: x.get("id", ""), reverse=True)
-    start = (page - 1) * page_size
-    return _ok(items=items[start:start + page_size], total=len(items), page=page, page_size=page_size)
+    """全流程审查记录列表（读 `bid_review_artifacts`，kind=full_review，Phase 2 Task 5B）。
+
+    `total` 是全量条数（服务层单独 count），不再是本页长度。
+    """
+    rows, total = await list_artifacts(
+        session, kind=KIND_FULL_REVIEW, page=page, page_size=page_size
+    )
+    return _ok(items=[payload_of(row) for row in rows], total=total, page=page, page_size=page_size)
 
 
 @router.post("/full-review/records")
@@ -850,10 +857,27 @@ async def create_full_review_record(
     request: Request,
     body: dict = Body(default_factory=dict),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
 ):
+    """登记一条全流程审查记录并落库（kind=full_review）。
+
+    句柄仍是 `fr-<时间戳>`；`project_id` 只作过滤键，**不像 `audit_findings` 那样
+    退化成运行句柄**（N42 那一重含义是结论表独有的，产物表的 project_id 可空）。
+    鉴权与过去一致（只要登录），本任务不动权限面。
+    """
     record_id = f"fr-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
     record = {"id": record_id, "status": "pending", "created_at": datetime.utcnow().isoformat() + "Z", **body}
-    _full_review_records[record_id] = record
+    await save_artifact(
+        session,
+        kind=KIND_FULL_REVIEW,
+        ref_id=record_id,
+        title=_record_title(record, record_id),
+        payload=record,
+        project_id=str(body.get("project_id") or "").strip() or None,
+        project_name=str(body.get("project_name") or "").strip(),
+        status=str(record.get("status") or "pending"),
+        user_id=user.get("id"),
+    )
     return _ok(**record)
 
 
@@ -862,9 +886,19 @@ async def get_full_review_record(
     request: Request,
     record_id: str = FPath(...),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
 ):
-    rec = _full_review_records.get(record_id, {"id": record_id, "status": "unknown"})
-    return _ok(**rec)
+    """按句柄取回一条记录。
+
+    查不到**仍然**返回历史的那份 `{"id": …, "status": "unknown"}` 兜底体（200）。
+    这是今天对外就有形状的行为，本任务只把读路径从 RAM 换成表，不改响应契约 ——
+    "兜底体让人分不清没有过与没了"是 N43/N55 记着的账，改它需要一次独立裁定
+    （新增的 `/documents/{doc_id}` 没有历史，所以那条直接回 404）。
+    """
+    row = await get_artifact(session, kind=KIND_FULL_REVIEW, ref_id=record_id)
+    if row is None:
+        return _ok(id=record_id, status="unknown")
+    return _ok(**payload_of(row))
 
 
 @router.delete("/full-review/records/{record_id}")
@@ -872,8 +906,22 @@ async def delete_full_review_record(
     request: Request,
     record_id: str = FPath(...),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
 ):
-    _full_review_records.pop(record_id, None)
+    """删除 = `delete_artifact` 的**硬删行**（返回 0/1），不是标记，见 N43 的账。
+
+    响应形状与过去逐字一致（`{id, deleted: true}`），删不存在的句柄也回 200 ——
+    那是旧 dict `pop(…, None)` 的幂等语义。真删掉 0 行时打一条 warning，
+    把"调用方以为删了但库里本来没有"留在日志里，而不是改响应形状。
+    鉴权与过去一致（只要登录）；本任务不放宽也不顺手收紧。
+    """
+    deleted = await delete_artifact(session, kind=KIND_FULL_REVIEW, ref_id=record_id)
+    if not deleted:
+        logger.warning(
+            "全流程审查记录按句柄删除时库里没有这一行（0 行受影响）: ref_id=%s user=%s",
+            record_id,
+            user.get("id"),
+        )
     return _ok(id=record_id, deleted=True)
 
 
@@ -932,6 +980,42 @@ async def run_full_review(
     )
 
 
+# 聚合视图里产物侧的取数上限：`list_findings` 的 limit=500 是 Phase 1 就定下的口径，
+# 这里沿用同一个数，免得同一个列表里两条读路径"看不全"的程度不一样。
+_AGGREGATE_CAP = 500
+
+
+async def _load_full_review_payloads(
+    session: AsyncSession, cap: int = _AGGREGATE_CAP
+) -> tuple[list[dict], int]:
+    """按页把 `full_review` 产物读到聚合视图需要的量，返回 `(本页集合, 全量条数)`。
+
+    服务层的 `list_artifacts` 有 `MAX_PAGE_SIZE=200` 的上限（那是给分页端点的，不是给
+    导出用的），所以这里循环取页直到读满 `cap` 或读到底。
+    过去 `all_records.extend(那个 dict 的全部 values())` 一次给全部，而 RAM 里攒了多少条
+    没人设限；落库之后必须**显式说出上限**并把触顶留痕在日志里，否则"只看到最近 500 条"
+    会被下一个人读成"一共就这些"。
+    """
+    collected: list[dict] = []
+    total = 0
+    page = 1
+    while len(collected) < cap:
+        rows, total = await list_artifacts(
+            session, kind=KIND_FULL_REVIEW, page=page, page_size=min(MAX_PAGE_SIZE, cap)
+        )
+        if not rows:
+            break
+        collected.extend(payload_of(row) for row in rows)
+        page += 1
+    if total > len(collected):
+        logger.warning(
+            "审查记录聚合视图里的 full_review 只取了最近 %d 条（库里该类共 %d 条）",
+            len(collected),
+            total,
+        )
+    return collected[:cap], total
+
+
 @router.get("/records", summary="审查记录列表")
 async def list_records(
     request: Request,
@@ -940,12 +1024,17 @@ async def list_records(
     user: dict = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ):
-    """聚合视图：串标/合规审查记录已入库，全流程记录仍是内存态（本步不迁，见模块 docstring）。"""
+    """聚合视图：串标/合规审查记录（`audit_findings`）+ 全流程审查记录
+    （`bid_review_artifacts`，kind=full_review）。Phase 2 Task 5B 之后这个列表
+    **不再读进程内存**，重启后照样能列出来；两侧各自的上限见 `_AGGREGATE_CAP`
+    与 `list_findings(limit=500)`。
+    """
     all_records: list[dict] = []
     for kind in _RECORD_KINDS:
         rows = await list_findings(session, module=_MODULE, kind=kind, limit=500)
         all_records.extend(legacy_payload(r) for r in rows)
-    all_records.extend(_full_review_records.values())
+    full_reviews, _ = await _load_full_review_payloads(session)
+    all_records.extend(full_reviews)
     all_records.sort(key=lambda x: x.get("created_at", ""), reverse=True)
     start = (page - 1) * page_size
     return _ok(items=all_records[start:start + page_size], total=len(all_records), page=page, page_size=page_size)
@@ -956,9 +1045,28 @@ async def create_record(
     request: Request,
     body: dict = Body(default_factory=dict),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
 ):
+    """登记一条审查记录：**过去这里哪儿都不写**（铸一个 `rec-` 句柄就返回，幽灵记录）。
+
+    Task 5B 的裁定是**写入 `full_review` 并保留句柄**，不是改成 410 —— 调用方手里那个
+    句柄必须能 GET 到，否则这条端点每次返回都在制造一个查不回来的键。
+    回归用例：`test_post_records_handle_is_getable_not_a_ghost`
+    （断言"返回的句柄必须能 GET 到"，两处：`/records/{id}` 与 `/full-review/records/{id}`）。
+    """
     record_id = f"rec-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
     record = {"id": record_id, "status": "pending", "created_at": datetime.utcnow().isoformat() + "Z", **body}
+    await save_artifact(
+        session,
+        kind=KIND_FULL_REVIEW,
+        ref_id=record_id,
+        title=_record_title(record, record_id),
+        payload=record,
+        project_id=str(body.get("project_id") or "").strip() or None,
+        project_name=str(body.get("project_name") or "").strip(),
+        status=str(record.get("status") or "pending"),
+        user_id=user.get("id"),
+    )
     return _ok(**record)
 
 
@@ -969,14 +1077,20 @@ async def get_record(
     user: dict = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ):
-    """查找顺序与历史一致：检测运行 → 串标记录 → 合规记录 → 全流程记录（内存）→ unknown。"""
+    """查找顺序与历史一致：检测运行 → 串标记录 → 合规记录 → 全流程记录 → unknown。
+
+    最后一档"全流程记录"过去读的是进程内存，现在与前几档一样读库（kind=full_review）；
+    真的四档都没有时才回历史的那份 `status="unknown"` 兜底体（形状不变，理由见
+    `GET /full-review/records/{record_id}` 的说明）。
+    """
     rows = await find_findings_by_ref(
         session, module=_MODULE, ref=record_id, kinds=(ENVELOPE_KIND, *_RECORD_KINDS)
     )
     if rows:
         rec = legacy_payload(rows[0])
     else:
-        rec = _full_review_records.get(record_id) or {"id": record_id, "status": "unknown"}
+        row = await get_artifact(session, kind=KIND_FULL_REVIEW, ref_id=record_id)
+        rec = payload_of(row) if row is not None else {"id": record_id, "status": "unknown"}
     return _ok(**rec)
 
 
@@ -987,15 +1101,23 @@ async def delete_record(
     user: dict = Depends(require_action(Resource.DATA, Action.DELETE)),
     session: AsyncSession = Depends(get_db_transaction),
 ):
-    """删除该编号对应的信封行与其全部结论行（硬删除，隐患见 N43）。
+    """删除该编号对应的信封行、其全部结论行，以及同句柄的全流程产物行。
 
     鉴权同另外两个 DELETE 路由：`require_action(Resource.DATA, Action.DELETE)`，
-    只给 admin/superadmin（评审 FIX-R2c，行为变化记 N44）。
+    只给 admin/superadmin（评审 FIX-R2c，行为变化记 N44）—— 本任务**没有**放宽它。
+    两侧都是**硬删行**（`delete_findings_by_ref` 与 `delete_artifact`），无痕的隐患
+    仍然记在 N43，本步不新增软删列。
     """
-    await delete_findings_by_ref(
+    removed_findings = await delete_findings_by_ref(
         session, module=_MODULE, ref=record_id, kinds=_RUN_KINDS + _RECORD_KINDS
     )
-    _full_review_records.pop(record_id, None)
+    removed_artifact = await delete_artifact(session, kind=KIND_FULL_REVIEW, ref_id=record_id)
+    if not removed_findings and not removed_artifact:
+        logger.warning(
+            "审查记录删除请求在两张表里都没有命中任何行（0 行受影响）: ref_id=%s user=%s",
+            record_id,
+            user.get("id"),
+        )
     return _ok(id=record_id, deleted=True)
 
 

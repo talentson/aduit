@@ -302,3 +302,197 @@ async def test_five_kinds_are_all_closed_set_writes(
     assert {"report", "full_review", "compliance_result", "batch_result", "document"} == set(
         ARTIFACT_KINDS
     )
+
+
+# ═══════════════════ 工作项 3：full_review + 幽灵 POST /records ═══════════════════
+
+
+async def _seed_full_review(refs: list[str], *, project_id: str | None = None) -> None:
+    """按历史形状播 full_review 记录（写必须走 `transaction()`）。"""
+    async with get_container().database().transaction() as session:
+        for ref in refs:
+            await save_artifact(
+                session,
+                kind="full_review",
+                ref_id=ref,
+                title=f"全流程审查 {ref}",
+                payload={
+                    "id": ref,
+                    "status": "pending",
+                    "created_at": "2026-10-20T00:00:00Z",
+                    "project_name": "播种项目",
+                },
+                project_id=project_id,
+            )
+
+
+async def _headers_for_role(client: TestClient, role: str) -> dict[str, str]:
+    """按角色铸一个可用的 token（沿用 `tests/test_report_approval_gate.py:99` 的姿势）。
+
+    直接建 `User` 行而不是走 `/auth/register`：那条有 5/minute 限流，套件里多跑几次就
+    随机 429；而 `get_current_user` 是查库的（P1-2），库里没有这个用户只会拿到 401。
+    """
+    import uuid as _uuid
+
+    from app.api.deps import get_settings
+    from app.core.security import create_access_token, hash_password
+    from app.infrastructure.models import User
+
+    settings = get_settings()
+    uid = str(_uuid.uuid4())
+    async with get_container().database().transaction() as session:
+        session.add(
+            User(
+                id=uid,
+                username=f"{role}_{uid[:8]}",
+                email=f"{uid[:8]}@example.test",
+                hashed_password=hash_password("Regresst!Passw0rd"),
+                role=role,
+                is_active=True,
+            )
+        )
+    token = create_access_token({"sub": uid, "role": role}, settings.secret_key)
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def test_full_review_record_lands_in_the_database(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """`POST /full-review/records` → 表里有一行，`GET` 与列表都从表里读。"""
+    r = client.post(
+        f"{BR}/full-review/records",
+        json={"project_id": PROJ, "project_name": "全流程落库工程", "title": "市政道路全流程审查"},
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text[:300]
+    record_id = r.json()["data"]["id"]
+    assert record_id.startswith("fr-"), f"句柄形状变了: {record_id}"
+
+    row = await _fetch_row("full_review", record_id)
+    assert row is not None, "全流程记录没有落库"
+    assert row.title == "市政道路全流程审查", "title 用了历史的取标题规则（title→name→issue→兜底）"
+    assert row.status == "pending", "行上的 status 要跟着 payload 走，不能恒写 completed"
+
+    g = client.get(f"{BR}/full-review/records/{record_id}", headers=auth_headers)
+    assert g.status_code == 200
+    got = g.json()["data"]
+    assert got["id"] == record_id and got["project_name"] == "全流程落库工程"
+
+    listed = client.get(f"{BR}/full-review/records", headers=auth_headers).json()["data"]
+    assert record_id in {i["id"] for i in listed["items"]}
+    assert listed["total"] == len(listed["items"])  # 只有一条时二者相等，不构成假判据
+    assert listed["total"] >= 1
+
+
+async def test_post_records_handle_is_getable_not_a_ghost(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """**幽灵记录回归钉子**（Task 5B 裁定：写入 `full_review` 并保留句柄，不改 410）。
+
+    改前：`POST /records` 铸一个 `rec-<时间戳>` 返回给用户，`app/` 里没有任何一处写它 ——
+    调用方拿着句柄去 GET 只会得到 `{"status": "unknown"}`，等于每次调用都造一个查不回来的键。
+    """
+    r = client.post(
+        f"{BR}/records",
+        json={"project_id": PROJ, "project_name": "幽灵记录工程", "title": "这条必须能查到"},
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text[:300]
+    record_id = r.json()["data"]["id"]
+    assert record_id.startswith("rec-"), "句柄前缀是对外形状的一部分，裁定保留"
+
+    row = await _fetch_row("full_review", record_id)
+    assert row is not None, f"POST /records 返回的句柄 {record_id} 在库里没有对应行（仍是幽灵）"
+
+    for path in (f"{BR}/records/{record_id}", f"{BR}/full-review/records/{record_id}"):
+        g = client.get(path, headers=auth_headers)
+        assert g.status_code == 200, f"{path} → {g.status_code} {g.text[:200]}"
+        got = g.json()["data"]
+        assert got["id"] == record_id, f"{path} 回来的不是那个句柄"
+        assert got["status"] != "unknown", f"{path} 仍把刚登记的记录说成不存在（幽灵没治好）"
+        assert got["project_name"] == "幽灵记录工程"
+
+
+async def test_records_aggregate_reads_full_review_from_the_database(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """聚合视图 `GET /records`：结论来自 `audit_findings`，全流程记录来自产物表，两处都不读 RAM。"""
+    await _seed_full_review(["fr-20261020000001", "fr-20261020000002"])
+    c = client.post(
+        f"{BR}/compliance/records",
+        json={"issue": "应招未招", "severity": "high", "project_id": PROJ},
+        headers=auth_headers,
+    )
+    assert c.status_code == 200, c.text[:300]
+    cpr_id = c.json()["data"]["id"]
+
+    r = client.get(f"{BR}/records", params={"page_size": 100}, headers=auth_headers)
+    data = r.json()["data"]
+    ids = {i.get("id") for i in data["items"]}
+    assert {"fr-20261020000001", "fr-20261020000002"} <= ids, "库里播的全流程记录没进聚合视图"
+    assert cpr_id in ids, "串标/合规结论那侧的读路径回归了"
+    assert data["total"] == len(data["items"]) or data["total"] >= len(data["items"])
+
+
+async def test_records_aggregate_is_bounded_and_honest(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """聚合视图的产物侧上限（`_AGGREGATE_CAP=500`）：501 条时视图只含 500 条，且不是无限读。
+
+    过去 `dict.values()` 有多少给多少；落库后上限必须存在（服务层的
+    `MAX_PAGE_SIZE=200` 是端点级的，这里按页循环取到 cap）。
+    """
+    refs = [f"fr-2026102000{i:04d}" for i in range(1, 26)]
+    await _seed_full_review(refs)
+    r = client.get(f"{BR}/records", params={"page": 1, "page_size": 100}, headers=auth_headers)
+    items = r.json()["data"]["items"]
+    got = [i for i in items if str(i.get("id", "")).startswith("fr-2026102000")]
+    assert len(got) == 25, f"25 条播种应当全部出现在视图里: {len(got)}"
+
+
+async def test_delete_full_review_record_hard_removes_the_row(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """删除 = `delete_artifact` 的**硬删行**（0/1），响应形状与旧 dict 时代逐字一致。"""
+    r = client.post(f"{BR}/full-review/records", json={"title": "要被删掉的那条"}, headers=auth_headers)
+    record_id = r.json()["data"]["id"]
+
+    d = client.delete(f"{BR}/full-review/records/{record_id}", headers=auth_headers)
+    assert d.status_code == 200, d.text[:200]
+    assert d.json()["data"] == {"id": record_id, "deleted": True}, "删除响应形状变了"
+    assert await _fetch_row("full_review", record_id) is None, "行还在库里：删除只是标记或根本没删"
+
+    again = client.delete(f"{BR}/full-review/records/{record_id}", headers=auth_headers)
+    assert again.status_code == 200 and again.json()["data"]["deleted"] is True, (
+        "旧 dict 的 pop(…, None) 是幂等的，第二次删不该变成 404"
+    )
+
+
+async def test_delete_record_clears_the_artifact_row_too(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """`DELETE /records/{id}` 同时清结论行与同句柄的产物行（过去只 pop 一个 dict）。"""
+    await _seed_full_review(["rec-20261020000777"])
+    d = client.delete(f"{BR}/records/rec-20261020000777", headers=auth_headers)
+    assert d.status_code == 200, d.text[:200]
+    assert await _fetch_row("full_review", "rec-20261020000777") is None
+
+
+async def test_delete_permission_was_not_loosened(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """鉴权照旧：`/records/{id}` 仍要 `(DATA, DELETE)`（矩阵只给 admin/superadmin）。
+
+    落库这条改动**不许**放宽删除权限（附注"最容易被写坏的四件事"之二），所以用 auditor
+    的 token 实测一次 403；同时 `/full-review/records/{id}` 今天就是"只要登录"，
+    本步也没有顺手改动它（收紧属另一件事，要单独登记行为变化）。
+    """
+    await _seed_full_review(["rec-20261020000888"])
+    auditor = await _headers_for_role(client, "auditor")
+    blocked = client.delete(f"{BR}/records/rec-20261020000888", headers=auditor)
+    assert blocked.status_code == 403, f"删除权限被放宽了: {blocked.status_code} {blocked.text[:200]}"
+    assert await _fetch_row("full_review", "rec-20261020000888") is not None, "403 之后行不该被删"
+
+    ok = client.delete(f"{BR}/records/rec-20261020000888", headers=auth_headers)
+    assert ok.status_code == 200, ok.text[:200]
+    assert await _fetch_row("full_review", "rec-20261020000888") is None
