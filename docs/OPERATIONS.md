@@ -562,15 +562,27 @@ docker）。这一节回答的是"CI 会跑什么、在这台机器上跑出来�
 
 ### 10.1 这台机器上究竟坏在哪（实测成因，别再抄"网络不通"）
 
-真实故障不是配置、也不是网络，而是 **git 的 `safe.directory` 属主检查撞上含非 ASCII 的仓库路径**：
-pre-commit 在 `main.py:_adjust_args_and_chdir()` 里做的第一件事就是调
-`git rev-parse --show-cdup`，git 回 **rc=128**
-`fatal: detected dubious ownership in repository at 'D:/工作/audit'`（属主 SID
-`S-1-5-21-1006747426-3301333655-826786380-1001` 在本机不可解析，日志里写作 `(inconvertible)`，
-它用的是 `C:\Program Files\Git\ucrt64\bin\git.EXE`），pre-commit 把它包成
-`FatalError: git failed. Is it installed, and are you in a Git repository directory?`
-—— **`.pre-commit-config.yaml` 根本还没被读到**。旧账（N18 原文）里"hook 环境要访问 GitHub、
-网络被重置"那半条是错的：`git ls-remote` 到 ruff-pre-commit 成功，三个远程 hook env
+真实故障不是配置、也不是网络，而是 **git 拒绝读这个库：它的属主是另一台机器上的用户 SID，
+本机不可解析**。git 的原话（2026-10-20 实测，逐字）：
+
+```
+fatal: detected dubious ownership in repository at 'D:/工作/audit'
+'D:/工作/audit' is owned by:
+	(inconvertible) (S-1-5-21-1006747426-3301333655-826786380-1001)
+but the current user is:
+	LAPTOP/admin (S-1-5-21-3230595466-4187460240-729343171-1001)
+```
+
+两个要点，都是评审 R24 纠正的错账：
+* **路径打印得好好的，没有乱码** —— 所以"含非 ASCII 的仓库路径"不是机制，至多是未证实的共现；
+  旧文案里那半条已经不作数（N18、`.githooks/pre-commit` 注释与本节同步更正）。
+* 这不是 pre-commit 的 bug：**普通只读命令 `git log` / `git ls-files` 一样死在这里**。
+
+在这个前提上，pre-commit 才撞上它：`main.py:_adjust_args_and_chdir()` 里做的第一件事就是调
+`git rev-parse --show-cdup`（本机用 `C:\Program Files\Git\ucrt64\bin\git.EXE`），git 回 **rc=128**，
+pre-commit 把它包成 `FatalError: git failed. Is it installed, and are you in a Git repository
+directory?` —— **`.pre-commit-config.yaml` 根本还没被读到**。旧账（N18 原文）里"hook 环境要访问
+GitHub、网络被重置"那半条是错的：`git ls-remote` 到 ruff-pre-commit 成功，三个远程 hook env
 （ruff-pre-commit / pre-commit-hooks / PyCQA-bandit）本机都已建好并且能用。
 
 同机、同 `.venv`、同 git 2.56.0.windows.2 的两条对照实测：
@@ -589,17 +601,43 @@ unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
 > MSYS 的 `env` 配相对路径的 Windows 可执行文件会**什么都不跑还回 0**，于是"没跑成"会被
 > 读成"过了"（本轮真的先踩过一次，差点把"没有 env 也过"写进结论）。要摘变量就用 `unset` 或新 shell。
 
-结论：**没有 env 就死、有 env 就活**。所以修法不是重写配置，而是把那一个环境变量固化进钩子进程。
+结论：**没有 env 就死、有 env 就活**。所以修法不是重写配置，而是把那一个环境变量给到
+钩子进程。但**这句话要分成两半说，否则功劳就记错了地方**（评审 R25）：
 
-### 10.2 装：每台机器、每个 worktree 各做一次
+* **独立跑 `pre-commit install` / `pre-commit run`（人在 shell 里直接敲）：注入是必需的。**
+  上面那两条对照实测证的正是这一件事。
+* **提交路径上：包装的注入不是被证明的那件事，它是保险。** 因为 (i) `git commit` 自己在
+  没有 relief 的 shell 里根本跑不起来（实测：`git commit --dry-run` → `fatal: detected dubious
+  ownership`），(ii) 而 relief 一旦以 `git -c` 的形式给出就会**下传给子进程**：
+  `git -c 'safe.directory=D:/工作/audit' -c 'alias.probe=!echo GOT=[$GIT_CONFIG_PARAMETERS]' probe`
+  → `GOT=['safe.directory'='D:/工作/audit' 'alias.probe'=''\!'echo …]`。
+  钩子是 `git` 的子进程，所以它**必然继承**这份 relief。
+* **因此：Task 3 那次红（被 ruff 拦下）与那次绿（不带 `--no-verify` 提交成功）都不能用来证明
+  env 注入的贡献** —— 那个形状在提交路径上不可达，两次提交里就算把包装的三行删掉，钩子照样
+  跑得动。让门禁真正存在的是**入库的 `.githooks/pre-commit` 文件本身 + `core.hooksPath`
+  这条本地配置**，功劳记在这两处。要判注入在"没有继承"时到底有没有用，用的是
+  `scripts/check_hooks.py` 的 `live-fire`：它**摘掉覆盖**按 git 的原样无参调用包装，
+  比真实提交更苛刻（这条证据缺口登记在 N18/N88，不在这里装作已经证过）。
+
+### 10.2 装：每个克隆、每台机器各做一次（worktree 会继承）
 
 ```bash
 git config --local core.hooksPath .githooks
 git config --local --get core.hooksPath          # 期望 .githooks
 ```
 
-* 这是 **`--local`** 配置（写进 `.git/config`），**不入库**：新克隆、新 worktree、新部署机都必须
-  重跑这一条。谁都不会替你自动跑，因为没有远端、也没有 runner（N22/N64）。
+* 这是 **`--local`** 配置（写进 `.git/config`），**不入库**：新克隆、新部署机都必须重跑这一条。
+  谁都不会替你自动跑，因为没有远端、也没有 runner（N22/N64）。
+* **linked worktree 不需要再跑一次** —— 这句话在 R24 之前是反的。`core.hooksPath` 不是
+  worktree 级设置，它存在 `.git/config`（**common** 目录），`git worktree add` 出来的工作树读的是
+  同一份，所以**继承**。实测（临时库，不碰本仓）：主库 `git config --local core.hooksPath .githooks`
+  → `git worktree add` → 在链接工作树里 `git config --get core.hooksPath` → `.githooks`，
+  `--list --show-scope` 里那条是 `local core.hookspath=.githooks`。
+* worktree 上真正会缺的是**另一样东西**：链接工作树里没有 `.venv`（venv 不随 checkout 走），
+  于是包装挑不到解释器、走它 fail-closed 那一支 —— **响亮地 exit 1、每次提交都被拦死**，
+  不是静默放行。正确做法是在那个 worktree 里建 venv（或把 `core.hooksPath` 暂时留给主库那份
+  解释器路径的问题），而不是绕过钩子。`scripts/check_hooks.py` 会把这一条报成 `BLOCKED
+  interpreter`（机器缺失类，授权 `--no-verify` 但必须在提交信息里点名，见 10.4）。
 * 设了 `core.hooksPath` 之后，`.git/hooks/pre-commit`（`pre-commit install` 生成的那一份）就
   **失效**了：git 只执行 `core.hooksPath` 指向的目录里的钩子。那份生成脚本继续躺在盘上无害，
   但**"我跑过 `pre-commit install`"在新克隆上不等于有门禁** —— 门禁的开关只有上面这一条 local 配置。

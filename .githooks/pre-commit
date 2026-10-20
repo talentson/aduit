@@ -3,11 +3,16 @@
 # .git/hooks/pre-commit:
 # 1) `pre-commit install` rewrites .git/hooks/pre-commit on every machine, so any
 #    local fix there is lost the next time somebody runs it;
-# 2) this repo path is non-ASCII, and git's safe.directory ownership check makes the
-#    `git rev-parse --show-cdup` call that pre-commit itself performs at startup fail
-#    with "fatal: detected dubious ownership" -> FatalError: git failed, before the
-#    hook config is even read (KNOWN_GAPS N18, the measured cause). Every commit was
-#    then "fixed" with --no-verify, i.e. the gate stopped existing.
+# 2) git refuses to read this repository at all: its owner is the SID of a user on
+#    another machine, unresolvable here, so the ownership check reports
+#    "detected dubious ownership" and `git rev-parse --show-cdup` - the very first
+#    call pre-commit makes, before it reads any config - dies with rc=128
+#    (KNOWN_GAPS N18, the measured cause; the git log line reads
+#    "'(inconvertible) (S-1-5-21-1006747426-...)' vs 'LAPTOP/admin (S-1-5-21-3230595466-...)'").
+#    Plain read-only `git log` / `git ls-files` fail the same way, so this is not a
+#    pre-commit bug. (The non-ASCII repo path was only ever a co-occurrence: the
+#    path is printed correctly, and correcting that claim is what review R24 did.)
+#    Every commit was then "fixed" with --no-verify, i.e. the gate stopped existing.
 # This script does exactly one thing: inject the safe.directory override into this
 # process and its children (environment only - no file on disk, no global git
 # config), then hand over to the venv's pre-commit.

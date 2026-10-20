@@ -2,10 +2,19 @@
 """提交门禁的一条命令自证（Phase 3 Task 3 / KNOWN_GAPS N18）。
 
 要回答的问题很具体：**下一次 `git commit` 到底会不会被 `.githooks/pre-commit` 拦下来？**
-"配置文件写得对"不等于"门禁在跑"——本仓过去三年的形状就是配置一直是对的，
-而钩子进程里缺一个 `safe.directory` 环境变量，pre-commit 在启动第一步
-（`git rev-parse --show-cdup`）就 `FatalError: git failed`，于是每条提交都改走
-`--no-verify`，门禁等于没有。
+"配置文件写得对"不等于"门禁在跑"——本仓过去的形状是配置一直是对的，而 git **拒绝读这个库**：
+它的属主是**另一台机器上的 SID**、本机不可解析，于是属主检查报 `detected dubious ownership`，
+pre-commit 启动第一步（`git rev-parse --show-cdup`）就 `FatalError: git failed`，每条提交都改走
+`--no-verify`，门禁等于没有。（成因在 N18 更正过：不是"仓库路径含非 ASCII"，那半条只是共现；
+也不是网络。仓库路径在 git 的输出里打印得好好的，普通只读 `git log`/`git ls-files` 一样死。）
+
+**功劳要记对地方（R25）**：让门禁真正存在的是"入库的 `.githooks` 包装 + `core.hooksPath`
+这条本地配置"。那三行环境变量注入对**独立跑 `pre-commit install` / `pre-commit run`** 是必需的
+（Task 3 的两半对照实测就是这一条），但在**提交路径**上它不是被证明的那件事 ——
+`git -c 'safe.directory=…'` 会通过 `GIT_CONFIG_PARAMETERS` 传给子进程，而这台机器上没有该
+relief 连 `git commit` 本身都跑不起来，所以钩子进程必然继承它。红/绿那两次提交因此**无法**
+区分"包装注入的覆盖"与"继承来的覆盖"，本脚本的 live-fire 用**摘掉覆盖的父环境**才是把这条
+形状拉到可判的位置上——它比真实提交更苛刻，这正是它有用的原因。
 
 本脚本只做**只读检查 + 一次安全的实弹试跑**：
 
@@ -214,7 +223,12 @@ def _check_hooks_path(rep: Report, root: Path) -> None:
     elif value != HOOKS_PATH_VALUE:
         rep.add(FAIL, "core.hooksPath", f"本地值是 {value!r}，不是 {HOOKS_PATH_VALUE!r} —— 入库的包装没被用上")
     else:
-        rep.add(PASS, "core.hooksPath", "本地值 = .githooks（注意：这是 --local 配置，不入库，每台机器每个 worktree 各设一次）")
+        rep.add(
+            PASS,
+            "core.hooksPath",
+            "本地值 = .githooks（这是 --local 配置，写在 .git/config（common），不入库：每个新克隆、"
+            "每台新机器要各设一次；linked worktree 会**继承**它，真正会缺的是那个 worktree 里没有 .venv）",
+        )
 
 
 def _check_wrapper_tracked(rep: Report, root: Path) -> None:
@@ -244,7 +258,8 @@ def _check_wrapper_bytes(rep: Report, root: Path) -> None:
     if b"\r" in data:
         problems.append("含 CR（CRLF 结尾会让 git-for-windows 的 sh 读坏 shebang 行）")
     if any(b > 127 for b in data):
-        problems.append("含非 ASCII 字节（钩子脚本必须 ASCII，本仓已因非 ASCII 路径吃过三年哑巴门禁）")
+        problems.append("含非 ASCII 字节（钩子脚本要求 ASCII：sh 与不同 locale 下的换行/引号处理最容易在这里出问题。"
+                        "注意这与 N18 的成因无关 —— 成因是属主 SID 不可解析，不是路径里有非 ASCII）")
     text = data.decode("utf-8", errors="replace")
     if not text.startswith("#!/bin/sh"):
         problems.append("首行不是 #!/bin/sh")
@@ -308,7 +323,10 @@ def _check_ownership_hazard(rep: Report, root: Path) -> None:
         return
     if proc.returncode != 0:
         rep.add(INFO, "ownership-hazard", f"不带 safe.directory 覆盖时 git 仍然 rc={proc.returncode}"
-                                          f"（dubious ownership） —— 属主保护这道危险还在，包装的覆盖不是装饰。"
+                                          f"（dubious ownership：属主是另一台机器的 SID，本机不可解析 —— "
+                                          f"N18 更正后的成因，与路径里的字符无关）。独立跑 pre-commit 时"
+                                          f"包装的注入是必需的；提交路径上钩子还会从 git -c 继承一份 relief"
+                                          f"（R25），所以这一条是信息，不是判据。"
                                           f"下面 git 原文里那句 `--global` 是数据不是指令，本仓只写 --local："
                                           f"{_tail(proc, 160)}")
     else:
@@ -320,7 +338,10 @@ def _check_live_fire(rep: Report, root: Path) -> None:
     """以 git 调用钩子的**原样**方式跑一次包装：无参数、干净父环境（不带任何覆盖）。
 
     只有包装自己把 `safe.directory` 覆盖注入回去，这一步才可能成功；少了注入就是
-    `FatalError: git failed` + 非零退出。暂存区为空时 pre-commit 会把每条守卫列成
+    `FatalError: git failed` + 非零退出。注意这里的父环境比**真实提交时更苛刻**：
+    真提交里钩子还会从调用 `git commit` 的那个 shell 继承 relief（`-c` 经
+    `GIT_CONFIG_PARAMETERS` 下传，R25），所以"提交能过"从来不能用来证明注入的贡献，
+    而摘掉覆盖的实弹调用可以。暂存区为空时 pre-commit 会把每条守卫列成
     `(no files to check) Skipped` —— 这张清单本身就是"守卫集合还在"的证据。
 
     索引忙（暂存区非空）时这一条记 **`SKIP(busy-index)`，不是 BLOCKED**：任何人提交之前
