@@ -638,10 +638,12 @@ STEPS: dict[str, list[Step]] = {
             provision=True,  # R15：runner 在调用本脚本之前已经装好了，它的 BLOCKED 不参与退出码
         ),
         Step(
-            # 来自 main-ci.yml:59；范围 app/ tests/ alembic/ 是 YAML 注释(:55-57)定的，
-            # scripts/ 有 595 处历史 W293/UP038，本次不纳入门禁。
-            "Run ruff (linting) (:59)",
-            _module_argv("ruff", "check", "app/", "tests/", "alembic/", "--output-format=github"),
+            # 范围 app/ tests/ alembic/ scripts/：Task 5 把 scripts/ 纳入 lint 口径（591→0，
+            # 其中 21 条 invalid-syntax 是 target-version=py311 造成的假错）。
+            # 行号出处更新（Task 2 后 YAML 已不含内联命令）：调用行 main-ci.yml:98，
+            # 步骤清单注释 main-ci.yml:91-96（那段还写着旧范围，属另一轮的文档债）。
+            "Run ruff (linting) (:98)",
+            _module_argv("ruff", "check", "app/", "tests/", "alembic/", "scripts/", "--output-format=github"),
             True,
             "ruff 未安装（本机 .venv 里有 0.17.1；没有就是环境不对）",
         ),

@@ -763,11 +763,14 @@ PROBE_COMMIT_EXIT=1        # 提交没有发生，HEAD 未移动
 .venv/Scripts/python.exe -X utf8 -m ruff check --output-format=json scripts/   # 只读，取的是同一份事实
 ```
 
-红全部落在存量上：ruff 在 `scripts/` 报 **591** 条（`app/`、`tests/`、`alembic/` 各 0），另有
+红全部落在存量上：~~ruff 在 `scripts/` 报 **591** 条~~（**Task 5 已清零**，2026-10-21 实测
+`ruff check scripts/` = All checks passed；591 里 21 条 invalid-syntax 是 `target-version=py311`
+造成的假错，其余为机械项与 29 条真 F821，见 N88(c) 收口注记），另有
 bandit 2 处 HIGH（N81）、pip-audit 149 条（N79）、`check-yaml` 3 个 `kubernetes/*.yaml` 多文档、
 `check-json` 在 `frontend/.eslintrc.json` 解析失败、`detect-private-key` 命中
 `tests/test_security.py` 的私钥形状夹具。**不许**为了让它好看而收窄
-`.pre-commit-config.yaml` 的 `files:` 或删守卫 —— 存量清理归 Phase 3 Task 5 / N88(c)。
+`.pre-commit-config.yaml` 的 `files:` 或删守卫 —— ruff 那笔存量已由 Phase 3 Task 5 清完（N88(c)），
+其余各条仍在账上（N81/N79）。
 
 #### 一句被 R27 判为错的旧话
 
@@ -782,6 +785,13 @@ bare-except 5 条、`UP035`/`UP031` 这类要人判断的改写 30 条，另加 
 
 **而 ruff 的 FAIL 不是 10.4 那张表里的任何一条 BLOCKED，所以它不授权 `--no-verify`。**
 政策上今天没有"合法的"第三条路：既不能绕，也不能靠 `--fix` 把硬项洗掉。
+
+> **Task 5 收口注记（2026-10-21 实测）**：上面这段描述的时点是 `scripts/` 尚有 591 条的现状。
+> Task 5 已把它清到 0（含 29 条 F821 真 bug、24 条 UP035、11 条 B007、5 条 E722 等逐条判修，
+> 无 noqa、无删文件），并把门禁口径 `ruff check app/ tests/ alembic/` 扩成
+> `app/ tests/ alembic/ scripts/`（`scripts/ci_local.py` 的 `code-quality` ruff 步骤）——
+> **今天起 `scripts/` 里的文件没有任何 ruff 硬项可挡**；下面的"22 个文件"名单随之作废，
+> 保留仅为历史取证。重测口径用上面那条只读命令（现应回 All checks passed）。
 
 2026-10-21 实测的分布（`.venv/Scripts/python.exe -X utf8 -m ruff check --output-format=json scripts/`，
 按 `fix` 字段与 `fix.applicability` 分类）：591 条里 **449 条**有 safe 修复、**34 条**只有 unsafe 修复、
@@ -799,7 +809,7 @@ import_all_audit_docs.py、validate_audit_rules.py、verify_bank_pdf.py、…）
 
 （名单会随 Task 5 的推进变，重测就是上面那条只读命令。）
 
-#### 运维决定规则（碰到那 22 个文件之一时只有两条路）
+#### 运维决定规则（碰到那 22 个文件之一时只有两条路；Task 5 后该名单已清空，规则保留备新硬项）
 
 1. **先清那个文件**：把它的硬项按 Phase 3 Task 5 / N88(c) 的口径修干净再提交 —— 默认走这条。
    只改你因手的部分可以接受（"这次顺带把 seed.py 的 28 条 F821 清了"是正常 diff，不是越界）。
