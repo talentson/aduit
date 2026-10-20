@@ -137,7 +137,10 @@ app = ["**/*.json", "**/*.yaml", "**/*.yml", "**/*.j2", "**/*.jinja2", "**/*.htm
 [tool.ruff]
 # 启用规则集
 line-length = 120
-target-version = "py311"
+# Task 5：本仓运行环境是 3.12（.venv=3.12.15，Dockerfile/CI PYTHON_VERSION=3.12）。
+# 原 py311 会把 f-string 内反斜杠（3.12 合法）判成 21 条 invalid-syntax 假错，
+# 并让 UP 规则按 3.11 出建议。
+target-version = "py312"
 
 [tool.ruff.lint]
 select = [
@@ -156,6 +159,18 @@ ignore = [
     "E402", # module-level import not at top
     "UP006", # use list/dict literal instead of typing.List/Dict
     "UP007", # use X | Y for Union
+    # Task 5：target-version 改成 py312 后 app/ 新冒出的 13 条 PEP 695 泛型建议
+    # （7 UP046 + 6 UP047，全在 app/api、app/core/resilience、app/infrastructure、
+    # app/performance）。逐条判过，全部判"暂不改"，理由与 UP006/UP007 同源：
+    #   - `class X(Generic[T])` → `class X[T]` 改变运行时 typing 协议
+    #     （不再暴露传统 TypeVar / `__parameters__`），app/api/schemas.py 的
+    #     Pydantic 泛型模型和 app/infrastructure/repositories/base.py 的仓储基类
+    #     依赖现有 Generic 形状；
+    #   - [tool.mypy] python_version 仍是 "3.11"，mypy 会直接拒绝 PEP 695 语法，
+    #     转换后 `mypy app/` 不可能 exit 0。
+    # 偿还路径：升 mypy python_version→3.12 后单独做专项重构（KNOWN_GAPS N92）。
+    "UP046", # non-pep695-generic-class
+    "UP047", # non-pep695-generic-function
 ]
 
 [tool.ruff.lint.per-file-ignores]
