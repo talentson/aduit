@@ -37,14 +37,14 @@ import asyncio
 import os
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.container import get_container
 from app.infrastructure.audit_models import AuditEvent
 from app.infrastructure.database import Base, Database
-from app.services.chain_audit import ChainAuditLogger, verify_chain
+from app.services.chain_audit import ChainAuditLogger, next_event_seq, verify_chain
 
 # 仓库的 pytest 配置是 asyncio_mode=auto，异步用例自动识别，不要再加 pytest.mark.asyncio。
 
@@ -136,6 +136,77 @@ async def _read_chain(session: AsyncSession, secret: str = SECRET) -> tuple[list
     ).all()
     report = await verify_chain(session, secret=secret)
     return [row.seq for row in rows], report.to_dict()
+
+
+# ─── 分配器本身：号是事务内取的，回滚就退回去 ───
+
+
+async def _allocate_three_then_rollback_one(db: Database) -> tuple[list[int], int]:
+    """连取三个号 → 第四个放在一个真回滚的事务里 → 第五个号是多少。
+
+    期望 `(前三个, 第五个) == ([1, 2, 3], 4)`：那一次被回滚的 +1 必须一起退回去，
+    否则链上就会出现 N46 说的"不是删除造成的空洞"。
+    """
+    got: list[int] = []
+    async with db.transaction() as session:
+        got.append(await next_event_seq(session))
+        got.append(await next_event_seq(session))
+        got.append(await next_event_seq(session))
+
+    async with db.session() as session:
+        burned = await next_event_seq(session)
+        await session.rollback()
+    # 被回滚的那一次确实把 4 号拿在手里过（否则"号回来了"就是空话）。
+    assert burned == 4, f"回滚前拿到的号不是 4：{burned}"
+
+    async with db.transaction() as session:
+        after = await next_event_seq(session)
+    return got, after
+
+
+@needs_pg
+async def test_next_event_seq_rollback_returns_the_number_on_pg() -> None:
+    """PG 上 `UPDATE … RETURNING` 的 +1 跟着事务回滚 —— 这正是 SERIAL 做不到的那件事。"""
+    db = _pg_database()
+    try:
+        await _wipe(db)
+        got, after = await _allocate_three_then_rollback_one(db)
+    finally:
+        await db.close()
+
+    assert got == [1, 2, 3], got
+    assert after == 4, f"被回滚的那次分配把号吃掉了：下一个号是 {after}（应为 4）"
+
+
+async def test_next_event_seq_rollback_returns_the_number_on_sqlite(isolated_settings) -> None:  # noqa: B008 - pytest 依赖注入写法
+    """同一条分配语句在 SQLite 上必须给出同样的数字（两引擎共用一支脚本）。"""
+    db = get_container().database()
+    await _wipe(db)
+    got, after = await _allocate_three_then_rollback_one(db)
+
+    assert got == [1, 2, 3], got
+    assert after == 4, f"被回滚的那次分配把号吃掉了：下一个号是 {after}（应为 4）"
+
+
+async def test_next_event_seq_creates_its_own_counter_row(isolated_settings) -> None:  # noqa: B008 - pytest 依赖注入写法
+    """计数器行不存在时自己补一行（`create_all` 建的新库没有迁移里那句 INSERT）。
+
+    这一条刻意把 `next_event_seq()` 与迁移解耦：库里只有一张**空的** `audit_seq_counter`
+    时也必须从 1 开始，而不是 `scalar_one()` 找不到行而炸。
+    """
+    db = get_container().database()
+    await _wipe(db)
+    async with db.transaction() as session:
+        first = await next_event_seq(session)
+        second = await next_event_seq(session)
+        stored = (
+            await session.execute(
+                text("select value from audit_seq_counter where name = 'audit_events'")
+            )
+        ).scalar()
+
+    assert (first, second) == (1, 2), (first, second)
+    assert int(stored) == 2, stored
 
 
 # ─── N46 的核心判据：回滚掉的审计写不许在链上留洞 ───

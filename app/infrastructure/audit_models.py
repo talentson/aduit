@@ -99,28 +99,70 @@ class AuditFinding(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
 
 
+class AuditSeqCounter(Base):
+    """链号分配器（Phase 2 Task 6B / docs/KNOWN_GAPS.md N46）。
+
+    为什么不用序列/自增：序列一旦发出号就不回来。2026-10-20 在真 PG 17.11 上实测过
+    两遍，两遍都是同一件事：
+
+    * `alembic check` 的原话是 `Detected sequence named 'audit_events_seq_seq' as
+      owned by integer column 'audit_events(seq)', assuming SERIAL`；
+    * 按 `[a1, a2, (a3 真回滚), a4]` 写四条，读回 `seqs = [1, 2, 4]`，`verify_chain`
+      报 `ok=False / broken_at=4 / reason=seq_gap` —— 一个**不是删除造成**的空洞被读成
+      "尾部被人删过"，而且是永久的假告警（真出篡改时也没有基线可比）。
+      更糟的是写第 4 行时 `prev_hash` 已经按"读不到前驱"记成空串提交进库（N46 的另一半）。
+    * 补一刀：把 `audit_events` 清空再写，首行拿到的仍是上一个水位之后的号
+      （实测 `[5, 6, 8]`、`[9, 10, …]`）—— `DELETE` 都拨不回去。
+
+    行内计数器的 `+1` 跟着事务走：事务回滚，那次 +1 一起退回去，于是两个引擎上
+    "空洞 == 有行被删掉"这条推理都成立，`verify_chain` 见洞报断不再是误报。
+    分配语句、以及 PG 侧的 `pg_advisory_xact_lock` 见
+    `app/services/chain_audit.next_event_seq()`。
+
+    `name` 是分配器的名字（今天是 `audit_events` 一个值）：留成键而不是单行表，
+    是为了将来再有"必须连续、不许空洞"的链时不必再改表形状 —— 但**别**顺手把别的
+    业务计数器塞进来，这张表的每一次分配都在审计链上留痕，语义不同。
+    """
+
+    __tablename__ = "audit_seq_counter"
+
+    name: Mapped[str] = mapped_column(String(32), primary_key=True)
+    # Python 侧默认 0，没有 server_default：值只由 `next_event_seq()` 的
+    # `UPDATE … RETURNING` 写，库端不该再有第二个赋值来源。
+    value: Mapped[int] = mapped_column(Integer, default=0)
+
+
 class AuditEvent(Base):
     """防篡改审计轨迹。链式哈希的算法与约定见 `app/services/chain_audit.py`。
 
-    `seq` 就是链的顺序本身：`prev_hash` 指向"seq-1 那一行"，所以并发写不会把链分叉
-    （SQLite 单写锁让"分配 seq"与"读上一行"天然串行；PG 侧需要数据库级建议锁，已记
-    docs/KNOWN_GAPS.md）。
+    `seq` 就是链的顺序本身：**由应用在同一事务里向 `audit_seq_counter` 取号**
+    （`ChainAuditLogger.log()` → `next_event_seq()`，Phase 2 Task 6B），不再依赖库端
+    自增；`prev_hash` 指向"seq-1 那一行"，所以并发写不会把链分叉 —— 前提是分配与
+    读前驱这两步之间隔着数据库级的锁（PG 用 `pg_advisory_xact_lock`，SQLite 由单写锁
+    串行化）。
 
-    为什么 `sqlite_autoincrement=True`（修复轮 FIX-C）：普通的 `INTEGER PRIMARY KEY`
-    分配的是 rowid，"取当前最大值 +1"，所以**删掉尾部那一行后，那个 seq 会被下一条
-    事件重新用出去**。这就不只是 N47(a) 说的"尾部截断验不出来"，而是**悄悄替换**：
-    攻击者删掉最新几行，应用继续写，链回到 `total=3 / ok=True`，最近一段轨迹已经被
-    换掉了却毫无信号（评审篡改矩阵第 11 场景，实测）。AUTOINCREMENT 让计数器只增
-    不减（回滚掉的 INSERT 除外 —— 那样才会造的洞，见 chain_audit 的 docstring），
-    被删的 seq 就变成一个看得见的空洞，`verify_chain` 按断链处理。
-
-    尾部截断（删掉最新一行后不再写）单看这张表依旧验不出来，那条局限仍在 N47(a)。
+    为什么 `sqlite_autoincrement=True` 还留着（FIX-C 的原意已被分配器取代）：
+    普通 `INTEGER PRIMARY KEY` 分配的是 rowid（"当前最大值 +1"），删掉尾部那一行后
+    那个号会被下一条**复用**，于是"删尾行 + 续写"成了悄悄替换（评审篡改矩阵第 11 场景，
+    实测）。今天这条性质由 `audit_seq_counter` 保证 —— 它只被 `+1`，`DELETE` 碰不到它，
+    所以被删的 seq 一定是个看得见的空洞；SQLite 的 AUTOINCREMENT 已经不参与分配
+    （每行都显式带 seq），留着只是因为它**改不动**：SQLite 没有 `ALTER ... DROP
+    AUTOINCREMENT`，要去掉只能重建表，而 N74 已经实测"被 dev 模式 create_all 碰过的
+    SQLite 库跑不动 alembic upgrade head"，在一次链号修复里夹带重建整张审计表是拿
+    存量库冒险。PG 侧的 SERIAL 就非去掉不可：那里的号是**发出去就不回来**的，
+    留着一个会悄悄吃号的默认值，等于把 N46 的假告警留在原地。
+    两个引擎现在的 DDL 差异（PG 无默认值、SQLite 保留 AUTOINCREMENT）都由
+    `alembic check` 在各自引擎上 exit 0 钉住，见迁移 `2026_10_20_audit_seq_allocation`。
     """
 
     __tablename__ = "audit_events"
     __table_args__ = {"sqlite_autoincrement": True}
 
-    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # `autoincrement=False`：seq 是应用赋值的（见 `AuditSeqCounter` 与本类的 docstring）。
+    # 这个旗标在 PG 上决定 DDL 会不会渲染成 SERIAL —— 留着它，`alembic check` 会在
+    # 迁移把序列 drop 掉之后反过来提议"把 SERIAL 加回去"（实测过那条推理方向：
+    # 6A 的 check 输出正是照这份模型声明认下 `audit_events_seq_seq` 的）。
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     # naive UTC，理由见 _utcnow_naive()（R2 的时区陷阱）。
     ts: Mapped[datetime] = mapped_column(DateTime, default=_utcnow_naive, index=True)
     action: Mapped[str] = mapped_column(String(60), nullable=False, index=True)

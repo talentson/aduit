@@ -15,8 +15,11 @@
    存储继续用 UTC，规范化只服务于哈希。
 2. **`prev_hash` 指向"`seq-1` 那一行"，不是"写入时读到的最后一行"**。后者在"提交发生在
    进程锁之外"时必然分叉：A 读 prev → A 插入(未提交) → 释放锁 → B 读到同一个 prev →
-   两条链。按 seq 相对定位后，顺序由数据库分配 seq 的那一刻决定，SQLite 的单写锁天然
-   串行化"分配 seq"与"读上一行"，`_write_lock()` 只负责同批内的写入顺序（R4）。
+   两条链。按 seq 相对定位后，顺序由**取号的那一刻**决定；而"取号 → 读 `seq-1` → INSERT"
+   这一段现在整体在同一个事务里、被同一把**数据库级**锁罩住（PG 是
+   `pg_advisory_xact_lock`，见 `acquire_chain_write_lock()`；SQLite 是单写者库 + 引擎级
+   `busy_timeout`），`_write_lock()` 只负责同批内的写入顺序（R4）。它按事件循环分桶、
+   跨连接与跨进程都不管事，所以不能拿它当串行化 —— 这正是 N46 在 PG 上实测到的坏形状。
 3. **`hash` 列 NOT NULL 但先落空串再回填**：brief 的实现是 `add → flush → 算 hash →
    flush`，第一趟 INSERT 时 `hash` 还是 None，NOT NULL 直接报
    `IntegrityError: NOT NULL constraint failed`（实测踩过）。列给 `default=""` 才能两趟
@@ -34,12 +37,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
-from app.infrastructure.audit_models import AuditEvent
+from app.infrastructure.audit_models import AuditEvent, AuditSeqCounter
 
 logger = get_logger("audit.chain")
 
@@ -218,6 +223,115 @@ def resolve_secret(secret: str | None = None) -> str:
     return resolved
 
 
+class UnsupportedDatabaseDialect(RuntimeError):
+    """链号分配器认识的方言之外的情况。**响亮地失败**，不静默退回自增。
+
+    退回库端自增就是把 N46 的账原样留着（PG 上回滚吃号 → 永久假告警），
+    所以这里宁可报错。config.py 的白名单只放 `sqlite+aiosqlite:///` 与
+    `postgresql+asyncpg://` 两种前缀，本异常在今天的部署形状里不可达。
+    """
+
+
+# `audit_seq_counter.name` 的取值：今天只有一个分配器，就是审计链本身。
+COUNTER_NAME_AUDIT_EVENTS = "audit_events"
+
+# PG 上把"取号 + 读 prev_hash + INSERT"这一对动作钉在数据库级的串行化里。
+# key **刻意与 `alembic/env.py:79` 的 48271953 不同**，三条理由：
+#   1. 两把锁保护的是不同的不变量：那把排的是"同一批 DDL 不许被两个容器并发执行"，
+#      这把排的是"链上相邻两行的写入顺序"；混用同一个 key 会把每一次审计写和每一次
+#      迁移串行绑在一起（迁移期间正在跑 `alembic upgrade` 时，热审计写会把 DDL 排在
+#      自己后面，反之亦然 —— 迁移可能持续数十秒，审计写在每个请求上）。
+#   2. 那把是**会话级** `pg_advisory_lock` + 显式 unlock（env.py:81,94 成对），本把必须是
+#      **事务级** `pg_advisory_xact_lock`：事务级在提交/回滚时自动释放，正好覆盖到
+#      INSERT 完成，也不会因为异常路径漏 unlock 而在连接归还池后继续被别的事务持有。
+#   3. 会话级锁跨事务，事务级锁不跨事务 —— 这两个语义不能共用一个标识符，否则任何人
+#      读到一个 key 就以为读到了另一处的锁行为。
+CHAIN_ADVISORY_LOCK_KEY = 72631549
+
+
+def _dialect_name(session: AsyncSession) -> str:
+    return str(session.get_bind().dialect.name)
+
+
+async def acquire_chain_write_lock(session: AsyncSession) -> None:
+    """拿到"写链"的数据库级串行化；PG 之外没有这条原语，见 docstring 里的方言分支。
+
+    **必须在读 `prev_hash` 之前调用**，并且要盖到 INSERT 完成。`pg_advisory_xact_lock`
+    是事务级的：拿到之后直到本事务结束都不会有第二个事务拿到它，于是
+      * 取号（`UPDATE … RETURNING`）
+      * 读 `seq-1` 那一行的 hash
+      * 本行的 INSERT
+    三步之间不可能被另一个写链的事务插进来 —— 而这正是 N46 记的那个坏形状：PG 的
+    READ COMMITTED 读不到尚未提交的前驱，`prev_hash` 会被写成空串并提交，那段链从此
+    永远验不过（`verify_chain` 报 `prev_hash_mismatch`，只有伪造才能"修好"）。
+    SQLite 侧这条是 no-op：单写者库由引擎的写锁 + `busy_timeout` 串行化
+    （`app/infrastructure/database.py:52-82` 注册的 PRAGMA，`busy_timeout=30000`），
+    且本函数的 no-op 不是推理 —— `_write_lock()` 之外还有
+    `tests/test_chain_concurrency.py::test_concurrent_chain_writes_verify_ok_on_sqlite`
+    在跑同支 8 路并发脚本。
+    """
+    if _dialect_name(session) == "postgresql":
+        # key 是模块常量、不是拼接进来的外部输入，所以照 `alembic/env.py:81` 的写法
+        # 直接内联字面量（绑成参数会让 PG 去重载决议里猜 int4/int8）。
+        await session.execute(text(f"SELECT pg_advisory_xact_lock({CHAIN_ADVISORY_LOCK_KEY})"))
+
+
+async def next_event_seq(session: AsyncSession) -> int:
+    """在**当前事务内**取下一个链号；事务回滚则这次 +1 一起退回去。
+
+    这是 N46 的修法本体。为什么不能靠库端自增：
+      * PG 上是 SERIAL（`alembic check` 实测点名 `audit_events_seq_seq`），
+        号发出去就不回来 —— 一次回滚留一个"不是删除造成"的空洞，而
+        `verify_chain` 见洞即报断（FIX-C 的规则），于是变成**永久假告警**；
+        6A 与本报告都实测过（`seqs=[1,2,4]`；清表后重长仍从旧水位继续，`[5,6,8]`）。
+      * SQLite 的 `sqlite_sequence` 是事务性的，回滚会把号退回去 —— 那条性质由
+        `tests/test_chain_concurrency.py::test_rolled_back_audit_write_leaves_no_seq_gap_on_sqlite`
+        与 `tests/test_audit_chain.py::test_request_rollback_takes_the_audit_row_and_leaves_no_seq_gap`
+        守着。但"只在 SQLite 上成立"正是本任务要消掉的东西：两个引擎现在走**同一条**
+        分配语句，性质不再依赖方言内部实现。
+
+    顺序是有意义的，别重排：
+      1. `acquire_chain_write_lock()` —— PG 上先拿锁，后面的"补行 + 取号"才是一整段；
+      2. `INSERT … ON CONFLICT DO NOTHING` —— 计数器行可能不存在（`create_all` 建出来的
+         新库、以及只 drop 过表的老库），补一行比假设迁移跑过更诚实；
+      3. `UPDATE … SET value = value + 1 … RETURNING value` —— 行锁天然串行，
+         而在 PG 上第 1 步已经把整段写链串起来了。
+
+    `scalar_one()` 找不到行会直接抛，不返回 0 —— 分配器丢了行是事故，不能当成"链是空的"。
+    """
+    dialect = _dialect_name(session)
+    await acquire_chain_write_lock(session)
+
+    # 两个方言各走各的 INSERT … ON CONFLICT DO NOTHING（不合并成一个变量：
+    # pg 的 Insert 与 sqlite 的 Insert 是两个不同类型，mypy 会把 else 分支的赋值判成
+    # `Incompatible types in assignment`，而这里的分支就是"两条语句"本身）。
+    if dialect == "postgresql":
+        await session.execute(
+            pg_insert(AuditSeqCounter)
+            .values(name=COUNTER_NAME_AUDIT_EVENTS, value=0)
+            .on_conflict_do_nothing(index_elements=["name"])
+        )
+    elif dialect == "sqlite":
+        await session.execute(
+            sqlite_insert(AuditSeqCounter)
+            .values(name=COUNTER_NAME_AUDIT_EVENTS, value=0)
+            .on_conflict_do_nothing(index_elements=["name"])
+        )
+    else:
+        raise UnsupportedDatabaseDialect(
+            f"链号分配器不支持方言 {dialect!r}：它只会用事务内的行内计数器取号，"
+            "不会退回到库端自增（那等于把 N46 的永久假告警留在原地）。"
+        )
+
+    stmt = (
+        update(AuditSeqCounter)
+        .where(AuditSeqCounter.name == COUNTER_NAME_AUDIT_EVENTS)
+        .values(value=AuditSeqCounter.value + 1)
+        .returning(AuditSeqCounter.value)
+    )
+    return int((await session.execute(stmt)).scalar_one())
+
+
 class ChainAuditLogger:
     """把审计事件写成一条链上的行。
 
@@ -244,7 +358,12 @@ class ChainAuditLogger:
         payload: dict[str, Any] | None = None,
     ) -> int:
         async with _write_lock():
+            # 链号由**本事务**向 audit_seq_counter 取（N46 的修法，见 next_event_seq 的
+            # docstring）：PG 上那一步会先拿 pg_advisory_xact_lock，把"取号 → 读 seq-1 →
+            # INSERT"整段钉成串行；号在这里就已经确定，不靠库端自增。
+            seq = await next_event_seq(session)
             row = AuditEvent(
+                seq=seq,
                 action=_clip(action, "action") or "",
                 user_id=_clip(user_id, "user_id"),
                 username=_clip(username, "username"),
@@ -257,7 +376,7 @@ class ChainAuditLogger:
                 payload_json=json.dumps(payload or {}, ensure_ascii=False, default=str),
             )
             session.add(row)
-            await session.flush()          # 拿到自增 seq 与 ts 默认值
+            await session.flush()          # 拿到 ts 默认值（seq 已经是我们自己赋的）
             row.prev_hash = await _prev_hash_for(session, row.seq)
             row.hash = _row_hash(row, self._secret)
             await session.flush()

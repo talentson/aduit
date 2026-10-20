@@ -35,7 +35,8 @@ from app.core.audit_log import AuditLogger
 from app.core.config import get_settings
 from app.core.container import get_container
 from app.core.security import create_access_token, hash_password
-from app.infrastructure.audit_models import AuditEvent, AuditFinding
+from app.infrastructure.audit_models import AuditEvent, AuditFinding, AuditSeqCounter
+from app.infrastructure.database import Base
 from app.services.chain_audit import ChainAuditLogger, verify_chain
 
 SECRET = "unit-test-chain-secret-0123456789abcdef"
@@ -433,7 +434,7 @@ async def test_flush_waits_the_engine_busy_timeout_when_the_write_lock_is_held(
     started = time.monotonic()
     with caplog.at_level(logging.ERROR, logger="audit.audit_log"):
         async with get_container().database().transaction() as session:
-            session.add(AuditEvent(action="business", username="t", hash="x"))
+            session.add(AuditEvent(seq=1, action="business", username="t", hash="x"))
             await session.flush()          # 持有写锁，且故意要到本块结束才提交
             assert await log.flush() == 0
     elapsed = time.monotonic() - started
@@ -538,7 +539,9 @@ def test_login_survives_when_the_audit_write_fails(
 
     async def _boom(self, session, **kwargs):  # noqa: ANN001 - 替身
         # 真实 DB 错误：NOT NULL 违反，而且是**在动过调用方 session 之后**才炸。
-        session.add(AuditEvent(action=None, username="t"))
+        # seq=1：链号今天由应用赋值（Task 6B 的 audit_seq_counter），这些替身只造
+        # NOT NULL 违反，不给 seq 的话会先撞上"NULL identity key"的 FlushError，测的就不是同一件事了。
+        session.add(AuditEvent(seq=1, action=None, username="t"))
         await session.flush()
         return 1
 
@@ -565,7 +568,9 @@ def test_failed_audit_savepoint_leaves_no_half_written_event(
     """FIX-A 的第二半：savepoint 只回滚审计尝试本身，库里不留半截事件。"""
 
     async def _boom(self, session, **kwargs):  # noqa: ANN001 - 替身
-        session.add(AuditEvent(action=None, username="t"))
+        # seq=1：链号今天由应用赋值（Task 6B 的 audit_seq_counter），这些替身只造
+        # NOT NULL 违反，不给 seq 的话会先撞上"NULL identity key"的 FlushError，测的就不是同一件事了。
+        session.add(AuditEvent(seq=1, action=None, username="t"))
         await session.flush()
         return 1
 
@@ -583,7 +588,9 @@ async def test_failed_audit_write_keeps_the_caller_transaction_usable(
     """FIX-A 服务层：审计 savepoint 回滚后，调用方的事务仍然可用，业务行照常提交。"""
 
     async def _boom(self, session, **kwargs):  # noqa: ANN001 - 替身
-        session.add(AuditEvent(action=None, username="t"))
+        # seq=1：链号今天由应用赋值（Task 6B 的 audit_seq_counter），这些替身只造
+        # NOT NULL 违反，不给 seq 的话会先撞上"NULL identity key"的 FlushError，测的就不是同一件事了。
+        session.add(AuditEvent(seq=1, action=None, username="t"))
         await session.flush()
         return 1
 
@@ -716,6 +723,9 @@ async def _prepare_cli_db(url: str, *, rows: int, tamper_seq: int | None) -> Non
     try:
         async with engine.begin() as conn:
             await conn.run_sync(AuditEvent.__table__.create)
+            # audit_seq_counter 也建：Task 6B 之后链号由它分配，只建 audit_events 的库
+            # 写不进第二条留痕（CLI 那几条用例走的就是这支自建引擎的灌链）。
+            await conn.run_sync(AuditSeqCounter.__table__.create)
         log = ChainAuditLogger(secret=SECRET)
         factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
         for i in range(rows):
@@ -898,19 +908,36 @@ async def test_empty_chain_is_reported_as_empty_not_compliant() -> None:
 
 
 def test_seq_column_is_real_autoincrement_on_sqlite() -> None:
-    """`seq` 必须是真 AUTOINCREMENT。
+    """SQLite 侧的 DDL 仍是真 AUTOINCREMENT，但它**已经不再是链号的分配者**（Task 6B）。
 
-    普通的 `INTEGER PRIMARY KEY` 用的是 rowid，删掉最大的一行后 SQLite 会把那个
-    rowid **重新分配**出去 —— 于是"删尾行 + 续写"能悄悄重写最近一段轨迹（评审矩阵
-    第 11 场景：total=3 依旧 ok=True）。AUTOINCREMENT 让计数器只增不减，被删掉的
-    seq 就成了看得见的空洞。
+    原本这条是 FIX-C 的分配器证明：普通 `INTEGER PRIMARY KEY` 分配的是 rowid
+    （"当前最大值 +1"），删掉最大的一行后那个 rowid 会被**重新分配**，于是"删尾行 + 续写"
+    能悄悄重写最近一段轨迹（评审矩阵第 11 场景：total=3 依旧 ok=True）。AUTOINCREMENT
+    让计数器只增不减，被删掉的 seq 就成了看得见的空洞。
+
+    今天这条性质由 `audit_seq_counter` 保证（它只被 `+1`，`DELETE` 碰不到它，
+    所以被删的 seq 一定是洞），SQLite 的 AUTOINCREMENT 变成一层留着没动的遗留：
+    它只在"INSERT 不带 seq"时才发号，而 `ChainAuditLogger.log()` 现在每行都显式带号。
+    不改它的原因是 N74 实测过的 —— SQLite 没有 `ALTER ... DROP AUTOINCREMENT`，
+    去掉只能重建整张审计表，而被 dev 模式 `create_all` 碰过的库连 `alembic upgrade head`
+    都跑不动；在一次链号修复里夹带重建审计表是拿存量库冒险。
+    PG 侧**必须**改：那里的 SERIAL 就是 N46 永久假告警的来源，迁移把它摘干净了。
+    两个引擎的形状差异由下面这三条断言钉住，别再把它当成"哪边写漏了"。
     """
-    from sqlalchemy.dialects import sqlite
+    from sqlalchemy.dialects import postgresql, sqlite
     from sqlalchemy.schema import CreateTable
 
     assert AuditEvent.__table__.dialect_options["sqlite"]["autoincrement"] is True
     ddl = str(CreateTable(AuditEvent.__table__).compile(dialect=sqlite.dialect()))
     assert "AUTOINCREMENT" in ddl.upper(), ddl
+
+    # 分配者换人了：列上不再声明自增，号来自 audit_seq_counter。
+    assert AuditEvent.__table__.columns["seq"].autoincrement is False
+    assert "audit_seq_counter" in Base.metadata.tables
+
+    # PG 侧没有 SERIAL/nextval —— 否则回滚一次就在链上留一个不是删除造成的洞（N46）。
+    pg_ddl = str(CreateTable(AuditEvent.__table__).compile(dialect=postgresql.dialect()))
+    assert "SERIAL" not in pg_ddl.upper() and "nextval" not in pg_ddl.lower(), pg_ddl
 
 
 async def test_deleting_the_newest_row_then_appending_is_a_detected_gap() -> None:
@@ -1708,7 +1735,9 @@ async def test_mirror_covers_the_in_transaction_path_even_when_the_chain_fails(
     target = _point_mirror_at(monkeypatch, tmp_path)
 
     async def _boom(self, session, **kwargs):  # noqa: ANN001 - 替身：真实的库级失败
-        session.add(AuditEvent(action=None, username="t"))
+        # seq=1：链号今天由应用赋值（Task 6B 的 audit_seq_counter），这些替身只造
+        # NOT NULL 违反，不给 seq 的话会先撞上"NULL identity key"的 FlushError，测的就不是同一件事了。
+        session.add(AuditEvent(seq=1, action=None, username="t"))
         await session.flush()
         return 1
 
