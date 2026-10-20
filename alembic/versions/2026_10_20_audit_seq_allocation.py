@@ -55,28 +55,65 @@ down_revision: Union[str, None] = "2026_10_20_bid_review_artifacts"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
+# ── 存在性守卫（KNOWN_GAPS N74）────────────────────────────────────────────
+# 逐字内联，而不是 import 一个共享模块：alembic 只在**跑 env.py 的命令**
+# （upgrade / downgrade / check / current / stamp）里才把 `alembic/` 挂上 sys.path；
+# `alembic heads` / `alembic history` 不跑 env.py，版本文件里的
+# `from idempotent_guards import …` 直接 `ModuleNotFoundError` —— 而
+# `scripts/prove_pg_readiness.py:351` 与 `tests/test_chain_concurrency.py:224` 正是靠
+# `alembic heads` 取唯一 head 的。重复四个文件是 alembic 版本文件的加载机制决定的，
+# 不是偷懒（Phase 3 Task 1 实测；裁定：能跑 > DRY，且不为共享模块去改加载方式）。
+# 口径沿用本仓已有先例 `2026_06_08_r171_postgres_perf.py:31-48`：一律 sa.inspect(bind)。
+# 守卫只决定"建不建"，绝不改变"建成什么样"：下面的列定义与 PG 那两步 raw SQL 逐字不变。
+def has_table(bind: sa.engine.Connection, name: str) -> bool:
+    return name in sa.inspect(bind).get_table_names()
+
+
+def has_index(bind: sa.engine.Connection, table: str, name: str) -> bool:
+    if not has_table(bind, table):
+        return False
+    return name in {i["name"] for i in sa.inspect(bind).get_indexes(table)}
+
+
+def require_columns(bind: sa.engine.Connection, table: str, columns: Sequence[str]) -> None:
+    present = {c["name"] for c in sa.inspect(bind).get_columns(table)}
+    missing = [c for c in columns if c not in present]
+    if missing:
+        raise RuntimeError(f"{table} 已存在但缺列 {missing}：这不是「跳过」能处理的形状（N74）")
+
 
 def upgrade() -> None:
-    op.create_table(
-        "audit_seq_counter",
-        sa.Column("name", sa.String(length=32), nullable=False),
-        # 没有 server_default：值只由 next_event_seq() 的 UPDATE … RETURNING 写，
-        # 库里不该有第二个赋值来源（模型侧是 Python default=0，两边必须一致，
-        # 否则 alembic check 会在这里长期报漂移）。
-        sa.Column("value", sa.Integer(), nullable=False),
-        sa.PrimaryKeyConstraint("name"),
-    )
+    bind = op.get_bind()
+    if not has_table(bind, "audit_seq_counter"):
+        op.create_table(
+            "audit_seq_counter",
+            sa.Column("name", sa.String(length=32), nullable=False),
+            # 没有 server_default：值只由 next_event_seq() 的 UPDATE … RETURNING 写，
+            # 库里不该有第二个赋值来源（模型侧是 Python default=0，两边必须一致，
+            # 否则 alembic check 会在这里长期报漂移）。
+            sa.Column("value", sa.Integer(), nullable=False),
+            sa.PrimaryKeyConstraint("name"),
+        )
+    require_columns(bind, "audit_seq_counter", ("name", "value"))
 
     # 把水位交给现有链：空表 → 0（第一条留痕拿到 seq=1）；有行 → MAX(seq)，
     # 于是升级前后的链号连续，不会有人被夹出一个洞，也不会把已经用过的号再发一遍。
-    op.execute(
-        sa.text(
-            "INSERT INTO audit_seq_counter (name, value) "
-            "SELECT 'audit_events', COALESCE(MAX(seq), 0) FROM audit_events"
+    #
+    # 播种也要守卫（N74 的第二半）：被 create_all 塑形过的库里这张表和 `audit_events`
+    # 那一行都已经在了，主键是 name，再 INSERT 一次直接撞 `UNIQUE constraint failed`。
+    # 所以"表已存在"不等于"这一步可以整段跳过"——要判的是**那一行在不在**。
+    # 语句本身与无守卫版本逐字一致，守卫只决定它跑不跑。
+    seeded = bind.execute(
+        sa.text("SELECT 1 FROM audit_seq_counter WHERE name = 'audit_events'")
+    ).scalar()
+    if seeded is None:
+        op.execute(
+            sa.text(
+                "INSERT INTO audit_seq_counter (name, value) "
+                "SELECT 'audit_events', COALESCE(MAX(seq), 0) FROM audit_events"
+            )
         )
-    )
 
-    bind = op.get_bind()
     if bind.dialect.name == "postgresql":
         # 顺序要紧：先摘默认值，再 drop 序列。反过来会被依赖关系挡住
         # （SERIAL 的序列与列之间是 pg_depend 的 auto 依赖，默认值还指着它时 drop 不干净）。
@@ -94,4 +131,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # 只 drop 表（N12 / R2）。索引随表消失；序列/默认值不回补，理由见模块 docstring。
-    op.drop_table("audit_seq_counter")
+    # 守卫同样必要（N74）：库里没有这张表时 DROP TABLE 会直接炸，`downgrade base` 是本阶段判据。
+    bind = op.get_bind()
+    if has_table(bind, "audit_seq_counter"):
+        op.drop_table("audit_seq_counter")

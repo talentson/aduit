@@ -66,15 +66,52 @@ docker-compose ps
 docker-compose logs -f api
 ```
 
+容器起来不等于库升到了 head：`docker-entrypoint.sh:14` 跑的是裸 `alembic upgrade head`，
+**迁移失败即启动失败**（这是设计如此）。如果日志里看到
+`table audit_findings already exists`，这个库是被开发模式的 `create_all` 塑形过的存量库，
+见下面「存量库（曾被开发模式起过服务）如何修复」。
+
 ### 3. 数据迁移
 
 ```bash
-# 初始化数据库
-docker-compose exec api python -m app.scripts.bootstrap
+# ① 建表 / 升 schema —— 这一步是 alembic 的职责，别的脚本都替代不了
+docker-compose exec api alembic upgrade head
+
+# ② 一条命令给出三条路径的证据（全新库 / 存量形状副本 / PG），要求全 PASS
+docker-compose exec api python scripts/prove_migration_paths.py --allow-destructive
 
 # 导入知识库
 docker-compose exec api python scripts/import_seed_knowledge.py
 ```
+
+> **建表由 alembic 负责；`app.scripts.bootstrap` 只建默认管理员与演示数据。**
+> `app/scripts/bootstrap.py:141` 只调 `db.init()`，而 production 分支的 `db.init()` 只
+> `SELECT 1` 探连通性，**实测不建任何表**（KNOWN_GAPS N74(ii)）。所以旧文档里
+> 「初始化数据库 = 跑 bootstrap」那一步照做之后库里一张表都没有 —— 现在已改成上面 ① ②。
+
+#### 存量库（曾被开发模式起过服务）如何修复
+
+现象：库能连、能查，但 `alembic upgrade head` 报
+`sqlite3.OperationalError: table audit_findings already exists`（或 `audit_events` /
+`bid_review_artifacts` / `audit_seq_counter` 之一），exit 1，容器随之起不来。
+成因：开发模式用 SQLAlchemy `create_all` 直接建过表，schema 的形状来自模型而不是迁移，
+而 `alembic_version` 停在旧修订上 —— 于是补跑尾部迁移时撞上"表已存在"。
+
+判据（这一条脚本全 PASS 就算修好）：
+
+```bash
+DATABASE_URL="<目标库>" .venv/Scripts/python.exe -X utf8 scripts/prove_migration_paths.py
+```
+
+尾部 4 个修订（`2026_10_18_audit_trust_tables` → `2026_10_18_audit_events_chain` →
+`2026_10_20_bid_review_artifacts` → `2026_10_20_audit_seq_allocation`）现在都带存在性守卫：
+表/索引已在就跳过建，**列定义与索引定义一个字没改**；表在但少列则直接
+`RuntimeError: audit_findings 已存在但缺列 [...]` 吼出来（守卫不掩盖真漂移）。
+常驻判据是 `tests/test_migration_idempotent_replay.py`（在 `data/audit.db` 的副本上重放）。
+
+注意：修好的库能启动、能升到 head，但 `alembic check` 仍可能报一批
+**create_all 时代留下的**漂移（`audit_findings` 缺 `reviewed_by` / `reviewed_at` 等）。
+那是 N74(ii) 的既有账目，需要一条独立的 `add_column` 修订来清，不属于"能不能启动"这一族。
 
 ### 4. 反向代理 (Nginx)
 

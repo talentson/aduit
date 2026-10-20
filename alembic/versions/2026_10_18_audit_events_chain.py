@@ -42,33 +42,69 @@ down_revision: Union[str, None] = "2026_10_18_audit_trust_tables"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
+# ── 存在性守卫（KNOWN_GAPS N74）────────────────────────────────────────────
+# 逐字内联，而不是 import 一个共享模块：alembic 只在**跑 env.py 的命令**
+# （upgrade / downgrade / check / current / stamp）里才把 `alembic/` 挂上 sys.path；
+# `alembic heads` / `alembic history` 不跑 env.py，版本文件里的
+# `from idempotent_guards import …` 直接 `ModuleNotFoundError` —— 而
+# `scripts/prove_pg_readiness.py:351` 与 `tests/test_chain_concurrency.py:224` 正是靠
+# `alembic heads` 取唯一 head 的。重复四个文件是 alembic 版本文件的加载机制决定的，
+# 不是偷懒（Phase 3 Task 1 实测；裁定：能跑 > DRY，且不为共享模块去改加载方式）。
+# 口径沿用本仓已有先例 `2026_06_08_r171_postgres_perf.py:31-48`：一律 sa.inspect(bind)。
+# 守卫只决定"建不建"，绝不改变"建成什么样"：下面的列/索引定义与无守卫版本逐字一致。
+def has_table(bind: sa.engine.Connection, name: str) -> bool:
+    return name in sa.inspect(bind).get_table_names()
+
+
+def has_index(bind: sa.engine.Connection, table: str, name: str) -> bool:
+    if not has_table(bind, table):
+        return False
+    return name in {i["name"] for i in sa.inspect(bind).get_indexes(table)}
+
+
+def require_columns(bind: sa.engine.Connection, table: str, columns: Sequence[str]) -> None:
+    present = {c["name"] for c in sa.inspect(bind).get_columns(table)}
+    missing = [c for c in columns if c not in present]
+    if missing:
+        raise RuntimeError(f"{table} 已存在但缺列 {missing}：这不是「跳过」能处理的形状（N74）")
+
 
 def upgrade() -> None:
-    op.create_table(
-        "audit_events",
-        sa.Column("seq", sa.Integer(), autoincrement=True, nullable=False),
-        sa.Column("ts", sa.DateTime(), nullable=False),
-        sa.Column("action", sa.String(length=60), nullable=False),
-        sa.Column("user_id", sa.String(length=36), nullable=True),
-        sa.Column("username", sa.String(length=100), nullable=True),
-        sa.Column("resource", sa.String(length=200), nullable=False),
-        sa.Column("path", sa.String(length=300), nullable=False),
-        sa.Column("method", sa.String(length=10), nullable=False),
-        sa.Column("status_code", sa.Integer(), nullable=False),
-        sa.Column("payload_json", sa.Text(), nullable=False),
-        sa.Column("prev_hash", sa.String(length=64), nullable=False),
-        sa.Column("hash", sa.String(length=64), nullable=False),
-        sa.PrimaryKeyConstraint("seq"),
-        # FIX-C：真 AUTOINCREMENT（计数器只增不减），删尾行后续写会留下可报的空洞。
-        # 这个方言选项必须与模型 `AuditEvent.__table_args__` 保持一致，否则
-        # `alembic check` 之外的 DDL 与模型就不是一张表了。
-        sqlite_autoincrement=True,
-    )
-    op.create_index(op.f("ix_audit_events_action"), "audit_events", ["action"], unique=False)
-    op.create_index(op.f("ix_audit_events_ts"), "audit_events", ["ts"], unique=False)
-    op.create_index(op.f("ix_audit_events_user_id"), "audit_events", ["user_id"], unique=False)
+    bind = op.get_bind()
+    if not has_table(bind, "audit_events"):
+        op.create_table(
+            "audit_events",
+            sa.Column("seq", sa.Integer(), autoincrement=True, nullable=False),
+            sa.Column("ts", sa.DateTime(), nullable=False),
+            sa.Column("action", sa.String(length=60), nullable=False),
+            sa.Column("user_id", sa.String(length=36), nullable=True),
+            sa.Column("username", sa.String(length=100), nullable=True),
+            sa.Column("resource", sa.String(length=200), nullable=False),
+            sa.Column("path", sa.String(length=300), nullable=False),
+            sa.Column("method", sa.String(length=10), nullable=False),
+            sa.Column("status_code", sa.Integer(), nullable=False),
+            sa.Column("payload_json", sa.Text(), nullable=False),
+            sa.Column("prev_hash", sa.String(length=64), nullable=False),
+            sa.Column("hash", sa.String(length=64), nullable=False),
+            sa.PrimaryKeyConstraint("seq"),
+            # FIX-C：真 AUTOINCREMENT（计数器只增不减），删尾行后续写会留下可报的空洞。
+            # 这个方言选项必须与模型 `AuditEvent.__table_args__` 保持一致，否则
+            # `alembic check` 之外的 DDL 与模型就不是一张表了。
+            sqlite_autoincrement=True,
+        )
+    # 链的取证只需要这 6 列；缺任何一列都是"表在但形状不对"，要吼不要跳（N74）。
+    require_columns(bind, "audit_events", ("seq", "ts", "action", "resource", "prev_hash", "hash"))
+    if not has_index(bind, "audit_events", op.f("ix_audit_events_action")):
+        op.create_index(op.f("ix_audit_events_action"), "audit_events", ["action"], unique=False)
+    if not has_index(bind, "audit_events", op.f("ix_audit_events_ts")):
+        op.create_index(op.f("ix_audit_events_ts"), "audit_events", ["ts"], unique=False)
+    if not has_index(bind, "audit_events", op.f("ix_audit_events_user_id")):
+        op.create_index(op.f("ix_audit_events_user_id"), "audit_events", ["user_id"], unique=False)
 
 
 def downgrade() -> None:
     # 只 drop_table：索引随表一起删除，逐条 drop_index 会抛 no such index（见 docstring）。
-    op.drop_table("audit_events")
+    # 守卫同样必要（N74）：`downgrade base` 是本阶段判据，库里没这张表时不能炸在 DROP TABLE 上。
+    bind = op.get_bind()
+    if has_table(bind, "audit_events"):
+        op.drop_table("audit_events")
