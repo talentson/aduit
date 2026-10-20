@@ -1,4 +1,6 @@
-import sqlite3, sys
+import sqlite3
+import sys
+
 sys.stdout.reconfigure(encoding='utf-8')
 
 conn = sqlite3.connect(r'E:\audit\audit_system.db')
@@ -80,7 +82,7 @@ potential = cur.execute("""
            OR title LIKE '%办法%' OR title LIKE '%细则%')
     LIMIT 20
 """).fetchall()
-for rid, title, clen, cat in potential:
+for _rid, title, clen, cat in potential:
     print(f"  [{cat[:15]:15s}] {title[:50]:50s} len={clen}")
 
 conn.close()

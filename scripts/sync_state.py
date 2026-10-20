@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 
 # 项目根目录（scripts/ 的父目录）
@@ -185,7 +185,7 @@ def sync_state(state_file: Path | None = None) -> dict:
 
     content = sf.read_text(encoding="utf-8")
     state = parse_state_md(content)
-    state["synced_at"] = datetime.now(timezone.utc).isoformat()
+    state["synced_at"] = datetime.now(UTC).isoformat()
     state["source_file"] = str(sf)
 
     # 写入快照

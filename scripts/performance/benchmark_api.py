@@ -30,16 +30,14 @@ from pathlib import Path
 from typing import Optional
 
 import aiohttp
-
 from config import (
-    BenchmarkConfig,
     ENDPOINTS,
+    BenchmarkConfig,
+    PerformanceBaseline,
     get_config_from_env,
     load_baseline,
     save_baseline,
-    PerformanceBaseline,
 )
-
 
 # ─────────────────────────────────────────────────────────────────────
 # 数据结构
@@ -148,7 +146,7 @@ async def benchmark_endpoint(
     config: BenchmarkConfig,
     endpoint: dict,
     concurrent_users: int,
-    auth_token: Optional[str] = None,
+    auth_token: str | None = None,
 ) -> EndpointResult:
     """测试单个端点"""
     endpoint_key = ENDPOINT_KEY_MAP.get(endpoint["name"], endpoint["name"])
@@ -174,7 +172,7 @@ async def benchmark_endpoint(
             while time.monotonic() < end_time:
                 try:
                     start = time.monotonic()
-                    
+
                     if method == "GET":
                         async with session.get(url, headers=headers) as resp:
                             await resp.read()
@@ -193,7 +191,7 @@ async def benchmark_endpoint(
                             else:
                                 result.failed_requests += 1
                                 result.errors.append(f"HTTP {resp.status}")
-                    
+
                     elapsed = time.monotonic() - start
                     result.latencies.append(elapsed)
                 except Exception as e:
@@ -207,7 +205,7 @@ async def benchmark_endpoint(
     return result
 
 
-async def get_auth_token(config: BenchmarkConfig) -> Optional[str]:
+async def get_auth_token(config: BenchmarkConfig) -> str | None:
     """获取认证token"""
     if config.auth_token:
         return config.auth_token
@@ -227,18 +225,18 @@ async def get_auth_token(config: BenchmarkConfig) -> Optional[str]:
                     return data.get("access_token") or data.get("token")
     except Exception as e:
         print(f"获取认证token失败: {e}")
-    
+
     return None
 
 
 async def run_benchmark_suite(config: BenchmarkConfig) -> list[EndpointResult]:
     """运行完整的测试套件"""
     all_results = []
-    
+
     # 获取认证token
     auth_token = await get_auth_token(config)
     if auth_token:
-        print(f"✓ 成功获取认证token")
+        print("✓ 成功获取认证token")
     else:
         print("⚠ 未获取到认证token，将测试无需认证的端点")
 
@@ -254,17 +252,17 @@ async def run_benchmark_suite(config: BenchmarkConfig) -> list[EndpointResult]:
                 continue
 
             print(f"  ▶ {endpoint['name']}...", end=" ", flush=True)
-            
+
             result = await benchmark_endpoint(
                 config, endpoint, concurrent_users, auth_token
             )
-            
+
             print(f"QPS={result.requests_per_second:.1f}, "
                   f"P50={result.p50_latency_ms:.1f}ms, "
                   f"P90={result.p90_latency_ms:.1f}ms, "
                   f"P99={result.p99_latency_ms:.1f}ms, "
                   f"错误率={result.error_rate:.1f}%")
-            
+
             all_results.append(result)
 
     return all_results
@@ -281,26 +279,26 @@ def compare_with_baseline(
 ) -> dict[str, dict]:
     """与基线对比，检测性能回归"""
     comparisons = {}
-    
+
     for result in results:
         baseline = baselines.get(result.endpoint_key)
         if not baseline:
             continue
-        
+
         # 计算性能变化百分比
         p99_change = ((result.p99_latency_ms - baseline.p99_ms) / baseline.p99_ms * 100
                       if baseline.p99_ms > 0 else 0)
         qps_change = ((result.requests_per_second - baseline.qps) / baseline.qps * 100
                       if baseline.qps > 0 else 0)
         error_change = result.error_rate - baseline.error_rate
-        
+
         # 判断是否回归
         regression = (
             p99_change > threshold_pct or  # 响应时间增加超过阈值
             qps_change < -threshold_pct or  # QPS下降超过阈值
             error_change > baseline.error_rate  # 错误率超过基线
         )
-        
+
         comparisons[result.endpoint_key] = {
             "endpoint_name": result.endpoint_name,
             "baseline": baseline.to_dict(),
@@ -310,7 +308,7 @@ def compare_with_baseline(
             "error_change": round(error_change, 2),
             "regression": regression,
         }
-    
+
     return comparisons
 
 
@@ -321,26 +319,26 @@ def compare_with_baseline(
 def save_results(
     results: list[EndpointResult],
     output_dir: str,
-    timestamp: Optional[str] = None,
+    timestamp: str | None = None,
 ) -> str:
     """保存测试结果到JSON文件"""
     if not timestamp:
         timestamp = time.strftime("%Y-%m-%d")
-    
+
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
-    
+
     filename = f"{timestamp}-benchmark-results.json"
     filepath = output_path / filename
-    
+
     data = {
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
         "results": [r.to_dict() for r in results],
     }
-    
+
     with open(filepath, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
-    
+
     return str(filepath)
 
 
@@ -365,10 +363,10 @@ def parse_args():
 async def main():
     """主函数"""
     args = parse_args()
-    
+
     # 加载配置
     config = get_config_from_env()
-    
+
     # 命令行参数覆盖
     if args.base_url:
         config.base_url = args.base_url
@@ -382,26 +380,26 @@ async def main():
         config.output_dir = args.output_dir
     if args.baseline_path:
         config.baseline_path = args.baseline_path
-    
-    print(f"审计系统API性能测试")
+
+    print("审计系统API性能测试")
     print(f"目标URL: {config.base_url}")
     print(f"并发用户数: {config.users}")
     print(f"测试持续时间: {config.duration}秒")
     print(f"输出目录: {config.output_dir}")
-    
+
     # 运行测试
     start_time = time.time()
     results = await run_benchmark_suite(config)
     elapsed = time.time() - start_time
-    
+
     print(f"\n{'='*70}")
     print(f"测试完成，总耗时: {elapsed:.1f}秒")
     print(f"{'='*70}")
-    
+
     # 保存结果
     results_path = save_results(results, config.output_dir)
     print(f"✓ 测试结果已保存: {results_path}")
-    
+
     # 保存基线
     if args.save_baseline:
         baselines = {}
@@ -416,17 +414,17 @@ async def main():
             )
         save_baseline(baselines, config.baseline_path)
         print(f"✓ 基线已保存: {config.baseline_path}")
-    
+
     # 与基线对比
     if args.compare_baseline:
         baselines = load_baseline(config.baseline_path)
         if baselines:
             comparisons = compare_with_baseline(results, baselines)
-            
+
             print(f"\n{'='*70}")
             print("性能基线对比")
             print(f"{'='*70}")
-            
+
             regressions = []
             for key, comp in comparisons.items():
                 status = "⚠ 回归" if comp["regression"] else "✓ 正常"
@@ -439,18 +437,18 @@ async def main():
                       f"变化: {comp['qps_change_pct']:+.1f}%)")
                 print(f"  错误率: {comp['current']['error_rate']:.1f}% "
                       f"(基线: {comp['baseline']['error_rate']:.1f}%)")
-                
+
                 if comp["regression"]:
                     regressions.append(key)
-            
+
             if regressions:
                 print(f"\n⚠ 检测到 {len(regressions)} 个性能回归: {', '.join(regressions)}")
                 return 1
             else:
-                print(f"\n✓ 所有端点性能正常")
+                print("\n✓ 所有端点性能正常")
         else:
             print(f"\n⚠ 未找到基线文件: {config.baseline_path}")
-    
+
     return 0
 
 

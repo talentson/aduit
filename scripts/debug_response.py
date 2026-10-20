@@ -1,4 +1,7 @@
-import requests, json
+import json
+
+import requests
+
 BASE = 'http://localhost:8000/api/v1'
 r = requests.post(f'{BASE}/auth/login', json={'username':'admin','password':'Audit@2026!'})
 token = r.json()['data']['access_token']

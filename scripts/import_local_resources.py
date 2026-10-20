@@ -225,15 +225,16 @@ CATEGORY_NAMES = {
 
 async def do_import(
     dry_run: bool = False,
-    limit: Optional[int] = None,
+    limit: int | None = None,
     reset: bool = False,
 ) -> None:
+    from sqlalchemy import delete, func, select
+
     from app.core.config import get_settings
     from app.core.container import init_container
     from app.infrastructure.database import get_session_context
-    from app.services.knowledge_service import KnowledgeService
-    from sqlalchemy import select, func, delete
     from app.infrastructure.models import KnowledgeItem
+    from app.services.knowledge_service import KnowledgeService
 
     settings = get_settings()
     container = init_container(settings)
@@ -309,7 +310,7 @@ async def do_import(
     logger.info("开始导入...")
     stats = {
         "created": 0, "skipped_dup": 0, "errors": 0,
-        "by_category": {k: 0 for k in CATEGORY_NAMES},
+        "by_category": dict.fromkeys(CATEGORY_NAMES, 0),
     }
 
     async with get_session_context() as session:
@@ -332,7 +333,7 @@ async def do_import(
                 rel = str(fpath.relative_to(RES_DIR))
                 prefixed_content = f"【来源:{rel}】\n{cleaned}"
 
-                item = await ks.create_item(
+                await ks.create_item(
                     session,
                     title=title[:500],
                     content=prefixed_content,
@@ -367,9 +368,10 @@ async def do_import(
         stats["vectors"] = -1
 
     try:
-        from app.core.knowledge_graph import get_global_graph
-        from app.core.graph_builder import GraphBuilder
         from sqlalchemy import select
+
+        from app.core.graph_builder import GraphBuilder
+        from app.core.knowledge_graph import get_global_graph
         from app.infrastructure.models import KnowledgeItem
         g = get_global_graph()
         gb = GraphBuilder(g)
@@ -395,7 +397,7 @@ async def do_import(
     print(f"  新增条目:     {stats['created']}")
     print(f"  跳过重复:     {stats['skipped_dup']}")
     print(f"  错误失败:     {stats['errors']}")
-    print(f"\n分类明细:")
+    print("\n分类明细:")
     for cat, cn in CATEGORY_NAMES.items():
         print(f"  {cn}: {stats['by_category'].get(cat, 0)}")
     if stats.get("vectors", -1) >= 0:

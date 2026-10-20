@@ -10,11 +10,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from sqlalchemy import select
+
 from app.core.config import get_settings
 from app.core.container import init_container
-from app.core.logging import setup_logging, get_logger
+from app.core.logging import get_logger, setup_logging
 from app.infrastructure.database import get_session_context
-from sqlalchemy import select
 from app.infrastructure.models import KnowledgeItem
 
 setup_logging(level="INFO")
@@ -110,8 +111,8 @@ async def main() -> int:
     verify = await ks.verify_vector_consistency()
     _print_counts(counts, verify)
 
-    from app.core.knowledge_graph import get_global_graph
     from app.core.graph_builder import GraphBuilder
+    from app.core.knowledge_graph import get_global_graph
 
     g = get_global_graph()
     gb = GraphBuilder(g)

@@ -43,7 +43,7 @@ def find_ollama_model_gguf(model_name="qwen2.5:3b"):
     for base in search_paths:
         if not base.exists():
             continue
-        for root, dirs, files in os.walk(str(base)):
+        for root, _dirs, files in os.walk(str(base)):
             for f in files:
                 fp = Path(root) / f
                 if f.endswith(".gguf") and "qwen" in f.lower() and "3b" in f.lower():
@@ -156,7 +156,7 @@ def main():
     if success:
         create_modelfile(args.output)
         print(f"\nDone! GGUF saved to: {args.output}")
-        print(f"Create Ollama model: ollama create audit-qwen:3b -f Modelfile.audit-qwen")
+        print("Create Ollama model: ollama create audit-qwen:3b -f Modelfile.audit-qwen")
     else:
         print("\nExport failed. Check logs above.")
         sys.exit(1)

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 Vectorize regulations script
 """
 
 import asyncio
-import sys
 import os
+import sys
+
 from loguru import logger
 
 # Add the project root to Python path

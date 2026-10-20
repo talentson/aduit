@@ -15,7 +15,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-
 # ─────────────────────────────────────────────────────────────────────
 # 默认配置
 # ─────────────────────────────────────────────────────────────────────
@@ -90,7 +89,7 @@ class BenchmarkConfig:
     users: list[int] = field(default_factory=lambda: DEFAULT_USERS.copy())
     duration: float = DEFAULT_DURATION
     warmup: int = DEFAULT_WARMUP
-    auth_token: Optional[str] = None
+    auth_token: str | None = None
     output_dir: str = "reports/performance"
     baseline_path: str = "scripts/performance/baseline.json"
 
@@ -120,7 +119,7 @@ class PerformanceBaseline:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "PerformanceBaseline":
+    def from_dict(cls, data: dict) -> PerformanceBaseline:
         return cls(
             endpoint=data["endpoint"],
             p50_ms=data.get("p50_ms", 0),

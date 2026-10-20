@@ -8,10 +8,10 @@
 使用方法：
     # 命令行模式
     locust -f scripts/performance/locustfile.py --host=http://localhost:8000
-    
+
     # Web界面模式
     locust -f scripts/performance/locustfile.py --host=http://localhost:8000 --web-port=8089
-    
+
     # 无头模式
     locust -f scripts/performance/locustfile.py --host=http://localhost:8000 --headless -u 100 -r 10 -t 60s
 """
@@ -24,7 +24,6 @@ from typing import Optional
 
 from locust import HttpUser, TaskSet, between, task
 from locust.clients import HttpSession
-
 
 # ─────────────────────────────────────────────────────────────────────
 # 测试数据
@@ -60,7 +59,7 @@ REPORT_TEMPLATES = [
 # 辅助函数
 # ─────────────────────────────────────────────────────────────────────
 
-def get_auth_headers(token: Optional[str]) -> dict:
+def get_auth_headers(token: str | None) -> dict:
     """获取认证头"""
     if token:
         return {"Authorization": f"Bearer {token}"}
@@ -73,14 +72,14 @@ def get_auth_headers(token: Optional[str]) -> dict:
 
 class AuditUserBehavior(TaskSet):
     """审计人员用户行为"""
-    
-    token: Optional[str] = None
-    project_id: Optional[str] = None
-    
+
+    token: str | None = None
+    project_id: str | None = None
+
     def on_start(self):
         """用户启动时登录"""
         self.login()
-    
+
     def login(self):
         """登录获取token"""
         with self.client.post(
@@ -101,13 +100,13 @@ class AuditUserBehavior(TaskSet):
                     response.failure(f"解析响应失败: {e}")
             else:
                 response.failure(f"登录失败: HTTP {response.status_code}")
-    
+
     @task(3)
     def list_projects(self):
         """查询审计项目列表"""
         if not self.token:
             return
-        
+
         headers = get_auth_headers(self.token)
         with self.client.get(
             "/api/v1/projects",
@@ -126,58 +125,58 @@ class AuditUserBehavior(TaskSet):
                     response.failure(f"解析失败: {e}")
             else:
                 response.failure(f"HTTP {response.status_code}")
-    
+
     @task(2)
     def search_knowledge(self):
         """搜索知识库"""
         if not self.token:
             return
-        
+
         keyword = random.choice(SEARCH_KEYWORDS)
         headers = get_auth_headers(self.token)
-        
+
         self.client.get(
             f"/api/v1/knowledge/search?q={keyword}",
             headers=headers,
             name="知识库搜索",
         )
-    
+
     @task(1)
     def generate_report(self):
         """生成审计报告"""
         if not self.token or not self.project_id:
             return
-        
+
         headers = get_auth_headers(self.token)
         template = random.choice(REPORT_TEMPLATES)
-        
+
         payload = {
             "project_id": self.project_id,
             "project_name": template["project_name"],
             "issues": template["issues"],
             "total_amount": template["total_amount"],
         }
-        
+
         self.client.post(
             "/api/v1/reports",
             headers=headers,
             json=payload,
             name="报告生成",
         )
-    
+
     @task(2)
     def get_dashboard_stats(self):
         """获取仪表盘统计"""
         if not self.token:
             return
-        
+
         headers = get_auth_headers(self.token)
         self.client.get(
             "/api/v1/dashboard/stats",
             headers=headers,
             name="仪表盘统计",
         )
-    
+
     @task(1)
     def get_health(self):
         """健康检查"""
@@ -190,13 +189,13 @@ class AuditUserBehavior(TaskSet):
 
 class AdminUserBehavior(TaskSet):
     """管理员用户行为"""
-    
-    token: Optional[str] = None
-    
+
+    token: str | None = None
+
     def on_start(self):
         """用户启动时登录"""
         self.login()
-    
+
     def login(self):
         """登录获取token"""
         with self.client.post(
@@ -217,39 +216,39 @@ class AdminUserBehavior(TaskSet):
                     response.failure(f"解析响应失败: {e}")
             else:
                 response.failure(f"登录失败: HTTP {response.status_code}")
-    
+
     @task(2)
     def get_system_config(self):
         """获取系统配置"""
         if not self.token:
             return
-        
+
         headers = get_auth_headers(self.token)
         self.client.get(
             "/api/v1/system/config",
             headers=headers,
             name="系统配置",
         )
-    
+
     @task(3)
     def list_users(self):
         """查看用户列表"""
         if not self.token:
             return
-        
+
         headers = get_auth_headers(self.token)
         self.client.get(
             "/api/v1/admin/users",
             headers=headers,
             name="用户列表",
         )
-    
+
     @task(1)
     def get_audit_logs(self):
         """查看审计日志"""
         if not self.token:
             return
-        
+
         headers = get_auth_headers(self.token)
         self.client.get(
             "/api/v1/admin/audit-logs",
@@ -264,7 +263,7 @@ class AdminUserBehavior(TaskSet):
 
 class AuditUser(HttpUser):
     """审计人员用户
-    
+
     权重：3（最常见的用户类型）
     等待时间：1-3秒
     """
@@ -275,7 +274,7 @@ class AuditUser(HttpUser):
 
 class AdminUser(HttpUser):
     """管理员用户
-    
+
     权重：1（较少出现）
     等待时间：2-5秒
     """
@@ -286,18 +285,18 @@ class AdminUser(HttpUser):
 
 class GuestUser(HttpUser):
     """访客用户（未登录）
-    
+
     权重：2
     等待时间：0.5-2秒
     """
     weight = 2
     wait_time = between(0.5, 2)
-    
+
     @task(5)
     def get_health(self):
         """健康检查"""
         self.client.get("/api/v1/health", name="健康检查-访客")
-    
+
     @task(2)
     def get_login_page(self):
         """访问登录页面（模拟）"""
@@ -310,10 +309,10 @@ class GuestUser(HttpUser):
 
 class CustomStats:
     """自定义统计收集器"""
-    
+
     def __init__(self):
         self.stats = {}
-    
+
     def record_request(self, name: str, response_time: float, response_size: int = 0):
         """记录请求"""
         if name not in self.stats:
@@ -324,7 +323,7 @@ class CustomStats:
                 "max_time": 0,
                 "sizes": [],
             }
-        
+
         stat = self.stats[name]
         stat["count"] += 1
         stat["total_time"] += response_time
@@ -332,7 +331,7 @@ class CustomStats:
         stat["max_time"] = max(stat["max_time"], response_time)
         if response_size > 0:
             stat["sizes"].append(response_size)
-    
+
     def get_summary(self) -> dict:
         """获取统计摘要"""
         summary = {}
@@ -369,5 +368,6 @@ def on_request_failure(request_type, name, response_time, exception, **kwargs):
 
 # 注册事件钩子
 from locust import events
+
 events.request_success += on_request_success
 events.request_failure += on_request_failure

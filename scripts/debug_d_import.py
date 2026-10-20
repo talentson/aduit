@@ -1,4 +1,7 @@
-import sys, os, re
+import os
+import re
+import sys
+
 sys.path.insert(0, '.')
 sys.path.insert(0, 'scripts')
 from pathlib import Path
@@ -65,14 +68,14 @@ for fn in os.listdir(SCAN_ROOT):
                 continue
             print(f'  text_len={len(text)}')
             if len(text.strip()) < 100:
-                print(f'  SKIP: too short')
+                print('  SKIP: too short')
                 continue
             if not is_valid_content(text):
-                print(f'  SKIP: invalid content')
+                print('  SKIP: invalid content')
                 continue
             cleaned = clean_content(text)
             print(f'  cleaned_len={len(cleaned)}')
-            print(f'  OK!')
+            print('  OK!')
         except Exception as e:
             import traceback
             print(f'  ERROR: {type(e).__name__}: {e}')

@@ -4,12 +4,12 @@ Audit AI System - 增强版健康检查脚本 v2.0
 新增: ChromaDB/LLM Provider/PromptCache/EventBus/磁盘空间/慢查询检查
 """
 
-import sys
 import os
-import time
 import shutil
 import socket
 import subprocess
+import sys
+import time
 import traceback
 from pathlib import Path
 
@@ -95,8 +95,8 @@ def check_config():
 
 def check_database():
     try:
-        from app.infrastructure.database import Database
         from app.core.config import Settings
+        from app.infrastructure.database import Database
         db = Database(Settings())
         import asyncio
 
@@ -111,8 +111,8 @@ def check_database():
 
 def check_redis():
     try:
-        from app.infrastructure.cache import Cache
         from app.core.config import Settings
+        from app.infrastructure.cache import Cache
         cache = Cache(Settings())
         import asyncio
 
@@ -147,6 +147,7 @@ def check_chromadb():
 def check_llm_provider():
     try:
         import httpx
+
         from app.core.config import Settings
         settings = Settings()
         ollama_url = settings.llm.ollama_base_url
@@ -225,8 +226,8 @@ def check_port_conflicts():
 
 def check_slow_query_detection():
     try:
-        from app.infrastructure.database import Database
         from app.core.config import Settings
+        from app.infrastructure.database import Database
         db = Database(Settings())
 
         engine = db._get_engine() if hasattr(db, '_get_engine') else None

@@ -1,4 +1,7 @@
-import sqlite3, re, sys
+import re
+import sqlite3
+import sys
+
 sys.stdout.reconfigure(encoding='utf-8')
 conn = sqlite3.connect(r'E:\audit\audit_system.db')
 cur = conn.cursor()

@@ -137,11 +137,12 @@ def load_seed_files() -> list[dict]:
 async def import_docs(skip_existing: bool = False) -> dict:
     """通过 service + repo 导入文档。"""
     from sqlalchemy import select
-    from app.core.container import get_container
+
     from app.core.config import get_settings
+    from app.core.container import get_container
     from app.infrastructure.models import KnowledgeItem
 
-    settings = get_settings()
+    get_settings()
     container = get_container()
     db = container.database()
     await db.init()

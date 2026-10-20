@@ -1,14 +1,21 @@
-import sys, asyncio, hashlib, re, os
+import asyncio
+import hashlib
+import os
+import re
+import sys
+
 sys.path.insert(0, '.')
 from pathlib import Path
 
+
 async def import_remaining():
+    from docx import Document
+    from sqlalchemy import select
+
     from app.core.config import get_settings
     from app.core.container import init_container
     from app.infrastructure.database import get_session_context
     from app.infrastructure.models import KnowledgeItem
-    from sqlalchemy import select
-    from docx import Document
 
     settings = get_settings()
     container = init_container(settings)

@@ -1,8 +1,9 @@
 import asyncio
 import sys
+
 sys.path.insert(0, r'e:\audit')
 
-from app.skills import create_skill_system, SkillContext
+from app.skills import SkillContext, create_skill_system
 
 manager, orchestrator = create_skill_system()
 skills = manager.list_skills()

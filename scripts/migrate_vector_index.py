@@ -6,8 +6,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from app.services.rag.vector_store import UnifiedVectorStore
 from app.services.rag.config import rag_config
+from app.services.rag.vector_store import UnifiedVectorStore
 
 
 async def migrate_from_json(old_index_dir: str, new_persist_path: str):
@@ -24,7 +24,7 @@ async def migrate_from_json(old_index_dir: str, new_persist_path: str):
         print("No JSON metadata file found. Nothing to migrate.")
         return 0
 
-    with open(old_meta_path, "r", encoding="utf-8") as f:
+    with open(old_meta_path, encoding="utf-8") as f:
         old_data = json.load(f)
 
     documents = old_data if isinstance(old_data, list) else old_data.get("documents", old_data.get("items", []))

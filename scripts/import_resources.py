@@ -141,7 +141,7 @@ def main():
 
     existing_titles = set()
     for d in [regs, cases, methods, issues]:
-        for key, val in d.items():
+        for _key, val in d.items():
             name_key = None
             for nk in ["regulation_name", "case_name", "method_name", "issue_name", "title", "name"]:
                 if nk in val:
@@ -159,7 +159,7 @@ def main():
     added = {"regulation": 0, "method": 0, "case": 0, "issue": 0}
     skipped = 0
 
-    for idx, (md_file, content) in enumerate(files):
+    for _idx, (md_file, content) in enumerate(files):
         title = extract_title(content, md_file.name)
         if title in existing_titles:
             skipped += 1
@@ -252,14 +252,14 @@ def main():
     method_path.write_text(json.dumps(methods, ensure_ascii=False, indent=2), encoding="utf-8")
     issue_path.write_text(json.dumps(issues, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    print(f"\n导入完成:")
+    print("\n导入完成:")
     print(f"  新增法规: {added['regulation']} 条")
     print(f"  新增案例: {added['case']} 条")
     print(f"  新增方法: {added['method']} 条")
     print(f"  新增问题: {added['issue']} 条")
     print(f"  跳过重复: {skipped} 个")
     print(f"\n更新后总数: 法规={len(regs)}, 案例={len(cases)}, 方法={len(methods)}, 问题={len(issues)}")
-    print(f"\n现在运行 scripts/rebuild_knowledge.py 来重建数据库和知识图谱")
+    print("\n现在运行 scripts/rebuild_knowledge.py 来重建数据库和知识图谱")
 
 
 if __name__ == "__main__":

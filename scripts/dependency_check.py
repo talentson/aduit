@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """依赖安全扫描 — 使用 pip-audit 检查已知漏洞"""
 
-import subprocess
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -83,7 +83,7 @@ def main():
     from datetime import datetime
 
     print("=" * 64)
-    print(f"  DEPENDENCY SECURITY CHECK")
+    print("  DEPENDENCY SECURITY CHECK")
     print(f"  时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     print("=" * 64)
 

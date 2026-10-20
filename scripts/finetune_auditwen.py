@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 审计模型微调执行脚本
 基于AuditWen论文(arXiv:2410.10873v1)实现
 """
 
+import argparse
+import json
+import logging
 import os
 import sys
-import json
-import argparse
-import logging
-from pathlib import Path
 from datetime import datetime
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -100,7 +99,11 @@ def run_pretraining(args):
 def run_instruction_finetuning(args):
     """运行指令微调"""
     from app.deep_learning.audit_fine_tuner import (
-        AuditFineTuner, AuditInstructionDataset, TrainingConfig, LoRAConfig, FineTuningStage
+        AuditFineTuner,
+        AuditInstructionDataset,
+        FineTuningStage,
+        LoRAConfig,
+        TrainingConfig,
     )
 
     logger.info("="*60)
@@ -314,18 +317,6 @@ def evaluate_model(args, result):
         logger.error("模型加载失败")
         return None
 
-    test_samples = [
-        {
-            "instruction": "请解释审计法的基本原则",
-            "input": "",
-            "output": "审计法的基本原则包括：合法性原则、客观公正原则、独立性原则、效益性原则等。"
-        },
-        {
-            "instruction": "识别审计问题",
-            "input": "该单位存在套取专项资金的行为",
-            "output": "识别结果：审计问题为套取专项资金"
-        }
-    ]
 
     logger.info("模型评估完成")
     return {"status": "completed"}

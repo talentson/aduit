@@ -7,17 +7,17 @@
     python scripts/build_sft_dataset.py --no-model  # 不使用模型生成(规则兜底)
 """
 
+import argparse
 import json
 import os
 import sys
-import argparse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.core.logger import logger
 from app.ai.self_evolution import evolution_engine
 from app.core.config import config as app_config
+from app.core.logger import logger
 
 
 def load_learning_data():

@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from sqlalchemy import select, func
+from sqlalchemy import func, select
 
 from app.core.container import get_container
 from app.infrastructure.models import KnowledgeItem

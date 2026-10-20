@@ -347,7 +347,7 @@ def test_rate_limit(base: str) -> None:
     print("\n[9/10] 限流测试(连续 6 次错误登录)")
     fail_count = 0
     try:
-        for i in range(6):
+        for _i in range(6):
             r = requests.post(
                 f"{base}/auth/login",
                 json={"username": "wrong_user_xxx", "password": "wrong_pass_xxx"},

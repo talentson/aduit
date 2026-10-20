@@ -12,15 +12,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from app.core.config import Settings
-from app.core.logging import setup_logging, get_logger
-from app.infrastructure.database import Database
-from app.infrastructure.models import KnowledgeItem
-from app.core.knowledge_graph import KnowledgeGraph
-from app.core import graph_builder as _gb_module
-from app.core.graph_builder import GraphBuilder
 from sqlalchemy import delete, select
 
+from app.core import graph_builder as _gb_module
+from app.core.config import Settings
+from app.core.graph_builder import GraphBuilder
+from app.core.knowledge_graph import KnowledgeGraph
+from app.core.logging import get_logger, setup_logging
+from app.infrastructure.database import Database
+from app.infrastructure.models import KnowledgeItem
 
 setup_logging(level="INFO")
 logger = get_logger("seed_knowledge")
@@ -239,7 +239,7 @@ async def main():
             stats["entities_added"],
             stats["relations_added"],
         )
-        logger.info("图谱统计: %s", {k: v for k, v in new_graph.stats().items()})
+        logger.info("图谱统计: %s", dict(new_graph.stats().items()))
     finally:
         await db.close()
 

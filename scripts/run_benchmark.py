@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 
-import requests
 import json
-import time
 import sys
+import time
+
+import requests
 
 OLLAMA_HOST = "http://localhost:11434"
 MODELS = ["audit-assistant-v3:latest", "audit-assistant-v2:latest"]

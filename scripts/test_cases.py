@@ -1,4 +1,8 @@
-import requests, json, traceback
+import json
+import traceback
+
+import requests
+
 r = requests.post('http://localhost:8000/api/v1/auth/login', json={'username':'admin','password':'Audit@2026!'})
 token = r.json()['data']['access_token']
 h = {'Authorization': f'Bearer {token}'}

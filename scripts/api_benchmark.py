@@ -1,10 +1,10 @@
 """API压力测试 - 使用 concurrent.futures 并发测试关键端点"""
-import time
 import json
-import statistics
 import os
+import statistics
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from urllib.request import urlopen, Request
+from urllib.request import Request, urlopen
 
 BASE_URL = "http://localhost:4080"
 ENDPOINTS = [
@@ -76,7 +76,7 @@ def main():
     with open('reports/baseline/api_benchmark.json', 'w') as f:
         json.dump({"timestamp": time.strftime("%Y-%m-%d %H:%M:%S"), "results": results}, f, indent=2)
 
-    print(f"\nResults saved to reports/baseline/api_benchmark.json")
+    print("\nResults saved to reports/baseline/api_benchmark.json")
 
 
 if __name__ == '__main__':

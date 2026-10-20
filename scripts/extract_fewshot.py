@@ -5,7 +5,7 @@ import sys
 
 sys.stdout.reconfigure(encoding='utf-8')
 
-with open('data/ait_dataset/ait_full_dataset.json', 'r', encoding='utf-8') as f:
+with open('data/ait_dataset/ait_full_dataset.json', encoding='utf-8') as f:
     data = json.load(f)
 
 fewshot_examples = []

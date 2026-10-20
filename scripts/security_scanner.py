@@ -4,11 +4,11 @@ Audit System Security Scanner
 Executes comprehensive security checks before production deployment
 """
 
-import os
-import sys
 import json
+import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import NamedTuple
 
@@ -48,7 +48,7 @@ class SecurityScanner:
             print(f"[*] Running: {name}...")
             try:
                 check_func()
-                print(f"    ✓ Complete")
+                print("    ✓ Complete")
             except Exception as e:
                 print(f"    ✗ Error: {e}")
 
@@ -132,9 +132,6 @@ class SecurityScanner:
                 pass
 
     def check_auth(self):
-        auth_patterns = [
-            (r'@app\.get\([^)]*\)', "Missing authentication decorator"),
-        ]
 
         for py_file in self.project_root.rglob("*.py"):
             if "router" not in str(py_file).lower() and "api" not in str(py_file).lower():

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """审计系统自检 CLI (selfcheck)。
 
 把"部署前排查导入错误 / 缺依赖 / 路由为空"的人工动作变成一键诊断。

@@ -16,7 +16,7 @@ import re
 import sys
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Optional
@@ -456,7 +456,7 @@ def save_json_report(report: ScanReport, output_path: str) -> None:
 
 def main() -> int:
     report = ScanReport(
-        scan_time=datetime.now(timezone.utc).isoformat(),
+        scan_time=datetime.now(UTC).isoformat(),
         project_root=str(PROJECT_ROOT),
     )
 

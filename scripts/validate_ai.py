@@ -1,4 +1,8 @@
-import requests, json, time, re
+import json
+import re
+import time
+
+import requests
 
 MODEL_NAME = "qwen2.5:3b"
 OLLAMA_URL = "http://127.0.0.1:11434/api/generate"

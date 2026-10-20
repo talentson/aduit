@@ -1,4 +1,8 @@
-import asyncio, aiohttp, json
+import asyncio
+import json
+
+import aiohttp
+
 
 async def test():
     async with aiohttp.ClientSession() as s:

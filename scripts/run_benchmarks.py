@@ -1,5 +1,4 @@
 #!/usr/bin/env python
-# -*- coding: utf-8 -*-
 """
 性能基准测试运行脚本
 
@@ -23,7 +22,7 @@ import os
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -122,8 +121,8 @@ def build_pytest_command(args) -> list[str]:
 def run_benchmarks(cmd: list[str]) -> dict:
     """执行pytest基准测试"""
     print(f"\n{'='*70}")
-    print(f"  AUDIT SYSTEM — PERFORMANCE BENCHMARK SUITE")
-    print(f"  Time: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}")
+    print("  AUDIT SYSTEM — PERFORMANCE BENCHMARK SUITE")
+    print(f"  Time: {datetime.now(UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}")
     print(f"{'='*70}\n")
 
     start_time = time.perf_counter()
@@ -164,12 +163,12 @@ def extract_metrics_from_output(output: str) -> dict:
 
 def generate_report(run_result: dict, args) -> dict:
     """生成结构化性能报告"""
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
     report_id = f"benchmark_{timestamp}"
 
     report = {
         "report_id": report_id,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "version": "6.2.0",
         "run_config": {
             "category": args.category,
@@ -229,14 +228,14 @@ def _get_performance_targets() -> dict:
     }
 
 
-def load_baseline(baseline_path: Path) -> Optional[dict]:
+def load_baseline(baseline_path: Path) -> dict | None:
     """加载历史baseline数据"""
     if not baseline_path.exists():
         return None
     try:
-        with open(baseline_path, "r", encoding="utf-8") as f:
+        with open(baseline_path, encoding="utf-8") as f:
             return json.load(f)
-    except (json.JSONDecodeError, IOError):
+    except (OSError, json.JSONDecodeError):
         return None
 
 
@@ -320,7 +319,7 @@ def compare_with_baseline(current: dict, baseline: dict) -> dict:
     return comparison
 
 
-def format_report_table(report: dict, comparison: Optional[dict] = None) -> str:
+def format_report_table(report: dict, comparison: dict | None = None) -> str:
     """格式化报告为可读表格"""
     lines = []
     lines.append("")
@@ -429,7 +428,7 @@ def main():
             report["comparison"] = comparison
         elif not args.ci:
             print(f"\n  [i] No baseline found at {baseline_path}")
-            print(f"  Run with --save-baseline to create one.")
+            print("  Run with --save-baseline to create one.")
 
     if args.save_baseline:
         save_baseline(report, baseline_path)

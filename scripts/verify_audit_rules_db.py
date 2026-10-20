@@ -3,9 +3,9 @@
 验证审计规则数据库优化效果
 """
 
+import json
 import sys
 import time
-import json
 
 sys.path.insert(0, ".")
 from app.services.optimized_audit_rules_db import optimized_audit_rules_database as db

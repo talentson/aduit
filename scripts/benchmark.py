@@ -22,7 +22,7 @@ import json
 import os
 import statistics
 import time
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Optional
 
@@ -104,7 +104,7 @@ async def benchmark_endpoint(
     endpoint: dict,
     concurrent_users: int,
     duration: float,
-    auth_token: Optional[str] = None,
+    auth_token: str | None = None,
 ) -> BenchmarkResult:
     """Benchmark a single endpoint with given concurrency and duration."""
     import aiohttp
@@ -162,7 +162,7 @@ async def run_benchmark_suite(
     base_url: str,
     users_list: list[int],
     duration: float,
-    auth_token: Optional[str] = None,
+    auth_token: str | None = None,
 ) -> list[BenchmarkResult]:
     """Run benchmarks across all endpoints and user counts."""
     all_results = []
@@ -192,7 +192,7 @@ async def run_benchmark_suite(
 
 def generate_html_report(
     results: list[BenchmarkResult],
-    baseline: Optional[list[dict]] = None,
+    baseline: list[dict] | None = None,
     output_path: str = "benchmark_report.html",
 ) -> str:
     """Generate an HTML report from benchmark results."""

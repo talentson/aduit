@@ -1,6 +1,8 @@
 import sys
+
 sys.path.insert(0, '.')
 from pathlib import Path
+
 from docx import Document
 
 root = Path(r'D:\新建文件夹')

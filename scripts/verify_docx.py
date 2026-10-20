@@ -1,8 +1,11 @@
 """端到端验证：上传DOCX并检查预览。"""
-import asyncio, aiohttp
-from pathlib import Path
+import asyncio
 import tempfile
+from pathlib import Path
+
+import aiohttp
 from docx import Document
+
 
 async def test():
     doc = Document()

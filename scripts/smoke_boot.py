@@ -1,18 +1,19 @@
-# -*- coding: utf-8 -*-
 """一次性冒烟:线程内启动 uvicorn -> 探活 healthz/readyz/metrics -> 登录 -> 关键 API。"""
+import sys
 import threading
 import time
 from pathlib import Path
 
-import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import os
+
 os.environ.setdefault("LLM_PROVIDER", "mock")
 os.environ.setdefault("LLM_FALLBACK_PROVIDER", "mock")
 os.environ.setdefault("DEFAULT_ADMIN_PASSWORD", "Audit@2026!")
 
 import urllib.request
+
 
 def _get(url, timeout=10):
     with urllib.request.urlopen(url, timeout=timeout) as r:
@@ -47,6 +48,7 @@ s, _ = _get("http://127.0.0.1:8766/metrics", 10)
 print(f"metrics {s}")
 
 import json as _json
+
 req = urllib.request.Request(
     "http://127.0.0.1:8766/api/v1/auth/login",
     data=_json.dumps({"username": "admin", "password": "Audit@2026!"}).encode(),
