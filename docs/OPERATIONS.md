@@ -336,10 +336,21 @@ cd "$PGHOME" && export PGPASSWORD="$(tr -d '\r\n' < pgpass)"
 
 ```bash
 cd <仓库根> && md5sum data/audit.db
-# 期望（N71 更正后的好值）：77b52d1ab956dcaec4e54e3b452918e2
+# 期望（N71 第二笔击穿后的好值，2026-10-20 13:00:45 起）：34f932625de00348c203cf15c5c78369
 ```
-旧值 `25e0e101406d7990b02df2c1ca9f88bd` 已作废。值变了就说明有人把迁移或测试指到了开发库上
-（N71 记的正是这次破口）。另外两条：`alembic check` 必须在 PG 与 SQLite 上**同时** exit 0
+
+旧值 `25e0e101406d7990b02df2c1ca9f88bd`（第一次击穿前）与 `77b52d1ab956dcaec4e54e3b452918e2`
+（第二次击穿前，形状是"缺 `audit_seq_counter`"）都已作废，别再挂着当绿灯。
+值变了就说明有人把迁移或测试指到了开发库上（N71 记的正是这两次破口）。
+
+**这条判据今天不再靠人肉**：`tests/conftest.py` 里的 session autouse 哨兵 `guard_dev_database`
+会在每次跑套件时于会话首尾各取一次 `(size, mtime_ns, md5, -wal)` 指纹并比对，
+漂移直接 raise（详见 `docs/KNOWN_GAPS.md` N71 与 `tests/test_dev_db_sentinel.py`）。
+要把期望值钉死（例如 CI 或验收轮）就显式设 `AUDIT_DB_EXPECTED_MD5=<md5>` ——
+不设时哨兵按"运行前读到的值"作基线，也就是说它保证的是"这一趟套件没写开发库"，
+而不是"这台机器的开发库就是那个好形状"。
+
+另外两条：`alembic check` 必须在 PG 与 SQLite 上**同时** exit 0
 （N72，`prove_pg_readiness.py` 的 `alembic_check(N72)` 一项）；FK 那三例的结论见
 `docs/KNOWN_GAPS.md` N54 与 `tests/test_fk_reality.py`。
 

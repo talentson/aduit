@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import sys
@@ -24,6 +25,163 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 # 模块级固定测试凭据(必须在任何 Settings 实例化之前)
 # 与 tests/test_e2e_core.py 中硬编码的登录密码保持一致
 os.environ.setdefault("DEFAULT_ADMIN_PASSWORD", "Audit@2026!")
+
+
+# ─── N71 的结构性防线：会话级哨兵盯住 data/audit.db ───
+# 期望值（好值）当前为 34f932625de00348c203cf15c5c78369，见 docs/KNOWN_GAPS.md N71。
+_DEV_DB_RELATIVE = Path("data") / "audit.db"
+_DEV_DB_EXPECTED_MD5_ENV = "AUDIT_DB_EXPECTED_MD5"
+# 只用来给哨兵**自证**（红/绿都得能演示）：默认盯仓库根的 data/audit.db，
+# 演示触发时指向 data/audit.db 的字节级副本，原件一个字节都不碰。
+_DEV_DB_PATH_ENV = "AUDIT_DB_SENTINEL_PATH"
+_DEV_DB_STATE: dict[str, Any] = {}
+
+
+def _dev_db_path() -> Path:
+    """哨兵要盯的那个文件（默认仓库根的 data/audit.db）。"""
+    raw = os.environ.get(_DEV_DB_PATH_ENV, "").strip()
+    if raw:
+        return Path(raw)
+    return Path(__file__).resolve().parent.parent / _DEV_DB_RELATIVE
+
+
+def _file_md5(path: Path) -> str:
+    digest = hashlib.md5()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _dev_db_fingerprint(path: Path) -> dict[str, Any]:
+    """(size, mtime_ns, md5) + WAL 旁路文件的 (size, md5)。会话首尾**各算一次**。
+
+    为什么连 `audit.db-wal` 一起算：这台机器上的开发库是 WAL 模式（文件头第 18/19 字节
+    实测 = 2），写先进 `-wal`、checkpoint 才回主文件。只盯 `audit.db` 会漏掉
+    "写了、但还没落回主文件"的那一半 —— 而那正好够把一次真实写入读成"什么都没发生"。
+    口径（**实测校准过，不是拍的**）：不存在与"存在但 0 字节"归一成同一个值 `(0, "")`，
+    只有**非空**才算漂移。理由：2026-10-20 修这一版时实测跑 `tests/test_api.py
+    tests/test_e2e_smoke.py tests/test_routing_registry.py`（27 passed，md5 与 size 全程没动），
+    会话开始时 `-wal` 不存在、结束时它是 0 字节 —— 光"打开"WAL 库就会生成再删掉这两个旁路
+    文件。按"存在与否"比会当场造出一个假红（第一条版本就红了，输出贴在 task-6-fix-1-report.md）。
+    `-shm` 刻意不算：只读连接也会动它（它是共享索引），算进去只会造假红。
+    22 MB 的 md5 每条用例算一次会把套件跑死，所以这里只在会话首尾各算一次。
+    """
+    st = path.stat()
+    wal = path.with_name(path.name + "-wal")
+    wal_state: tuple[int, str] = (0, "")
+    if wal.exists():
+        wal_st = wal.stat()
+        if wal_st.st_size:
+            wal_state = (wal_st.st_size, _file_md5(wal))
+    return {
+        "size": st.st_size,
+        "mtime_ns": st.st_mtime_ns,
+        "md5": _file_md5(path),
+        "wal": wal_state,
+    }
+
+
+_FINGERPRINT_KEYS = ("size", "mtime_ns", "md5", "wal")
+
+
+def _fingerprint_diff(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
+    """会话首尾两次指纹的差集 —— 哨兵唯一的判据（`tests/test_dev_db_sentinel.py` 钉住它）。"""
+    return [key for key in _FINGERPRINT_KEYS if before[key] != after[key]]
+
+
+@pytest.fixture(scope="session", autouse=True)
+def guard_dev_database():
+    """会话首尾各取一次指纹，比对 `data/audit.db` —— 一致才允许绿。
+
+    这条 fixture 存在的理由：判据"测试绝不写开发库"在 2026-10-20 被**同一个机制**击穿两次
+    （N71：第一次是 `bid_review_artifacts`，第二次是空的 `audit_seq_counter`，两次都是
+    dev/test 模式下 `Database.init()` 里的 `create_all(checkfirst=True)` 直接打在 `.env`
+    的开发库上），而两次都靠人肉跑 md5 才发现。机制要点：`isolated_settings` **不是 autouse**，
+    所以任何没请求它的用例拿到的都是 `.env` 里那个 `./data/audit.db`。
+
+    - 会话开始记一次 `(size, mtime_ns, md5, wal)`，结束再记一次；任何一项不一致就 raise。
+    - `AUDIT_DB_EXPECTED_MD5` 设了就以它为准（会话开始时就把不吻合判成既有漂移，
+      不给你"拿漂移后的值当基线"的机会）；**不设**就按运行前读到的值 —— 也就是
+      "这一趟套件不许把开发库跑出漂移"。
+    - 没有开发库的机器/CI：打印一行原因并跳过（跳过是**可见**的，见 pytest_terminal_summary），
+      绝不静默假绿。
+    - 它是**探测器**不是** prevention**：真正防住要靠把 `isolated_settings` 改成 autouse，
+      那条属于最终派发（N71(iii)/(iv)）。
+    """
+    path = _dev_db_path()
+    if not path.exists():
+        _DEV_DB_STATE.update(
+            status="skipped",
+            path=str(path),
+            reason=f"{path} 不存在（CI 或空检出上没有开发库），本会话无事可盯",
+        )
+        yield
+        return
+
+    before = _dev_db_fingerprint(path)
+    pinned = os.environ.get(_DEV_DB_EXPECTED_MD5_ENV, "").strip()
+    if pinned and pinned != before["md5"]:
+        _DEV_DB_STATE.update(status="error", path=str(path), before=before, pinned=pinned)
+        raise RuntimeError(
+            f"N71 哨兵：{path} 的 md5 是 {before['md5']}，与环境变量 {_DEV_DB_EXPECTED_MD5_ENV} "
+            f"显式钉住的期望值 {pinned} 不符 —— 漂移在本会话**开始之前**就发生了，"
+            "不是这次套件写的。先查清是谁写的（N71 的机制：`isolated_settings` 不是 autouse，"
+            "没请求它的用例打的就是 .env 的开发库），确认无损后再显式更新期望值。"
+        )
+
+    _DEV_DB_STATE.update(status="monitor", path=str(path), before=before, pinned=pinned or None)
+    yield
+    after = _dev_db_fingerprint(path)
+    _DEV_DB_STATE["after"] = after
+    changed = _fingerprint_diff(before, after)
+    if pinned and after["md5"] != pinned:
+        changed.append(f"{os.environ.get(_DEV_DB_EXPECTED_MD5_ENV)}不符")
+    if not changed:
+        _DEV_DB_STATE.update(status="clean")
+        return
+
+    _DEV_DB_STATE.update(status="breach", after=after, changed=changed)
+    raise RuntimeError(
+        "N71 哨兵：**本趟套件把开发库当了测试库**（机制与 N71 记的两次击穿同源 —— "
+        "dev/test 模式下 `Database.init()` 的 `create_all(checkfirst=True)` 打在 `.env` 的 "
+        "`./data/audit.db` 上，因为 `isolated_settings` 不是 autouse，没请求它的用例照样开真库；"
+        "N71 第一次是 `bid_review_artifacts`、第二次是空的 `audit_seq_counter`）。"
+        f"\n  漂移项: {changed}"
+        f"\n  会话前: size={before['size']} mtime_ns={before['mtime_ns']} md5={before['md5']} wal={before['wal']}"
+        f"\n  会话后: size={after['size']} mtime_ns={after['mtime_ns']} md5={after['md5']} wal={after['wal']}"
+        f"\n  文件  : {path}"
+        "\n  怎么处置: (1) 先找出是哪条用例没隔离（`-p no:cacheprovider` 逐文件二分，"
+        "或按 N71 行的清单补 `isolated_settings`）；(2) 只读核对内容有没有损失"
+        "（新表是否 0 行、既有行数是否不变）；(3) 确认无损且**有意**接受新形状时，"
+        f"显式设 {_DEV_DB_EXPECTED_MD5_ENV}=<新 md5> "
+        "并重跑，同时把新好值写进 docs/KNOWN_GAPS.md N71 与 docs/OPERATIONS.md 8.6。"
+        "不许直接把本条 fixture 关掉或删掉来『消掉』这个红。"
+    )
+
+
+def pytest_terminal_summary(terminalreporter) -> None:
+    """把哨兵的状态打在摘要里 —— 跳过也必须可见，不许静默。"""
+    status = _DEV_DB_STATE.get("status", "not-run")
+    path = _DEV_DB_STATE.get("path", _dev_db_path())
+    if status == "skipped":
+        terminalreporter.write_line(
+            f"[N71 哨兵] SKIPPED：{_DEV_DB_STATE.get('reason')}（不是绿，是没东西可盯）"
+        )
+    elif status == "clean":
+        terminalreporter.write_line(
+            f"[N71 哨兵] CLEAN：{path} 会话首尾指纹一致（md5={_DEV_DB_STATE['before']['md5']}）"
+        )
+    elif status == "breach":
+        terminalreporter.write_line(
+            f"[N71 哨兵] BREACH：{path} 被本趟套件写过了，见上面的 raise"
+        )
+    elif status == "error":
+        terminalreporter.write_line(
+            f"[N71 哨兵] PRE-EXISTING DRIFT：{path} 开局就与期望值不符"
+        )
+    else:
+        terminalreporter.write_line("[N71 哨兵] 未运行（本会话没进过 tests/conftest.py 的会话 fixture）")
 
 
 # ─── 重要:测试前清理 data/.startup.lock + 设置 SKIP_LOCK ───
