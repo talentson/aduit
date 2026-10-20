@@ -624,7 +624,8 @@ git config --local --get core.hooksPath          # 期望 .githooks
 
 退出码与 9.2 同口径（0/1/2/3，**BLOCKED 绝不冒充绿灯**）：`0` = 门禁装着且跑得动；
 `1` = 有 FAIL（没设 `core.hooksPath`、包装没入库、包装字节坏了、解释器/pre-commit 不在）；
-`3` = 有 BLOCKED（PATH 上没有 sh、暂存区非空所以拒绝试跑）；`2` = 用法错误（它没有别的开关）。
+`3` = 有 BLOCKED（PATH 上没有 sh、暂存区非空所以拒绝试跑、子命令超时 —— "没跑到结论"永远是
+BLOCKED，既不算红也不算绿）；`2` = 用法错误（它没有别的开关）。
 判据分两层：`live-fire` 用**摘掉覆盖的父环境**按 git 的原样无参调用包装（少了注入这里就复现
 `FatalError`），并列出守卫集合（9 条：ruff / end-of-file-fixer / trailing-whitespace / check-yaml /
 check-json / check-toml / detect-private-key / check-added-large-files / bandit）；

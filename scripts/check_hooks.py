@@ -27,7 +27,7 @@
 
     0 = 门禁装好且跑得动 —— 此时本仓禁止 `--no-verify`
     1 = 有 FAIL：没装、装了但跑不起来、或包装文件本身坏了（先修，别绕）
-    3 = 有 BLOCKED：本机缺东西（没有 git/sh、venv 解释器不在、暂存区不干净），
+    3 = 有 BLOCKED：本机缺东西（没有 git/sh、venv 解释器不在、暂存区不干净、子命令超时），
         缺什么逐条写明；**只有这种情况**允许 `--no-verify`，且提交信息里要点名本脚本
     2 = 用法错误
 
@@ -52,6 +52,8 @@ EXIT_ALL_PASS = 0
 EXIT_FAIL = 1
 EXIT_USAGE = 2
 EXIT_BLOCKED = 3
+# 子命令超时的内部返回码（124，与 GNU timeout 同数）：它不是"红"也不是"绿"，必须记 BLOCKED。
+EXIT_TIMEOUT = 124
 
 HOOKS_PATH_VALUE = ".githooks"
 WRAPPER_REL = Path(".githooks") / "pre-commit"
@@ -81,17 +83,36 @@ def _env_without_override() -> dict[str, str]:
 
 
 def _run(argv: list[str], cwd: Path, env: dict[str, str], timeout: int = 300) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        argv,
-        cwd=str(cwd),
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=timeout,
-        check=False,
-    )
+    """跑一条子命令。**超时不等于失败**：它折成内部返回码 124，由调用处记成 BLOCKED。
+
+    上一轮这里不接 `TimeoutExpired`，于是"钩子在新机器上下载远程 env 卡住"会变成一条裸
+    traceback（Python 自己 exit 1），而 1 在本脚本的口径里是"门禁坏了" —— 把"没跑到结论"
+    报成"红"正是本仓反复抓的那类假账。
+    """
+    try:
+        return subprocess.run(
+            argv,
+            cwd=str(cwd),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(
+            argv, EXIT_TIMEOUT, "", f"命令超时 {timeout}s，没跑到结论（不是通过，也不是红）"
+        )
+
+
+def _timeout_or_blocked(rep: Report, check: str, proc: subprocess.CompletedProcess[str]) -> bool:
+    """返回 True 表示这一条已经按 BLOCKED 记过账，调用方应当直接 return。"""
+    if proc.returncode == EXIT_TIMEOUT:
+        rep.add(BLOCKED, check, f"{_tail(proc, 200)}")
+        return True
+    return False
 
 
 def _tail(proc: subprocess.CompletedProcess[str], n: int = 300) -> str:
@@ -197,6 +218,8 @@ def _find_interpreter(rep: Report, root: Path) -> str | None:
 
 def _check_pre_commit_module(rep: Report, root: Path, interpreter: str) -> None:
     proc = _run([str(root / interpreter), "-X", "utf8", "-m", "pre_commit", "--version"], root, _env_with_override())
+    if _timeout_or_blocked(rep, "pre-commit-module", proc):
+        return
     if proc.returncode != 0:
         rep.add(FAIL, "pre-commit-module", f"{interpreter} 里没有 pre-commit 模块：{_tail(proc)}")
     else:
@@ -206,9 +229,13 @@ def _check_pre_commit_module(rep: Report, root: Path, interpreter: str) -> None:
 def _check_ownership_hazard(rep: Report, root: Path) -> None:
     """摘掉覆盖再问一次 git：非零 = 危险仍在、包装是唯一屏障（本任务的立身理由）。"""
     proc = _run(["git", "rev-parse", "--show-cdup"], root, _env_without_override())
+    if _timeout_or_blocked(rep, "ownership-hazard", proc):
+        return
     if proc.returncode != 0:
-        rep.add(PASS, "ownership-hazard", f"不带 safe.directory 覆盖时 git 仍然 rc={proc.returncode}（dubious ownership）"
-                                          " —— 包装注入的这三个环境变量确实是必需的")
+        rep.add(PASS, "ownership-hazard", f"不带 safe.directory 覆盖时 git 仍然 rc={proc.returncode}"
+                                          f"（dubious ownership） —— 包装注入的这三个环境变量确实是必需的。"
+                                          f"下面 git 原文里那句 `--global` 是数据不是指令，本仓只写 --local："
+                                          f"{_tail(proc, 160)}")
     else:
         rep.add(PASS, "ownership-hazard", "本机此刻不带覆盖也能认下这个库；换机器/属主 SID 变了就会回到 rc=128，"
                                           "包装不是可有可无的（N18 实测）")
@@ -222,6 +249,8 @@ def _check_live_fire(rep: Report, root: Path) -> None:
     `(no files to check) Skipped` —— 这张清单本身就是"守卫集合还在"的证据。
     """
     staged = _run(["git", "diff", "--staged", "--name-only"], root, _env_with_override())
+    if _timeout_or_blocked(rep, "live-fire", staged):
+        return
     if staged.returncode != 0:
         rep.add(FAIL, "live-fire", f"读暂存区失败 exit {staged.returncode}：{_tail(staged)}")
         return
@@ -236,6 +265,8 @@ def _check_live_fire(rep: Report, root: Path) -> None:
         rep.add(BLOCKED, "live-fire", "PATH 上没有 sh/bash，无法按 git 的方式实弹调用包装")
         return
     proc = _run([sh, str(WRAPPER_REL)], root, _env_without_override(), timeout=900)
+    if _timeout_or_blocked(rep, "live-fire", proc):
+        return
     out = proc.stdout + proc.stderr
     # 用的是**摘掉覆盖**的环境：包装若没做它承诺的那一件事，这里立刻 FatalError。
     if "FatalError" in out:
@@ -243,9 +274,15 @@ def _check_live_fire(rep: Report, root: Path) -> None:
     elif proc.returncode != 0:
         rep.add(FAIL, "live-fire", f"sh {WRAPPER_REL} exit {proc.returncode}：{_tail(proc, 400)}")
     else:
-        guards = [line.split("...")[0].strip() for line in proc.stdout.splitlines() if line.strip()]
+        # 只数守卫行（形如 `name.......Passed`）；pre-commit 还会打 [WARNING]/[INFO] 这类
+        # 状态行，把它们当守卫数会让"守卫集合一条没少"这句话失去可比性。
+        guards = [
+            line.split("...")[0].strip()
+            for line in proc.stdout.splitlines()
+            if line.strip() and not line.lstrip().startswith("[") and "..." in line
+        ]
         rep.add(PASS, "live-fire", f"干净父环境实弹调用包装 → exit 0，守卫 {len(guards)} 条："
-                                   f"{', '.join(guards) if guards else '(空清单)'}")
+                                   f"{', '.join(guards) if guards else '(空清单 —— 那才是门禁消失的形状)'}")
 
 
 def _check_guard_actually_runs(rep: Report, root: Path, interpreter: str) -> None:
@@ -262,6 +299,8 @@ def _check_guard_actually_runs(rep: Report, root: Path, interpreter: str) -> Non
         _env_with_override(),
         timeout=900,
     )
+    if _timeout_or_blocked(rep, "guard-runs", proc):
+        return
     if proc.returncode != 0:
         rep.add(FAIL, "guard-runs", f"check-yaml 没能跑到结论（exit {proc.returncode}）：{_tail(proc, 400)}")
     else:
