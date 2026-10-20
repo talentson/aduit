@@ -29,6 +29,16 @@ PG 专属用例只在给了 PG 目标库时跑（见 `_pg_url()`），SQLite 上
 目标库：**只允许一次性库**。用例会把 `audit_events`（以及有 `audit_seq_counter` 时连它
 一起）清空后重写，所以 `TEST_PG_DATABASE_URL` 指向的库必须是可丢弃的，绝不要指向
 `data/audit.db` 或任何有真实留痕的库（本仓的 dev 库 md5 门禁见 docs/KNOWN_GAPS.md N71）。
+
+**2026-10-20 修复轮 1 加的第二道门槛（评审 Important #2）**：PG 目标库还必须**由迁移建到
+head**。在此之前，`_pg_database()` 用的是 `env="test"` → `Database.init()` 直接按模型
+`create_all`，而模型侧 `autoincrement=False` 本来就渲染不出 SERIAL —— 于是一张**从没跑过
+迁移**的库也能让本文件 10 passed，而 `column_default IS NULL` / `pg_get_serial_sequence`
+为 NULL 那两句读的是模型形状，不是 `2026_10_20_audit_seq_allocation` 里
+`ALTER COLUMN seq DROP DEFAULT` 与 `DROP SEQUENCE IF EXISTS` 的结果（那两句因此
+**没有任何一条用例能红**）。现在模块级 autouse 的 `_pg_target_at_head` 先跑
+`alembic upgrade head`（断退出码）再把 `alembic_version` 与 `alembic heads` 比对，
+不满足直接 **fail**（不是 skip），守卫自己另有两条能红的用例。
 两侧用例**都自带目标库**（`_pg_database()` / `_sqlite_database(tmp_path)`），不读容器：
 容器今天指向哪一边，取决于谁来跑套件、CI 的 job 是哪一种，把这层不确定性引进来就会出现
 "在 CI 的 PG job 上跑 SQLite 对照用例"这种当场红的形状。
@@ -42,10 +52,15 @@ from __future__ import annotations
 
 import asyncio
 import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from sqlalchemy import delete, select, text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.engine.url import make_url
+from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.core.config import Settings
 from app.infrastructure.audit_models import AuditEvent
@@ -62,6 +77,16 @@ from app.services.chain_audit import (
 
 SECRET = "chain-concurrency-secret-value-long-enough"
 CONCURRENCY = 8
+REPO_ROOT = Path(__file__).resolve().parent.parent
+# alembic 子进程会构造 Settings；给它一个占位值，免得它去写 data/.generated_admin_password
+# （N57(b) 那条副作用）。tests/conftest.py 已经把 DEFAULT_ADMIN_PASSWORD 设进环境，
+# 这里只是保证**单独跑本文件**时也不产生那次副作用。
+_ADMIN_PASSWORD_PLACEHOLDER = "chain-concurrency-placeholder-not-a-credential"
+
+# 守卫文案里必须出现的这一句：它说的是"这条用例证明的是迁移的结果，不是模型的结果"。
+# 用例与文档都按这个常量核对，改措辞要连着改 N46/OPERATIONS 8.4b。
+GUARD_REASON = "这条用例证明的是**迁移的结果**，不是模型的结果"
+
 
 
 def _pg_url() -> str | None:
@@ -78,23 +103,39 @@ def _pg_url() -> str | None:
     return None
 
 
-def _sqlite_database(tmp_path) -> Database:
+def _sqlite_url(tmp_path, name: str = "chain_concurrency.db") -> str:
+    """本文件自己在 tmp 里建的一次性 SQLite 库地址。
+
+    路径必须是**绝对 Windows 路径**：评审在这轮踩过坑 —— 写成 `/tmp/x.sqlite` 时驱动按
+    当前盘解析，静默新建一个空库，于是 `alembic upgrade head` 在**另一个文件**上跑成功、
+    用例读到的还是那个空库（假绿形状）。这里交给 pytest 的 tmp_path，不给相对路径机会。
+    """
+    return f"sqlite+aiosqlite:///{tmp_path / name}"
+
+
+def _sqlite_database(tmp_path, name: str = "chain_concurrency.db") -> Database:
     """本文件自己的 SQLite 目标库（临时目录里一个全新文件）。
 
     为什么不复用 `isolated_settings` + 容器：那样这三条对照用例的引擎**取决于容器指向**，
     CI 的 PG job（`DATABASE_URL=postgresql+…`）会把它们变成"在 PG 上跑 SQLite 对照"而当场红。
     自己建 Database 之后，两侧对照用例都是"自带目标库、自带口令形状"，跑什么引擎与
     环境变量无关，也不可能有碰 `data/audit.db` 的余地。
+
+    注意 `env="test"` 意味着 `Database.init()` 会 `create_all(checkfirst=True)`：
+    **这正是"没跑过迁移的库"的形状**（模型侧 `autoincrement=False` 渲染不出 SERIAL，
+    库里也不会有 `alembic_version`）。所以要先跑迁移的用例一律先 `_run_alembic(..., "upgrade", "head")`
+    再建 Database，顺序反了就变成 N74 那一族（`table … already exists`）。
     """
     settings = Settings(
         _env_file=None,
         env="test",
-        database_url=f"sqlite+aiosqlite:///{tmp_path / 'chain_concurrency.db'}",
+        database_url=_sqlite_url(tmp_path, name),
         secret_key=SECRET,
         llm_provider="mock",
         debug=False,
     )
     return Database(settings)
+
 
 
 needs_pg = pytest.mark.skipif(
@@ -121,7 +162,11 @@ def _pg_database() -> Database:
     assert url is not None, "到这里就该被 needs_pg 跳过了"
     settings = Settings(
         _env_file=None,
-        env="test",  # dev/test 走 create_all(checkfirst=True)：空库能起，已有表不动
+        # env="test" 会让 Database.init() 走 create_all(checkfirst=True) —— 空库能起、已有表不动。
+        # 这一句同时是评审 Important #2 的成因：**从没跑过迁移的库也能被这套用例跑绿**，
+        # 所以本模块有一条 autouse 的 head 守卫（`_pg_target_at_head`）先把目标库钉到
+        # `alembic heads`，见 GUARD_REASON 那段。
+        env="test",
         database_url=url,
         secret_key=SECRET,
         llm_provider="mock",
@@ -131,6 +176,134 @@ def _pg_database() -> Database:
         db_pool_timeout=60,
     )
     return Database(settings)
+
+
+# ─── 迁移 head 守卫：链上取证必须先证明"迁移跑过了" ───
+
+
+def _mask(url: str) -> str:
+    """库地址可以进断言消息，里面的口令不行（异步 PG URL 带着明文口令）。"""
+    try:
+        return make_url(url).render_as_string(hide_password=True)
+    except Exception as exc:  # noqa: BLE001 - 拼不出合法 URL 时整体省略，绝不漏口令
+        print(f"（库地址无法安全展示，已整体省略：{type(exc).__name__}）")
+        return "<redacted>"
+
+
+def _tail(proc: subprocess.CompletedProcess[str], limit: int = 3) -> str:
+    lines = [ln.strip() for ln in (proc.stdout + "\n" + proc.stderr).splitlines() if ln.strip()]
+    return " | ".join(lines[-limit:]) if lines else "(无输出)"
+
+
+def _run_alembic(url: str, *argv: str) -> subprocess.CompletedProcess[str]:
+    """在子进程里跑 alembic，目标库**显式**钉成 url。
+
+    为什么不 import alembic 在进程内跑：`env.py` 会读 `get_settings()`，而本文件正在给
+    `Settings` 传 `_env_file=None` 的临时 URL —— 进程内跑要么污染 lru_cache 里的全局
+    settings（那就是"把 .env 的开发库当测试库"的 N71 机制），要么得手工搭 alembic config。
+    子进程 + 显式 `DATABASE_URL` 两样都不碰，还顺带把 alembic 的退出码变成可断言的东西
+    （评审原话：OPERATIONS 8.4b 那句"用例要 head 形状"不能只是对运维的口头要求）。
+    """
+    env = dict(os.environ)
+    env["DATABASE_URL"] = url
+    if not env.get("DEFAULT_ADMIN_PASSWORD", "").strip():
+        env["DEFAULT_ADMIN_PASSWORD"] = _ADMIN_PASSWORD_PLACEHOLDER
+    return subprocess.run(  # noqa: S603 - 命令是自己拼的，唯一的外部输入是已被显式钉住的 url
+        [sys.executable, "-X", "utf8", "-m", "alembic", *argv],
+        cwd=str(REPO_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=600,
+    )
+
+
+def _alembic_head(url: str) -> str:
+    """`alembic heads` 的**唯一** head；多 head 直接判红（那时本文件的判据不成立）。"""
+    proc = _run_alembic(url, "heads")
+    if proc.returncode != 0:
+        raise AssertionError(f"`alembic heads` 跑不动（exit={proc.returncode}）：{_tail(proc)}")
+    heads = [
+        line.split()[0]
+        for line in proc.stdout.splitlines()
+        if line.strip().endswith("(head)") or "(head)" in line
+    ]
+    if len(heads) != 1:
+        raise AssertionError(f"期望唯一 head，实测 {heads}：本文件的 head 判据在多头仓库不成立，先解分叉")
+    return heads[0]
+
+
+async def _read_alembic_version(url: str) -> list[str]:
+    engine = create_async_engine(url)
+    try:
+        async with engine.connect() as conn:
+            rows = (await conn.execute(text("select version_num from alembic_version"))).scalars().all()
+    finally:
+        await engine.dispose()
+    return list(rows)
+
+
+async def _assert_database_is_at_migration_head(url: str) -> str:
+    """目标库必须**由迁移建到 head**：有且只有一行 `alembic_version` 且等于 `alembic heads`。
+
+    为什么这条守卫必须存在（评审 Important #2，实测，不是推理）：
+    `_pg_database()` 用 `env="test"`，`Database.init()` 直接按模型 `create_all`，而模型
+    `autoincrement=False` 本来就渲染不出 SERIAL —— 于是在一个**从没跑过迁移**的 PG 库上，
+    只给 `TEST_PG_DATABASE_URL` 就能 10 passed，其中
+    `test_rolled_back_audit_write_does_not_stick_the_pg_sequence` 那两句库端取证
+    （`column_default IS NULL`、`pg_get_serial_sequence` 为 NULL）读的是**模型形状**，
+    不是迁移的结果。后果是 `2026_10_20_audit_seq_allocation` 里
+    `ALTER COLUMN seq DROP DEFAULT` 与 `DROP SEQUENCE IF EXISTS` 那两句
+    **没有任何一条用例能红**。这条守卫就是把那句口头要求变成断言。
+    """
+    head = _alembic_head(url)
+    try:
+        rows = await _read_alembic_version(url)
+    except (OperationalError, ProgrammingError) as exc:
+        raise AssertionError(
+            f"{GUARD_REASON}：目标库 {_mask(url)} 里没有 alembic_version"
+            f"（{type(exc).__name__}: {str(exc).splitlines()[0][:160]}）—— "
+            "这张库是 create_all 出来的形状，不是迁移建出来的。"
+            "请指向一个从零 createdb 的一次性库（命令见 docs/OPERATIONS.md 8.4b），"
+            "或先跑 `DATABASE_URL=… python -X utf8 -m alembic upgrade head`。"
+        ) from exc
+    if len(rows) != 1:
+        raise AssertionError(f"{GUARD_REASON}：alembic_version 里有 {len(rows)} 行（应为 1 行）：{rows}")
+    if rows[0] != head:
+        raise AssertionError(
+            f"{GUARD_REASON}：目标库 {_mask(url)} stamp 在 {rows[0]!r}，"
+            f"而 `alembic heads` 是 {head!r} —— 不在 head 上时，链上取证"
+            "（seq 无库端默认值、无序列）只能算模型形状，不算迁移结果。"
+        )
+    return head
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _pg_target_at_head():
+    """本模块跑任何一条用例之前，先把 PG 目标库钉到迁移 head（不满足就 **fail**，不是 skip）。
+
+    两件事一起做：`alembic upgrade head`（检查退出码）+ 读回 `alembic_version` 与
+    `alembic heads` 比对。评审实测过的那条"从没跑过迁移的库上 10 passed"从这里开始红。
+
+    没给 PG 目标时这里什么都不做（`needs_pg` 是 skipif，PG 用例根本不会 setup）；
+    SQLite 对照用例照跑，它们各自在 tmp 里新建库。
+    刻意写成**同步** fixture + `asyncio.run`：本仓 pytest-asyncio 0.26 的配置是
+    `asyncio_default_test_loop_scope=function`，module 作用域的 async fixture 与它不匹配。
+    """
+    url = _pg_url()
+    if url is None:
+        yield None
+        return
+    proc = _run_alembic(url, "upgrade", "head")
+    assert proc.returncode == 0, (
+        f"{GUARD_REASON}：目标库 {_mask(url)} 连 `alembic upgrade head` 都跑不动"
+        f"（exit={proc.returncode}）。最常见的原因是这张库里已经有 create_all 建出来的表"
+        "而 alembic_version 又不在 head 上（N74 那一族：table … already exists）—— "
+        f"换一个从零 createdb 的一次性库。\n输出尾部：{_tail(proc, 6)}"
+    )
+    yield asyncio.run(_assert_database_is_at_migration_head(url))
 
 
 async def _wipe(db: Database) -> None:
@@ -491,3 +664,220 @@ async def test_concurrent_chain_writes_verify_ok_on_sqlite(tmp_path) -> None:
     assert seqs == list(range(1, CONCURRENCY + 1)), f"链上不连续：{seqs}"
     assert report["ok"] is True, report
     assert report["total"] == CONCURRENCY, report
+
+
+# ─── 守卫自己必须能红（评审 Important #2 第 2 条）───
+
+
+async def test_migration_head_guard_rejects_a_create_all_database(tmp_path) -> None:
+    """`create_all` 出来、没 stamp 的库，守卫必须拦得住 —— 而且拦的是形状不是环境。
+
+    这就是评审那一测的常驻版：他只给了 `TEST_PG_DATABASE_URL` 指着一张**从没跑过迁移**的库，
+    本文件就 10 passed。同样的库形状在 SQLite 上随手就能造出来（`env="test"` 的
+    `Database.init()` 就是那条路），所以这条守卫用例**不需要 PG 也能红**，进得了默认套件。
+    断言取两段：
+
+      * 反例：create_all 出来的库 → 必须 AssertionError，且文案点名 `alembic_version`
+        与"迁移的结果"（文案不达标等于没说清这条用例证的是什么）；
+      * 正例：同一 tmp 目录里另一张**先跑过 `upgrade head`** 的库 → 必须给出 head。
+        没有这一半，"守卫"就退化成"永远红"，那不是防线是噪声。
+    """
+    created_only = _sqlite_database(tmp_path, name="create_all_only.db")
+    await created_only.init()  # 只按模型建表：这张库里永远不会出现 alembic_version
+    await created_only.close()
+    created_url = _sqlite_url(tmp_path, "create_all_only.db")
+
+    with pytest.raises(AssertionError) as excinfo:
+        await _assert_database_is_at_migration_head(created_url)
+    message = str(excinfo.value)
+    assert "alembic_version" in message, message
+    assert GUARD_REASON in message, message
+
+    migrated_url = _sqlite_url(tmp_path, "migrated_ok.db")
+    proc = _run_alembic(migrated_url, "upgrade", "head")
+    assert proc.returncode == 0, _tail(proc, 6)
+    head = await _assert_database_is_at_migration_head(migrated_url)
+    assert head == _alembic_head(migrated_url), (head, _alembic_head(migrated_url))
+
+
+@needs_pg
+async def test_migration_head_guard_rejects_an_unstamped_pg_database() -> None:
+    """同一条守卫在 **PG** 上也拦得住：把 `alembic_version` 摘掉 → 红；补回 stamp → 绿。
+
+    为什么不只测 SQLite 那一半：被证伪的性质是"PG 上的库端默认值/序列是迁移摘掉的"，
+    守卫必须能在它要保护的那个引擎上红。做法上刻意只 drop `alembic_version` 这一张记账表
+    —— 那正是"库是 create_all 出来的、没 stamp"在 PG 上唯一可见的痕迹；
+    `finally` 里用 `alembic stamp head` 复位，后面每条 PG 用例依赖的还是 head 形状。
+    """
+    url = _pg_url()
+    assert url is not None
+    head_before = await _assert_database_is_at_migration_head(url)
+
+    engine = create_async_engine(url)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text("drop table alembic_version"))
+        with pytest.raises(AssertionError) as excinfo:
+            await _assert_database_is_at_migration_head(url)
+        assert GUARD_REASON in str(excinfo.value), str(excinfo.value)
+    finally:
+        await engine.dispose()
+        proc = _run_alembic(url, "stamp", "head")
+        assert proc.returncode == 0, _tail(proc, 6)
+
+    assert await _assert_database_is_at_migration_head(url) == head_before
+
+
+# ─── 评审补出来的两个数字 → 常驻用例（评审 Important #2 第 3 条）───
+
+
+async def _run_reseed_probe(url: str, db_factory) -> dict[str, object]:
+    """写 3 行 → `downgrade -1` → `upgrade head` → 计数器读回几个、下一号是几、链还好不好。
+
+    迁移的播种语句是 `INSERT … SELECT 'audit_events', COALESCE(MAX(seq), 0) FROM audit_events`，
+    所以**有数据的链**上降级再升回来，计数器应当落在 `MAX(seq)` 而不是 0：
+    期望 `(counter, next, seqs, ok) == (3, 4, [1, 2, 3], True)`。
+    这两个数字（3 与 4）此前只活在评审报告的散文里，而本任务丢过东西的那一族正是
+    "报告了但没登记"，所以转成用例而不是抄进文档。
+    """
+    log = ChainAuditLogger(secret=SECRET)
+    db = db_factory()
+    try:
+        await _wipe(db)
+        async with db.transaction() as session:
+            for i in range(3):
+                await log.log(session, action=f"reseed_{i}", username="u")
+    finally:
+        await db.close()
+
+    assert _run_alembic(url, "downgrade", "-1").returncode == 0, "downgrade -1 就跑不动"
+    assert _run_alembic(url, "upgrade", "head").returncode == 0, "upgrade head 就跑不动"
+
+    db = db_factory()
+    try:
+        async with db.session() as session:
+            counter = (
+                await session.execute(
+                    text("select value from audit_seq_counter where name = 'audit_events'")
+                )
+            ).scalar()
+        async with db.transaction() as session:
+            nxt = await next_event_seq(session)
+        async with db.session() as session:
+            seqs, report = await _read_chain(session)
+    finally:
+        await db.close()
+    return {
+        "counter": int(counter or -1),
+        "next": nxt,
+        "seqs": seqs,
+        "ok": report["ok"],
+        "reason": report["reason"],
+    }
+
+
+async def test_counter_reseeds_from_max_seq_after_downgrade_and_upgrade_on_sqlite(tmp_path) -> None:
+    """SQLite：先 `upgrade head` 建库（顺序要紧，反过来就是 N74 的 already exists），再走探针。"""
+    url = _sqlite_url(tmp_path, "chain_reseed.db")
+    proc = _run_alembic(url, "upgrade", "head")
+    assert proc.returncode == 0, _tail(proc, 6)
+    result = await _run_reseed_probe(url, lambda: _sqlite_database(tmp_path, "chain_reseed.db"))
+    assert result == {
+        "counter": 3,
+        "next": 4,
+        "seqs": [1, 2, 3],
+        "ok": True,
+        "reason": None,
+    }, result
+
+
+@needs_pg
+async def test_counter_reseeds_from_max_seq_after_downgrade_and_upgrade_on_pg() -> None:
+    """PG：同一条探针（评审在真库上补的就是这两个数字，这里把它钉成用例）。
+
+    与 SQLite 那条的差别只在目标库：这里的库由模块级 `_pg_target_at_head` 保证在 head 上，
+    探针中途 `downgrade -1 → upgrade head` 之后仍回到 head，后面的用例不受影响
+    （每条 PG 用例开头都有 `_wipe`）。
+    """
+    url = _pg_url()
+    assert url is not None
+    result = await _run_reseed_probe(url, _pg_database)
+    assert result == {
+        "counter": 3,
+        "next": 4,
+        "seqs": [1, 2, 3],
+        "ok": True,
+        "reason": None,
+    }, result
+
+
+async def _run_counter_loss_probe(db: Database) -> dict[str, object]:
+    """链上有数据时把 `audit_seq_counter` 那一行删掉 —— 分配器补行的行为是什么。
+
+    `next_event_seq()` 的第 2 步是 `INSERT … ON CONFLICT DO NOTHING` 补一行 `value=0`，
+    于是下一次取号是 **1**，而 1 号早被链上的第一行占着。两件事都要钉住：
+
+      * 号确实从 1 重新开始（**与迁移按 `MAX(seq)` 播种不一致** —— 这是分配器与迁移的
+        真实分歧，不写成"哪都一样"）；
+      * 紧接着的审计写**响亮失败**（`IntegrityError`，duplicate key），不会静默造出
+        一个重复号或半个洞；库里已有的 `[1, 2]` 一字未动，链仍验得过。
+    """
+    log = ChainAuditLogger(secret=SECRET)
+    await _wipe(db)  # PG 那条走的是模块共用的一次性库，不清链就拿到别的用例留下的行（实测踩过）
+    async with db.transaction() as session:
+        for i in range(2):
+            await log.log(session, action=f"kept_{i}", username="u")
+    async with db.transaction() as session:
+        await session.execute(text("delete from audit_seq_counter"))
+
+    async with db.session() as session:
+        reassigned = await next_event_seq(session)
+        await session.rollback()  # 不把补出来的那一行留在库里，下一步要测的是"写"
+
+    error: str | None = None
+    async with db.session() as session:
+        try:
+            await log.log(session, action="after-counter-loss", username="u")
+            await session.commit()
+        except IntegrityError as exc:
+            await session.rollback()
+            error = f"{type(exc).__module__}.{type(exc).__name__}"
+
+    async with db.session() as session:
+        seqs, report = await _read_chain(session)
+    return {"reassigned": reassigned, "error": error, "seqs": seqs, "ok": report["ok"]}
+
+
+async def test_losing_the_counter_row_on_a_populated_chain_is_a_loud_failure_on_sqlite(
+    tmp_path,
+) -> None:
+    """SQLite：计数器行丢了 → 补出来的行从 1 开始 → 下一条审计写撞 PK（不是静默）。"""
+    db = _sqlite_database(tmp_path, name="counter_lost.db")
+    try:
+        result = await _run_counter_loss_probe(db)
+    finally:
+        await db.close()
+    assert result["reassigned"] == 1, result
+    assert result["error"] == "sqlalchemy.exc.IntegrityError", result
+    assert result["seqs"] == [1, 2], result
+    assert result["ok"] is True, result
+
+
+@needs_pg
+async def test_losing_the_counter_row_on_a_populated_chain_is_a_loud_failure_on_pg() -> None:
+    """PG：同一支探针（评审原话"响亮失败，但和迁移按 MAX(seq) 播种不一致"）。
+
+    恢复办法见 docs/OPERATIONS.md 的链运维段：要么 `downgrade -1 → upgrade head`
+    （就是上面那条 reseed 用例走的路），要么在持锁的空档里按
+    `COALESCE(MAX(seq),0)` 把水位补回一行。绝不允许手填一个比 `MAX(seq)` 小的数 ——
+    那正好把这里测的撞号事故变成生产事故。
+    """
+    db = _pg_database()
+    try:
+        result = await _run_counter_loss_probe(db)
+    finally:
+        await db.close()
+    assert result["reassigned"] == 1, result
+    assert result["error"] == "sqlalchemy.exc.IntegrityError", result
+    assert result["seqs"] == [1, 2], result
+    assert result["ok"] is True, result

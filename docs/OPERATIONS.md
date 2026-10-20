@@ -156,6 +156,49 @@ python -c "import secrets; print(secrets.token_urlsafe(43))"
 - 导出:`GET /api/v1/audit/export`；查询：`GET /api/v1/audit-events`、
   `POST /api/v1/audit-events/verify`（均需 `Resource.SYSTEM` 权限，即 admin/superadmin）
 
+#### 6.2b 链号计数器 `audit_seq_counter`：它坏了是什么形状、怎么安全补回水位
+
+链号不再由库端自增发（PG 侧的 SERIAL 已由迁移 `2026_10_20_audit_seq_allocation` 摘掉），
+而是由 `audit_seq_counter`（`name='audit_events'` 一行）在同一事务里 `UPDATE … RETURNING` 发。
+两个运维事实都要记着：
+
+- **`DELETE FROM audit_events` 拨不回号**。计数器是链状态的一部分，删行不碰它，
+  所以删空重长的链首行不是 1，`verify_chain` 会报 `chain_head_not_first`
+  （用例：`tests/test_chain_concurrency.py::test_wiping_rows_but_keeping_the_counter_is_a_reportable_chain_head_on_pg`）。
+- **计数器那一行本身丢了，是响亮失败，不是静默补号**。链上已有 `[1, 2]` 时把那行删掉，
+  `next_event_seq()` 会补一行 `value=0` 并发出 **1** 号，紧接着的审计写直接撞主键
+  （`IntegrityError: duplicate key`），已有行一字不动、链仍验得过。
+  注意这条与迁移的播种**口径不同**：迁移是按 `COALESCE(MAX(seq), 0)` 接水位，
+  而分配器补行是按 0 —— 所以恢复时不许"让它自己补"，要显式补回水位。
+  用例：`test_losing_the_counter_row_on_a_populated_chain_is_a_loud_failure_on_sqlite` / `…_on_pg`。
+
+安全补回水位只有两条路，都在**没有并发写链**的窗口里做（`workers>1` 时先停写）：
+
+```sql
+-- 1) 行还在、只是被 UPDATE 到低于 MAX(seq)：抬回水位（幂等，绝不把号发回到已用过的区间）
+UPDATE audit_seq_counter
+   SET value = (SELECT COALESCE(MAX(seq), 0) FROM audit_events)
+ WHERE name = 'audit_events'
+   AND value < (SELECT COALESCE(MAX(seq), 0) FROM audit_events);
+```
+
+```bash
+# 2) 行没了：重跑那一步迁移，让播种语句按 MAX(seq) 接回去（迁移本身幂等，实测两引擎 exit 0）
+DATABASE_URL="<一次性/受控库>" .venv/Scripts/python.exe -X utf8 -m alembic downgrade -1
+DATABASE_URL="<同一个库>"   .venv/Scripts/python.exe -X utf8 -m alembic upgrade head
+```
+
+补完必须当场核对，两个数都对才算恢复：
+
+```bash
+DATABASE_URL="<同一个库>" .venv/Scripts/python.exe -X utf8 scripts/verify_audit_chain.py   # 期望 exit 0
+# 且 select value from audit_seq_counter where name='audit_events' >= select max(seq) from audit_events
+```
+
+**绝对不要**手填一个比 `MAX(seq)` 小的值：那等于把上面用例里那次 `duplicate key` 搬到生产上，
+而且第一次冲突之前会先把链写成 `prev_hash` 断头的形状（N46 那一族，不可恢复）。
+`downgrade base → upgrade head` 也不要用在有声名库里 —— 它 drop 的是整个 schema。
+
 ## 7. 灾难恢复
 
 ### RPO / RTO
@@ -309,17 +352,26 @@ Task 6A 交出去时注定是 `3`：F 组（链的空洞与并发）归 6B。读
 
 ```bash
 cd <仓库根>
-./pgsql/bin/createdb.exe -w -h 127.0.0.1 -p 5433 -U audit_test audit_6b_mig < /dev/null
-export TEST_PG_DATABASE_URL="postgresql+asyncpg://audit_test:$(tr -d '\r\n' < "$PGHOME/pgpass")@127.0.0.1:5433/audit_6b_mig"
-DATABASE_URL="$TEST_PG_DATABASE_URL" .venv/Scripts/python.exe -X utf8 -m alembic upgrade head   # 用例要 head 形状（含 audit_seq_counter）
+./pgsql/bin/createdb.exe -w -h 127.0.0.1 -p 5433 -U audit_test fix6a_chain < /dev/null
+export TEST_PG_DATABASE_URL="postgresql+asyncpg://audit_test:$(tr -d '\r\n' < "$PGHOME/pgpass")@127.0.0.1:5433/fix6a_chain"
 .venv/Scripts/python.exe -X utf8 -m pytest tests/test_chain_concurrency.py -q -p no:cacheprovider
-# → 10 passed：4 条打到 TEST_PG_DATABASE_URL，6 条各自在 tmp 里新建 SQLite，与 DATABASE_URL 指向无关
+# → 16 passed：9 条 PG-only（打到 TEST_PG_DATABASE_URL），7 条各自在 tmp 里新建 SQLite
 ```
 
-`TEST_PG_DATABASE_URL` 取不到时那四条**跳过**（reason 里点名 SQLite 侧已被哪几条用例覆盖）。
-上面第二条命令故意把 `DATABASE_URL` 也指到 PG：这六条 SQLite 对照用例**自带临时库**，
-所以它们在 CI 的 PG job 上同样成立 —— 这一点是实测过的，不是推出来的。
-脚本与用例都绝不把 `data/audit.db` 当目标库。
+**修复轮 1 之后不用再手工先跑 `alembic upgrade head`**：本模块的 autouse fixture
+`_pg_target_at_head` 自己跑那一步并检查退出码，再把 `alembic_version` 与 `alembic heads`
+比对，对不上直接 **fail**（不是 skip）。这就是评审 Important #2 的落点 —— 在那之前，
+指着一张**从没跑过迁移**的库（`_pg_database()` 用 `env="test"`，`Database.init()` 直接
+`create_all`，而模型侧 `autoincrement=False` 本来就渲染不出 SERIAL）也能 `10 passed`，
+于是迁移里的 `ALTER COLUMN seq DROP DEFAULT` 与 `DROP SEQUENCE IF EXISTS` 两句
+**没有任何一条用例能红**。2026-10-20 在同一张"create_all 出来、没 stamp"的库上实测两次：
+**改前 10 passed → 改后 16 errors**，报错文案点名"这条用例证明的是迁移的结果，不是模型的结果"。
+守卫自己也有两条能红的用例（SQLite 上造 create_all 形状、PG 上临时 drop `alembic_version`
+再 `stamp head` 复位），见 `test_migration_head_guard_rejects_*`。
+
+`TEST_PG_DATABASE_URL` 取不到时那九条**跳过**（reason 里点名 SQLite 侧已被哪几条用例覆盖）。
+那七条 SQLite 对照用例**自带临时库**，所以它们在 CI 的 PG job（`DATABASE_URL=postgresql+…`）上
+同样成立 —— 这一点是实测过的，不是推出来的。脚本与用例都绝不把 `data/audit.db` 当目标库。
 
 ### 8.5 收尾（这台机器上留下的东西必须能清干净，见 KNOWN_GAPS N73）
 
