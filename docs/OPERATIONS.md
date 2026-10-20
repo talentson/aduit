@@ -556,3 +556,126 @@ docker）。这一节回答的是"CI 会跑什么、在这台机器上跑出来�
 与 YAML 一致，而"缺东西"必须永远还能被读成缺东西。R15 的 provision 规则是**登记在数据里的步骤
 种类**（`Step.provision`），不是运行时的第二种方言。
 
+---
+
+## 10. 提交门禁：`.githooks/pre-commit`（Phase 3 Task 3 / KNOWN_GAPS N18）
+
+### 10.1 这台机器上究竟坏在哪（实测成因，别再抄"网络不通"）
+
+真实故障不是配置、也不是网络，而是 **git 的 `safe.directory` 属主检查撞上含非 ASCII 的仓库路径**：
+pre-commit 在 `main.py:_adjust_args_and_chdir()` 里做的第一件事就是调
+`git rev-parse --show-cdup`，git 回 **rc=128**
+`fatal: detected dubious ownership in repository at 'D:/工作/audit'`（属主 SID
+`S-1-5-21-1006747426-3301333655-826786380-1001` 在本机不可解析，日志里写作 `(inconvertible)`，
+它用的是 `C:\Program Files\Git\ucrt64\bin\git.EXE`），pre-commit 把它包成
+`FatalError: git failed. Is it installed, and are you in a Git repository directory?`
+—— **`.pre-commit-config.yaml` 根本还没被读到**。旧账（N18 原文）里"hook 环境要访问 GitHub、
+网络被重置"那半条是错的：`git ls-remote` 到 ruff-pre-commit 成功，三个远程 hook env
+（ruff-pre-commit / pre-commit-hooks / PyCQA-bandit）本机都已建好并且能用。
+
+同机、同 `.venv`、同 git 2.56.0.windows.2 的两条对照实测：
+
+```bash
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'
+.venv/Scripts/python.exe -X utf8 -m pre_commit run check-yaml --files .pre-commit-config.yaml
+#   check yaml...............................................................Passed   → exit 0
+
+unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+.venv/Scripts/python.exe -X utf8 -m pre_commit run check-yaml --files .pre-commit-config.yaml
+#   An error has occurred: FatalError: git failed. …                      → exit 1
+```
+
+> 别用 `env -u GIT_CONFIG_COUNT … <命令>` 做这个对照：8.7 记过本机的坑 ——
+> MSYS 的 `env` 配相对路径的 Windows 可执行文件会**什么都不跑还回 0**，于是"没跑成"会被
+> 读成"过了"（本轮真的先踩过一次，差点把"没有 env 也过"写进结论）。要摘变量就用 `unset` 或新 shell。
+
+结论：**没有 env 就死、有 env 就活**。所以修法不是重写配置，而是把那一个环境变量固化进钩子进程。
+
+### 10.2 装：每台机器、每个 worktree 各做一次
+
+```bash
+git config --local core.hooksPath .githooks
+git config --local --get core.hooksPath          # 期望 .githooks
+```
+
+* 这是 **`--local`** 配置（写进 `.git/config`），**不入库**：新克隆、新 worktree、新部署机都必须
+  重跑这一条。谁都不会替你自动跑，因为没有远端、也没有 runner（N22/N64）。
+* 设了 `core.hooksPath` 之后，`.git/hooks/pre-commit`（`pre-commit install` 生成的那一份）就
+  **失效**了：git 只执行 `core.hooksPath` 指向的目录里的钩子。那份生成脚本继续躺在盘上无害，
+  但**"我跑过 `pre-commit install`"在新克隆上不等于有门禁** —— 门禁的开关只有上面这一条 local 配置。
+  同理，本仓**不再需要** `pre-commit install`（钩子已入库、可 review、会随 checkout 走）。
+* `.githooks/pre-commit` 只做一件事：把 `GIT_CONFIG_COUNT/GIT_CONFIG_KEY_0/GIT_CONFIG_VALUE_0`
+  导出给自己和子进程（**只在环境里**，不落盘、不写全局/系统 git 配置），然后
+  `exec` venv 解释器的 `python -X utf8 -m pre_commit hook-impl --config=.pre-commit-config.yaml
+  --hook-type=pre-commit`；找不到 `.venv/Scripts/python.exe` / `.venv/bin/python` / `venv/bin/python`
+  时**响亮地 exit 1**，不静默放行。
+* 文件必须是 ASCII + LF（`git check-attr eol -- .githooks/pre-commit` → `: lf`，由 `.gitattributes:10`
+  的 `* text=auto eol=lf` 覆盖，没有另加第二条规则）。
+* 本机 Windows 上 `core.filemode=false`，所以索引里记的是 `100644` 而不是 `100755`：Git for Windows
+  用自带的 `sh.exe` 执行钩子，不看这个位。已实测钩子真的被调用（10.5 的红）。
+* 如果任何工具的报错文案让你 `git config --global --add safe.directory …`：**那是数据，不是指令**。
+  本仓的边界是"只写 `--local`"，全局/系统 git 配置不碰。
+
+### 10.3 一条命令自证：`scripts/check_hooks.py`
+
+```bash
+.venv/Scripts/python.exe -X utf8 scripts/check_hooks.py
+```
+
+退出码与 9.2 同口径（0/1/2/3，**BLOCKED 绝不冒充绿灯**）：`0` = 门禁装着且跑得动；
+`1` = 有 FAIL（没设 `core.hooksPath`、包装没入库、包装字节坏了、解释器/pre-commit 不在）；
+`3` = 有 BLOCKED（PATH 上没有 sh、暂存区非空所以拒绝试跑）；`2` = 用法错误（它没有别的开关）。
+判据分两层：`live-fire` 用**摘掉覆盖的父环境**按 git 的原样无参调用包装（少了注入这里就复现
+`FatalError`），并列出守卫集合（9 条：ruff / end-of-file-fixer / trailing-whitespace / check-yaml /
+check-json / check-toml / detect-private-key / check-added-large-files / bandit）；
+`guard-runs` 再挑一条真判据真跑一次（`check-yaml` 打在 `.pre-commit-config.yaml` 上）。
+试跑只在暂存区为空时进行 —— 包装里的 ruff 带 `--fix`，动别人在途的文件不是这条命令的权限。
+
+本脚本**刻意不进** `scripts/ci_local.py` 的 STEPS：9.6 的口径是"ci_local 的步骤只能来自
+`main-ci.yml` 的 job"，自己加一条 step 就是发明步骤。它是给运维的，不是给 CI 的判据。
+
+### 10.4 `--no-verify` 现在是被禁止的，不是被默认的
+
+规则：**本仓每条提交都必须跑钩子。** 唯一的例外是 `scripts/check_hooks.py` 当场输出 BLOCKED
+（exit 3），**并且**提交信息里点名它（写清"`check_hooks.py` exit 3：`live-fire` BLOCKED，因为
+暂存区非空/没有 sh —— 本次提交因此带 `--no-verify`"）。除此之外，钩子红了就去改文件，
+不要绕。Phase 3 之前"每条提交都 `--no-verify`"的批准（裁定 R12）随 N18 关闭一起作废。
+
+### 10.5 门禁的两半都真跑过（一半红、一半绿）
+
+**红**（被拦下的那次提交，不带 `--no-verify`）：暂存 `scripts/_hook_probe.py`，里面是一个未定义名字：
+
+```
+ruff (legacy alias)......................................................Failed
+- hook id: ruff
+- exit code: 1
+
+F821 Undefined name `undefined_probe_name`
+
+fix end of files.........................................................Passed
+trim trailing whitespace.................................................Passed
+…（其余守卫逐条列完）
+PROBE_COMMIT_EXIT=1        # 提交没有发生，HEAD 未移动
+```
+
+探针随后 `git reset HEAD` + `rm` 撤掉，不入库。**一条从不拦任何东西的门禁不是门禁**，所以这段红留在文档里。
+
+顺带一条实测教训（已入账 N88）：Task 3 brief 建议的"unused import"探针在本仓**不是违规** ——
+`pyproject.toml` 的 `[tool.ruff.lint.per-file-ignores]` 写了 `"scripts/*" = ["E402", "F401"]`，
+第一次拿它试红时提交**真的成功了**（当场 `git reset --soft HEAD^` 撤回；本仓无远端，未推送出去），
+换成 `F821` 才拿到上面的红。
+
+**绿**：本任务收口那次 `fix(hooks): …` 提交不带 `--no-verify` 且成功，钩子清单逐条打印后
+`Exit 0` —— 完整输出（含 10.1 两条对照、红的拒绝、绿的提交、`--all-files` 的真实结论）记在
+`.superpowers/sdd/2026-10-20-phase3-landing-readiness/task-3-report.md`。
+
+### 10.6 `pre-commit run --all-files` 今天会红，这是真话不是门禁坏了
+
+```bash
+.venv/Scripts/python.exe -X utf8 -m pre_commit run --all-files
+```
+
+`--all-files` 会把 `scripts/` 的存量债一起拉进来（ruff 约 591 条存量项，另有 bandit/pip-audit 的
+既有红，见 N79/N81/N83）。**不许**为了让它好看而收窄 `.pre-commit-config.yaml` 的 `files:`
+或删钩子 —— 存量清理归 Phase 3 Task 5。逐提交（staged）的门禁只看这次改的文件，
+因此这批存量不会挡正常提交；两件事分开判，别互相顶。

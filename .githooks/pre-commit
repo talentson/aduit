@@ -1,0 +1,26 @@
+#!/bin/sh
+# Why this wrapper is checked in instead of relying on the auto-generated
+# .git/hooks/pre-commit:
+# 1) `pre-commit install` rewrites .git/hooks/pre-commit on every machine, so any
+#    local fix there is lost the next time somebody runs it;
+# 2) this repo path is non-ASCII, and git's safe.directory ownership check makes the
+#    `git rev-parse --show-cdup` call that pre-commit itself performs at startup fail
+#    with "fatal: detected dubious ownership" -> FatalError: git failed, before the
+#    hook config is even read (KNOWN_GAPS N18, the measured cause). Every commit was
+#    then "fixed" with --no-verify, i.e. the gate stopped existing.
+# This script does exactly one thing: inject the safe.directory override into this
+# process and its children (environment only - no file on disk, no global git
+# config), then hand over to the venv's pre-commit.
+GIT_CONFIG_COUNT=1
+GIT_CONFIG_KEY_0=safe.directory
+GIT_CONFIG_VALUE_0='*'
+export GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+
+for cand in .venv/Scripts/python.exe .venv/bin/python venv/bin/python; do
+    if [ -x "$cand" ]; then
+        exec "$cand" -X utf8 -m pre_commit hook-impl \
+            --config=.pre-commit-config.yaml --hook-type=pre-commit -- "$@"
+    fi
+done
+echo "pre-commit: no venv interpreter found (.venv/Scripts/python.exe or .venv/bin/python)" >&2
+exit 1
