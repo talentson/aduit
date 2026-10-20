@@ -682,7 +682,17 @@ def _run_psql(pg_url: str, dbname: str, sql: str) -> subprocess.CompletedProcess
             "PGPASSWORD": str(u.password or ""),
         }
     )
-    exe = shutil.which("psql.exe") or shutil.which("psql") or "psql"
+    exe = shutil.which("psql.exe") or shutil.which("psql")
+    if exe is None:
+        # R22 / N89：上一版这里写 `... or "psql"`，等于"找不到也照样调用"，
+        # 于是 subprocess 抛 FileNotFoundError —— 它不是 EnvError，会一路穿出 P 组，
+        # 在 `_assemble_ledger` 之前把进程打死：输出退化成 traceback + 退出码 1（= FAIL），
+        # 而"清单上声明过的项必须逐条出现、跑不到要铺成 BLOCKED"那套保证整个被绕过。
+        # 判据脚本不许用崩溃来表达"缺东西"。
+        raise EnvError(
+            "PATH 里找不到 psql/psql.exe：P 组的建库/删库无法表达。"
+            "这一组该是 BLOCKED（缺什么已点名），不是 traceback（N89）。"
+        )
     return subprocess.run(
         [exe, "-w", "-h", env["PGHOST"], "-p", env["PGPORT"], "-U", env["PGUSER"], "-d", dbname, "-v",
          "ON_ERROR_STOP=1", "-c", sql],

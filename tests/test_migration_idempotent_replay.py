@@ -228,3 +228,32 @@ def test_downgrade_guards_run_on_a_stamped_empty_db(tmp_path: Path) -> None:
         con.close()
     leftover = [t for _rev, t in TRAILING if t in tables]
     assert not leftover, f"库里本来没有这些表，降级却报建过/留下：{leftover}"
+
+
+def test_missing_psql_is_blocked_not_a_traceback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R22 / N89：`psql` 不在 PATH 时必须是 EnvError（→BLOCKED），不是 FileNotFoundError（→崩溃）。
+
+    上一版 `_run_psql` 写的是 `shutil.which("psql.exe") or shutil.which("psql") or "psql"` ——
+    "找不到也照样调用"。于是 subprocess 抛 FileNotFoundError；它不是 EnvError，会一路穿出 P 组，
+    在台账装配之前把进程打死：输出退化成 traceback + 退出码 1（= FAIL），
+    而"声明过的判据必须逐条出现、跑不到要铺成 BLOCKED"那套保证被整个绕过。
+    判据脚本不许用崩溃来表达"缺东西"。这条测试就是钉住这一句。
+    """
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / "prove_migration_paths.py"
+    spec = importlib.util.spec_from_file_location("_pmp_probe", str(path))
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["_pmp_probe"] = mod  # dataclass 的字符串注解要模块先进 sys.modules 才解析得开
+    try:
+        spec.loader.exec_module(mod)
+        monkeypatch.setattr(mod.shutil, "which", lambda _name: None)
+        try:
+            mod._run_psql("postgresql+asyncpg://u:p@127.0.0.1:59999/postgres", "postgres", "SELECT 1;")
+        except mod.EnvError as exc:
+            assert "psql" in str(exc), f"报错没点名缺的是 psql：{exc}"
+        else:
+            pytest.fail("找不到 psql 却没有抛 EnvError —— 判据脚本又打算用崩溃表达缺东西")
+    finally:
+        sys.modules.pop("_pmp_probe", None)
