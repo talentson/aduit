@@ -701,7 +701,7 @@ git config --local --get core.hooksPath          # 期望 .githooks
 `1` = 有 FAIL **或有 FIXABLE(本地可修)** —— 前者是没设 `core.hooksPath`、包装没入库或索引模式不是
 100755、包装字节坏了、`eol` 不是 lf、包装实弹跑出来是 `FatalError`/非零、守卫自己给不出结论；
 后者是**这个位置少一次本地安装**（没有 venv 解释器、或 venv 里没装 `pre_commit` 而 pip 用得上）。
-两者都是"去修"，都不许绕；
+两者都是"去修"，都不许绕；其中"pip 用得上"只证明 pip **跑得起来**，不证明**装得动**（`_pip_usable()` 探不到离线/无镜像/无缓存这一层）：那一类机器上本小节给的两条命令会失败，但我们**仍不授权绕过** —— 门禁只需要 `pre_commit` 这一个纯 Python 模块，可走本地 wheel `pip install --no-index --find-links <目录> pre-commit`；真无解就找控制器裁定并记账，不拿"装不上"当绕过的理由。
 `3` = 有 BLOCKED，含义在 R23 + R33(c) 之后只剩一句：**这台机器根本没有可用的东西，或缺到探测跑不到
 结论**：PATH 上没有 git、没有 sh/bash、`pre_commit` 模块缺失**且连 `python -m pip` 都跑不动**
 （装不出来）、子命令超时、读不到暂存区；

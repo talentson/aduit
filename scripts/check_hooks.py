@@ -317,10 +317,21 @@ def _check_gitattributes(rep: Report, root: Path) -> None:
 
 
 def _venv_remedy() -> str:
-    """FIXABLE 那两条判据共用的出路文案 —— 让运维在同一行里就看到修法（R33(c)）。"""
+    """FIXABLE 那几条判据共用的出路文案 —— 让运维在同一行里就看到修法（R33(c)）。
+
+    诚实的边界（re-review 判断 2，控制器采纳）：`_pip_usable()` 只证明 **pip 跑得起来**，
+    不证明**装得动**。离线、无镜像、无缓存的机器会落进'看起来两条命令就能补上'这一类，
+    而这里输出的命令在它身上是假的。这一类我们**故意仍不授权 `--no-verify`**（失败闭合：
+    门禁只需要 `pre_commit` 一个纯 Python 模块，可以本地 wheel/`--no-index --find-links` 装，
+    和这台机器装不上 chromadb（N64）不是同一件事），但必须把出路说全，别只许诺联网安装。
+    """
     return ('出路两条命令：`python -m venv .venv` 然后 `.venv/Scripts/python.exe -m pip install pre-commit`'
             '（要整套开发依赖是 `pip install -e ".[dev]"`，其中 chromadb 在 Windows/3.12 装不上是 N64 的账，'
-            '与钩子无关 —— 钩子只需要 pre_commit 这一个模块）')
+            '与钩子无关 —— 钩子只需要 pre_commit 这一个模块）。'
+            '**pip 跑得起来不等于装得动**：离线/无镜像/无缓存时上面这两条会失败，'
+            '本脚本探不出这个差别。那种情况仍**不授权 `--no-verify`** —— 改走本地 wheel：'
+            '`pip install --no-index --find-links <目录> pre-commit`；确实无解就找控制器裁定并记账，'
+            '不要拿"装不上"当绕过的理由。')
 
 
 def _find_interpreter(rep: Report, root: Path) -> str | None:
