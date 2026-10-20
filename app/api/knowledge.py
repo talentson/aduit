@@ -165,7 +165,12 @@ async def _do_search(
     top_k: int = 10,
 ) -> KnowledgeSearchResponse:
     t0 = time.time()
-    raw = await svc.search(
+    # 每请求真值走**返回值**（收口轮工作项 3 / 整枝 Important #2）：
+    # 以前这里是 `await svc.search(...)` 之后再 `await svc.vector_index_state()`（又一次 await），
+    # 然后才读 `svc.last_search_vector_hits()` —— 那个值挂在容器单例上，
+    # 两个并发检索会互相顶掉，`vector_used` 因此会说出**别人**的向量命中情况。
+    # 单例上的诊断只留给 /stats、/health、/init-status 这类带外读点。
+    raw, vector_path = await svc.search_with_provenance(
         query=keyword,
         top_k=top_k,
         category=category,
@@ -183,8 +188,9 @@ async def _do_search(
         # `vector_index_state()` 是 async 而且是刻意的（修复轮 1 / F-1）：它先经 store 的
         # 公开读数口 `fresh_count()` 当场读一次条数，再贴标签 —— 否则索引被外部掏空后
         # 这里会继续用写后缓存值说 `healthy`。
+        # `vector_used` 来自上面那次调用的 `vector_path`，**不再**跨 await 读实例属性。
         index_state=await svc.vector_index_state(),
-        vector_used=(svc.last_search_vector_hits() or 0) > 0,
+        vector_used=(vector_path.hits or 0) > 0,
     )
 
 

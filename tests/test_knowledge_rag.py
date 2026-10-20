@@ -1,10 +1,12 @@
 """Tests for Knowledge RAG modules - Batch 4 (Round 40)."""
 from __future__ import annotations
 
+import asyncio
 import json
 
 import pytest
 
+from app.infrastructure.vector.store import VectorUnavailable
 from app.knowledge.chunker import (
     Chunk,
     fixed_size_chunks,
@@ -448,3 +450,109 @@ class TestImports:
             CachedEmbedder, cosine_similarity, load_kb, BM25, HybridRanker,
             CrossEncoderReranker, HybridRetriever, Corpus, synthesize, build_prompt,
         ])
+
+
+# ─── 收口轮工作项 3：每请求真值不得经容器单例跨 await（整枝 Important #2）───
+
+
+class _InterleavingStore:
+    """向量库桩：把两个并发检索钉成**必然**交错，而不是碰运气。
+
+    `search()` 按 query 决定成功还是显式失败；`fresh_count()` 只在第一次被调用时卡住
+    —— 那正是 A 请求走到 `await svc.vector_index_state()` 的位置。于是 B 请求一定在
+    A 还卡在 await 期间跑完整趟并写下单例上的命中数。缺陷的发生条件就是这个交错：
+    读取点在另一次 await 之后，而值挂在**容器单例**上。
+    """
+
+    def __init__(self) -> None:
+        self.fail_queries: set[str] = set()
+        self.count_calls = 0
+        self.inside_count = asyncio.Event()
+        self.release_count = asyncio.Event()
+
+    def is_available(self) -> bool:
+        return True
+
+    def state(self) -> dict:
+        return {
+            "available": True,
+            "initialized": True,
+            "embedding": "stub:hash-8",
+            "count": 1,
+            "last_error": None,
+        }
+
+    async def search(self, query: str, top_k: int = 10) -> list[dict]:
+        if query in self.fail_queries:
+            raise VectorUnavailable("桩：向量这一路显式失败")
+        return [
+            {
+                "id": "doc-1",
+                "content": "专项资金不得截留挪用，违规须追责。",
+                "metadata": {"title": "规定", "category": "regulation"},
+                "score": 0.9,
+            }
+        ]
+
+    async def fresh_count(self) -> int:
+        self.count_calls += 1
+        if self.count_calls == 1:
+            self.inside_count.set()
+            await asyncio.wait_for(self.release_count.wait(), timeout=5.0)
+        return 1
+
+
+async def test_vector_used_is_this_requests_own_value_not_the_singletons() -> None:
+    """A 的向量一路失败、B 的有命中，且 B 完整跑在 A 的那个 await 里面。
+
+    改前红：A 的响应读的是单例上的 `_last_vector_hits`，而那个值刚被 B 写成 1 ——
+    `vector_used=True` 是**假阳性**（A 这一路根本没走到）。
+    改后：响应字段来自 `search_with_provenance()` 交回的本次返回值，与别人无关。
+    """
+    import asyncio as _asyncio
+
+    from app.api.knowledge import _do_search
+    from app.services.knowledge_service import KnowledgeService
+
+    store = _InterleavingStore()
+    store.fail_queries.add("坏的一路")
+    svc = KnowledgeService(repo=None, vector_store=store)  # type: ignore[arg-type]
+
+    task_a = _asyncio.ensure_future(_do_search(svc, None, "坏的一路"))
+    await _asyncio.wait_for(store.inside_count.wait(), timeout=5.0)
+
+    resp_b = await _asyncio.wait_for(_do_search(svc, None, "好的一路"), timeout=5.0)
+    store.release_count.set()
+    resp_a = await _asyncio.wait_for(task_a, timeout=5.0)
+
+    assert resp_b.vector_used is True, f"B 自己走向量且有命中，却说没用：{resp_b}"
+    assert resp_a.vector_used is False, (
+        "假阳性：A 的向量一路显式失败，却因为 B 在交错期间写过单例而报 vector_used=True"
+    )
+
+
+async def test_vector_used_survives_a_failure_then_success_interleaving() -> None:
+    """反方向也要诚实：先失败的一路不能把后来成功的一路读成"我的"。
+
+    这一条钉的是同一个形状的另一半 —— A（有命中）卡在 `vector_index_state()` 时，
+    B（失败）进入 `search()` 会把单例复位成 None，于是 A 报 `vector_used=False`
+    （假阴性）。每请求返回值不受影响。
+    """
+    import asyncio as _asyncio
+
+    from app.api.knowledge import _do_search
+    from app.services.knowledge_service import KnowledgeService
+
+    store = _InterleavingStore()
+    store.fail_queries.add("坏的一路")
+    svc = KnowledgeService(repo=None, vector_store=store)  # type: ignore[arg-type]
+
+    task_a = _asyncio.ensure_future(_do_search(svc, None, "好的一路"))
+    await _asyncio.wait_for(store.inside_count.wait(), timeout=5.0)
+    resp_b = await _asyncio.wait_for(_do_search(svc, None, "坏的一路"), timeout=5.0)
+    store.release_count.set()
+    resp_a = await _asyncio.wait_for(task_a, timeout=5.0)
+
+    assert resp_a.vector_used is True, f"A 有命中却说没用（读到了 B 的复位）：{resp_a}"
+    assert resp_b.vector_used is False, resp_b
+

@@ -24,6 +24,7 @@ from __future__ import annotations
 import math
 import time
 from collections import defaultdict
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -107,6 +108,26 @@ def reindex_status(counts: dict[str, int]) -> str:
     return "ok"
 
 
+@dataclass
+class VectorOutcome:
+    """**本次请求**里向量那一路的真实结果（调用方的局部值，不挂在单例上）。
+
+    为什么要有这个类型（Phase 2 收口轮工作项 3，整枝 Important #2）：
+    `_last_vector_hits` / `_last_vector_error` 挂在服务实例上，而实例是容器单例；
+    消费点 `app/api/knowledge.py::_do_search` 又在读它之前还夹着一个
+    `await vector_index_state()`。两个并发检索因此会互相顶掉 ——
+    A 请求（走向量、有命中）在 await 期间被 B 请求（向量失败）写脏，
+    A 的响应就说出 `vector_used=False`；反向则是**假阳性**。
+    F-2 治的是"跨请求残留"（复位点），不是这个"交错"，那是本轮新引入的形状。
+
+    `hits`：`None` = 这一路没走到（未注入/不可用/显式失败）；`0` = 索引活着但没匹配上；
+    `>0` = 有候选。`error` = 这一路失败的原因（同一个对象里带着，不需要再读实例）。
+    """
+
+    hits: int | None = None
+    error: str | None = None
+
+
 class KnowledgeService:
     """Service for knowledge base operations.
 
@@ -135,7 +156,10 @@ class KnowledgeService:
         self._stats_cache_time: float = 0.0
         self._semantic_hint = False  # set_embedder()/create_embedder 报告的语义标志
         self._last_vector_error: str | None = None
-        #: 最近一次检索中向量一路给出的候选条数；None = 这一路没走到（见 `_try_vector_search`）
+        #: **带外诊断**（收口轮工作项 3）：最近一次检索里向量一路的候选条数。
+        #: `/stats`、`/health`、`/init-status` 可以读它；**响应体里的字段不许读它** ——
+        #: 实例是容器单例，两个并发检索会在 await 之间互相顶掉，
+        #: 每请求真值走 `search_with_provenance()` 返回的 `VectorOutcome`。
         self._last_vector_hits: int | None = None
         self._bm25_index: dict[str, Any] = {
             "docs": [],
@@ -171,7 +195,9 @@ class KnowledgeService:
 
     # -------- vector / hybrid search --------
 
-    async def _try_vector_search(self, query: str, top_k: int) -> list[dict]:
+    async def _try_vector_search(
+        self, query: str, top_k: int, *, outcome: VectorOutcome | None = None
+    ) -> list[dict]:
         """尝试向量检索;不可用或失败时返回 []，**并把原因留在 `_last_vector_error`**。
 
         这里保留"回退到 BM25+DB"是刻意的：混合检索端点不该因为索引挂掉而 503。
@@ -182,8 +208,12 @@ class KnowledgeService:
         `None` = 这一路根本没走到（未注入/不可用/显式失败），`0` = 索引活着但没匹配上，
         `>0` = 有候选。`None` 与 `0` 是两种答案 —— 端点把它们翻译成响应里的
         `vector_used` + `index_state`，调用方才不用靠轮询 `/stats` 猜。
-        与 `_last_vector_error` 同族：服务实例是容器单例，并发下不保证与本次请求
-        严格一一对应，因此它只用于解释"这次为什么是这个结果"，不作授权/计费依据。
+
+        收口轮工作项 3 的分工（整枝 Important #2）：实例上的这两个字段是**带外诊断**
+        —— 服务实例是容器单例，并发检索下不保证与本次请求一一对应，所以它们只用于
+        `/stats`、`/health`、`/init-status` 这类"最近怎么样"的读点，不作授权/计费依据，
+        **也不再是响应字段的来源**。响应要的每请求真值走 `outcome`（调用方的局部值），
+        形状上就不可能读到别的请求写的数。
 
         **复位不在这里做**（修复轮 1 / F-2）：本函数曾经是第一现场，于是
         `search()` 的早退路径（空 query）根本走不到它，单例上的旧值被下一位请求读走。
@@ -191,11 +221,15 @@ class KnowledgeService:
         """
         if self.vector_store is None:
             self._last_vector_error = "vector_store 未注入"
+            if outcome is not None:
+                outcome.hits, outcome.error = None, self._last_vector_error
             logger.warning("向量检索跳过：%s（本次检索只有关键词/BM25 一路）", self._last_vector_error)
             return []
         if not getattr(self.vector_store, "is_available", lambda: False)():
             state = self._vector_state()
             self._last_vector_error = state.get("last_error") or "向量索引不可用"
+            if outcome is not None:
+                outcome.hits, outcome.error = None, self._last_vector_error
             logger.warning(
                 "向量检索跳过：索引不可用（embedding=%s, count=%s, last_error=%s）",
                 state.get("embedding"),
@@ -207,13 +241,19 @@ class KnowledgeService:
             hits = await self.vector_store.search(query, top_k)
         except VectorUnavailable as e:
             self._last_vector_error = e.message
+            if outcome is not None:
+                outcome.hits, outcome.error = None, e.message
             logger.error("向量检索显式失败,回退到 BM25+DB: %s", e.message)
             return []
         except Exception as e:  # noqa: BLE001 - 兜底，但一定要 log + 记账
             self._last_vector_error = f"{type(e).__name__}: {e}"
+            if outcome is not None:
+                outcome.hits, outcome.error = None, self._last_vector_error
             logger.warning("向量搜索失败,回退到 BM25+DB: %s", e, exc_info=True)
             return []
         self._last_vector_hits = len(hits)
+        if outcome is not None:
+            outcome.hits, outcome.error = len(hits), None
         return hits
 
     async def fresh_vector_state(self) -> dict[str, Any]:
@@ -501,7 +541,35 @@ class KnowledgeService:
         highlight: bool = False,
         session: AsyncSession | None = None,
     ) -> list[dict]:
-        """混合搜索知识库。
+        """混合搜索知识库（只要结果）。
+
+        需要**本次请求**的向量真值（`vector_used` 这类响应字段）的调用方请用
+        `search_with_provenance()`：本包装把 `VectorOutcome` 丢掉了，而丢掉之后
+        再去单例上读 `(svc.last_search_vector_hits() or 0) > 0` 就是收口轮工作项 3
+        修的那个假阳性/假阴性形状（容器单例 + 跨 await 读实例属性）。
+        """
+        results, _outcome = await self.search_with_provenance(
+            query,
+            top_k=top_k,
+            category=category,
+            mode=mode,
+            threshold=threshold,
+            highlight=highlight,
+            session=session,
+        )
+        return results
+
+    async def search_with_provenance(
+        self,
+        query: str,
+        top_k: int = 10,
+        category: str | None = None,
+        mode: str = "hybrid",
+        threshold: float = 0.3,
+        highlight: bool = False,
+        session: AsyncSession | None = None,
+    ) -> tuple[list[dict], VectorOutcome]:
+        """混合搜索知识库，并把**本次请求**的向量一路一起交回去。
 
         策略:
           1. 向量检索(ChromaDB,语义匹配)
@@ -509,20 +577,23 @@ class KnowledgeService:
           3. RRF融合排序
           4. DB兜底(当BM25索引为空时)
 
-        复位点（修复轮 1 / F-2）：`_last_vector_hits` / `_last_vector_error` 在**这条
-        请求进入时**就清零，任何早退路径（含下面那条空 query 的 `return []`）都在
-        复位之后才返回。消费点 `app/api/knowledge.py::_do_search` 无条件把
-        `(svc.last_search_vector_hits() or 0) > 0` 写进响应的 `vector_used`，而服务实例
-        是容器单例 —— 复位晚一步，空 query 的请求就把上一位请求的向量命中数当成自己的。
+        复位点（修复轮 1 / F-2）：单例上的 `_last_vector_hits` / `_last_vector_error`
+        在**这条请求进入时**就清零，任何早退路径（含下面那条空 query 的 `return []`）
+        都在复位之后才返回 —— 否则带外诊断会读到上一位请求的旧值。
+
+        每请求真值（收口轮工作项 3 / 整枝 Important #2）走 `outcome`：它是**调用方的
+        局部值**，从第一次 await 之前就跟着这次调用一起走，所有 return 路径都带上它，
+        所以响应字段不再需要跨 await 去读容器单例上的属性。
         """
+        outcome = VectorOutcome()
         self._last_vector_error = None
         self._last_vector_hits = None
         if not query or not query.strip():
-            return []
+            return [], outcome
 
         results: list[dict] = []
 
-        vector_results = await self._try_vector_search(query, top_k)
+        vector_results = await self._try_vector_search(query, top_k, outcome=outcome)
 
         bm25_hits: list[tuple[str, float]] = []
         if session:
@@ -580,7 +651,7 @@ class KnowledgeService:
                 if r.get("metadata", {}).get("category") == category
             ]
 
-        return results[:top_k]
+        return results[:top_k], outcome
 
     def _format_vector_results(self, vector_results: list[dict], top_k: int, category: str | None) -> list[dict]:
         """格式化向量搜索结果。"""
