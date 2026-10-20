@@ -320,7 +320,6 @@ def _sqlite_url(db: Path) -> str:
     if os.name == "nt" and not re.match(r"^[A-Za-z]:/", posix):
         raise EnvError(f"Windows 上 SQLite 路径没有盘符，会按当前盘解析出空库→假绿：{posix}")
     return f"sqlite+aiosqlite:///{posix}"
-    return f"sqlite+aiosqlite:///{posix}"
 
 
 def _sqlite_table_count(db: Path) -> int | None:
