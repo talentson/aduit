@@ -4,7 +4,13 @@ from logging.config import fileConfig
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# alembic 用 spec_from_file_location 加载本文件（不是把 alembic/ 当包 import），
+# 所以要读同目录的登记表模块必须自己把这个目录挂上 sys.path。
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+# `migration_only` 不是包里的模块：alembic 用 spec_from_file_location 加载本文件，
+# 所以这个兄弟模块要靠上面那句 sys.path.insert 才 import 得到。
+from migration_only import include_object as _include_object
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -34,26 +40,19 @@ if config.config_file_name is not None:
 
 target_metadata = Base.metadata
 
-# 这 7 个索引由 2026_06_08_r171_postgres_perf / 2026_06_23_knowledge_title_idx
-# 直接建在库上，模型里并没有声明（其中 trgm 是 PostgreSQL 专有的，SQLite 侧无法表达）。
-# alembic 的比对规则是"库里有、模型没有 => 建议 drop"，于是 `alembic check` 永远报
-# 7 处漂移、退出码非零，漂移门禁就等于没有。这里显式把它们登记为"由迁移管理"，
-# 不再参与比对；新增此类索引时应同步维护本清单，或改为在模型里声明。
-_MIGRATION_ONLY_INDEXES = {
-    "idx_knowledge_items_title",
-    "ix_knowledge_category_created",
-    "ix_knowledge_title_trgm",
-    "ix_projects_status_updated",
-    "ix_reports_project_created",
-    "ix_users_email",
-    "ix_workpapers_project_status",
-}
-
-
-def _include_object(obj, name, type_, reflected, compare_to) -> bool:
-    if type_ == "index" and (name or "") in _MIGRATION_ONLY_INDEXES:
-        return False
-    return True
+# 这些对象是迁移用 raw op.execute 直接建在库上的、模型里没有声明（trgm / tsvector
+# 是 PostgreSQL 专有的，SQLite 侧根本表达不了）。alembic 的比对规则是"库里有、
+# 模型没有 => 建议 drop"，所以必须逐条登记为"由迁移管理"，否则 `alembic check`
+# 永远非零、漂移门禁等于没有。
+#
+# 原先这里是一段 `if type_ == "index" and name in _MIGRATION_ONLY_INDEXES`，
+# **只挡 index 一种类型**，于是 N72：PG 上 `alembic check` 提议
+# remove_table('query_stats') / remove_column('knowledge_items.search_vector') /
+# remove_index('ix_query_stats_created') / remove_index('ix_knowledge_search_vector')
+# 而 FAILED，且下一次 `--autogenerate` 会把这些 DROP 真写进迁移（PG 上销毁全文
+# 检索数据，SQLite 上无声）。登记表与判定函数已移到 `alembic/migration_only.py`，
+# 一是可以按 `(type_, name, 所属表)` 精确匹配，二是 `tests/test_migration_only_guard.py`
+# 能把它 import 起来做回归 —— 新增此类对象时改那个文件，别再往本文件里加特判。
 
 
 def run_migrations_offline() -> None:
