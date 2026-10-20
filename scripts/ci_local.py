@@ -489,7 +489,7 @@ def _verify_hygiene(proc: subprocess.CompletedProcess[str], object_desc: str = "
     regex = re.compile(HYGIENE_PATTERN)
     hits = sorted(f for f in files if regex.match(f))
     if hits:
-        return (FAIL, "运行时/脚本产物被暂存（main-ci.yml:606 的黑名单）：" + ", ".join(hits))
+        return (FAIL, f"运行时/脚本产物出现在{object_desc}（main-ci.yml:606 的黑名单）：" + ", ".join(hits))
     return (PASS, f"Hygiene OK（{object_desc}共 {len(files)} 个文件，无一命中 main-ci.yml:605 的黑名单）")
 
 
@@ -574,6 +574,29 @@ def schema_gate() -> int:
             _ADMIN_PASSWORD_ENV: "Gate!Passw0rd123",
         }
     )
+
+    def _drop_gate_db_best_effort() -> None:
+        """R21：门禁跑完把一次性库删掉。上一轮只做了"建之前先 DROP"（那保住了 N12 的
+        "全新库"判据），但跑完把 schema_gate 留在服务器上 —— runner 的容器是短的，
+        本机那台便携实例会一直带着它。清理失败不改判据结论，但要响亮地说一声。"""
+
+        async def _drop() -> None:
+            conn = await asyncpg.connect(admin_dsn)
+            try:
+                await conn.execute("DROP DATABASE IF EXISTS schema_gate WITH (FORCE);")
+            finally:
+                await conn.close()
+
+        try:
+            asyncio.run(_drop())
+            print("已清理一次性库 schema_gate（R21 收尾）")
+        except Exception as exc:
+            print(
+                f"::warning::schema_gate 清理失败：{type(exc).__name__}: {exc}"
+                " —— 判据结论不变，但这份一次性库留在了那台服务器上",
+                file=sys.stderr,
+            )
+
     for args in (("upgrade", "head"), ("check",)):
         cmd = [PY, "-X", "utf8", "-m", "alembic", *args]
         print("命令: " + " ".join(cmd) + f"（DATABASE_URL={_mask_url(gate_url)}）")
@@ -582,17 +605,21 @@ def schema_gate() -> int:
         print((proc.stdout + proc.stderr)[-1500:])
         if proc.returncode != 0:
             print(f"alembic {' '.join(args)} 失败 (exit {proc.returncode})", file=sys.stderr)
+            _drop_gate_db_best_effort()
             return 1
 
     try:
         n = asyncio.run(_count_domain_tables())
     except Exception as exc:
         print(f"表数清点失败：{type(exc).__name__}: {exc}", file=sys.stderr)
+        _drop_gate_db_best_effort()
         return 1
     print(f"tables created by migrations: {n}")
     if n < MIN_DOMAIN_TABLES:
         print(f"::error::迁移未能建出完整表结构（期望 >={MIN_DOMAIN_TABLES}，实际 {n}）", file=sys.stderr)
+        _drop_gate_db_best_effort()
         return 1
+    _drop_gate_db_best_effort()
     return 0
 
 
@@ -1008,6 +1035,31 @@ _VERIFIERS[("repo-hygiene", _HYGIENE_STEP)] = _verify_hygiene
 _PRECONDITIONS[("repo-hygiene", _HYGIENE_STEP)] = (_git_reason,)
 _VERIFIERS[("integration-tests", _PROVE_STEP)] = _verify_three_state
 _PRECONDITIONS[("integration-tests", _PROVE_STEP)] = (_missing_file(PROVE_MIGRATION_PATHS),)
+
+
+def _validate_registry() -> None:
+    """登记表的自证（R21）：`provision ⇒ argv is None`。
+
+    为什么这条不是洁癖：R15 让 provision 的 BLOCKED 不参与退出码，于是"把一条真检查标成
+    provision"就成了**新的空过面** —— 该步骤在缺环境的机器上 BLOCKED、却不拉红退出码，
+    而 `_conclusion` 还会打印"检查类步骤全部 PASS"，一句假话，14 条契约测试全绿。
+    测试那边用的是 `kind`，而 `kind` 由同一个 `provision` 派生，所以它只数标签、不审标签。
+    这条不变量把门焊在数据上：真检查（有 argv）不可能被登记成环境准备类。
+    """
+    bad = [
+        f"{job}/{step.name}"
+        for job, steps in STEPS.items()
+        for step in steps
+        if step.provision and step.argv is not None
+    ]
+    if bad:
+        raise RuntimeError(
+            "登记表违反 R21 不变量 provision ⇒ argv is None（环境准备类在本机不可执行，"
+            f"因此不该有命令）：{bad}。把它们标成 provision 等于让未验证冒充通过。"
+        )
+
+
+_validate_registry()
 
 
 # ─────────────────────────────── 执行 ───────────────────────────────

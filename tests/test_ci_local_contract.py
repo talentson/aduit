@@ -13,7 +13,8 @@
 后面几组是常驻单元测试（原先只在评审里用临时探针验过、没入库）：`_exit_code` 的 provision
 口径（R15）、`_verify_hygiene` 的三条分支含"空索引=无对象"（R17）、`_verify_three_state`
 的 0/1/3/4 映射（R3 那条"不许把子脚本的 BLOCKED 读成红"）、`_job_env` 的 git 注入与
-Task 1 脚本的 `PROVE_MIG_*` 环境契约（R16）。
+Task 1 脚本的 `PROVE_MIG_*` 环境契约（R16）、以及 R21 的登记表演证
+（`provision ⇒ argv is None` —— R15 不把"没验"洗成 exit 0 的唯一焊点）。
 
 解释器一律 `sys.executable`：原先这里写死 `.venv/Scripts/python.exe`，那是 brief 的代码块逐字
 造成的（plan-mandated），在 `ubuntu-latest` 上不存在 → FileNotFoundError → 把 `unit-tests`
@@ -297,3 +298,32 @@ def test_safety_step_is_still_blocked_not_substituted(ci_local) -> None:  # type
     pip_audit = next(s for s in steps if "pip-audit" in s.name)
     assert pip_audit is not safety and pip_audit.blocking is True
     assert not pip_audit.provision, "pip-audit 是检查类，它的 FAIL 必须进退出码"
+
+
+def test_provision_steps_can_never_carry_a_command(ci_local) -> None:  # type: ignore[no-untyped-def]
+    """R21：登记表自证 `provision ⇒ argv is None`，违反就必须抛。
+
+    这条不变量是 R15 唯一的焊点。R15 让 provision 的 BLOCKED 不参与退出码，于是"把一条带命令的
+    真检查改标成 provision"就能做到：那步在缺环境的机器上 BLOCKED、不拉红，`_conclusion` 还打印
+    "检查类步骤全部 PASS"（一句假话），而其余契约测试看的是 `kind` —— 与退出码消费同一个 flag，
+    只数标签、不审标签。焊在数据上以后，这种改法当场炸。
+    """
+    assert all(
+        step.argv is None
+        for steps in ci_local.STEPS.values()
+        for step in steps
+        if step.provision
+    ), "有 provision 步骤带着 argv —— R21 不变量破了"
+
+    victim = next(step for step in ci_local.STEPS["code-quality"] if step.argv is not None)
+    original = victim.provision
+    try:
+        victim.provision = True
+        try:
+            ci_local._validate_registry()
+        except RuntimeError as exc:
+            assert victim.name in str(exc), f"报错没点名被改的那条：{exc}"
+        else:
+            pytest.fail("把一条带命令的检查标成 provision 后自证没有报错 —— R15 的焊点失效")
+    finally:
+        victim.provision = original
