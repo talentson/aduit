@@ -233,12 +233,24 @@ def test_verify_three_state_maps_subscript_exit_codes(ci_local) -> None:  # type
 
 
 def test_job_env_injects_git_and_prove_migration_contract(ci_local) -> None:  # type: ignore[no-untyped-def]
-    """git 的 safe.directory（本仓路径非 ASCII，不注入就是 rc=129 假红）+ Task 1 的 env 契约（R16）。"""
+    """git 的 safe.directory（**scoped 到仓根，不是通配符**，R26/R32；不注入就是 rc=129 假红）
+    + Task 1 的 env 契约（R16）。
+
+    这条断言是修复轮 2 新加的焊点：`ci_local.py` 曾在钩子那边把 `'*'` 收窄成仓根之后**仍**给每个
+    子进程注入通配符，而没有任何用例盯过它 —— 静默回归就这样活过了修复轮 1（那轮把这份文件划成了
+    禁区）。所以这里钉两句：值必须是仓根绝对路径，且必须**不是** `'*'`。
+    """
     for job in ("repo-hygiene", "unit-tests", "integration-tests", "code-quality"):
         env = ci_local._job_env(job)
         assert env["GIT_CONFIG_COUNT"] == "1"
         assert env["GIT_CONFIG_KEY_0"] == "safe.directory"
-        assert env["GIT_CONFIG_VALUE_0"] == "*"
+        assert env["GIT_CONFIG_VALUE_0"] == str(ci_local.REPO_ROOT), (
+            f"safe.directory 必须是 scoped 到仓根的 {ci_local.REPO_ROOT}，实际是 {env['GIT_CONFIG_VALUE_0']!r}"
+        )
+        assert env["GIT_CONFIG_VALUE_0"] != "*", (
+            "通配符会给整棵子进程树（pre-commit、ruff、bandit、它做的 git clone、以后任何钩子）"
+            "关掉 safe.directory 保护 —— R26/R32 之后这不再是本仓的打法"
+        )
 
     env = ci_local._job_env("integration-tests")
     assert env["DATABASE_URL"].startswith("postgresql+asyncpg://"), "R4：裸 postgresql:// 会被 Settings 拒"

@@ -87,10 +87,13 @@ BLOCKED —— 而脚本的 PG 探测默认端口是 5433，service 容器在 54
 不是 FAIL，也不是绿灯（`_ci_runner_only_args()`）。
 
 子进程一律用 `sys.executable`（谁启动本脚本就用谁的解释器），不碰 PATH 上那个没装本项目
-工具的 3.13 系统解释器；调用 `git` 的步骤注入 `GIT_CONFIG_COUNT/safe.directory`（本仓路径非
-ASCII、属主 SID 不可解析）。这不是形式：同一台机器同一个 git，实测去掉这三个变量后
-`git diff --staged --name-only` 是 rc=129（仓库根本没被认下来），注入后 rc=0 —— 不注入就是
-一条假红。本脚本从不写全局 git 配置，也从不启动 PostgreSQL。
+工具的 3.13 系统解释器；调用 `git` 的步骤注入 `GIT_CONFIG_COUNT/safe.directory`，**值是仓根的
+绝对路径而不是通配符**（R26/R32 —— 通配符等于给整棵子进程树关掉属主保护，而这里需要被认下来的
+只有这一个目录）。成因是**这个库的属主是另一台机器上的 SID、本机不可解析**（N18 更正后；
+"本仓路径含非 ASCII"只是共现、不是机制 —— `D:/工作/audit` 在 git 输出里打印得好好的，
+普通只读 `git log`/`git ls-files` 一样死在 dubious ownership）。这不是形式：同一台机器同一个 git，
+实测去掉这三个变量后 `git diff --staged --name-only` 是 rc=129（仓库根本没被认下来），注入后
+rc=0 —— 不注入就是一条假红。本脚本从不写全局 git 配置，也从不启动 PostgreSQL。
 
     .venv/Scripts/python.exe -X utf8 scripts/ci_local.py --list
     .venv/Scripts/python.exe -X utf8 scripts/ci_local.py --list --json
@@ -335,11 +338,14 @@ def _job_env(job: str) -> dict[str, str]:
     显式注入，本函数就是它的本机等价物：变量集合逐条来自那两块 heredoc。
     """
     env = os.environ.copy()
-    # 本仓路径非 ASCII 且属主 SID 不可解析：不注入这三行，任何 `git` 子进程都是
-    # "detected dubious ownership" 而 repo-hygiene 变成假红。**从不写全局 git 配置**。
+    # 这个库的**属主是另一台机器上的 SID、本机不可解析**（N18 更正后的成因，R24/R32；不是"路径含
+    # 非 ASCII" —— 路径在 git 的输出里打印得好好的，普通只读 `git log`/`git ls-files` 一样死在这里）。
+    # 不注入这三行，任何 `git` 子进程都是 "detected dubious ownership"，repo-hygiene 变成假红。
+    # 值是**仓根本身**而不是 `'*'`（R26/R32）：通配符会把整棵子进程树的 safe.directory 保护一起关掉，
+    # 而这里需要被认下来的只有这一个目录。**从不写全局 git 配置**。
     env["GIT_CONFIG_COUNT"] = "1"
     env["GIT_CONFIG_KEY_0"] = "safe.directory"
-    env["GIT_CONFIG_VALUE_0"] = "*"
+    env["GIT_CONFIG_VALUE_0"] = str(REPO_ROOT)
     env.setdefault(_ADMIN_PASSWORD_ENV, _ADMIN_PASSWORD_PLACEHOLDER)
     env["PYTHONUTF8"] = "1"
 
@@ -641,7 +647,8 @@ STEPS: dict[str, list[Step]] = {
             # 范围 app/ tests/ alembic/ scripts/：Task 5 把 scripts/ 纳入 lint 口径（591→0，
             # 其中 21 条 invalid-syntax 是 target-version=py311 造成的假错）。
             # 行号出处更新（Task 2 后 YAML 已不含内联命令）：调用行 main-ci.yml:98，
-            # 步骤清单注释 main-ci.yml:91-96（那段还写着旧范围，属另一轮的文档债）。
+            # 步骤清单注释 main-ci.yml:91-97（旧口径那行已由 Phase 3 Task 3 修复轮 2 更正成
+            # app/ tests/ alembic/ scripts/，N94 —— 注释只是指针，事实源仍是这里）。
             "Run ruff (linting) (:98)",
             _module_argv("ruff", "check", "app/", "tests/", "alembic/", "scripts/", "--output-format=github"),
             True,
@@ -1159,8 +1166,9 @@ def _run_job_detailed(
                   f"PROVE_MIG_PG_URL={_mask_url(injected.get('PROVE_MIG_PG_URL', ''))} "
                   f"PROVE_MIG_SCRATCH_DIR={injected.get(PROVE_SCRATCH_DIR_ENV, '')} "
                   f"PROVE_MIG_TARGET_URL={_mask_url(injected.get(PROVE_TARGET_URL_ENV, '')) or '（未给：本机不解锁破坏性动作，T 组如实 BLOCKED）'}")
-        print("safe.directory: 已给每个子进程注入 GIT_CONFIG_COUNT=1（本仓路径非 ASCII；不注入时实测 "
-              "git 认不下这个仓库 → rc=129 / dubious ownership，见 docs/OPERATIONS.md 9.4）")
+        print(f"safe.directory: 已给每个子进程注入 GIT_CONFIG_COUNT=1（值是仓根 {REPO_ROOT}，不是通配符；"
+              "成因是这个库的属主是另一台机器的 SID、本机不可解析 —— 不注入时实测 git 认不下这个仓库 "
+              "→ rc=129 / dubious ownership，见 docs/OPERATIONS.md 9.4 与 10.2）")
         if base:
             print(f"repo-hygiene 判据对象: git diff --name-only {base}（--base，R17）")
 

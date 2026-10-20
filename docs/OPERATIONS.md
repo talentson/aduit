@@ -514,11 +514,19 @@ docker）。这一节回答的是"CI 会跑什么、在这台机器上跑出来�
 * **hygiene 的判据对象**：`--base <rev-spec>`（见 9.1/9.3）。不给就是 `git diff --staged`，
   而那个索引在本机与 runner 上都是空的 → `PASS(无对象)`。
 * **git 的 `safe.directory`**：`_job_env()` 给每个子进程注入
-  `GIT_CONFIG_COUNT=1 / GIT_CONFIG_KEY_0=safe.directory / GIT_CONFIG_VALUE_0=*`。
+  `GIT_CONFIG_COUNT=1 / GIT_CONFIG_KEY_0=safe.directory / GIT_CONFIG_VALUE_0=<仓根绝对路径>`
+  （R26/R32 之后是 **scoped 到 `REPO_ROOT`**，不再是本节先前写的 `*` —— 通配符会把整棵子进程树
+  的属主保护一起关掉，而这里需要被认下来的只有这一个目录；与 10.2 里包装用的 `"$PWD"` 同口径）。
+  成因也按 N18 更正后的说法：这个库的**属主是另一台机器上的 SID、本机不可解析**，
+  不是"本仓路径含非 ASCII"（`D:/工作/audit` 在 git 输出里打印得好好的，
+  而普通只读的 `git log`/`git ls-files` 一样死在 dubious ownership）。
   这不是形式主义：同一台机器、同一个 `git.EXE`，实测去掉这三个变量后
   `git diff --staged --name-only` 返回 **rc=129**（`error: unknown option 'staged'` —— 因为
   仓库根本没能被认下来），注入后 **rc=0**。也就是说没有这句注入，`repo-hygiene` 在本机就是
   一条假红。脚本**从不写全局 git 配置**，也从不把 git 调用失败记成 PASS。
+  `tests/test_ci_local_contract.py` 里有一条断言钉住"值 = 仓根且**不是** `'*'`"——
+  这句断言之所以必须存在：修复轮 1 把 `ci_local.py` 划成禁区，钩子那边收窄了、这里没有，
+  而没有任何用例盯着它，回归因此是静默的。
 
 ### 9.5 跑完会留下什么
 
