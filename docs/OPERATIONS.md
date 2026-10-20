@@ -172,3 +172,151 @@ python -c "import secrets; print(secrets.token_urlsafe(43))"
 3. 启动 API
 4. 验证健康检查
 5. 切流量
+
+---
+
+## 8. 开发机上的临时 PostgreSQL 实例（PG 侧实测用，Phase 2 Task 6A）
+
+这一节存在的理由：**"PG 上应该没问题"在本仓长期只是推理**。Phase 1 全程在 SQLite 上验证，
+`docker-compose.prod.yml` 与 `.github/workflows/main-ci.yml` 里都写了 `postgres:16-alpine`，
+但从未真跑过。本机第一次有 PG 就抓到三条静默失败（`alembic upgrade head` 逐条打印、exit 0、
+整个 schema 被回滚 —— `run_async_migrations()` 没 commit；trigram GIN 建在
+`CREATE EXTENSION pg_trgm` 之前；`try/except Exception: pass` 把第一条真错误打成
+一堆 `current transaction is aborted`）。所以规矩是：**任何 PG 结论都要带命令与真实输出**，
+跑不了就写 BLOCKED 并说清缺什么，不许用推理代替实测。
+
+### 8.1 先探可达性，再谈安装
+
+```bash
+curl -sI https://get.enterprisedb.com/postgresql/ | head -3
+```
+拿不到 200 就**停在这里**（PG 侧结论直接标 BLOCKED），后续步骤不许用推测补。
+可达时选**不动系统**的路径：EDB 便携 zip 解压即用 —— 不装服务、不注册开机启动、
+不改 PATH、不动注册表、不提权。本机实测包：`postgresql-17.11-1-windows-x64-binaries.zip`
+（340,719,294 字节；解压前 `zipfile.ZipFile(p).testzip()` 应为 `None`，21903 个条目）。
+
+### 8.2 架起来（initdb → pg_ctl → createdb）
+
+```bash
+PGHOME=/c/Users/admin/backups/pg17      # 示例：工作区之外，git 看不见；口令文件也放这里
+mkdir -p "$PGHOME" && cd "$PGHOME"      # 二进制解压在 $PGHOME/pgsql，集群数据用 $PGHOME/data
+
+# 口令现场生成、不落档：不进命令行参数、报告、提交或任何仓库文件。
+# cwd 必须还是 $PGHOME（下面那条 open 写的是相对路径 pgpass），解释器给绝对路径：
+PYBIN="<仓库根>/.venv/Scripts/python.exe"    # 例：/d/工作/audit/.venv/Scripts/python.exe
+"$PYBIN" -c "import secrets;open('pgpass','w',newline='\n').write(secrets.token_urlsafe(24)+chr(10))"
+chmod 600 pgpass
+
+./pgsql/bin/initdb.exe -D data -U audit_test -A scram-sha-256 --pwfile=pgpass -E UTF8 --locale=C
+```
+
+起服务 —— **运维坑 1：`pg_ctl` 的 stdout 不能被管道**。`pg_ctl … | tail` 永不返回
+（它拉起来的子进程占着那条管道），本仓的控制者第一次就这么挂过一回；顺手 `< /dev/null`
+关掉 stdin：
+
+```bash
+./pgsql/bin/pg_ctl.exe -D data -o "-p 5433 -c listen_addresses=127.0.0.1" -l pg.log -w -t 30 start < /dev/null
+./pgsql/bin/pg_ctl.exe -D data -o "-p 5433 -c listen_addresses=127.0.0.1" -l pg.log -w -t 30 status < /dev/null
+```
+
+**运维坑 2：postmaster 是"启动它的那条命令"的子进程**。在工具/CI 里把那条后台任务杀掉，
+数据库就跟着死；要停就走 8.5 的 `pg_ctl stop`。
+
+```bash
+export PGPASSWORD="$(tr -d '\r\n' < pgpass)"      # 只走环境变量，不进命令行
+./pgsql/bin/createdb.exe -w -h 127.0.0.1 -p 5433 -U audit_test audit_probe1 < /dev/null
+./pgsql/bin/psql.exe -w -h 127.0.0.1 -p 5433 -U audit_test -d audit_probe1 -c "select version();" < /dev/null
+# 实测返回：PostgreSQL 17.11 on x86_64-windows, compiled by msvc-19.44.35228, 64-bit
+```
+
+`psql` / `createdb` / `dropdb` 一律 `-w`（不弹交互提示）且 `< /dev/null`。
+只绑 `127.0.0.1:5433`，不对局域网开放。
+
+### 8.3 用它跑迁移验证（前缀只认两种）
+
+`app/core/config.py` 的校验只接受 `sqlite+aiosqlite:///` 与 `postgresql+asyncpg://`，
+写成 `postgresql://` 会当场被拒（CI 在 `main-ci.yml:301-302` 已经踩过）；asyncpg 0.32.0
+已在 `.venv` 里，不需要装东西。
+
+```bash
+cd <仓库根>
+export PROVE_PG_DATABASE_URL="postgresql+asyncpg://audit_test:$(tr -d '\r\n' < "$PGHOME/pgpass")@127.0.0.1:5433/audit_probe1"
+.venv/Scripts/python.exe -X utf8 scripts/prove_pg_readiness.py --allow-destructive
+```
+
+`--allow-destructive` 那条会跑 `upgrade head → downgrade base → upgrade head → check`，
+**会 drop 目标库的 schema**，所以 `audit_probe1` 必须是刚 `createdb` 出来的一次性库。
+脚本没有任何默认库：不给环境变量退 4，指 SQLite 也退 4（在 SQLite 上报"全绿"等于什么都没证明），
+`data/audit.db` 任何时候都不许指 —— 见 8.6 的 md5 判据。
+
+### 8.4 一次真实输出（一次性库 `audit_prove2`，从零 `createdb`）
+
+```
+目标库 : postgresql+asyncpg://audit_test:REDACTED@127.0.0.1:5433/audit_prove2  (取自环境变量 PROVE_PG_DATABASE_URL)
+[PASS   ] alembic_upgrade_head#1                      exit=0 :: …Running upgrade … -> 2026_10_20_bid_review_artifacts…
+[PASS   ] alembic_downgrade_base                      exit=0 :: …Running downgrade 0001_baseline_schema -> …
+[PASS   ] alembic_upgrade_head#2                      exit=0 :: …
+[PASS   ] alembic_check(N72)                          exit=0 :: INFO  [alembic.ddl.postgresql] Detected sequence named 'audit_events_seq_seq' as owned by integer column 'audit_events(seq)', assuming SERIAL and omitting
+[PASS   ] pg_reachable                                PostgreSQL 17.11 on x86_64-windows …
+[PASS   ] domain_table_count                          public 下域表 17 张（下限 15）
+[PASS   ] pg_index:ix_knowledge_title_trgm            在 pg_indexes 里
+[PASS   ] pg_index:ix_knowledge_search_vector         在 pg_indexes 里
+[PASS   ] pg_index:ix_query_stats_created             在 pg_indexes 里
+[PASS   ] pg_extension:pg_trgm                        pg_extension = ['pg_trgm', 'plpgsql', 'unaccent']
+[PASS   ] pg_extension:unaccent                       同上
+[PASS   ] fk_constraint_count                         全库 FK 约束 7 条（期望 7）
+[PASS   ] fk:audit_findings_has_no_constraint(N42)    audit_findings 上 0 条 FK —— 这一列不受数据库保护
+[PASS   ] fk:reports_rejects_bogus_project_id         sqlalchemy.exc.IntegrityError: (…ForeignKeyViolationError)
+                                                        violates foreign key constraint "reports_project_id_fkey"
+[PASS   ] fk:audit_findings_accepts_bogus_project_id  PG 也接受了（该列无 FK 保护）
+[BLOCKED] chain_rollback_leaves_no_seq_gap(N46)       6B 未交付：next_event_seq 事务内分配尚未交付
+[BLOCKED] chain_concurrent_writes_verify_ok           6B 未交付：pg_advisory_xact_lock 与 8 路并发用例尚未交付
+小计: PASS=15 FAIL=0 BLOCKED=2
+结论: 没有 FAIL，但有 BLOCKED —— 缺的东西已逐条写明，这不是绿灯。
+```
+
+退出码：`0` 全 PASS / `1` 有 FAIL / `3` 有 BLOCKED（**不是绿灯**）/ `4` 没有目标库或不是 PG。
+Task 6A 交出去时注定是 `3`：F 组（链的空洞与并发）归 6B。读法上有一处取样口径要知道：
+每条 alembic 项的 detail 只取合并输出的**最后一行**（脚本里的 `_tail(proc, 1)`），
+所以 `alembic_check(N72)` 显示的是最后那条 INFO 而不是 `No new upgrade operations detected.` ——
+后者在同一次子进程输出里，退出码 0 才是判据，detail 只是给人看的摘要。
+
+连不上 PG 时的形态（把端口写成没人听的 5439 实测）：
+
+```
+[FAIL   ] pg_reachable    builtins.ConnectionRefusedError: [WinError 1225] 远程计算机拒绝网络连接。
+           缺什么   : 一个能连上的 PostgreSQL。按本节 8.2 的 initdb/pg_ctl/createdb 三步起实例。
+小计: PASS=0 FAIL=1 BLOCKED=6     退出码 1
+```
+
+### 8.5 收尾（这台机器上留下的东西必须能清干净，见 KNOWN_GAPS N73）
+
+```bash
+cd "$PGHOME" && export PGPASSWORD="$(tr -d '\r\n' < pgpass)"
+./pgsql/bin/psql.exe -w -h 127.0.0.1 -p 5433 -U audit_test -d postgres \
+  -c "drop database if exists audit_probe1" -c "drop database if exists audit_prove2" < /dev/null
+./pgsql/bin/pg_ctl.exe -D data -m fast stop < /dev/null
+```
+然后 `rm -rf /c/Users/admin/backups/pg17`（zip、集群 `data/`、口令文件 `pgpass` 一起没了）。
+注意 `$PGHOME/data` 是 PG 集群目录，**与本仓的 `data/` 无关**，别删错。
+
+### 8.6 跑 PG 作业前后各查一遍的判据
+
+```bash
+cd <仓库根> && md5sum data/audit.db
+# 期望（N71 更正后的好值）：77b52d1ab956dcaec4e54e3b452918e2
+```
+旧值 `25e0e101406d7990b02df2c1ca9f88bd` 已作废。值变了就说明有人把迁移或测试指到了开发库上
+（N71 记的正是这次破口）。另外两条：`alembic check` 必须在 PG 与 SQLite 上**同时** exit 0
+（N72，`prove_pg_readiness.py` 的 `alembic_check(N72)` 一项）；FK 那三例的结论见
+`docs/KNOWN_GAPS.md` N54 与 `tests/test_fk_reality.py`。
+
+### 8.7 第三个坑：MSYS 的 `env` + 相对路径 python 会"假装跑过"
+
+```
+$ env -u DATABASE_URL .venv/Scripts/python.exe -c "print('hi')"   → 无输出，exit 0（实测两次）
+$ .venv/Scripts/python.exe -c "print('hi')"                      → hi
+```
+在这台机器的 bash 上，`env` 配**相对路径**的 Windows 可执行文件会什么都不跑还回 0 ——
+"命令成功了"而实际什么都没执行，正是本任务要消灭的形状。临时改环境请用行内形式
+`VAR=value .venv/Scripts/python.exe …`，或者写绝对路径。
