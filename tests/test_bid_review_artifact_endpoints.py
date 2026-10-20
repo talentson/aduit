@@ -57,6 +57,35 @@ async def _fetch_row(kind: str, ref_id: str) -> Any:
         return await get_artifact(session, kind=kind, ref_id=ref_id)
 
 
+async def _raw_ref_ids(kind: str) -> list[str]:
+    """裸 SQL 取某一类产物的全部句柄（不借服务层的谓词）。"""
+    from sqlalchemy import text
+
+    async with get_container().database().session() as session:
+        return sorted(
+            str(row[0])
+            for row in (
+                await session.execute(
+                    text("select ref_id from bid_review_artifacts where kind = :kind"),
+                    {"kind": kind},
+                )
+            ).all()
+        )
+
+
+async def _count_rows(kind: str) -> int:
+    """裸 SQL 数某一类产物的行数。"""
+    from sqlalchemy import text
+
+    async with get_container().database().session() as session:
+        return int(
+            await session.scalar(
+                text("select count(*) from bid_review_artifacts where kind = :kind"),
+                {"kind": kind},
+            )
+        )
+
+
 async def _seed(kind: str, refs: list[str], *, project_id: str | None = None, **payload: Any) -> None:
     """按服务层写入（写必须走 `transaction()`，`session()` 退出时会回滚）。"""
     async with get_container().database().transaction() as session:
@@ -1015,12 +1044,17 @@ async def test_document_metadata_survives_a_failed_batch_analysis(
     reset_bid_parser: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """分析失败时**文档已经登记**且还能按 `GET /documents/{doc_id}` 取回（F-3 的新保证）。
+    """分析失败时**状态码照旧是 5xx**，而文档元数据已经在库里、还能取回（F-3 的保证）。
 
-    改前那份元数据住在进程级 dict、由 `get_db_transaction` 在请求结束时统一提交，
-    所以 `analyze_batch` 一抛异常，整个请求回滚，**整批文档一条都不留**。
-    响应形状沿用既有的失败条目（`errors` 里的 `{"file", "error"}` + `error_count`），
-    分析派生的那几个键给 `null` 而不是 0/空列表 —— "没算"与"算了没发现"必须是两个答案。
+    两笔判据都要在，缺一条就是半件事：
+    1. **失败必须按状态码说出口**。本仓唯一的消费者
+       `frontend/src/modules/bid-review/pages/Collusion.tsx` 的失败链整条是按状态码建的
+       （`if (!resp.ok) throw`），并且全模块**没有一处读 `errors`**；它还无条件解引用
+       `analysisResult.risk_summary.risk_level`。上一轮把这里改成 200 + 一堆 `null`，
+       它就弹"分析完成"然后空指针崩渲染 —— 所以修复轮的裁定是**保留两个短事务、异常照常抛出**。
+    2. **元数据不跟着回滚**。改前那份元数据住在进程级 dict、由 `get_db_transaction`
+       在请求结束统一提交，`analyze_batch` 一抛就整批不留；现在第一个短事务已提交，
+       抛出之后 `GET /documents/{doc_id}` 仍然读得到，这是本轮新增的保证。
     """
     from app.api import bid_review as bid_api
 
@@ -1038,24 +1072,21 @@ async def test_document_metadata_survives_a_failed_batch_analysis(
         ],
         headers=auth_headers,
     )
-    assert r.status_code == 200, f"分析失败把整条请求打成了 {r.status_code}：{r.text[:300]}"
-    data = r.json()["data"]
-    assert data["parsed_count"] == 2, "文档解析成功了却没被登记"
-    assert data["batch_id"] is None, "分析没跑完却交出一个批次句柄"
-    assert data["risk_summary"] is None, "risk_summary 不许被伪造成 0 或空结构"
-    assert data["error_count"] == 1 and data["errors"][0]["error"], (
-        f"失败没有进既有的失败条目: {data['errors']}"
+    assert r.status_code >= 500, (
+        f"分析失败必须按状态码说出口（前端只认 !resp.ok），实际 {r.status_code}: {r.text[:300]}"
     )
 
-    for doc in data["documents"]:
-        doc_id = doc["doc_id"]
-        assert await _fetch_row("document", doc_id) is not None, f"文档 {doc_id} 没留在库里"
+    # 文档是解析成功、登记的，抛出之前那一个短事务已经提交 —— 直接从库里读回来。
+    doc_ids = await _raw_ref_ids("document")
+    assert len(doc_ids) == 2, f"分析失败把已提交的文档元数据一起带走了: {doc_ids}"
+    for doc_id in doc_ids:
         g = client.get(f"{BR}/documents/{doc_id}", headers=auth_headers)
         assert g.status_code == 200, f"分析失败后文档元数据取不回来: {g.status_code} {g.text[:200]}"
         assert g.json()["data"]["doc_id"] == doc_id
 
     listed = client.get(f"{BR}/documents/batch/no-such-batch", headers=auth_headers)
     assert listed.status_code == 404, "失败的批次不该有行"
+    assert await _count_rows("batch_result") == 0, "分析失败却写出了一行 batch_result"
 
 
 async def test_batch_readers_return_404_for_an_unknown_handle(

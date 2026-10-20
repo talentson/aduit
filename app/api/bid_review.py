@@ -1099,10 +1099,15 @@ async def list_records(
     all_records.extend(full_reviews)
     all_records.sort(key=lambda x: x.get("created_at", ""), reverse=True)
     start = (page - 1) * page_size
-    # `total` 是"库里共有多少条"，不是"这次交出去多少条"。以前这里是
-    # `total=len(all_records)`，而 all_records 里的 full_review 那一侧被 `_AGGREGATE_CAP`
-    # 夹过 —— 501 条时响应会报 `total=500`，把**截断**说成**完整**，正是本函数 docstring
-    # 立誓要防的那件事。截断与否另外用 `truncated` 明说（新增键，不动既有键）。
+    # `total` 是**下界**，不是"库里共有多少条"的完整答案：full_review 那一侧用真实条数补回来了
+    # （`full_review_total`），而结论那一侧仍按 `list_findings(limit=500)` **每种 kind 各截 500**
+    # 且不比较总数，超出部分根本进不了这个加法 —— 库里 501 条 collusion + 501 条 full_review
+    # 时这里报 1001，真实是 1002。
+    # 为什么取"下界 + 明说截断"而不是"视图可服务条数"：把截断读成完整正是上一版刚被治过的病
+    # （旧实现 `total=len(all_records)`，501 条 full_review 时报 500）。代价是分页不变量不再闭合：
+    # `ceil(total/page_size)` 可能翻出一个空页。口径目前只有这一处生效
+    # （`/collusion/records`、`/compliance/records` 仍是 `total=len(items)`），
+    # 统一三条列表的 `total` 口径归最终整枝那一轮，与 N70(a) 打包处理。
     truncated = full_review_total > len(full_reviews)
     total = len(all_records) + max(0, full_review_total - len(full_reviews))
     return _ok(
@@ -1580,37 +1585,20 @@ async def upload_bid_documents(
                 parsed_docs,
                 label="bid_review.analyze_batch",
             )
-    except Exception as e:
-        # 可见失败：记 error（带 exc_info）+ 进既有的失败条目 + 状态照常返回，
-        # 而不是把已经提交的文档元数据一起带走。AppError 的消息已经是人话，
-        # 其它异常带上类型名，免得一个 `''` 之类的空消息把原因吃掉。
+    except Exception:
+        # 可见失败**并且照常抛出**。文档元数据已经在上一个短事务里提交了，所以这里抛出
+        # 不会把它带走（这是 F-3 的全部保证，与状态码无关）；而把失败折算成 200 + 一堆
+        # `null` 会让本仓唯一的消费者（`frontend/src/modules/bid-review/pages/Collusion.tsx`）
+        # 走 `data.code === 0` 分支、弹"分析完成"，然后在 `analysisResult.risk_summary.risk_level`
+        # 上空指针崩渲染 —— 它的失败信号链整条是按状态码建的（`if (!resp.ok) throw`），
+        # 全模块没有任何一处读 `errors`。控制者的 503/500 契约因此保持不变。
         logger.error(
             "批量分析失败，但文档元数据已登记在库（%d 条，可按 GET /bid-review/documents/{doc_id} 取回）: project=%s",
             len(parsed_docs),
             project_name,
             exc_info=True,
         )
-        reason = str(e) if isinstance(e, AppError) else f"{type(e).__name__}: {e}"
-        errors.append({"file": f"批量分析（{project_name}）", "error": reason})
-
-    if batch_result is None:
-        # 分析没跑完就不交批次句柄，分析派生的键一律 null ——
-        # "没算"与"算了没发现"必须是两个答案（不许伪造 0/空结构）。
-        return _ok(
-            batch_id=None,
-            project_name=project_name,
-            total_files=len(files),
-            parsed_count=len(parsed_docs),
-            error_count=len(errors),
-            errors=errors,
-            documents=documents_out,
-            findings_summary=None,
-            risk_summary=None,
-            image_matches=None,
-            metadata_matches=None,
-            text_similarity_groups=None,
-            price_findings=None,
-        )
+        raise
 
     # ── 短事务 2：批量结果在另一个短事务里提交 ──
     batch_dict = _batch_to_dict(batch_result)
