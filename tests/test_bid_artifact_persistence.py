@@ -408,3 +408,173 @@ async def test_save_artifact_accepts_the_widest_legal_ref_id(isolated_settings) 
     async with get_container().database().session() as session:
         row = await get_artifact(session, kind="report", ref_id=ref)
     assert row is not None and row.ref_id == ref
+
+
+# ─── 修复轮 F-4a：同 kind+ref_id 的并发形状 ───
+
+
+class _ReadMissSession:
+    """把**第一次** `scalar()` 变成"读漏"，其余照旧委派。
+
+    确定性打法（评审要求的形状）：先插一行，再让被测调用的 SELECT 看不到它 —— 那就是
+    并发时的实际可见性（本事务的读快照建立于另一个事务提交之前）。不许用 `sleep` 赌时序。
+    """
+
+    def __init__(self, inner) -> None:
+        self._inner = inner
+        self._scalar_calls = 0
+
+    async def scalar(self, stmt):  # type: ignore[no-untyped-def]
+        self._scalar_calls += 1
+        if self._scalar_calls == 1:
+            return None
+        return await self._inner.scalar(stmt)
+
+    def __getattr__(self, name):  # type: ignore[no-untyped-def]
+        return getattr(self._inner, name)
+
+
+async def test_save_artifact_survives_a_lost_race_on_the_same_handle(
+    isolated_settings, caplog
+) -> None:
+    """SELECT 读漏之后撞唯一索引：今天会抛 `IntegrityError`（端点上就是 500），改后按更新处理。
+
+    句柄是**秒级时间戳**（`cd-/fr-/rec-/rpt-` 都是 `%Y%m%d%H%M%S`），同一秒两次调用算出同一个
+    `ref_id`：顺序执行是 upsert，并发执行两个事务都 SELECT 到 None，后者 flush 撞
+    `ix_artifacts_kind_ref`。改前的 dict 时代这是**静默覆盖**，不是 500。
+    """
+    import logging
+
+    ref = _new_ref("report")
+    async with get_container().database().transaction() as session:
+        first_id = await save_artifact(
+            session,
+            kind="report",
+            ref_id=ref,
+            title="先提交的那一版",
+            payload={"content": "旧正文"},
+            project_id=PROJECT,
+            user_id=USER,
+        )
+
+    with caplog.at_level(logging.WARNING, logger="app.services.bid_artifact_service"):
+        async with get_container().database().transaction() as session:
+            raced = await save_artifact(
+                _ReadMissSession(session),  # type: ignore[arg-type]
+                kind="report",
+                ref_id=ref,
+                title="撞车的那一版",
+                payload={"content": "新正文"},
+                project_id=OTHER_PROJECT,
+                user_id="00000000-0000-0000-0000-000000000009",
+            )
+
+    assert raced == first_id, "并发分支不该新建行，而是回到既有那一行"
+    async with get_container().database().session() as session:
+        rows, total = await list_artifacts(session, kind="report", project_id=OTHER_PROJECT)
+        _, all_total = await list_artifacts(session, kind="report")
+        row = await get_artifact(session, kind="report", ref_id=ref)
+    assert all_total == 1, f"并发同句柄长出了 {all_total} 行"
+    assert total == 1 and len(rows) == 1, "过滤键没跟着更新分支一起换"
+    assert row is not None and payload_of(row)["content"] == "新正文"
+    assert row.created_by == USER, "重写不许改归属（谁生成的与谁撞车的是两件事）"
+    assert "并发同句柄" in caplog.text, f"按更新处理没有留痕: {caplog.text[-400:]}"
+
+
+async def test_two_sessions_writing_the_same_handle_do_not_raise(isolated_settings) -> None:
+    """真并发：两个 session `asyncio.gather` 同 `kind+ref_id`，断**不抛**且最终 1 行。"""
+    import asyncio
+
+    ref = _new_ref("report")
+
+    # 先把库初始化做掉：两条并发事务同时第一次触碰 `database()` 会撞
+    # `create_all` 的建表竞态（实测红过：`table users already exists`），
+    # 那不是本条用例要测的并发形状。
+    async with get_container().database().session() as warm:
+        await list_artifacts(warm, kind="report")
+
+    async def _write(n: int) -> None:
+        async with get_container().database().transaction() as session:
+            await save_artifact(
+                session,
+                kind="report",
+                ref_id=ref,
+                title=f"并发第 {n} 版",
+                payload={"content": f"并发正文 {n}"},
+                project_id=PROJECT,
+            )
+
+    await asyncio.gather(_write(1), _write(2))
+
+    async with get_container().database().session() as session:
+        _, total = await list_artifacts(session, kind="report", project_id=PROJECT)
+        row = await get_artifact(session, kind="report", ref_id=ref)
+    assert total == 1, f"并发写出了 {total} 行"
+    assert row is not None
+    assert payload_of(row)["content"] in {"并发正文 1", "并发正文 2"}, "两份写把彼此弄丢了"
+
+
+# ─── 修复轮 F-4b：status 过词表（N70(b)）───
+
+
+@pytest.mark.parametrize("bad_status", ["进行中-但-词表外", "s" * 200, "", "   "])
+async def test_save_artifact_falls_back_when_status_is_outside_the_vocabulary(
+    isolated_settings, caplog, bad_status: str
+) -> None:
+    """`status` 是调用方可控的 `String(20)`：词表外或超长一律回落默认值 + warning。
+
+    为什么不是截断（`_clamp_text` 那一味药）：`completed/pending/failed` 全都在 20 字符以内，
+    词表本身就封住了列宽；截断会让列与 payload 各说一套而不发一言。本仓对同一族问题
+    （caller 可控的 `severity`）先例是 `finding_service.normalize_severity()`：
+    **词表外的值回落 + 必须留痕**，列与 payload 允许不一致，但要说清楚。
+    真机上这一列喂进 PostgreSQL 的 `String(20)` 时，200 字符是 `value too long` → 500。
+    """
+    import logging
+
+    from app.infrastructure.bid_models import DEFAULT_STATUS
+
+    ref = _new_ref("report")
+    with caplog.at_level(logging.WARNING, logger="app.services.bid_artifact_service"):
+        async with get_container().database().transaction() as session:
+            await save_artifact(
+                session,
+                kind="report",
+                ref_id=ref,
+                title="状态词表外",
+                payload={"status": bad_status},
+                status=bad_status,
+            )
+
+    async with get_container().database().session() as session:
+        row = await get_artifact(session, kind="report", ref_id=ref)
+    assert row is not None
+    assert row.status == DEFAULT_STATUS, (
+        f"词表外的 status 原样进了列（{row.status!r}）：PG 上这就是 value too long"
+    )
+    assert len(row.status) <= 20
+    assert "status" in caplog.text and bad_status.strip()[:20] in caplog.text, (
+        f"回落没有留痕或没点名原值: {caplog.text[-300:]}"
+    )
+
+
+@pytest.mark.parametrize("good_status", ["completed", "pending", "failed"])
+async def test_save_artifact_keeps_every_vocabulary_status(isolated_settings, good_status: str) -> None:
+    """词表内的值必须**原样收**（端点今天实际写入的就是这三个，回落不许把好值也打掉）。"""
+    ref = _new_ref("full_review")
+    async with get_container().database().transaction() as session:
+        await save_artifact(
+            session, kind="full_review", ref_id=ref, title="词表内状态", payload={}, status=good_status
+        )
+    async with get_container().database().session() as session:
+        row = await get_artifact(session, kind="full_review", ref_id=ref)
+    assert row is not None and row.status == good_status
+
+
+def test_status_vocabulary_is_bounded_by_the_column() -> None:
+    """词表与列宽同源：任何一个合法 status 都必须装得进 `STATUS_MAX_LEN`，否则词表自己会破列。"""
+    from app.infrastructure.bid_models import ARTIFACT_STATUSES, STATUS_MAX_LEN
+
+    assert STATUS_MAX_LEN == 20
+    too_long = [s for s in ARTIFACT_STATUSES if len(s) > STATUS_MAX_LEN]
+    assert not too_long, f"词表里有装不进列的值: {too_long}"
+    assert "completed" in ARTIFACT_STATUSES and "pending" in ARTIFACT_STATUSES

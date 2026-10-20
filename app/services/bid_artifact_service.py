@@ -14,6 +14,10 @@
 `kind` 是闭集（`ARTIFACT_KINDS`，五种，与历史上那五个 dict 一一对应）。写入侧不接受
 名单外的值：一个拼错的 kind 会造出一行**所有读取点都永远过滤不到**的产物，那比当场失败
 糟得多。读取/删除侧同样校验，免得"查不到"被读成"没有"。
+
+`status` 同样是闭集（`ARTIFACT_STATUSES`，Phase 2 Task 5 修复轮 F-4b 收口 N70(b)），但它
+**调用方可控**，所以走 `normalize_status()` 的"回落 + warning"而不是拒绝：这一列是
+`String(20)`，SQLite 静默收下超长值、PostgreSQL 直接 `value too long` → 500。
 """
 from __future__ import annotations
 
@@ -21,16 +25,19 @@ import json
 import logging
 from typing import Any, cast
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.engine import CursorResult
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.bid_models import (
     ARTIFACT_KINDS,
+    ARTIFACT_STATUSES,
     DEFAULT_STATUS,
     PROJECT_ID_MAX_LEN,
     PROJECT_NAME_MAX_LEN,
     REF_ID_MAX_LEN,
+    STATUS_MAX_LEN,
     TITLE_MAX_LEN,
     BidReviewArtifact,
 )
@@ -77,6 +84,32 @@ def _clamp_text(value: str | None, limit: int, field: str) -> str:
         )
         return text[:limit]
     return text
+
+
+def normalize_status(value: str | None) -> str:
+    """`status` 过词表（Phase 2 Task 5 修复轮 F-4b，闭合 N70(b)）。
+
+    这一列是**调用方可控**的（`/reports`、`/records`、`/full-review/records` 都把 body 里的
+    `status` 直接喂进来）。词表外或超长的值一律回落到 `DEFAULT_STATUS` 并 `logger.warning`
+    点名原值 —— 味药与 `finding_service.normalize_severity()` 同一份：**授权挡"谁能写"，
+    词表挡"写成什么"**；SQLite 会静默存下 200 字符，PostgreSQL 抛 `value too long` → 500，
+    而截断会让列与 payload 说两种话还不发一言。
+
+    列与 payload 因此**允许**不一致（payload 里仍是调用方那句话），但这份不一致必须留痕。
+    词表见 `app/infrastructure/bid_models.ARTIFACT_STATUSES`（闭集，取值 = 端点今天实际写入的并集）。
+    """
+    text = (value or "").strip()
+    if text in ARTIFACT_STATUSES:
+        return text
+    logger.warning(
+        "bid_review_artifacts.status 词表外已回落为 %s: 原值=%r（长度 %d，列宽 %d；词表=%s）",
+        DEFAULT_STATUS,
+        text[:80],
+        len(text),
+        STATUS_MAX_LEN,
+        sorted(ARTIFACT_STATUSES),
+    )
+    return DEFAULT_STATUS
 
 
 def _dumps(payload: dict[str, Any]) -> str:
@@ -141,12 +174,21 @@ async def save_artifact(
     `rpt-…` 取回的就是新版。因此这里走 upsert 而不是插入后撞 `ix_artifacts_kind_ref`。
     payload **整体替换**，不与旧值浅合并 —— 浅合并会把上一版的键留在响应里，
     读的人分不清哪一条是这一次分析给出的。
+
+    **并发同句柄的形状**（Phase 2 Task 5 修复轮 F-4a，评审 Important #4）：句柄是**秒级时间戳**
+    （`cd-/fr-/rec-/rpt-` 都取 `%Y%m%d%H%M%S`），所以同一秒两次 `/compliance/check` 或
+    `/reports` 会算出同一个 `ref_id`。顺序执行走上面的 upsert；并发执行时两个事务都 SELECT 到
+    None，后 flush 的那个撞唯一索引 —— 旧形状在这里直接抛 `IntegrityError` → 500
+    （改前 dict 时代是静默覆盖）。现在把 INSERT 包在 SAVEPOINT 里：撞了就**按更新分支重做一次**
+    并 `logger.warning` 留痕，调用方的事务不被带走（不 `rollback()` 整个事务，那会把同事务里
+    别的写一起丢掉）。**没有**给句柄加随机后缀：那动对外形状，需要单独裁定。
     """
     normalized_kind = _require_kind(kind)
     normalized_ref = _normalize_ref(ref_id)
     normalized_title = (title or "").strip()
     if not normalized_title:
         raise ValueError("title 不能为空：产物在列表里必须能被认出来")
+    normalized_status = normalize_status(status)
 
     row = await session.scalar(
         select(BidReviewArtifact).where(
@@ -165,16 +207,61 @@ async def save_artifact(
             project_id=clamped_project_id,
             project_name=clamped_project_name,
             title=clamped_title,
-            status=(status or DEFAULT_STATUS).strip() or DEFAULT_STATUS,
+            status=normalized_status,
             payload_json=_dumps(payload),
             created_by=user_id,
         )
-        session.add(row)
+        try:
+            # SAVEPOINT 必须**先开再 add**：`begin_nested()` 默认 autoflush，把 add 放在外面
+            # 会让这条 INSERT 落在外层事务里（实测：撞索引后整个 session 不可用，
+            # `Can't operate on closed transaction inside context manager`），
+            # 那就等于把调用方的事务一起带走。撞索引只退这一条写。
+            async with session.begin_nested():
+                session.add(row)
+                await session.flush()
+        except IntegrityError:
+            logger.warning(
+                "并发同句柄，已按更新处理: kind=%s ref_id=%s project_id=%s"
+                "（另一个事务在本事务那次 SELECT 之后提交了同一句柄；改前这里 500）",
+                normalized_kind,
+                normalized_ref,
+                clamped_project_id,
+            )
+            # 写侧看见的就是最新已提交的那一行，所以这一步不依赖本事务的读快照。
+            result = cast(
+                "CursorResult[Any]",
+                await session.execute(
+                    update(BidReviewArtifact)
+                    .where(
+                        BidReviewArtifact.kind == normalized_kind,
+                        BidReviewArtifact.ref_id == normalized_ref,
+                    )
+                    .values(
+                        project_id=clamped_project_id,
+                        project_name=clamped_project_name,
+                        title=clamped_title,
+                        status=normalized_status,
+                        payload_json=_dumps(payload),
+                    )
+                ),
+            )
+            existing = await session.scalar(
+                select(BidReviewArtifact).where(
+                    BidReviewArtifact.kind == normalized_kind,
+                    BidReviewArtifact.ref_id == normalized_ref,
+                )
+            )
+            if int(result.rowcount or 0) == 0 or existing is None:
+                # 撞了索引却又没有可更新的行 —— 那不是并发同句柄，原样抛出去，别假装处理过。
+                raise
+            # `created_by` 留给最初那次写入（与下面的更新分支同一口径）：谁生成的与谁撞车的
+            # 是两件事，这里没有第二列可记。
+            return existing.id
     else:
         row.project_id = clamped_project_id
         row.project_name = clamped_project_name
         row.title = clamped_title
-        row.status = (status or DEFAULT_STATUS).strip() or DEFAULT_STATUS
+        row.status = normalized_status
         row.payload_json = _dumps(payload)
         # 重写不新建行，`created_by` 留给最初那次写入 —— 谁生成的与谁重写的，
         # 在审计里是两件事，这里没有第二列可记，所以至少不改写已有归属。

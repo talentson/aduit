@@ -52,6 +52,23 @@ TITLE_MAX_LEN = 300
 STATUS_MAX_LEN = 20
 DEFAULT_STATUS = "completed"
 
+# `status` 的词表（Phase 2 Task 5 修复轮 F-4b，闭合 N70(b)）：**闭集**，取值就是端点今天
+# 实际写进这一列的并集 —— `completed`（报告/合规结果/批量结果/解析成功的文档）、
+# `pending`（`POST /records` 与 `/full-review/records` 登记时的初始态）、
+# `failed`（解析失败的文档）。它和 `ARTIFACT_KINDS` 放在一起，是因为两样的病一模一样：
+# 列外的值会让读侧永远过滤不到，或者（PostgreSQL 上）直接把请求打成 500。
+#
+# 为什么是"词表归一 + 回落"而不是 `_clamp_text` 截断：这一列**调用方可控**
+# （`report["status"]` / `record["status"]` 来自请求体），SQLite 静默收下 200 字符、
+# PostgreSQL 抛 `value too long`；截断又会让列与 payload 说两种话还不发一言。
+# 本仓对同族问题（caller 可控的 `severity`）的先例是 `finding_service.normalize_severity()`：
+# 词表外的值一律回落 + `logger.warning` 留痕 —— 列与 payload 允许不一致，但必须说清楚。
+# 三个词都远短于 `STATUS_MAX_LEN`，所以词表本身就是那道列宽的钳。
+#
+# **没有**把 `running` 放进来：今天没有任何一条路径写它，塞进闭集只会被下一个人读成
+# "这套产物已经有运行态状态机"。真要加，得先有写它的那条路径。
+ARTIFACT_STATUSES: frozenset[str] = frozenset({DEFAULT_STATUS, "pending", "failed"})
+
 
 def _uuid() -> str:
     return str(uuid.uuid4())
