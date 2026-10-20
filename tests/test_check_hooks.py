@@ -19,7 +19,10 @@ Task 2 的 ci_local 用例。于是"守卫集合不许缩小""包装还在做它
     那批 hook id 一条不少。
 
 另加三条 R23 的焊点：索引忙只能记 SKIP（不授权绕过）、INFO 不占判据计数、超时哨兵不许与
-真实退出码撞车。
+真实退出码撞车。再加 R33(c) 的四条：`没有 .venv 解释器`、`有解释器但 pip 装得起来却没装
+pre_commit` 都属**本地可修**（FIXABLE），既不进 `Report.authorizing()`、也绝不产出 exit 3；
+评审量出的那个残留形状（没 venv + 索引忙）必须落回 exit 1。只有"连 pip 都跑不动"（装不出来）
+才保留在 BLOCKED 那一类。
 """
 
 from __future__ import annotations
@@ -165,6 +168,112 @@ def test_busy_index_is_skip_not_an_authorizing_blocked(tmp_path, monkeypatch) ->
     assert rep.authorizing() == [], "索引忙一旦记成 BLOCKED，正常路径就能给自己签发 --no-verify 的许可"
     assert rep.exit_code() == mod.EXIT_ALL_PASS
     assert "不授权" in rep.rows[0][2]
+
+
+# ─── R33(c)：解释器/模块"没装"是**本地可修**，不是"这台机器不可用" ───
+
+
+def test_missing_interpreter_is_fixable_not_an_authorizing_blocked(tmp_path) -> None:
+    """没有 .venv 的那个位置：包装 fail-closed 拦死每次提交，但这是两条命令能补的缺。"""
+    mod = _load_check_hooks()
+    repo = _init_repo(tmp_path)  # 这个玩具库里当然没有 .venv
+    rep = mod.Report()
+    assert mod._find_interpreter(rep, repo) is None
+
+    assert [v for v, _, _ in rep.rows] == [mod.FIXABLE], "解释器缺失一旦被记回 BLOCKED，绕过许可证就回来了"
+    assert rep.authorizing() == [], "FIXABLE 永远不许出现在授权集合里"
+    assert rep.exit_code() == mod.EXIT_FAIL, "本地可修按 FAIL 那一档退出（去修），绝不是 exit 3（批准绕过）"
+    detail = rep.rows[0][2]
+    assert "python -m venv" in detail, "运维要在同一行看到出路"
+    assert "不授权" in detail and "--no-verify" in detail
+
+
+def test_venv_less_and_busy_index_never_authorizes_a_bypass(tmp_path, monkeypatch) -> None:
+    """评审量出的那条残留：`门禁装着但没 venv` + `索引忙` 曾经是 BLOCKED + SKIP → exit 3 → 授权绕过。
+
+    现在同一形状必须既没有 BLOCKED、也没有 exit 3：索引忙是 SKIP，没 venv 是 FIXABLE，
+    两者都不是 `--no-verify` 的理由。
+    """
+    mod = _load_check_hooks()
+    repo = _init_repo(tmp_path)
+    (repo / "in-flight.py").write_text("print(1)\n", encoding="utf-8")
+    _git(repo, "add", "in-flight.py")
+    monkeypatch.chdir(repo)
+
+    rep = mod.Report()
+    mod._find_interpreter(rep, repo)  # 没有 .venv
+    mod._check_live_fire(rep, repo)  # 索引忙
+
+    verdicts = [v for v, _, _ in rep.rows]
+    assert verdicts == [mod.FIXABLE, mod.SKIP], f"这一形状里不许再出现 BLOCKED：{verdicts}"
+    assert rep.authorizing() == []
+    assert rep.exit_code() == mod.EXIT_FAIL
+    assert rep.exit_code() != mod.EXIT_BLOCKED, "exit 3 就是绕过许可证 —— 这一条是 R33(c) 的核心"
+
+
+def _canned_module_run(missing_module: bool):  # type: ignore[no-untyped-def]
+    """把 `_run` 换成罐头结果：pre_commit 探针对所有解释器都回"模块不存在"。"""
+
+    def fake_run(argv, cwd, env, timeout=300):  # type: ignore[no-untyped-def]
+        if "pre_commit" in " ".join(argv):
+            return subprocess.CompletedProcess(
+                list(argv),
+                1 if missing_module else 0,
+                "",
+                "No module named 'pre_commit'" if missing_module else "",
+            )
+        return subprocess.CompletedProcess(list(argv), 0, "", "")
+
+    return fake_run
+
+
+def test_absent_pre_commit_module_with_working_pip_is_fixable(tmp_path, monkeypatch) -> None:
+    """pip 用得上、只是没装 pre_commit ⇒ 本地可修（不授权），不是 BLOCKED。"""
+    mod = _load_check_hooks()
+    repo = _init_repo(tmp_path)
+    monkeypatch.setattr(mod, "_run", _canned_module_run(missing_module=True))
+    monkeypatch.setattr(mod, "_pip_usable", lambda root, interpreter: True)
+
+    rep = mod.Report()
+    mod._check_pre_commit_module(rep, repo, ".venv/Scripts/python.exe")
+
+    assert [v for v, _, _ in rep.rows] == [mod.FIXABLE]
+    assert rep.authorizing() == []
+    assert rep.exit_code() == mod.EXIT_FAIL
+    assert "pip install" in rep.rows[0][2], "同一行要给出装的方法"
+
+
+def test_uninstallable_pre_commit_module_is_still_authorizing(tmp_path, monkeypatch) -> None:
+    """连 `python -m pip` 都跑不起来 = 这台机器/这个环境装不出来，才是 R33(c) 保留的 BLOCKED。"""
+    mod = _load_check_hooks()
+    repo = _init_repo(tmp_path)
+    monkeypatch.setattr(mod, "_run", _canned_module_run(missing_module=True))
+    monkeypatch.setattr(mod, "_pip_usable", lambda root, interpreter: False)
+
+    rep = mod.Report()
+    mod._check_pre_commit_module(rep, repo, ".venv/Scripts/python.exe")
+
+    assert [v for v, _, _ in rep.rows] == [mod.BLOCKED]
+    assert rep.authorizing(), "授权集合只剩：没有 git / 没有 sh / 模块装不出来 / 超时"
+    assert rep.exit_code() == mod.EXIT_BLOCKED
+
+
+def test_fixable_never_prints_a_green_or_authorizing_verdict(tmp_path, monkeypatch, capsys) -> None:
+    """结论行：FIXABLE 既不能读成 GATE ACTIVE，也不能读成 GATE BLOCKED（那两句是许可证）。"""
+    mod = _load_check_hooks()
+    repo = _init_repo(tmp_path)
+    _git(repo, "config", "--local", "core.hooksPath", ".githooks")
+    monkeypatch.chdir(repo)
+
+    code = mod.main([str(CHECK_HOOKS)])
+    out = capsys.readouterr().out
+
+    assert code == mod.EXIT_FAIL
+    assert "GATE ACTIVE" not in out, "这个位置根本没有可跑的门禁，不许报绿灯"
+    assert "GATE BLOCKED" not in out, "GATE BLOCKED 那句话就是 --no-verify 的许可证"
+    assert "FIXABLE=1" in out
+    assert "python -m venv" in out, "运维要在结论里看到自己两条命令能修好的出路"
+    assert "不授权 --no-verify" in out
 
 
 def test_info_verdict_occupies_no_pass_slot(tmp_path, monkeypatch) -> None:

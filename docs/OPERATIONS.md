@@ -635,9 +635,20 @@ git config --local --get core.hooksPath          # 期望 .githooks
   `--list --show-scope` 里那条是 `local core.hookspath=.githooks`。
 * worktree 上真正会缺的是**另一样东西**：链接工作树里没有 `.venv`（venv 不随 checkout 走），
   于是包装挑不到解释器、走它 fail-closed 那一支 —— **响亮地 exit 1、每次提交都被拦死**，
-  不是静默放行。正确做法是在那个 worktree 里建 venv（或把 `core.hooksPath` 暂时留给主库那份
-  解释器路径的问题），而不是绕过钩子。`scripts/check_hooks.py` 会把这一条报成 `BLOCKED
-  interpreter`（机器缺失类，授权 `--no-verify` 但必须在提交信息里点名，见 10.4）。
+  不是静默放行。出路是两条命令，不是绕过钩子：
+  `python -m venv .venv` + `.venv/Scripts/python.exe -m pip install pre-commit`
+  （要整套开发依赖是 `pip install -e ".[dev]"`；其中 chromadb 在 Windows/3.12 装不上是 N64 的账，
+  与钩子无关 —— 包装只需要 `pre_commit` 这一个模块）。
+* **本小节先前有一句过度承诺，按 R33(c) 更正**：原文写"`scripts/check_hooks.py` 会把这一条报成
+  `BLOCKED interpreter`（机器缺失类，授权 `--no-verify`）"。两个分支都不是这个结论：
+  * 索引**干净**时：`interpreter` 记 `FIXABLE(local)`，同时 `live-fire` 会实弹调用包装、拿到 exit 1
+    ⇒ 那一格是 **FAIL**，而 FAIL 的优先级高于 BLOCKED ⇒ 真结论是 `GATE BROKEN` / **exit 1**；
+  * 索引**忙**时（每个人提交之前的正常形状）：`live-fire` 记 `SKIP(busy-index)`，于是过去确实只剩
+    `BLOCKED interpreter` ⇒ exit 3 ⇒ 自我签发绕过许可 —— 这一格现在被摘出授权集合，同一形状给
+    `FIXABLE` ⇒ **exit 1 / `GATE NOT RUNNABLE HERE`**。
+  分界（R33(c)）：**"这台机器没有 git / 没有 sh / 模块装不出来 / 探测超时"才授权 `--no-verify`；
+  "这个位置没人建 venv" 不授权** —— 后者两条命令就能自己补上，把它算成机器缺失等于让
+  "没人跑过 pip install" 变成绕过许可证。授权清单见 10.4。
 * 设了 `core.hooksPath` 之后，`.git/hooks/pre-commit`（`pre-commit install` 生成的那一份）就
   **失效**了：git 只执行 `core.hooksPath` 指向的目录里的钩子。那份生成脚本继续躺在盘上无害，
   但**"我跑过 `pre-commit install`"在新克隆上不等于有门禁** —— 门禁的开关只有上面这一条 local 配置。
@@ -672,13 +683,18 @@ git config --local --get core.hooksPath          # 期望 .githooks
 ```
 
 退出码与 9.2 同口径（0/1/2/3，**BLOCKED 绝不冒充绿灯**）：`0` = 门禁装着且跑得动；
-`1` = 有 FAIL（没设 `core.hooksPath`、包装没入库或索引模式不是 100755、包装字节坏了、
-`eol` 不是 lf、包装实弹跑出来是 `FatalError`/非零、守卫自己给不出结论）；
-`3` = 有 BLOCKED，**含义收窄为"本机缺东西/探测跑不到结论"**：PATH 上没有 git、没有 sh/bash、
-venv 解释器不在、venv 里没有 pre-commit 模块、子命令超时、读不到暂存区；
+`1` = 有 FAIL **或有 FIXABLE(本地可修)** —— 前者是没设 `core.hooksPath`、包装没入库或索引模式不是
+100755、包装字节坏了、`eol` 不是 lf、包装实弹跑出来是 `FatalError`/非零、守卫自己给不出结论；
+后者是**这个位置少一次本地安装**（没有 venv 解释器、或 venv 里没装 `pre_commit` 而 pip 用得上）。
+两者都是"去修"，都不许绕；
+`3` = 有 BLOCKED，含义在 R23 + R33(c) 之后只剩一句：**这台机器根本没有可用的东西，或缺到探测跑不到
+结论**：PATH 上没有 git、没有 sh/bash、`pre_commit` 模块缺失**且连 `python -m pip` 都跑不动**
+（装不出来）、子命令超时、读不到暂存区；
 `2` = 用法错误（它没有别的开关）。
-另外两类结论**不参与退出码、也永不授权 `--no-verify`**：`SKIP`（预期噪声，见 10.4 的
-`SKIP(busy-index)`）与 `INFO`（信息项，如 `ownership-hazard`，它两个分支都是陈述、不占判据计数）。
+另外三类结论**永不授权 `--no-verify`**：`FIXABLE(local)`（按 exit 1 那档退出，见上）、
+`SKIP`（预期噪声，见 10.4 的 `SKIP(busy-index)`）与 `INFO`（信息项，如 `ownership-hazard`，
+它两个分支都是陈述、不占判据计数）。小计行现在打六个数：
+`PASS / FAIL / FIXABLE / BLOCKED / SKIP / INFO`。
 判据分两层：`live-fire` 用**摘掉覆盖的父环境**按 git 的原样无参调用包装（少了注入这里就复现
 `FatalError`），并列出守卫集合（以 `.pre-commit-config.yaml` 为唯一事实，`tests/test_check_hooks.py`
 钉住不许缩小：ruff / end-of-file-fixer / trailing-whitespace / check-yaml / check-json / check-toml /
@@ -690,36 +706,47 @@ detect-private-key / check-added-large-files / bandit；`ruff-format` 在 manual
 `main-ci.yml` 的 job"，自己加一条 step 就是发明步骤。它是给运维的，不是给 CI 的判据。
 
 它是"门禁静默不在"的唯一探测器，所以它自己也得有测试 —— `tests/test_check_hooks.py`（R28）钉住
-四件今天只能靠人肉发现的事：新克隆没设 `core.hooksPath` 必须是 FAIL 而不是"可绕过"、包装删掉
+几件今天只能靠人肉发现的事：新克隆没设 `core.hooksPath` 必须是 FAIL 而不是"可绕过"、包装删掉
 注入行必须被 `wrapper-bytes` 抓住、`.pre-commit-config.yaml` 里提交路径上的守卫 id 集合不许缩小、
-以及索引忙只能记 SKIP（`rep.authorizing()` 必须为空）。跑法：
-`.venv/Scripts/python.exe -X utf8 -m pytest tests/test_check_hooks.py -q`（11 条、秒级、不联网）。
+索引忙只能记 SKIP（`rep.authorizing()` 必须为空），以及 R33(c) 那一族：解释器缺失、
+"模块没装但 pip 用得上"都必须记 `FIXABLE(local)`（`authorizing()` 为空、exit 1 而不是 3），
+只有"pip 也跑不动"才留在授权类里。跑法：
+`.venv/Scripts/python.exe -X utf8 -m pytest tests/test_check_hooks.py -q`（条数不写死，
+`--collect-only` 当场可见；秒级、不联网）。
 
 ### 10.4 `--no-verify` 现在是被禁止的，不是被默认的
 
 规则：**本仓每条提交都必须跑钩子。** Phase 3 之前"每条提交都 `--no-verify`"的批准（裁定 R12）
 随 N18 关闭一起作废。
 
-**只有 `scripts/check_hooks.py` 报 BLOCKED（exit 3）才授权绕过**，而 BLOCKED 的含义在评审 R23
-之后已经收窄成一句话：**这台机器缺东西，或缺到探测跑不到结论**。逐条列全，别自己扩：
+**只有 `scripts/check_hooks.py` 报 BLOCKED（exit 3）才授权绕过**，而 BLOCKED 的含义在评审 R23、
+R33(c) 之后已经收窄成一句话：**这台机器根本没有可用的东西，或缺到探测跑不到结论**。逐条列全，别自己扩：
 
-| 授权 `--no-verify` 的 BLOCKED（本机缺失类） | 为什么它算 |
+| 授权 `--no-verify` 的 BLOCKED（机器缺失类） | 为什么它算 |
 |---|---|
 | PATH 上没有 `git` | 无从判断，也没有可跑的钩子 |
 | PATH 上没有 `sh`/`bash` | 无法按 git 的方式实弹调用包装 |
-| venv 解释器三个候选都不在 | 包装这一支是 fail-closed：每次提交都被拦死，不是静默放行 |
-| venv 里没有 `pre_commit` 模块 | 同上，钩子跑不起来 |
+| `pre_commit` 模块缺失**且装不出来**（`python -m pip` 自己也跑不动） | 这个环境连安装的能力都没有，不是"没人装过" |
 | 子命令超时 / 读不到暂存区 / 探测本身非零 | 没有结论 —— 既不算红也不算绿 |
+
+**R33(c) 摘出去的两格**（它们以前在这一列里，是绕过授权面最后一次收窄）：
+"venv 解释器三个候选都不在"和"venv 里没装 pre-commit 模块"。这两条不是"这台机器不可用"，
+而是"**这个位置**少一次本地安装"——`python -m venv .venv` 加 `pip install pre-commit`
+就修好了（chromadb 装不上是 N64 的另一件事，与钩子无关）。现在它们记 `FIXABLE(local)`，
+按 exit 1 那一档退出、`authorizing()` 为空，**不是**绕过理由。
+"没有 git/sh" 与 "没人建 venv" 不是一类东西，把后者算进授权集合等于让"这条机器上没人跑过
+pip install"变成 `--no-verify` 的许可证。
 
 用与不用之外还要补一条：**用了就必须在提交信息里点名**"哪一条 BLOCKED、由
 `scripts/check_hooks.py` 当场报出"，让绕过在历史里可归因。不点名的 `--no-verify` 视为违规。
 
-**以下状态是预期噪声，不授权绕过**（这一族是 R23 修的那个洞：原来 `live-fire` 只要暂存区非空
+**以下状态是预期噪声或本地可修，不授权绕过**（这一族是 R23 修的那个洞：原来 `live-fire` 只要暂存区非空
 就记 BLOCKED，而任何人提交之前索引都是非空的 —— 正常路径于是能给自己签发绕过许可，
 同一轮还打印 "GATE ACTIVE"）：
 
 * `SKIP(busy-index)`：索引忙，自证脚本拒绝试跑（包装里的 ruff 带 `--fix`，会改写别人在途的文件）。
   这是**这条命令的权限边界**，不是门禁坏了。先提交或撤下暂存内容再跑它。
+* `FIXABLE(local)`：上面那两格（没 venv / 模块没装而 pip 用得上）。exit 1，出路是两条安装命令。
 * `INFO(ownership-hazard)`：不带覆盖时 git 到底认不认这个库 —— 两个分支都是陈述，不占判据计数。
 * `GATE BROKEN`（有 FAIL，exit 1）：门禁没在跑或被改坏了 —— 这是**去修文件**的信号，
   更不是绕过的理由。
