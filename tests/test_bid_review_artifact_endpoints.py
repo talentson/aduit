@@ -18,7 +18,9 @@ R1（Phase 1 Task 3 的教训，逐字沿用）：`import app.infrastructure.bid
 """
 from __future__ import annotations
 
+import json
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 from fastapi.testclient import TestClient
@@ -496,3 +498,244 @@ async def test_delete_permission_was_not_loosened(
     ok = client.delete(f"{BR}/records/rec-20261020000888", headers=auth_headers)
     assert ok.status_code == 200, ok.text[:200]
     assert await _fetch_row("full_review", "rec-20261020000888") is None
+
+
+# ═══════════ 工作项 4：report 接线 + 真分页 + 下载字节一致（交付物） ═══════════
+
+
+def _legacy_download_reference(report_id: str, report: dict) -> tuple[bytes, str]:
+    """改造**前**的 `download_report` 正文逻辑，逐字抄自 `git show ae3e02f:app/api/bid_review.py`。
+
+    那份实现今天长这样（原文见 task-5b-report.md 的工作项 4 一节）::
+
+        report = _reports.get(report_id, {…})
+        title = report.get("title", f"审查报告-{report_id}")
+        content = report.get("content") or report.get("summary") or ""
+        if isinstance(content, (dict, list)):
+            content = json.dumps(content, ensure_ascii=False, indent=2)
+        elif not isinstance(content, str):
+            content = str(content)
+        filename = f"{title}.txt"
+        encoded_filename = quote(filename)
+        return Response(content=content, media_type="text/plain; charset=utf-8",
+                        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{encoded_filename}"})
+
+    这里只把返回值换成 `(正文字节, Content-Disposition)`，其余一字不动 ——
+    它就是"改造前"那一边，用来跟现在的 HTTP 响应做逐字节对照。
+    """
+    title = report.get("title", f"审查报告-{report_id}")
+    content = report.get("content") or report.get("summary") or ""
+    if isinstance(content, (dict, list)):
+        content = json.dumps(content, ensure_ascii=False, indent=2)
+    elif not isinstance(content, str):
+        content = str(content)
+    encoded_filename = quote(f"{title}.txt")
+    return content.encode("utf-8"), f"attachment; filename*=UTF-8''{encoded_filename}"
+
+
+# 至少两条报告形状（这里给六条，成本几乎为零）：中文正文、dict 正文、只有 summary、
+# list 正文、非字符串正文、标题里有需要百分号编码的字符与空格。
+DOWNLOAD_SHAPES: list[dict[str, Any]] = [
+    {"title": "市政道路工程审查报告", "content": "一、围标串标\nIP 相同的投标人：A、B\n金额：1,234,567.89 元\n"},
+    {"title": "结构化正文", "content": {"findings": [{"type": "same_ip", "bidders": ["A公司", "B公司"]}], "note": "中文"}},
+    {"title": "只有摘要的报告", "summary": "本项目共发现 3 条疑点，未见定性证据。"},
+    {"title": "列表正文", "content": [{"a": 1}, {"b": "貳"}]},
+    {"title": "非字符串正文", "content": 12345},
+    {"title": "异常 名称/空格 &符号.txt", "content": "标题里的字符要按 RFC 5987 编码"},
+]
+
+
+async def test_download_bytes_match_the_pre_migration_renderer(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """**下载字节一致**（附注四件事之一）：同一个 payload → 同一串字节 + 同一个文件名头。
+
+    判据不是"能下载"，而是与改造前的实现逐字节相等：改造前存进 dict 的就是 POST 的响应体，
+    所以这里拿 POST 响应当"改造前的 payload"，与本用例里那份 `_legacy_download_reference`
+    对照（那份是按 `ae3e02f` 的实现抄写的）。
+    """
+    for shape in DOWNLOAD_SHAPES:
+        body = {**shape, "status": "completed"}
+        r = client.post(f"{BR}/reports", json=body, headers=auth_headers)
+        assert r.status_code == 200, f"{shape['title']}: {r.status_code} {r.text[:200]}"
+        created = r.json()["data"]
+        report_id = created["id"]
+
+        expected_bytes, expected_cd = _legacy_download_reference(report_id, created)
+        d = client.get(f"{BR}/reports/{report_id}/download", headers=auth_headers)
+        assert d.status_code == 200, d.text[:200]
+        assert d.content == expected_bytes, (
+            f"下载正文与改造前不一致（形状={shape['title']}）：\n"
+            f"  实际 {d.content[:120]!r}\n  参照 {expected_bytes[:120]!r}"
+        )
+        assert d.headers["content-disposition"] == expected_cd, (
+            f"Content-Disposition 变了（形状={shape['title']}）：{d.headers['content-disposition']!r}"
+            f" != {expected_cd!r}"
+        )
+        assert d.headers["content-type"].startswith("text/plain")
+
+
+async def test_report_list_slices_for_real(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """真分页（改前收了 `page/page_size` 却返回未切片的全量）：25 条 → 20/5/空，total 恒 25。"""
+    refs = [f"rpt-202610200000{i:02d}" for i in range(1, 26)]
+    async with get_container().database().transaction() as session:
+        for ref in refs:
+            await save_artifact(
+                session,
+                kind="report",
+                ref_id=ref,
+                title=f"播种报告 {ref}",
+                payload={"id": ref, "status": "completed", "content": f"正文 {ref}", "summary": ""},
+            )
+
+    pages: list[set[str]] = []
+    for page in (1, 2, 3):
+        r = client.get(
+            f"{BR}/reports", params={"page": page, "page_size": 20}, headers=auth_headers
+        )
+        assert r.status_code == 200, r.text[:200]
+        data = r.json()["data"]
+        assert set(data) == {"items", "total", "page", "page_size"}, (
+            f"列表响应的外层契约多了/少了键: {sorted(set(data))}"
+        )
+        assert data["total"] == 25, f"total 不是全量条数: {data['total']}"
+        assert data["page"] == page and data["page_size"] == 20
+        pages.append({i["id"] for i in data["items"]})
+
+    assert [len(p) for p in pages] == [20, 5, 0], f"未切片 / 回绕 / 页长不对: {[len(p) for p in pages]}"
+    assert len(pages[0] | pages[1]) == 25, "两页句柄不相交"
+
+
+async def test_report_creation_refused_by_the_gate_writes_no_row(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """门禁拒了就必须**一行都没写**：列不出来、也下载不到（与改前的 dict 语义同源）。
+
+    `create_report` 的依赖这次从 `get_db` 换成 `get_db_transaction`（写要能提交），
+    所以"409 之后事务回滚"这件事必须实测，不能只靠读代码认定。
+    """
+    import uuid as _uuid
+
+    from app.infrastructure.models import Project
+
+    pid = str(_uuid.uuid4())
+    async with get_container().database().transaction() as session:
+        session.add(
+            Project(
+                id=pid,
+                name="门禁拦截的工程",
+                created_by=str(_uuid.uuid4()),
+            )
+        )
+    blocked = client.post(
+        f"{BR}/collusion/records",
+        json={
+            "project_id": pid,
+            "issue": "未复核的高危串标结论",
+            "severity": "high",
+            "title": "这条应当拦住报告",
+        },
+        headers=auth_headers,
+    )
+    assert blocked.status_code == 200, blocked.text[:300]
+
+    before = client.get(f"{BR}/reports", headers=auth_headers).json()["data"]["total"]
+    r = client.post(
+        f"{BR}/reports",
+        json={"project_id": pid, "title": "被门禁拒掉的报告", "content": "不该出现的正文"},
+        headers=auth_headers,
+    )
+    assert r.status_code == 409, f"门禁没拦住: {r.status_code} {r.text[:200]}"
+    after = client.get(f"{BR}/reports", headers=auth_headers).json()["data"]["total"]
+    assert after == before, "被拒的报告仍然进了列表（写发生在门禁之前，或回滚没生效）"
+
+    listed = client.get(
+        f"{BR}/reports", params={"page_size": 100}, headers=auth_headers
+    ).json()["data"]["items"]
+    assert all("不该出现的正文" not in (i.get("content") or "") for i in listed)
+
+
+async def test_report_downloaded_after_the_container_is_rebuilt(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """同一份报告在**容器重建**之后下载回来的字节与第一次一致（产物在盘上，不在 RAM）。
+
+    `reset_container()` 是 `client` fixture 层面能做到的"重启等价物"（丢容器与引擎，
+    再用同一个 `DATABASE_URL` 新建一套，临时 sqlite 文件不动）。真正"进程死了"的证明
+    是另一条 `@pytest.mark.slow` 用例（起子进程写、另起子进程读），见工作项 5。
+    """
+    from app.core.container import reset_container
+    from app.main import create_app
+
+    r = client.post(
+        f"{BR}/reports",
+        json={"title": "重建前后必须一致", "content": "正文：IP 相同的投标人 3 组\n"},
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text[:200]
+    report_id = r.json()["data"]["id"]
+    before = client.get(f"{BR}/reports/{report_id}/download", headers=auth_headers)
+    assert before.status_code == 200
+    assert before.content == "正文：IP 相同的投标人 3 组\n".encode()
+
+    reset_container()
+
+    with TestClient(create_app()) as second:
+        again = second.get(f"{BR}/reports/{report_id}/download", headers=auth_headers)
+        assert again.status_code == 200, again.text[:200]
+        assert again.content == before.content, "重建容器后下载到的不是同一份正文"
+        listed = second.get(f"{BR}/reports", headers=auth_headers).json()["data"]
+        assert report_id in {i["id"] for i in listed["items"]}, "重建容器后列表里找不到这份报告"
+        assert listed["total"] >= 1
+
+
+async def test_report_delete_hard_removes_the_row_and_keeps_the_fallback_shape(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """删除报告 = 硬删行；删完 GET/下载回到迁移前那份兜底体（形状不变，但正文真的没了）。"""
+    r = client.post(
+        f"{BR}/reports", json={"title": "会被删掉", "content": "这段不该留下"}, headers=auth_headers
+    )
+    report_id = r.json()["data"]["id"]
+
+    d = client.delete(f"{BR}/reports/{report_id}", headers=auth_headers)
+    assert d.status_code == 200, d.text[:200]
+    assert d.json()["data"] == {"id": report_id, "deleted": True}
+    assert await _fetch_row("report", report_id) is None, "报告行还在库里"
+
+    after = client.get(f"{BR}/reports/{report_id}", headers=auth_headers)
+    assert after.status_code == 200
+    assert after.json()["data"] == {
+        "id": report_id,
+        "status": "unknown",
+        "content": "",
+        "summary": "",
+    }, "GET 兜底体与迁移前不一致"
+    dl = client.get(f"{BR}/reports/{report_id}/download", headers=auth_headers)
+    assert dl.status_code == 200
+    assert dl.content == b"", "删掉的报告还能下载出正文"
+    assert dl.headers["content-disposition"].endswith(
+        f"{quote(f'审查报告-{report_id}.txt')}"
+    ), "下载文件名头与迁移前的兜底形状不一致"
+
+
+async def test_report_payload_keeps_the_handle_the_client_holds(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """body 里自带 `id` 时，响应与库里的 payload 都**不能**被行主键换掉（5A 的 setdefault 裁定）。
+
+    迁移前是 `_reports[report_id] = report`（`report["id"]` 可以被 body 覆盖成别的值），
+    今天必须还是这个形状：`payload_of()` 只在该 payload 自己没有 `id` 时才补 ref_id。
+    """
+    r = client.post(
+        f"{BR}/reports",
+        json={"id": "rpt-业务方给的编号", "title": "句柄对照", "content": "正文"},
+        headers=auth_headers,
+    )
+    assert r.status_code == 200
+    created = r.json()["data"]
+    assert created["id"] == "rpt-业务方给的编号", "响应里的 id 被换掉了"
+    got = client.get(f"{BR}/reports/{created['id']}", headers=auth_headers)
+    assert got.json()["data"]["id"] == "rpt-业务方给的编号"

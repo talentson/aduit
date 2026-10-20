@@ -12,15 +12,17 @@
     原先承载这三类结论的三个模块级 dict 已整体删除 —— 读路径都来自数据库后，
     留一份"写了不读"的缓存只会让人误判状态。
   - Phase 2 Task 5B 正在把剩下的过程产物逐类落库（表 `bid_review_artifacts`，
-    唯一读写口 `app/services/bid_artifact_service.py`）。已搬的三类：
+    唯一读写口 `app/services/bid_artifact_service.py`）。已搬的四类：
     **合规检查结果**（`/compliance/check` 的结果 + `/compliance/results` 的列表）、
     **上传文档元数据**（并新增读取端点 `GET /bid-review/documents/{doc_id}` ——
     那份元数据历史上**只写不读**，用户上传后完全取不回来）、
-    **全流程审查记录**（`/full-review/records*` 与 `/records*` 的读写删）。
+    **全流程审查记录**（`/full-review/records*` 与 `/records*` 的读写删）、
+    **审查报告**（`/reports*` 的列表/登记/取回/下载/删除；列表改为真分页，
+    下载字节与迁移前逐字一致，见 `_report_download_response`）。
     `POST /records` 过去铸一个 `rec-` 句柄返回却哪儿都不写（幽灵记录），现在写进
     `full_review` 并保留句柄，回归用例钉"返回的句柄必须能 GET 到"。
-    仍未搬的两类（审查报告、投标文档批次）各自仍是本文件的模块级 dict，
-    由 5B 的后续工作项接手。
+    仍未搬的一类（投标文档批次的批量分析结果）仍是本文件的模块级 dict，
+    由 5B 的最后一个工作项接手。
   - 来源标记（R6）：本模块全部结论出自规则引擎，落库时恒为
     source="rule_engine" / llm_provider="none"，绝不伪造成 llm/hybrid/mock。
 
@@ -41,22 +43,27 @@
     今天的行为，免得后来人以为已全覆盖）。其余读路由同样维持原状，扩面属 Phase 3。
 
 文书产出与门禁（Phase 1 Task 5 修复轮 2 / FIX2-3，评审 Important #7）:
-  - `POST /bid-review/reports`（:961-1005）是一个**文书产出方**：它登记的东西会被
-    `GET /bid-review/reports/{id}/download`（:1018-1041）当作"审查报告.txt"发给使用者，
+  - `POST /bid-review/reports` 是一个**文书产出方**：它登记的东西会被
+    `GET /bid-review/reports/{id}/download` 当作"审查报告.txt"发给使用者，
     带 `status="completed"` 的对外形状，而 Task 5 的门禁过去完全看不见它。
     现在请求体带 `project_id` 时先认项目（不存在即 404）、再过
     `app/services/report_gate.py::assert_reportable`（未复核高危结论即 409），
-    被拒不写进 `_reports`。
+    **被拒不写进 `bid_review_artifacts`**（写发生在门禁之后，409/404 时事务回滚，
+    所以既列不出来也下载不到 —— 有用例钉住）。
   - 仍**没有**被门禁覆盖的两件事，记在 docs/KNOWN_GAPS.md N55，不臆造门禁：
-    请求体不带 `project_id` 时（没有可判断的归档键）与这份"报告"整体是调用方自报
-    文本、进程内存态、重启即丢（本模块 docstring 的"未迁移"清单）。
+    请求体不带 `project_id` 时（没有可判断的归档键）与这份"报告"整体是调用方自报的文本。
+    （Phase 2 Task 5B 改的是"存在哪儿"：报告现在是一行产物，不再随进程消失；
+    N55 里"重启即丢"那半句已不成立，台账在同一工作项里更新。）
+  - 行号会漂，所以本文件不再用 `:NNN` 指代自身位置，一律写路由名或函数名。
 """
 from __future__ import annotations
 
 import asyncio
+import json
 import weakref
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import (
     APIRouter,
@@ -85,6 +92,7 @@ from app.infrastructure.bid_models import (
     KIND_COMPLIANCE_RESULT,
     KIND_DOCUMENT,
     KIND_FULL_REVIEW,
+    KIND_REPORT,
 )
 from app.infrastructure.models import Project
 from app.services.bid_artifact_service import (
@@ -1123,8 +1131,6 @@ async def delete_record(
 
 # ─── 报告 ───
 
-_reports: dict[str, dict] = {}
-
 
 @router.get("/reports")
 async def list_reports(
@@ -1132,9 +1138,17 @@ async def list_reports(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
 ):
-    items = list(_reports.values())
-    return _ok(items=items, total=len(items), page=page, page_size=page_size)
+    """审查报告列表（读 `bid_review_artifacts`，kind=report，Phase 2 Task 5B）。
+
+    **真分页**（brief 点名的第二处既有缺陷）：改前这条端点收了 `page/page_size`
+    却返回未切片的全量 —— "我只拿到最近一页"与"一共就这么些"在响应里长得一模一样。
+    现在 `items` 是切过的本页，`total` 是服务层单独 `count()` 的全量条数，
+    越界页回空列表而不是回绕。对外那四个键 `items,total,page,page_size` 的形状不变。
+    """
+    rows, total = await list_artifacts(session, kind=KIND_REPORT, page=page, page_size=page_size)
+    return _ok(items=[payload_of(row) for row in rows], total=total, page=page, page_size=page_size)
 
 
 @router.post("/reports")
@@ -1142,27 +1156,31 @@ async def create_report(
     request: Request,
     body: dict = Body(default_factory=dict),
     user: dict = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_db_transaction),
 ):
-    """登记一份招投标审查报告（**内存态**，见下面的说明）。
+    """登记一份招投标审查报告，写入 `bid_review_artifacts`（kind=report）。
 
     FIX2-3（评审 Important #7）：这是一个**文书产出方** —— 它给出的东西会被
-    `GET /bid-review/reports/{id}/download`（本文件 :978-1001）当作
-    "审查报告.txt" 发给使用者，标题与 `status="completed"` 都是对外文书的形状，
-    而 Task 5 的门禁从来看不见这条路（评审 [proved]）。现在：请求体里带了
-    `project_id` 就**先认项目、再过门禁**，与 `app/api/report_v2.py` 的
-    `POST /` 同一口径（凭空的句柄不能当免门禁通行证用，见 FIX2-1 / N54）；
-    被拒不写 `_reports`，所以既列不出来也下载不到。
+    `GET /bid-review/reports/{id}/download` 当作"审查报告.txt"发给使用者，
+    标题与 `status="completed"` 都是对外文书的形状，而 Task 5 的门禁从来看不见这条路
+    （评审 [proved]）。现在：请求体里带了 `project_id` 就**先认项目、再过门禁**，
+    与 `app/api/report_v2.py` 的 `POST /` 同一口径（凭空的句柄不能当免门禁通行证用，
+    见 FIX2-1 / N54）；**被拒不写库**（409/404 都在写之前抛出，事务回滚），
+    所以既列不出来也下载不到 —— 这一条与迁移前一样，并有回归用例钉住。
 
-    两件如实的局限（都记在 docs/KNOWN_GAPS.md N55，本轮**不**臆造门禁）：
-    * 请求体里**没有** `project_id` 时这份文书照旧产出 —— 这一列今天承载项目句柄
-      的方式只有这一处（前端表单 `frontend/src/modules/bid-review/pages/Reports.tsx`
-      的 `project_id` 项是必填，但 API 本身不强制），无句柄就无从判断，
-      拦住它属于猜测而不是审计（与门禁"空白句柄放行"同一条口径）。
-    * 这一份"报告"整体是**调用方自报的文本**（`{**body}` 原样入库到进程内存），
-      服务端不汇总任何数据；重启即丢失，也没有 `reports` 表那样的落库行
-      （模块 docstring：本步未迁移的内存态存储）。真正的解是按证据/底稿建门禁
-      —— 文书正文读的是 `evidences`/`work_papers`（N52），属 Phase 2。
+    依赖从 `get_db` 改成 `get_db_transaction` 是这次迁移的必要条件，不是顺手改：
+    旧实现把 dict 赋值放在门禁之后，而门禁只读不写；换成落库之后，写必须发生在
+    一个会提交的事务里（服务层只 `flush()` 不 `commit()`，提交权属于调用方）。
+
+    两件如实的局限（口径见 docs/KNOWN_GAPS.md N55，本轮**不**臆造门禁）：
+    * 请求体里**没有** `project_id` 时这份文书照旧产出 —— 这一列承载项目句柄的方式
+      只有这一处（前端表单 `frontend/src/modules/bid-review/pages/Reports.tsx` 的
+      `project_id` 项是必填，但 API 本身不强制），无句柄就无从判断，拦住它属于猜测
+      而不是审计（与门禁"空白句柄放行"同一条口径）。这一支会打 warning。
+    * 这一份"报告"整体仍是**调用方自报的文本**（`{**body}` 原样入库），服务端不汇总
+      任何数据。变的是"重启即丢"那一半：现在它是一行 `bid_review_artifacts`，
+      重启后仍可列表、仍可下载、仍可按句柄删除。真正的解是按证据/底稿建门禁
+      —— 文书正文读的是 `evidences`/`work_papers`（N52），属后续任务。
     """
     declared_project_id = str(body.get("project_id") or "").strip()
     if declared_project_id:
@@ -1180,7 +1198,17 @@ async def create_report(
         )
     report_id = f"rpt-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
     report = {"id": report_id, "status": "completed", "created_at": datetime.utcnow().isoformat() + "Z", **body}
-    _reports[report_id] = report
+    await save_artifact(
+        session,
+        kind=KIND_REPORT,
+        ref_id=report_id,
+        title=_record_title(report, report_id),
+        payload=report,
+        project_id=declared_project_id or None,
+        project_name=str(body.get("project_name") or "").strip(),
+        status=str(report.get("status") or "completed"),
+        user_id=user.get("id"),
+    )
     return _ok(**report)
 
 
@@ -1189,26 +1217,33 @@ async def get_report(
     request: Request,
     report_id: str = FPath(...),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
 ):
-    return _ok(**_reports.get(report_id, {"id": report_id, "status": "unknown", "content": "", "summary": ""}))
+    """按句柄取回一份报告；查不到回历史的兜底体（形状与迁移前逐字一致）。"""
+    row = await get_artifact(session, kind=KIND_REPORT, ref_id=report_id)
+    if row is None:
+        return _ok(id=report_id, status="unknown", content="", summary="")
+    return _ok(**payload_of(row))
 
 
-@router.get("/reports/{report_id}/download", summary="下载招投标审查报告")
-async def download_report(
-    request: Request,
-    report_id: str = FPath(...),
-    user: dict = Depends(get_current_user),
-):
-    report = _reports.get(report_id, {"id": report_id, "status": "unknown", "content": "", "summary": "", "title": f"审查报告-{report_id}"})
+def _report_download_response(report_id: str, report: dict) -> Response:
+    """把一份报告渲染成"审查报告.txt"的下载响应（迁移前后同一份实现，逐字照搬）。
+
+    这段逻辑本任务**只换了数据来源**（进程 dict → `bid_review_artifacts` 的一行），
+    字节层的判据是"同一个 payload → 同一串正文 + 同一个 `Content-Disposition`"：
+    `content` 为空才退 `summary`、dict/list 走 `json.dumps(ensure_ascii=False, indent=2)`、
+    非字符串走 `str()`、文件名 `f"{title}.txt"` 经 `quote()` 后放进
+    `filename*=UTF-8''…`。对照用例
+    `test_download_bytes_match_the_pre_migration_renderer` 把改前的实现原样抄了一份当参照，
+    覆盖 字符串 / dict / 只有 summary / 非字符串 四种报告形状，而不是只断"能下载"。
+    """
     title = report.get("title", f"审查报告-{report_id}")
     content = report.get("content") or report.get("summary") or ""
-    import json
     if isinstance(content, (dict, list)):
         content = json.dumps(content, ensure_ascii=False, indent=2)
     elif not isinstance(content, str):
         content = str(content)
     filename = f"{title}.txt"
-    from urllib.parse import quote
     encoded_filename = quote(filename)
     return Response(
         content=content,
@@ -1219,13 +1254,48 @@ async def download_report(
     )
 
 
+@router.get("/reports/{report_id}/download", summary="下载招投标审查报告")
+async def download_report(
+    request: Request,
+    report_id: str = FPath(...),
+    user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+):
+    """下载"审查报告.txt"。这份产物是**交付物**，也是本任务存在的原因（重启不再丢正文）。"""
+    row = await get_artifact(session, kind=KIND_REPORT, ref_id=report_id)
+    if row is None:
+        report = {
+            "id": report_id,
+            "status": "unknown",
+            "content": "",
+            "summary": "",
+            "title": f"审查报告-{report_id}",
+        }
+    else:
+        report = payload_of(row)
+    return _report_download_response(report_id, report)
+
+
 @router.delete("/reports/{report_id}")
 async def delete_report(
     request: Request,
     report_id: str = FPath(...),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_transaction),
 ):
-    _reports.pop(report_id, None)
+    """删除一份报告 = `delete_artifact` 的**硬删行**（返回 0/1，不是标记，见 N43 的账）。
+
+    鉴权与迁移前一致（这条今天就是"只要登录"），本任务**没有**放宽它，也没有顺手收紧；
+    响应形状 `{id, deleted: true}` 逐字保留，包括删不存在的句柄也回 200 的幂等语义
+    （旧 dict 的 `pop(…, None)` 就是这个形状）。0 行受影响时打 warning 留痕。
+    """
+    deleted = await delete_artifact(session, kind=KIND_REPORT, ref_id=report_id)
+    if not deleted:
+        logger.warning(
+            "审查报告按句柄删除时库里没有这一行（0 行受影响）: ref_id=%s user=%s",
+            report_id,
+            user.get("id"),
+        )
     return _ok(id=report_id, deleted=True)
 
 
