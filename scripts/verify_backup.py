@@ -227,7 +227,7 @@ def _check_nas(nas_dir: Path, entries: list[ManifestEntry], manifest_usable: boo
     if not exists:
         mount_hint = (
             f"缺的前置：NAS 未挂载（判定只按路径存在性，不按 `net use` 的 GBK 文本）。"
-            f"挂载命令（占位，口令绝不入库/入输出）：net use Z: \\\\\\\\NAS-HOST\\\\audit-backup "
+            f"挂载命令（占位，口令绝不入库/入输出）：net use Z: \\\\NAS-HOST\\audit-backup "
             f"/user:<账号> <口令：当场输入，不落任何文件>；挂好后加 --nas-dir Z:/{root.name} 重跑"
         )
         return Check(NAS_CHECK_NAME, "BLOCKED", f"第三副本目录不存在：{nas_dir} —— {mount_hint}")
