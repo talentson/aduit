@@ -140,9 +140,13 @@ python -c "import secrets; print(secrets.token_urlsafe(43))"
 - 离线校验：`python scripts/verify_audit_chain.py`
   - 退出码 `0` = 链连续且逐行 HMAC 对得上
   - 退出码 `1` = 有行被改过/删过，输出点名断裂的 `seq`（含 `seq` 空洞 = 尾部被删后重写）
+  - 退出码 `2` = **验不了**（`EXIT_CANNOT_VERIFY`：连不上库、表不存在等）。这一态和
+    `1` 的区别是"结论没取到"而不是"链坏了"，运维读数时千万别把它并到"链是好的"里
   - 退出码 `3` = 表是空的。**没有轨迹不等于合规**；确认是全新部署才用 `--allow-empty`
   - 全部行 HMAC 失败而链号连续时，输出提示"可能是密钥轮换"（`reason=suspected_key_change`），
     但这只是推断：逐行改写全部内容也会是这个形状（KNOWN_GAPS.md N49）
+  - 与 `scripts/prove_pg_readiness.py` 的退出码**不是同一套**（那个没有 2，连不上 PG 走 1），
+    两张表并排写在 8.4，别记串。
 - ⚠️ 本段过去写作"自动哈希链校验(R116 已验证)"：那条指的是 `app/security/audit.py`
   里的实现，而它的 `AuditLogger.default()` 用 `secret=""`、`verify_hash_chain`
   在全仓 0 调用点 —— 等于从未生效（KNOWN_GAPS.md N45）。上面这条才是现在真的在跑的路径。
@@ -319,6 +323,15 @@ export PROVE_PG_DATABASE_URL="postgresql+asyncpg://audit_test:$(tr -d '\r\n' < "
 ```
 
 退出码：`0` 全 PASS / `1` 有 FAIL / `3` 有 BLOCKED（**不是绿灯**）/ `4` 没有目标库或不是 PG。
+**本脚本没有 2 这一态**："连不上 PG"走 FAIL=1（实测：端口写成没人听的 5439 → `pg_reachable` FAIL、
+exit 1，见下面那段），**不是**静默跳过。别和 `scripts/verify_audit_chain.py` 的口径混读，
+那个脚本的 `2` 是 `EXIT_CANNOT_VERIFY`（连不上库 / 表不存在），两边的数字不是同一套：
+
+| 命令 | 0 | 1 | 2 | 3 | 4 |
+|------|---|---|---|---|---|
+| `scripts/prove_pg_readiness.py` | 全 PASS | 有 FAIL（含连不上 PG） | ——（没有这一态） | 有 BLOCKED、无 FAIL | 没给库地址 / 给的不是 PG |
+| `scripts/verify_audit_chain.py` | 链完整 | 链断/被改（点名 seq） | 验不了（连不上、表不存在） | 表是空的，无轨迹可验 | ——（没有这一态） |
+
 Task 6A 交出去时注定是 `3`：F 组（链的空洞与并发）归 6B。读法上有一处取样口径要知道：
 每条 alembic 项的 detail 只取合并输出的**最后一行**（脚本里的 `_tail(proc, 1)`），
 所以 `alembic_check(N72)` 显示的是最后那条 INFO 而不是 `No new upgrade operations detected.` ——
@@ -340,12 +353,26 @@ Task 6A 交出去时注定是 `3`：F 组（链的空洞与并发）归 6B。读
   把 `audit_events.seq` 的 SERIAL 默认值与序列摘掉了 —— 实测 psql：
   `column_default` 为空、`pg_get_serial_sequence('audit_events','seq')` 返回 NULL、
   `information_schema.sequences` 里 `audit_events%` 剩 0 条），只剩 `query_stats_id_seq`；
-* `domain_table_count` 从 17 → **18**（新增 `audit_seq_counter`），下限 15 不变；
+* `domain_table_count` 从 17 → **18**（新增 `audit_seq_counter`）—— 修复轮 1 起这一项已经
+  **改名并换判据**：`domain_table_count`（`>= 15`）→ `domain_table_set`（与
+  `Base.metadata` ∪ `alembic/migration_only.py` 登记表**集合相等**）。理由：15 这个下限在
+  实测 18 张的库上有余量，"链上某张表整体失踪"照样能绿。真实对照（一次性库 `fix6a_prove`，
+  手工 drop 掉 `audit_seq_counter` 与 `query_stats` 之后）：
+  `alembic_version_at_head` 仍 PASS、`domain_table_set` FAIL 并点名
+  `失踪 ['audit_seq_counter', 'query_stats']`（库里 16 张 ≥ 旧下限 15，旧判据会绿）。
+  0 张必红的静默回滚探针保留。
+* 新增 `alembic_version_at_head`：docstring 从 6A 起就承诺的"`alembic_version` 等于
+  `alembic heads`"那一条，修复轮 1 才真的实现（不实现的承诺已删掉，现在是断言）。
 * 原先两条 BLOCKED（`chain_rollback_leaves_no_seq_gap(N46)`、
   `chain_concurrent_writes_verify_ok`）现在是真跑真判的 PASS，全量小计
-  `PASS=17 FAIL=0 BLOCKED=0`、**exit 0**（改前是 `PASS=15 FAIL=0 BLOCKED=2`、exit 3）。
+  `PASS=17 FAIL=0 BLOCKED=0`、**exit 0**（改前是 `PASS=15 FAIL=0 BLOCKED=2`、exit 3）；
+  修复轮 1 把 C 组那两项换/加进去之后实测 **`PASS=18 FAIL=0 BLOCKED=0` / exit 0**
+  （17 张受管模型表 + 迁移专属的 `query_stats`，`domain_table_count` 是被 `domain_table_set`
+  **替换**而不是新增，所以总数从 17 只 +1）。
   F1 无残迹（外层事务回滚，实测库内行数 `8 → 8`），F2 要 8 个事务真并发提交，
   所以与 B 组一样受 `--allow-destructive` 管；不给旗标时 F2 仍是 BLOCKED（不是 skip）。
+* 读法：从修复轮 1 起**每一行都跟着打命令/来源**（旧版只在非 PASS 时打），
+  所以读输出不需要再猜某一项是怎么来的。
 
 链本身在 PG 上的并发/回滚行为还有一批 pytest 用例（`tests/test_chain_concurrency.py`），
 它们靠第三个变量找目标库，**同样只许指向一次性库**：

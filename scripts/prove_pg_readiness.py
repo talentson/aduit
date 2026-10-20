@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""一条命令复现"PG 真的就绪"的全部证据（Phase 2 Task 6A 工作项 3）.
+"""一条命令复现"PG 真的就绪"的全部证据（Phase 2 Task 6）.
 
 这个脚本存在的理由是本任务的主题：**不许再用推理代替实测**。
 Phase 1 全程在 SQLite 上验证，`docker-compose.prod.yml` 与 CI 里写了
@@ -8,26 +8,42 @@ Phase 1 全程在 SQLite 上验证，`docker-compose.prod.yml` 与 CI 里写了
 整个 schema 被回滚，因为 `run_async_migrations()` 没 commit —— 已由 `0e45299` 修），
 所以这里每一项都要**打出命令与真实结果**，任何一项 FAIL/BLOCKED 都非零退出。
 
-覆盖范围（6A 交付骨架 + 迁移全流程 + 索引存在性 + FK 三例；6B 把 F 组从 BLOCKED 填成实测）：
+覆盖范围（6A 交付骨架 + 迁移全流程 + 索引存在性 + FK 三例；6B 把 F 组从 BLOCKED 填成实测；
+修复轮 1 补上 C 组的 head 断言与集合相等判据）：
 
     A 连得上 PG            select version()
     B 迁移全流程           upgrade head → downgrade base → upgrade head → alembic check
                            （`--allow-destructive` 才会跑，因为这三步会 drop 目标库的 schema）
-    C schema 真的落库       域表数 >= 15 且 alembic_version 等于 `alembic heads`（静默回滚的探针）
+    C schema 真的落库       两条：`alembic_version_at_head`（库里的 stamp 必须等于
+                           `alembic heads` 的**唯一** head）与 `domain_table_set`
+                           （public 下的表必须与 `Base.metadata` ∪ 迁移专属登记表**集合相等**）。
+                           判据从"域表 >= 15"改成集合相等是因为 15 这个下限实测有 18 张余量，
+                           "链上某张表整体失踪"照样能绿；0 张必红那条静默回滚探针保留。
     D PG 专属对象真存在     ix_knowledge_title_trgm / ix_knowledge_search_vector /
                            ix_query_stats_created + pg_trgm / unaccent 扩展
                            （"只在 PG 有意义"的清单在 SQLite 上会被静默忽略，这是最容易骗人的地方）
     E FK 三例（N54/N42）    reports.project_id 凭空值必须被拒；audit_findings 必须**没有** FK
                            且凭空值必须被接受；全库 FK 约束数必须等于 7
-    F 链的并发与空洞（N46） 6B 交付：回滚不留洞（无残迹，不需旗标）+ 8 路并发写链
+    F 链的并发与空洞（N46） 回滚不留洞（无残迹，不需旗标）+ 8 路并发写链
                            （要真并发提交，跟 B 组一样受 --allow-destructive 管）
 
-退出码（三态必须可区分，理由同 `scripts/verify_audit_chain.py` 的 R9 裁定）：
+退出码（三态必须可区分，理由同 `scripts/verify_audit_chain.py` 的 R9 裁定）。
+**两个脚本的口径不一样，别混着读**（修复轮 1 的账：派发里说过"2 = 连不上"，
+那个 2 其实是 `verify_audit_chain.py` 的 `EXIT_CANNOT_VERIFY`，本脚本根本没有 2 这一态）：
 
-    0 = 全部 PASS
-    1 = 至少一项 FAIL（真出问题）
-    3 = 没有 FAIL，但有 BLOCKED（缺东西，没验成 —— **不是绿灯**）
-    4 = 连库地址都没给出来 / 给的不是 PG（连清单都进不去）
+    本脚本 prove_pg_readiness.py：
+        0 = 全部 PASS
+        1 = 至少一项 FAIL（真出问题；**连不上 PG 也走这一态**，不是静默跳过）
+        3 = 没有 FAIL，但有 BLOCKED（缺东西，没验成 —— 不是绿灯）
+        4 = 连库地址都没给出来 / 给的不是 PG（连清单都进不去）
+        （没有 2）
+
+    scripts/verify_audit_chain.py：
+        0 = 链连续且逐行 HMAC 对得上
+        1 = 有行被改过/删过（点名断裂的 seq）
+        2 = 验不了（连不上库、表不存在等，`EXIT_CANNOT_VERIFY`）
+        3 = 表是空的，没有轨迹可验（`--allow-empty` 才回 0）
+    两边的数字对照见 docs/OPERATIONS.md 6.2 与 8.3。
 
 库地址只从环境变量取，**绝不写死 `data/audit.db`**：
 `PROVE_PG_DATABASE_URL` 优先，其次 `DATABASE_URL`；指向 `sqlite` 一律拒绝（本脚本证明的是
@@ -39,6 +55,7 @@ PG 就绪度，在 SQLite 上"全绿"等于什么都没证明）。前缀必须�
     .venv/Scripts/python.exe -X utf8 scripts/prove_pg_readiness.py --allow-destructive
 
 口令只从环境里读，脚本从不打印它（`_mask_url` 走 SQLAlchemy 的 hide_password）。
+每一行无论 PASS 还是 FAIL 都跟着打命令/来源，读的人不需要去猜某一项是怎么来的。
 """
 
 from __future__ import annotations
@@ -46,6 +63,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import datetime as dt
+import importlib.util
 import os
 import subprocess
 import sys
@@ -68,11 +86,63 @@ EXIT_NO_TARGET = 4
 # 而运维的真实环境变量若已存在则原样保留、绝不覆盖。
 _ADMIN_PASSWORD_ENV = "DEFAULT_ADMIN_PASSWORD"
 _ADMIN_PASSWORD_PLACEHOLDER = "prove-pg-readiness-placeholder-not-a-credential"
+# 本脚本从修复轮 1 起会**在进程内** import 模型来算期望表集合（C 组的集合相等判据），
+# 所以这句占位要在 import app 之前生效，否则 `data/.generated_admin_password` 会被改写
+# （N57(b) 那条副作用）。子进程那侧沿用同一个值。
+os.environ.setdefault(_ADMIN_PASSWORD_ENV, _ADMIN_PASSWORD_PLACEHOLDER)
 
-# 域表下限：brief Step 2 的判据（"information_schema.tables 里 >=15 张域表"）。
-# 实测 head 上是 18 张（含 alembic_version 与 query_stats），域表 16 张。
-MIN_DOMAIN_TABLES = 15
-# 实测的 FK 约束数（pg_constraint contype='f'），与模型里 7 处 ForeignKey 声明一一对应。
+# 域表判据：修复轮 1 把"下限 15 张"换成**集合相等**（评审 Important #3）。
+# 原来的 `MIN_DOMAIN_TABLES = 15` 是 brief Step 2 的判据，但实测 head 上是 18 张
+# （17 张受管模型表 + 迁移专属的 query_stats，查询已排除 alembic_version），
+# 15 这个下限的余量意味着"链上某张表整体失踪"照样能绿。
+# 现在期望集合取自 `Base.metadata` ∪ `alembic/migration_only.py` 的登记表（type_ == "table"），
+# 少一张、多一张都 FAIL；静默回滚探针（0 张必红）作为独立一项保留。
+_EXPECTED_TABLES_QUERY = "select table_name from information_schema.tables where table_schema='public'"
+
+
+def _expected_domain_tables() -> tuple[set[str] | None, str]:
+    """期望表集合 = 受管模型 ∪ 迁移专属登记表；取不到模型时返回 (None, 原因)。
+
+    取不到就 BLOCKED 并写明缺什么，**绝不退回一个写死的数字**：写死的下限正是本条
+    判据要消灭的形状（"余量够大就不会红"）。
+    """
+    try:
+        import app.infrastructure.audit_models  # noqa: F401  (audit_events / audit_findings / audit_seq_counter)
+        import app.infrastructure.bid_models  # noqa: F401  (bid_review_artifacts)
+        import app.infrastructure.models  # noqa: F401  (users / projects / reports / …)
+        import app.models.feedback  # noqa: F401  (feedbacks)
+        import app.models.survey  # noqa: F401  (nps_surveys)
+        from app.infrastructure.database import Base
+    except Exception as exc:  # noqa: BLE001 - 取不到期望集合必须点名，不能悄悄按旧下限放行
+        return None, f"import 模型失败：{type(exc).__name__}: {str(exc).splitlines()[0][:160]}"
+    try:
+        # 登记表按**文件位置**加载（与 alembic 自己加载 env.py 的做法一致）：
+        # 直接 `import alembic.migration_only` 会撞上 site-packages 里的 alembic 库，
+        # 而仓库的 alembic/ 是个没有 __init__.py 的命名空间目录，两种解析结果都不确定。
+        spec = importlib.util.spec_from_file_location(
+            "_registry_for_readiness", REPO_ROOT / "alembic" / "migration_only.py"
+        )
+        if spec is None or spec.loader is None:
+            raise ImportError(f"读不出 {REPO_ROOT / 'alembic' / 'migration_only.py'} 的 module spec")
+        registry = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(registry)
+    except Exception as exc:  # noqa: BLE001 - 同上：拿不到登记表就是拿不到期望集合，必须点名
+        return None, f"import 迁移专属登记表失败：{type(exc).__name__}: {str(exc).splitlines()[0][:160]}"
+
+    names = set(Base.metadata.tables)
+    for (type_, name), _parent in registry.MIGRATION_ONLY_OBJECTS.items():
+        if type_ == "table":
+            names.add(name)
+    if not names:
+        return None, "Base.metadata 里一张表都没有 —— 模型导入被架空了，期望集合不成立"
+    return names, (
+        f"Base.metadata {len(Base.metadata.tables)} 张 + 登记表里的迁移专属表 "
+        f"{sorted(n for (t, n), _ in registry.MIGRATION_ONLY_OBJECTS.items() if t == 'table')}"
+    )
+
+
+# 实测的 FK 约束数（pg_constraint contype='f'，且限 namespace='public'），
+# 与模型里 7 处 ForeignKey 声明一一对应。
 EXPECTED_FK_CONSTRAINTS = 7
 # "只在 PG 有意义"的对象清单：SQLite 侧要么被方言忽略、要么根本不存在。
 REQUIRED_PG_INDEXES = (
@@ -143,6 +213,24 @@ def _tail(proc: subprocess.CompletedProcess[str], limit: int = 3) -> str:
     return " | ".join(lines[-limit:]) if lines else "(无输出)"
 
 
+def _alembic_heads(url: str) -> tuple[list[str], str]:
+    """跑 `alembic heads` 取仓库的唯一 head（C1 的判据用）。
+
+    `heads` 不连库（只看 versions/ 目录），但 `_run_alembic` 一律显式钉 DATABASE_URL，
+    省得子进程退回 `.env` 的开发库 —— 那个动作正是 N71 的机制。
+    返回 (head 列表, 给人看的命令回显)；跑不动时列表为空，由调用方判 FAIL。
+    """
+    cmd = f"DATABASE_URL={_mask_url(url)} python -m alembic heads"
+    try:
+        proc = _run_alembic(url, "heads")
+    except Exception as exc:  # noqa: BLE001 - 子进程起不来要把异常交给判据，不能吞
+        return [], f"{cmd} :: 起不动 {type(exc).__name__}: {str(exc)[:120]}"
+    if proc.returncode != 0:
+        return [], f"{cmd} :: exit={proc.returncode} {_tail(proc, 1)}"
+    heads = [line.split()[0] for line in proc.stdout.splitlines() if "(head)" in line]
+    return heads, cmd
+
+
 async def _alembic_item(url: str, argv: list[str], label: str) -> Check:
     cmd_repr = f"DATABASE_URL={_mask_url(url)} python -m alembic {' '.join(argv)}"
     try:
@@ -165,7 +253,6 @@ async def _sql_items(url: str) -> tuple[list[Check], dict[str, object]]:
             checks.append(Check("pg_reachable", "PASS", str(version)[:70], "select version()"))
             obs["version"] = str(version)
 
-            # ── C: schema 真的落库了吗（静默回滚的探针）──
             tables = (
                 await conn.execute(
                     text(
@@ -175,16 +262,112 @@ async def _sql_items(url: str) -> tuple[list[Check], dict[str, object]]:
                 )
             ).scalars().all()
             n_tables = len(tables)
-            obs["domain_tables"] = n_tables
-            checks.append(
-                Check(
-                    "domain_table_count",
-                    "PASS" if n_tables >= MIN_DOMAIN_TABLES else "FAIL",
-                    f"public 下域表 {n_tables} 张（下限 {MIN_DOMAIN_TABLES}）；含: "
-                    f"{', '.join(sorted(tables)[:6])} …",
-                    "select table_name from information_schema.tables where table_schema='public'",
+
+            # ── C1: 库里的 stamp 必须等于 `alembic heads`（docstring 早就承诺的那条）──
+            heads, heads_cmd = _alembic_heads(url)
+            stamped: list[str] | None
+            stamp_error = ""
+            try:
+                stamped = list(
+                    (await conn.execute(text("select version_num from alembic_version"))).scalars().all()
                 )
-            )
+            except Exception as exc:  # noqa: BLE001 - "读不出 alembic_version"本身就是这一项要报的结论
+                stamped = None
+                stamp_error = f"{type(exc).__name__}: {str(exc).splitlines()[0][:140]}"
+            stamp_cmd = "select version_num from alembic_version"
+            if not heads:
+                checks.append(
+                    Check(
+                        "alembic_version_at_head",
+                        "FAIL",
+                        f"`alembic heads` 跑不出 head —— 无法判定 stamp。输出：{heads_cmd}",
+                        heads_cmd,
+                        hints=["跑不动通常是 alembic.ini/env.py 或模型导入坏了；先看那条命令的真实输出。"],
+                    )
+                )
+            elif len(heads) != 1:
+                checks.append(
+                    Check(
+                        "alembic_version_at_head",
+                        "FAIL",
+                        f"`alembic heads` 给出 {len(heads)} 个 head：{heads} —— 分叉仓库里"
+                        "'等于 head'没有唯一含义，先解分叉再来判 PASS。",
+                        f"{heads_cmd} | {stamp_cmd}",
+                    )
+                )
+            elif stamped is None:
+                checks.append(
+                    Check(
+                        "alembic_version_at_head",
+                        "FAIL",
+                        f"库里读不出 alembic_version（{stamp_error}）—— 这张库没被迁移管过"
+                        "（create_all 出来的形状也算），链上取证只能算模型形状。",
+                        f"{heads_cmd} | {stamp_cmd}",
+                        hints=["把目标库升到 head：DATABASE_URL=… python -m alembic upgrade head"
+                              "（一次性库才许这么干）"],
+                    )
+                )
+            elif len(stamped) != 1 or stamped[0] != heads[0]:
+                checks.append(
+                    Check(
+                        "alembic_version_at_head",
+                        "FAIL",
+                        f"库里 stamp = {stamped}，而 `alembic heads` = {heads[0]} —— 不在 head 上"
+                        f"（落后或 stamp 漂了都算）。head = {heads[0]} 时才是判据要的形状。",
+                        f"{heads_cmd} | {stamp_cmd}",
+                        hints=["DATABASE_URL=… python -m alembic upgrade head（一次性库）"],
+                    )
+                )
+            else:
+                checks.append(
+                    Check(
+                        "alembic_version_at_head",
+                        "PASS",
+                        f"alembic_version 只有一行且等于唯一 head：{heads[0]}",
+                        f"{heads_cmd} | {stamp_cmd}",
+                    )
+                )
+
+            # ── C2: public 下的表必须与"模型 ∪ 迁移专属登记表"**集合相等** ──
+            # （修复轮 1 前这里是 `>= 15 张`，实测 18 张：余量意味着"某张表整体失踪"照样绿。）
+            expected, basis = _expected_domain_tables()
+            actual = set(tables)
+            if expected is None:
+                checks.append(
+                    Check(
+                        "domain_table_set",
+                        "BLOCKED",
+                        f"取不到期望表集合：{basis}（所以既不能说相等也不能说失踪）",
+                        _EXPECTED_TABLES_QUERY,
+                        hints=["缺一个可 import 的仓库根（editable install 的 .pth）"
+                              "或 alembic/migration_only.py 读不出来。"],
+                    )
+                )
+            else:
+                missing = sorted(expected - actual)
+                extra = sorted(actual - expected)
+                set_ok = not missing and not extra
+                checks.append(
+                    Check(
+                        "domain_table_set",
+                        "PASS" if set_ok else "FAIL",
+                        (
+                            f"public 下 {len(actual)} 张与期望集合相等（期望 {len(expected)} 张："
+                            f"{basis}；已排除 alembic_version）"
+                            if set_ok
+                            else f"库里有 {len(actual)} 张，期望 {len(expected)} 张："
+                            f"失踪 {missing or '无'}；多出来 {extra or '无'}"
+                        ),
+                        _EXPECTED_TABLES_QUERY,
+                        hints=[]
+                        if set_ok
+                        else [
+                            "失踪 = 迁移没跑全或被静默回滚（对照 B 组四条与 alembic_version_at_head）；"
+                            "多出来 = 有人手工建表或登记表/模型改了就同步这两处判据，别改数字。"
+                        ],
+                    )
+                )
+            obs["domain_tables"] = len(actual)
             if n_tables == 0:
                 checks.append(
                     Check(
@@ -192,7 +375,7 @@ async def _sql_items(url: str) -> tuple[list[Check], dict[str, object]]:
                         "FAIL",
                         "域表 0 张而 alembic 命令 exit 0 —— 这正是 `run_async_migrations()` 不 commit "
                         "时 PG 上的表现（0e45299 修掉的静默失败）。检查 env.py 是否又丢了 commit。",
-                        "同 domain_table_count",
+                        "同 domain_table_set",
                     )
                 )
 
@@ -222,11 +405,14 @@ async def _sql_items(url: str) -> tuple[list[Check], dict[str, object]]:
                 )
 
             # ── E: FK 三例（N54 / N42）──
+            # 两处 pg_constraint 查询都过 namespace='public'（修复轮 1 的账：同函数其它查询
+            # 都限了 schema，这一条没限 —— 换个 schema 里多出外键就会假红/假绿）。
             fk_rows = (
                 await conn.execute(
                     text(
-                        "select conrelid::regclass::text, conname from pg_constraint "
-                        "where contype='f' order by 1, 2"
+                        "select c.conrelid::regclass::text, c.conname from pg_constraint c "
+                        "join pg_namespace n on n.oid = c.connamespace "
+                        "where c.contype='f' and n.nspname='public' order by 1, 2"
                     )
                 )
             ).all()
@@ -235,16 +421,19 @@ async def _sql_items(url: str) -> tuple[list[Check], dict[str, object]]:
                 Check(
                     "fk_constraint_count",
                     "PASS" if len(fk_rows) == EXPECTED_FK_CONSTRAINTS else "FAIL",
-                    f"全库 FK 约束 {len(fk_rows)} 条（期望 {EXPECTED_FK_CONSTRAINTS}）："
+                    f"public 下 FK 约束 {len(fk_rows)} 条（期望 {EXPECTED_FK_CONSTRAINTS}）："
                     f"{', '.join(f'{t}.{n}' for t, n in fk_rows[:3])} …",
-                    "select conrelid::regclass, conname from pg_constraint where contype='f'",
+                    "select c.conname from pg_constraint c join pg_namespace n "
+                    "on n.oid=c.connamespace where c.contype='f' and n.nspname='public'",
                 )
             )
             findings_fk = (
                 await conn.execute(
                     text(
-                        "select count(*) from pg_constraint "
-                        "where contype='f' and conrelid='audit_findings'::regclass"
+                        "select count(*) from pg_constraint c "
+                        "join pg_namespace n on n.oid = c.connamespace "
+                        "where c.contype='f' and n.nspname='public' "
+                        "and c.conrelid='public.audit_findings'::regclass"
                     )
                 )
             ).scalar()
@@ -258,7 +447,9 @@ async def _sql_items(url: str) -> tuple[list[Check], dict[str, object]]:
                         if findings_fk == 0
                         else f"audit_findings 上出现 {findings_fk} 条 FK：N42 已改？请同步 KNOWN_GAPS"
                     ),
-                    "select count(*) from pg_constraint where contype='f' and conrelid='audit_findings'::regclass",
+                    "select count(*) from pg_constraint c join pg_namespace n on n.oid=c.connamespace "
+                    "where c.contype='f' and n.nspname='public' "
+                    "and c.conrelid='public.audit_findings'::regclass",
                 )
             )
 
@@ -342,7 +533,7 @@ async def _sql_items(url: str) -> tuple[list[Check], dict[str, object]]:
                 f"{type(exc).__module__}.{type(exc).__name__}: {str(exc).splitlines()[0][:220]}",
                 f"connect({_mask_url(url)})",
                 hints=[
-                    "缺什么：一个能连上的 PostgreSQL。开发机按 docs/OPERATIONS.md 的"
+                    "一个能连上的 PostgreSQL。开发机按 docs/OPERATIONS.md 的"
                     " initdb/pg_ctl/createdb 三步起实例（端口 5433，只听 127.0.0.1）。",
                     "口令只从环境读；不要把它写进命令行、报告或仓库。",
                 ],
@@ -401,7 +592,7 @@ async def _chain_items(url: str, *, allow_destructive: bool) -> list[Check]:
                         "BLOCKED",
                         detail,
                         "DATABASE_URL=… python -m alembic upgrade head",
-                        hints=["缺什么：把目标库升到 head（含 6B 那条迁移）再跑本脚本。"],
+                        hints=["把目标库升到 head（含 6B 那条迁移）再跑本脚本。"],
                     )
                 )
             return checks
@@ -464,7 +655,7 @@ async def _chain_items(url: str, *, allow_destructive: bool) -> list[Check]:
                     "未执行：本项要让 8 个事务真并发提交到目标库（清空 audit_events 后重写），"
                     "做不到无残迹，所以与 B 组同一条规矩。",
                     "--allow-destructive",
-                    hints=["缺什么：确属一次性库时显式加 --allow-destructive；缺它就不算验过。"],
+                    hints=["确属一次性库时显式加 --allow-destructive；缺它就不算验过。"],
                 )
             )
             return checks
@@ -597,7 +788,7 @@ async def _run(args: argparse.Namespace) -> int:
         else:
             n_blocked += 1
         print(f"[{c.status:7s}] {c.name:<{width}}  {c.detail}")
-        if c.command and c.status != "PASS":
+        if c.command:
             print(f"           命令/来源: {c.command}")
         for hint in c.hints:
             print(f"           缺什么   : {hint}")
@@ -618,7 +809,7 @@ async def _run(args: argparse.Namespace) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="在真实 PostgreSQL 上复现 PG 就绪度证据（Phase 2 Task 6A）",
+        description="在真实 PostgreSQL 上复现 PG 就绪度证据（Phase 2 Task 6）",
     )
     parser.add_argument(
         "--allow-destructive",
