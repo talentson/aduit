@@ -31,8 +31,16 @@ Phase 1 全程在 SQLite 上验证，`docker-compose.prod.yml` 与 CI 里写了
                            （就是那个端点体调用的同一支函数）× 4 路，G2 = 真子进程跑
                            scripts/verify_audit_chain.py × 3 路，都排在 8 路并发写的同一个
                            gather 里。判据口径写在 _read_write_items 的 docstring：
-                           收尾必须全链 ok / CLI exit 0，中途读到未提交完的前缀不算 FAIL，
-                           "看全了仍报断"或出现 exit=2 才算 FAIL。同样受 --allow-destructive 管。
+                           收尾必须全链 ok / CLI exit 0；**还必须给出两份重叠性证据**
+                           （非空真前缀 0<total<CONCURRENCY，且取快照/起飞时仍有 writer 没返回），
+                           否则"读比写早起来"就能空过 —— 那是修复轮复审实测到的形状。
+                           中途读到未提交完的前缀不算 FAIL，"看全了仍报断"或出现 exit=2 才算 FAIL。
+                           同样受 --allow-destructive 管；收尾 wipe() 清掉自己写的行
+                           （否则 G2 用应用真实密钥留下的 8 行会让下一次 F1 假红）。
+    元判据 清单完整性       声明过的检查（DECLARED_CHECKS）必须逐条出现在输出里，
+                           跑不到的显式标 BLOCKED；缺项/重复/未登记 = check_ledger_complete
+                           自己判 FAIL（以前 C 组一条预期失败的读会把共享事务打成 aborted，
+                           于是 D/E 两组 9 项从清单上直接消失）。
 
 退出码（三态必须可区分，理由同 `scripts/verify_audit_chain.py` 的 R9 裁定）。
 **两个脚本的口径不一样，别混着读**（修复轮 1 的账：派发里说过"2 = 连不上"，
@@ -71,6 +79,7 @@ import argparse
 import asyncio
 import datetime as dt
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -158,6 +167,98 @@ REQUIRED_PG_INDEXES = (
     "ix_query_stats_created",
 )
 REQUIRED_PG_EXTENSIONS = ("pg_trgm", "unaccent")
+
+# ── 清单完整性（整枝/复审点名的"能空过"那一族的最后一处）──
+# 本脚本的结论只有在"每一项都出现在清单上"时才可读。C 组那条**预期失败**的读
+# （读不出 alembic_version 就是它的结论之一）过去打在同一连接的事务上：一次失败之后
+# PG 侧那条事务变成 aborted，D 组 5 条 + E 组 4 条既不是 PASS 也不是 FAIL/BLOCKED ——
+# 直接从账上消失（本机实测：小计从 20 掉到 13，而 `pg_reachable` 反而出现两次）。
+# "项数变少"必须是脚本自己的 FAIL，所以这里**先把声明过的检查名全部铺开**，
+# 跑不到的显式标 BLOCKED，再用 check_ledger_complete 逐条核对。
+# 名字必须与代码里 Check(...) 的字面值一一对应；改了代码忘了改这里，
+# 自检会因为"未登记 / 项数不等"当场红 —— 这正是这条判据要的形状。
+LEDGER_CHECK_NAME = "check_ledger_complete(项数不许变少)"
+DECLARED_CHECKS: tuple[str, ...] = (
+    # A 连得上 PG
+    "pg_reachable",
+    # B 迁移全流程（非破坏性运行时是 BLOCKED，但名字必须在清单上）
+    "alembic_upgrade_head#1",
+    "alembic_downgrade_base",
+    "alembic_upgrade_head#2",
+    "alembic_check(N72)",
+    # C schema 真的落库
+    "alembic_version_at_head",
+    "domain_table_set",
+    "silent_rollback_probe",
+    # D PG 专属对象真存在
+    *(f"pg_index:{idx}" for idx in REQUIRED_PG_INDEXES),
+    *(f"pg_extension:{ext}" for ext in REQUIRED_PG_EXTENSIONS),
+    # E FK 三例（N54/N42）
+    "fk_constraint_count",
+    "fk:audit_findings_has_no_constraint(N42)",
+    "fk:reports_rejects_bogus_project_id",
+    "fk:audit_findings_accepts_bogus_project_id",
+    # F 链的并发与空洞（N46）
+    "chain_rollback_leaves_no_seq_gap(N46)",
+    "chain_concurrent_writes_verify_ok",
+    # G 读写同时压同一条链（N46）
+    "chain_concurrent_reads_during_writes(N46)",
+    "chain_cli_verifier_during_writes(N46)",
+    # 元判据自身
+    LEDGER_CHECK_NAME,
+)
+
+
+def _cli_reported_total(proc: subprocess.CompletedProcess[str]) -> int | None:
+    """从 `scripts/verify_audit_chain.py --json` 的输出里取**它自己报的** total。
+
+    G2 要的重叠性证据必须来自读路径本身（CLI 看到的行数），而不是"CLI 的进程生命周期
+    正好和写窗口重叠"这种弱说法。取不到就返回 None —— 判据把"一份半途快照都没有"
+    判成 FAIL，绝不因为解析不出来就放行。
+    """
+    for line in reversed((proc.stdout or "").splitlines()):
+        stripped = line.strip()
+        if not stripped.startswith("{"):
+            continue
+        try:
+            payload = json.loads(stripped)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(payload, dict) and isinstance(payload.get("total"), int):
+            return int(payload["total"])
+    return None
+
+
+def _assemble_ledger(checks: list[Check]) -> tuple[list[Check], list[str], list[str], list[str]]:
+    """把声明过的检查铺开成完整清单，并返回 (清单, 没跑到的, 重复的, 未登记的)。
+
+    没跑到的项**显式补一条 BLOCKED**（不是把它悄悄抹掉），重复与未登记的名字保留在
+    输出里 —— 信息一条不许藏，代价只是清单上多几行。判红交给 `check_ledger_complete`。
+    """
+    first: dict[str, Check] = {}
+    repeated: list[Check] = []
+    for item in checks:
+        if item.name in first:
+            repeated.append(item)
+        else:
+            first[item.name] = item
+    missing = [n for n in DECLARED_CHECKS if n != LEDGER_CHECK_NAME and n not in first]
+    extra = [n for n in first if n not in DECLARED_CHECKS]
+    for name in missing:
+        first[name] = Check(
+            name,
+            "BLOCKED",
+            "本轮没跑到：所在检查组在它之前就被打断（以前这种项会**直接从清单上消失**，"
+            "小计跟着变少 —— 那正是本脚本要消灭的形状）。现在显式铺成 BLOCKED，"
+            f"真因见同组 FAIL 项与 {LEDGER_CHECK_NAME}。",
+            "（未执行）",
+        )
+    ordered = [first[n] for n in DECLARED_CHECKS if n != LEDGER_CHECK_NAME and n in first]
+    return ordered + [first[n] for n in extra] + repeated, missing, sorted(
+        {c.name for c in repeated}
+    ), extra
+
+
 # F2 的并发度：与 tests/test_chain_concurrency.py 的 CONCURRENCY 同一个数字，
 # 两侧测的必须是同一件事，否则"脚本 PASS"与"用例 PASS"会各说各话。
 CONCURRENCY = 8
@@ -168,12 +269,19 @@ CONCURRENCY = 8
 READERS = 4
 CLI_READERS = 3
 # G 组的两个时间常数。写事务在提交前握这么久，是为了把"写开着锁、读正在重算"的窗口
-# 拉开到可观测的尺度（8 路串行 × 0.35s ≈ 2.8s 的写窗口）；读侧每 50ms 采一次快照，
-# 一个窗口能采到几十次，"中途确实读到了不完整前缀"才是有数字的结论而不是运气。
-# 调大 WRITE_HOLD_SECONDS 会让这一项更慢但更稳；调小可能出现"一份前缀都没采到"，
-# 那条 hints 已经写明该怎么办。
+# 拉开到可观测的尺度（8 路写被链上的串行化钉成近似串行，≈ 8 × 0.35s ≈ 2.8s 的写窗口）；
+# 读侧每 50ms 采一次快照，一个窗口能采到几十次，"中途确实读到了不完整前缀"才是有数字
+# 的结论而不是运气。
+# 调大 WRITE_HOLD_SECONDS 会让这一项更慢但更稳；**调小（或调成 0）现在会让 G1/G2 直接
+# FAIL** —— 修复轮复审的账：以前调成 0.0 照样 PASS，因为判据把"写还没开始时的空表快照"
+# 也算成前缀，那条检查于是只需要"读比写早起来"就能空过，与它 docstring 里的承诺相反。
 WRITE_HOLD_SECONDS = 0.35
 READ_POLL_SECONDS = 0.05
+# G2 的写窗口要比 G1 长：那一侧的读路径是一个**独立 python 进程**
+# （解释器启动 + import app + 构造 Settings + 全表重算），几百毫秒的窗口里它连库都没连上，
+# "读写同时打在同一条链上"就退化成"写完再读"。1.0s × 8 路 ≈ 8s 窗口，实测足以让 CLI
+# 在半途取到快照（判据要看的就是它自己报出来的 total）。
+G2_WRITE_HOLD_SECONDS: float = 1.0
 
 
 @dataclass
@@ -284,13 +392,22 @@ async def _sql_items(url: str) -> tuple[list[Check], dict[str, object]]:
             n_tables = len(tables)
 
             # ── C1: 库里的 stamp 必须等于 `alembic heads`（docstring 早就承诺的那条）──
+            # 这条读**必须单开一条连接**：它按设计就是会失败的（表不存在时"读不出 stamp"
+            # 正是这一项的结论之一），而 PG 里一次失败会把那条事务打成
+            # `current transaction is aborted`，后面同连接的查询全部报错 ——
+            # 实测后果就是 D/E 两组 9 项从清单上消失（复审 Important #2）。
             heads, heads_cmd = _alembic_heads(url)
             stamped: list[str] | None
             stamp_error = ""
             try:
-                stamped = list(
-                    (await conn.execute(text("select version_num from alembic_version"))).scalars().all()
-                )
+                async with engine.connect() as stamp_conn:
+                    stamped = list(
+                        (
+                            await stamp_conn.execute(text("select version_num from alembic_version"))
+                        )
+                        .scalars()
+                        .all()
+                    )
             except Exception as exc:  # noqa: BLE001 - "读不出 alembic_version"本身就是这一项要报的结论
                 stamped = None
                 stamp_error = f"{type(exc).__name__}: {str(exc).splitlines()[0][:140]}"
@@ -388,16 +505,22 @@ async def _sql_items(url: str) -> tuple[list[Check], dict[str, object]]:
                     )
                 )
             obs["domain_tables"] = len(actual)
-            if n_tables == 0:
-                checks.append(
-                    Check(
-                        "silent_rollback_probe",
-                        "FAIL",
-                        "域表 0 张而 alembic 命令 exit 0 —— 这正是 `run_async_migrations()` 不 commit "
-                        "时 PG 上的表现（0e45299 修掉的静默失败）。检查 env.py 是否又丢了 commit。",
-                        "同 domain_table_set",
-                    )
+            # 这条探针以前**只在 0 张时才出现在清单上** —— 健康库上它凭空少一项，
+            # 与本轮要消灭的"项数变少"同族，现在常驻清单（0 张才是它的靶子）。
+            checks.append(
+                Check(
+                    "silent_rollback_probe",
+                    "PASS" if n_tables > 0 else "FAIL",
+                    (
+                        f"public 下 {n_tables} 张域表，不是"
+                        "「alembic 命令 exit 0 而库里一张表都没有」那个形状（0 张才是本探针的靶子）。"
+                        if n_tables > 0
+                        else "域表 0 张而 alembic 命令 exit 0 —— 这正是 `run_async_migrations()` 不 commit "
+                        "时 PG 上的表现（0e45299 修掉的静默失败）。检查 env.py 是否又丢了 commit。"
+                    ),
+                    "同 domain_table_set",
                 )
+            )
 
             # ── D: PG 专属对象与扩展 ──
             index_rows = (
@@ -447,13 +570,17 @@ async def _sql_items(url: str) -> tuple[list[Check], dict[str, object]]:
                     "on n.oid=c.connamespace where c.contype='f' and n.nspname='public'",
                 )
             )
+            # 这一条以前用 `c.conrelid='public.audit_findings'::regclass`：在**没被迁移管过的库**
+            # 上那个 cast 自己就抛 `relation "public.audit_findings" does not exist`，
+            # 于是把 E 组后面三条判据一起带走（清单完整性自检实测抓到了它，但那三条本来该跑）。
+            # 改成 join pg_class 按名字取，缺表时计数为 0，不再制造第二个失败源。
             findings_fk = (
                 await conn.execute(
                     text(
                         "select count(*) from pg_constraint c "
                         "join pg_namespace n on n.oid = c.connamespace "
-                        "where c.contype='f' and n.nspname='public' "
-                        "and c.conrelid='public.audit_findings'::regclass"
+                        "join pg_class t on t.oid = c.conrelid "
+                        "where c.contype='f' and n.nspname='public' and t.relname='audit_findings'"
                     )
                 )
             ).scalar()
@@ -468,10 +595,11 @@ async def _sql_items(url: str) -> tuple[list[Check], dict[str, object]]:
                         else f"audit_findings 上出现 {findings_fk} 条 FK：N42 已改？请同步 KNOWN_GAPS"
                     ),
                     "select count(*) from pg_constraint c join pg_namespace n on n.oid=c.connamespace "
-                    "where c.contype='f' and n.nspname='public' "
-                    "and c.conrelid='public.audit_findings'::regclass",
+                    "join pg_class t on t.oid=c.conrelid "
+                    "where c.contype='f' and n.nspname='public' and t.relname='audit_findings'",
                 )
             )
+
 
             async def dangling_insert(table: str, columns: dict[str, object]) -> tuple[str, str]:
                 """在事务里插一条凭空 project_id，返回 (结果, 异常摘要)。永远 rollback。"""
@@ -540,7 +668,9 @@ async def _sql_items(url: str) -> tuple[list[Check], dict[str, object]]:
                     (
                         "PG 也接受了（该列无 FK 保护）—— 记录为 N42/N54，不写成通过与否的夸奖"
                         if outcome2 == "accepted"
-                        else f"被拒：{detail2} —— 这一列已受保护？请同步 KNOWN_GAPS 与本脚本"
+                        else "被拒：这条插入直接被拒 —— 若异常是 `relation ... does not exist`，"
+                        "真因是这张库没被迁移管过（对照 C 组），不是这一列有了 FK；"
+                        "只有 ForeignKeyViolation 才是『N42 已改』的信号，异常原文如下：" + detail2
                     ),
                     "insert into audit_findings(project_id='no-such-project-…') within rolled-back tx",
                 )
@@ -664,7 +794,10 @@ async def _chain_items(url: str, *, allow_destructive: bool) -> list[Check]:
                 if f1_ok
                 else [
                     "号被回滚吃掉 == N46 复发：一次普通回滚会在链上留下一个不是删除造成的"
-                    "永久空洞。查 next_event_seq() 是否还走 audit_seq_counter 的 UPDATE … RETURNING。"
+                    "永久空洞。查 next_event_seq() 是否还走 audit_seq_counter 的 UPDATE … RETURNING。",
+                    "这一项报 hash_mismatch 而 seq 连续时，先怀疑**库里混了别的密钥写的历史行**"
+                    "（本脚本 G 组收尾会 wipe() 清掉自己写的行，所以对它用过的一次性库是幂等的；"
+                    "真红与假红的区分办法：换一个新库跑同一趟命令）。",
                 ],
             )
         )
@@ -763,8 +896,20 @@ async def _read_write_items(url: str, *, allow_destructive: bool) -> list[Check]
       * 中途的读**允许**看到还没提交完的前缀（PG 的 READ COMMITTED 只能看见已提交的行，
         而 8 个事务的提交顺序与取号顺序不必一致）。所以"中途 ok=False"不是 FAIL，
         但"中途 ok=False **且它已经看全了 8 行**"就是永久误报，必须 FAIL；
+      * **必须真的重叠**（修复轮复审的账：这一条以前不存在，G1 只要"读比写早起来"
+        就能拿 `total == 0` 的空快照冒充前缀，G2 更是 3 路 CLI 全在写之前或全在写之后
+        都算 PASS）。G1 要看两份直接证据：`0 < total < CONCURRENCY` 的**非空真前缀**，
+        以及取那份快照时"还没交回号的 writer 数"确实不为 0；G2 同样要两份 ——
+        CLI 起飞时仍有 writer 没返回，且**CLI 自己报的 total** 落在 (0, CONCURRENCY) 里。
+        把 WRITE_HOLD_SECONDS 调成 0（读写毫无重叠）现在必须让这两项一起红；
       * 任何一路读**抛异常**、或 CLI 回 `2`（`EXIT_CANNOT_VERIFY`：连不上/锁等待超时）都 FAIL。
-    数字（并发度、每次的 seq 快照、结论、CLI 的退出码分布）全部打进 detail。
+    数字（并发度、每次的 seq 快照、结论、CLI 的退出码与它报的 total、
+    每份快照起飞时的 writer 数）全部打进 detail。
+
+    收尾会再 `wipe()` 一次：G2 用**应用自己的** `secret_key` 写了 8 行，
+    留在库里会让下一次非破坏性运行的 F1（按 probe 密钥重算整条链）假红 ——
+    这是选择"清场"而不是"把 F1 改成只判本次区间"的理由：F1 判整条链是它的价值
+    （链头不是 seq=1、别把钥匙写的行混进来都该红），不该为了迁就脚本自己的残迹把判据放宽。
 
     与 F2 同一条规矩：要真并发提交，做不到无残迹，所以受 `--allow-destructive` 管。
     """
@@ -800,8 +945,15 @@ async def _read_write_items(url: str, *, allow_destructive: bool) -> list[Check]
                     await s.execute(delete(AuditEvent))
                     await s.execute(text("delete from audit_seq_counter"))
 
+        # "已经把自己那个号交回来的 writer 数"。快照与它同一时刻取，是**重叠性的直接证据**：
+        # 一份 total 落在 (0, CONCURRENCY) 的快照，只有在还有 writer 没返回时取到，
+        # 才证明读写真的撞在一起（复审 Important #1：以前 `total < CONCURRENCY`
+        # 把"写还没开始时的空表快照"也算成前缀，判据可以空过）。
+        g1_writers_returned = 0
+
         async def snapshot_read(secret: str) -> dict[str, object]:
             """一条全新的读路径：取 seq 快照 + 跑 verify_chain（与端点同一支函数）。"""
+            writers_at_start = g1_writers_returned
             async with maker() as s:
                 seqs = list(await s.scalars(select(AuditEvent.seq).order_by(AuditEvent.seq.asc())))
                 report = await verify_chain(s, secret=secret)
@@ -811,6 +963,9 @@ async def _read_write_items(url: str, *, allow_destructive: bool) -> list[Check]
                 "total": report.total,
                 "reason": report.reason,
                 "broken_at": report.broken_at,
+                # 起点值（不是终点值）：终点值会被"读的过程中又有 writer 提交了"污染，
+                # 用起点才能说"这次读起飞时写窗口还开着"。
+                "writers_at_start": writers_at_start,
             }
 
         # ── G1：读循环**先起来**，8 路写在同一个 gather 里进行 ──
@@ -818,14 +973,20 @@ async def _read_write_items(url: str, *, allow_destructive: bool) -> list[Check]
         log_probe = ChainAuditLogger(secret=probe_secret)
 
         async def write_probe(index: int) -> int:
+            nonlocal g1_writers_returned
             async with maker() as s:
                 async with s.begin():
-                    await log_probe.log(s, action=f"grw_{index}", username="probe")
+                    # 返回**真值**：log() 分配到的 seq。以前这里是 `return index + 1`
+                    # （把 log() 的返回值丢了），于是 `written == [1..8]` 是拿输入下标
+                    # 自证的空断言，链上真分配了什么号它一个字都不知道。
+                    seq = await log_probe.log(s, action=f"grw_{index}", username="probe")
                     # 提交前握一小会儿：把"写事务开着、读正在重算"的窗口拉开。
                     # 这一段就是 N77 那条没测过的账（advisory 锁与计数器行锁持到 COMMIT），
                     # 在这里它是**被压的对象**而不是缺陷。
                     await asyncio.sleep(WRITE_HOLD_SECONDS)
-                    return index + 1
+                g1_writers_returned += 1  # 事务已提交，这一路真的把号交回来了
+            return int(seq)
+
 
         async def sample_until(done: asyncio.Event) -> list[dict[str, object]]:
             snaps: list[dict[str, object]] = []
@@ -853,18 +1014,24 @@ async def _read_write_items(url: str, *, allow_destructive: bool) -> list[Check]
         transient = [r for r in mid_reads if r["ok"] is False]
         # "看全了还报洞" = 永久误报，这一条必须红。
         permanent_false = [r for r in transient if r["total"] == CONCURRENCY]
-        # 这条检查**有没有真的把读压进写窗口**：至少有一路采样要看到"比收尾少"的快照，
-        # 否则它只是"写完再读一次"，与 F 组重复，不该冒充 Step 4 的后半。
-        saw_partial = [r for r in mid_reads if r["total"] < CONCURRENCY]
+        # 前缀判据：**非空**真前缀（`0 < total < CONCURRENCY`）。
+        # 以前这里是 `total < CONCURRENCY`，把"写还没开始时的空表快照"（total == 0）
+        # 也算成前缀 —— 复审把 WRITE_HOLD_SECONDS 调成 0.0 后这一项照样 PASS，
+        # 就是这个空过形状的实测（docstring 早就写了"否则它只是写完再读一次"）。
+        true_prefix = [r for r in mid_reads if 0 < int(str(r["total"])) < CONCURRENCY]
+        # 重叠性判据：取这份快照时，至少还有一路 writer 没把号交回来。
+        overlapped_prefix = [r for r in true_prefix if int(str(r["writers_at_start"])) < CONCURRENCY]
         g1_ok = (
             not g1_exceptions
             and written == list(range(1, CONCURRENCY + 1))
             and seqs_final == list(range(1, CONCURRENCY + 1))
             and final["ok"] is True
             and not permanent_false
-            and bool(saw_partial)
+            and bool(true_prefix)
+            and bool(overlapped_prefix)
         )
         totals_seen = sorted({int(str(r["total"])) for r in mid_reads})
+        writers_at_prefix_snapshots = sorted({int(str(r["writers_at_start"])) for r in true_prefix})
         checks.append(
             Check(
                 labels[0],
@@ -872,13 +1039,26 @@ async def _read_write_items(url: str, *, allow_destructive: bool) -> list[Check]
                 (
                     f"{CONCURRENCY} 路并发写（每路提交前握 {WRITE_HOLD_SECONDS}s）与 "
                     f"{READERS} 路采样读同一个 gather，共采到 {len(mid_reads)} 份快照，"
-                    f"看到的 total 分布 {totals_seen}；其中 {len(saw_partial)} 份是"
-                    f"写还没提交完的前缀（total<{CONCURRENCY}），{len(transient)} 份报 ok=False"
+                    f"看到的 total 分布 {totals_seen}；其中**非空真前缀**（0<total<{CONCURRENCY}）"
+                    f"{len(true_prefix)} 份，其中 {len(overlapped_prefix)} 份是"
+                    f"还有 writer 没交回号时取到的（这些快照起飞时已交号数分布 "
+                    f"{writers_at_prefix_snapshots}）；{len(transient)} 份报 ok=False"
                     f"（样例 {[(r['seqs'], r['reason']) for r in transient[:3]]}）；"
-                    f"看全 8 行仍报断的 {len(permanent_false)} 份；收尾全链重算 "
+                    f"看全 {CONCURRENCY} 行仍报断的 {len(permanent_false)} 份；"
+                    f"log() 返回的真实号 {written}；收尾全链重算 "
                     f"seqs={seqs_final} ok={final['ok']} total={final['total']} reason={final['reason']}"
                     + (f"；异常 {g1_exceptions}" if g1_exceptions else "")
-                    + ("" if saw_partial else "；一份前缀都没采到 —— 读没压进写窗口，本项没测到东西")
+                    + (
+                        ""
+                        if true_prefix
+                        else "；一份非空真前缀都没采到（total==0 的空快照不算前缀）—— "
+                        "读没压进写窗口，本项没测到东西"
+                    )
+                    + (
+                        ""
+                        if overlapped_prefix
+                        else "；采到前缀时 8 路 writer 都已返回 —— 重叠性没有证据，本项没测到东西"
+                    )
                 ),
                 command_g,
                 hints=[]
@@ -887,9 +1067,11 @@ async def _read_write_items(url: str, *, allow_destructive: bool) -> list[Check]
                     "收尾不再是全链 ok，或某一路读已经看全 8 行仍报 seq_gap/prev_hash_mismatch —— "
                     "那就是 N46 的永久误报回来了：查 next_event_seq() 是否还在同一事务里发号、"
                     "acquire_chain_write_lock() 是否还盖住'读 seq-1 + 写本行'那一段。"
-                    "异常那一路若是连接池超时，说明 pool_size 没跟着并发度走。"
-                    "如果是'一份前缀都没采到'，把 WRITE_HOLD_SECONDS / READ_POLL_SECONDS 调大，"
-                    "别把这条改成 skip。"
+                    "异常那一路若是连接池超时，说明 pool_size 没跟着并发度走。",
+                    "如果是'非空前缀 0 份'或'采到前缀时 writer 已全部返回'：读写其实没重叠。"
+                    "把 WRITE_HOLD_SECONDS 调大 / READ_POLL_SECONDS 调小再跑，"
+                    "别把判据改回 total<CONCURRENCY（那个形状连 WRITE_HOLD_SECONDS=0 都能绿），"
+                    "更别改成 skip。",
                 ],
             )
         )
@@ -900,11 +1082,21 @@ async def _read_write_items(url: str, *, allow_destructive: bool) -> list[Check]
 
         app_secret = get_settings().secret_key  # CLI 默认取同一个来源，不写进命令行
         log_app = ChainAuditLogger(secret=app_secret)
+        # 与 G1 同一个形状的重叠性账：CLI 是独立进程，只能记"起飞时有几路 writer 还没返回"，
+        # 外加它**自己报出来的 total**（--json），后者才是"这一路读真看见了半途的链"的直接证据。
+        g2_writers_returned = 0
 
         async def write_app(index: int) -> int:
+            nonlocal g2_writers_returned
             async with maker() as s:
                 async with s.begin():
-                    return await log_app.log(s, action=f"grw_cli_{index}", username="probe")
+                    seq = await log_app.log(s, action=f"grw_cli_{index}", username="probe")
+                    # 每路握 G2_WRITE_HOLD_SECONDS（比 G1 长，理由见那个常数旁边的注释）：
+                    # 没有这一段，8 路写在 CLI 连上库之前就全提交完了，
+                    # 这一项会退化成"写完再读一次"，而它以前正是这样空过的。
+                    await asyncio.sleep(G2_WRITE_HOLD_SECONDS)
+                g2_writers_returned += 1
+            return int(seq)
 
         def run_cli() -> subprocess.CompletedProcess[str]:
             env = dict(os.environ)
@@ -912,7 +1104,7 @@ async def _read_write_items(url: str, *, allow_destructive: bool) -> list[Check]
             if not env.get(_ADMIN_PASSWORD_ENV, "").strip():
                 env[_ADMIN_PASSWORD_ENV] = _ADMIN_PASSWORD_PLACEHOLDER
             return subprocess.run(  # noqa: S603 - 命令是自己拼的，目标库显式钉死
-                [sys.executable, "-X", "utf8", "scripts/verify_audit_chain.py"],
+                [sys.executable, "-X", "utf8", "scripts/verify_audit_chain.py", "--json"],
                 cwd=str(REPO_ROOT),
                 env=env,
                 capture_output=True,
@@ -922,34 +1114,74 @@ async def _read_write_items(url: str, *, allow_destructive: bool) -> list[Check]
                 timeout=300,
             )
 
-        g2_units = [write_app(i) for i in range(CONCURRENCY)] + [
-            asyncio.to_thread(run_cli) for _ in range(CLI_READERS)
+        async def cli_probe() -> dict[str, object]:
+            started_with = g2_writers_returned
+            proc = await asyncio.to_thread(run_cli)
+            return {
+                "proc": proc,
+                "writers_at_start": started_with,
+                "total": _cli_reported_total(proc),
+            }
+
+        # 写先起来，再放 CLI 起飞：顺序反了就成了"写完再读"，正是本项要防的空过形状。
+        g2_write_tasks = [asyncio.ensure_future(write_app(i)) for i in range(CONCURRENCY)]
+        await asyncio.sleep(0.2)
+        g2_cli_raw = await asyncio.gather(*(cli_probe() for _ in range(CLI_READERS)), return_exceptions=True)
+        g2_written_raw = await asyncio.gather(*g2_write_tasks, return_exceptions=True)
+        g2_exceptions = [
+            f"{type(x).__name__}: {str(x).splitlines()[0][:120]}"
+            for x in list(g2_written_raw) + list(g2_cli_raw)
+            if isinstance(x, BaseException)
         ]
-        g2_raw = await asyncio.gather(*g2_units, return_exceptions=True)
-        g2_exceptions = [f"{type(x).__name__}: {str(x).splitlines()[0][:120]}" for x in g2_raw if isinstance(x, BaseException)]
-        written2 = sorted(x for x in g2_raw[:CONCURRENCY] if isinstance(x, int))
-        mid_cli = [x for x in g2_raw[CONCURRENCY:] if isinstance(x, subprocess.CompletedProcess)]
+        written2 = sorted(x for x in g2_written_raw if isinstance(x, int))
+        claims = [x for x in g2_cli_raw if isinstance(x, dict)]
+        mid_cli = [x["proc"] for x in claims if isinstance(x.get("proc"), subprocess.CompletedProcess)]
         mid_codes = [p.returncode for p in mid_cli]
+        mid_totals = [x["total"] for x in claims]
+        lifecycle_overlap = [c for c in claims if int(str(c["writers_at_start"])) < CONCURRENCY]
+        # CLI 自己报的半途快照（0 < total < CONCURRENCY）。
+        prefix_claims = [
+            c for c in claims if isinstance(c.get("total"), int) and 0 < int(str(c["total"])) < CONCURRENCY
+        ]
         final_cli = run_cli()
         final_cli_codes_tail = _tail(final_cli, 1)
+        # 退出码口径 = scripts/verify_audit_chain.py 的 R9 裁定（本组只把 2 当崩溃）：
+        #   0 = 它看到的这段链自洽（读到未提交完的**连续前缀**同样是 0，
+        #       这就是以前"中途全是 0"却毫无重叠证据的成因，图例已按实测改口径）
+        #   1 = 链断（读到有空洞的前缀也是这一态）
+        #   2 = 验不了（连不上/锁等待超时）—— 并发下出现就是互锁，必须 FAIL
+        #   3 = 它读到的是空表（写窗口还没开出第一行就被读到；不作为 FAIL，但也不给它重叠证据）
         # 2 = EXIT_CANNOT_VERIFY（连不上/表不在）—— 并发下出现这一态就是互锁到超时，必须红。
         g2_ok = (
             not g2_exceptions
             and written2 == list(range(1, CONCURRENCY + 1))
             and final_cli.returncode == 0
             and 2 not in mid_codes
+            and bool(lifecycle_overlap)
+            and bool(prefix_claims)
         )
         checks.append(
             Check(
                 labels[1],
                 "PASS" if g2_ok else "FAIL",
                 (
-                    f"{CONCURRENCY} 路并发写（写侧用应用自己的 secret_key，与 CLI 同源）"
-                    f"+ {CLI_READERS} 路并发 `scripts/verify_audit_chain.py`："
-                    f"log() 返回 {written2}；中途 CLI 退出码 {mid_codes}"
-                    f"（0=链完整，1=读到未提交完的快照，都不是崩溃；2 才是'验不了'）；"
+                    f"{CONCURRENCY} 路并发写（每路提交前握 {G2_WRITE_HOLD_SECONDS}s，"
+                    f"写侧用应用自己的 secret_key 与 CLI 同源）"
+                    f"+ {CLI_READERS} 路并发 `scripts/verify_audit_chain.py --json`："
+                    f"log() 返回的真实号 {written2}；中途 CLI 退出码 {mid_codes}"
+                    f"（0=它看到的这段自洽，1=链断，都含读到未提交完的前缀；2 才是'验不了'；"
+                    f"3=读到空表）；它自己报的 total {mid_totals}；"
+                    f"起飞时已交号数 {[c['writers_at_start'] for c in claims]}"
+                    f"（{len(lifecycle_overlap)} 路是在 writer 没全返回时起飞的，"
+                    f"{len(prefix_claims)} 路报到了非空前缀）；"
                     f"收尾 CLI exit={final_cli.returncode} :: {final_cli_codes_tail}"
                     + (f"；异常 {g2_exceptions}" if g2_exceptions else "")
+                    + (
+                        ""
+                        if prefix_claims
+                        else "；没有一路 CLI 报到半途快照（0<total<"
+                        f"{CONCURRENCY}）—— 读没压进写窗口，本项没测到东西"
+                    )
                 ),
                 command_g,
                 hints=[]
@@ -957,10 +1189,18 @@ async def _read_write_items(url: str, *, allow_destructive: bool) -> list[Check]
                 else [
                     "收尾 CLI 不是 0，或中途出现 exit=2：先分清是链真断了（对照 G1 的收尾重算）"
                     "还是读路径被压到超时（pool_size / db_pool_timeout）。"
-                    "中途的 1 不作为 FAIL —— 那是 READ COMMITTED 看见前缀的正常后果。"
+                    "中途的 1 不作为 FAIL —— 那是 READ COMMITTED 看见前缀的正常后果。",
+                    "如果是'没有一路 CLI 报到半途快照'：CLI 起得太晚或写窗口太短。"
+                    "把 G2_WRITE_HOLD_SECONDS 调大再跑（8s 窗口是实测够用的下限附近），"
+                    "别把这条判据降级成'CLI 全跑完就 PASS'—— 那正是它以前空过的形状。",
                 ],
             )
         )
+        # 收尾清场（工作项 1 第 2 条选了"wipe"而不是"把 F1 改成只判本次区间"）：
+        # G2 这 8 行是拿**应用真实 secret_key** 写的，留着的话下一次非破坏性运行的
+        # F1（按 probe 密钥重算整条链）会假红 —— 复审实测复现过。
+        await wipe()
+
     except Exception as exc:  # noqa: BLE001 - 跑不成必须点名并 FAIL，绝不静默跳过
         for label in labels:
             checks.append(
@@ -1039,9 +1279,35 @@ async def _run(args: argparse.Namespace) -> int:
     # G 组：写的同时压读路径（brief Step 4 后半，N46；见 _read_write_items 的 docstring）
     checks.extend(await _read_write_items(url, allow_destructive=args.allow_destructive))
 
-    width = max(len(c.name) for c in checks)
+    # ── 元判据：声明过的检查必须逐条出现在清单上 ──
+    full_list, missing, repeated, extra = _assemble_ledger(checks)
+    ledger_ok = not missing and not repeated and not extra
+    full_list.append(
+        Check(
+            LEDGER_CHECK_NAME,
+            "PASS" if ledger_ok else "FAIL",
+            (
+                f"声明 {len(DECLARED_CHECKS)} 项（含本项），逐条出现且各出现一次。"
+                if ledger_ok
+                else f"声明 {len(DECLARED_CHECKS)} 项，实际没跑到 {len(missing)} 项：{missing or '无'}；"
+                f"重复 {len(repeated)} 个名字：{repeated or '无'}；未登记 {len(extra)} 项：{extra or '无'}。"
+                "缺失项已按 BLOCKED 铺开（清单还是能逐条读），但'某项没跑却出现不了'本身就是"
+                "脚本的缺陷 —— 判 FAIL，不允许用'总体还是非零退出'糊过去。"
+            ),
+            "DECLARED_CHECKS 与实际输出逐条核对（readiness 自己的元判据）",
+            hints=[]
+            if ledger_ok
+            else [
+                "最常见成因：某一组在共享连接上抛了异常，后面的组整个没执行。"
+                "先看同组那条 FAIL 的异常文本；会失败的读必须单开连接（C 组的 alembic_version 就是这样）。"
+                "如果是加了新检查忘了登记，把它补进 DECLARED_CHECKS（顺序按组）。",
+            ],
+        )
+    )
+
+    width = max(len(c.name) for c in full_list)
     n_pass = n_fail = n_blocked = 0
-    for c in checks:
+    for c in full_list:
         if c.status == "PASS":
             n_pass += 1
         elif c.status == "FAIL":
@@ -1058,13 +1324,23 @@ async def _run(args: argparse.Namespace) -> int:
     for key, value in obs.items():
         print(f"观测: {key} = {value}")
 
+    # 最后一道：行数不等说明连"铺开"这件事都没成立（清单被代码改动带跑了）。
+    if len(full_list) != len(DECLARED_CHECKS):
+        print(
+            f"脚本自检 FAIL: 输出 {len(full_list)} 行 ≠ 声明的 {len(DECLARED_CHECKS)} 项 —— "
+            "清单不完整，结论不可读。",
+            file=sys.stderr,
+        )
+        return EXIT_FAIL
+
     if n_fail:
         print("结论: 有 FAIL —— PG 就绪度不成立（见上面逐条）。")
         return EXIT_FAIL
     if n_blocked:
         print("结论: 没有 FAIL，但有 BLOCKED —— 缺的东西已逐条写明，这不是绿灯。")
         return EXIT_BLOCKED
-    print("结论: 全部 PASS（A/B/C/D/E/F/G 组，含链上的回滚、8 路并发写与读写同压）。")
+    print("结论: 全部 PASS（A/B/C/D/E/F/G 组 + 清单完整性自检，含链上的回滚、8 路并发写"
+          "与读写同压；两项重叠性证据都取到了）。")
     return EXIT_ALL_PASS
 
 
