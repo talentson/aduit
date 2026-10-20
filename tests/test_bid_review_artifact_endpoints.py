@@ -19,6 +19,15 @@
     分析失败时文档还能按 `GET /documents/{doc_id}` 取回
   - F-5：恒真断言、`cap=500` 触顶、裸 SQL 判据（见文件末尾一节）
 
+收口轮工作项 4 把 F-2 那条裁定补到 **findings 侧**两条登记端点
+（`POST /collusion/records`、`POST /compliance/records`，写的是 `audit_findings`），
+本文件末尾那一节钉三条判据 + 一条旧形状的变异复现：
+  - (a) `test_findings_side_registration_handle_is_the_server_one`
+  - (b) `test_findings_side_handle_replacement_leaves_a_warning`
+  - (c) `test_shared_self_reported_id_does_not_cross_two_projects`（跨项目撞号不互删）
+  - 证据 `test_the_old_handle_shape_reopens_the_cross_project_read_and_delete`
+    （把 `_apply_server_handle` 退回旧形状，上面三条必须逐条红）
+
 R1（Phase 1 Task 3 的教训，逐字沿用）：`import app.infrastructure.bid_models` 必须早于
 数据库首次初始化，否则非生产环境的 `create_all(checkfirst=True)` 建不出这张表。
 所有用例走 `isolated_settings` / `client`（临时目录里的 sqlite 文件），绝不读写 data/。
@@ -885,6 +894,268 @@ async def test_full_review_record_response_handle_is_the_server_one(
     assert "客户端自报句柄已被服务端句柄替换" in caplog.text, (
         f"替换没有留痕: {caplog.text[-400:]}"
     )
+
+
+# ═════════ 收口轮工作项 4：`audit_findings` 侧那两条登记端点也只有一个权威 ═════════
+#
+# Task 5 的 F-2 裁定当时只覆盖了**产物侧**三条（`/reports`、`/records`、`/full-review/records`）。
+# `POST /collusion/records` 与 `POST /compliance/records` 写的是 `audit_findings`，形状却是
+# `{"id": 服务端句柄, …, **body}` —— 自报 `id` 顶掉服务端句柄，而那个值会进 `detail_json`，
+# 被 `finding_service.find_findings_by_ref()` 的第二步查找（LIKE 预筛 + `_row_carries_ref`）
+# 当成合法键，`delete_findings_by_ref()` 用的就是同一个判据。后果比产物侧那一族更硬：
+# **两个项目用同一个自报编号时，一次 GET 能读到别的项目的行、一次 DELETE 能把两边的行一起删掉。**
+# 下面四条用例钉的就是这个：三条正向判据 + 一条"把句柄那一步退回收口前的形状"的变异证据。
+
+
+async def _raw_bid_review_findings() -> list[tuple[str, str, dict[str, Any]]]:
+    """**裸 SQL** 读 `audit_findings`，返回 `(project_id, kind, 解析后的 detail)`。
+
+    刻意不借 `find_findings_by_ref()`：那条两步查找正是被审的对象，拿它当判据就是循环论证
+    （与评审 F-5#5 在产物侧同一个道理，姿势沿用 `test_raw_sql_count_sees_what_the_endpoints_wrote`）。
+    """
+    from sqlalchemy import text
+
+    async with get_container().database().session() as session:
+        rows = (
+            await session.execute(
+                text("select project_id, kind, detail_json from audit_findings where module = :module"),
+                {"module": "bid_review"},
+            )
+        ).all()
+    return [(str(r[0]), str(r[1]), json.loads(str(r[2]))) for r in rows]
+
+
+def _rows_of_kind(
+    findings: list[tuple[str, str, dict[str, Any]]], kind: str
+) -> list[tuple[str, str, dict[str, Any]]]:
+    return [row for row in findings if row[1] == kind]
+
+
+@pytest.mark.parametrize(
+    ("path", "kind", "prefix"),
+    [
+        ("/collusion/records", "collusion", "cr-"),
+        ("/compliance/records", "compliance", "cpr-"),
+    ],
+)
+async def test_findings_side_registration_handle_is_the_server_one(
+    client: TestClient, auth_headers: dict[str, str], path: str, kind: str, prefix: str
+) -> None:
+    """(a) 响应给的 `data.id` **就是**库里 `detail_json` 里那个服务端句柄，而且 GET 得回来。
+
+    三条判据都要能证伪旧形状：响应里的值、裸 SQL 读回的行内值、GET 路径。
+    串标侧历史上没有单条 GET（`app/api/bid_review.py:515/530/579` 只有 list 与 delete），
+    所以那条只走聚合路径 `/records/{id}`；合规侧两条都走。
+    自报编号在收口后必须**哪儿都查不到** —— 它在库里没有对应行，那正是"第二权威"消失的形状。
+    """
+    self_id = f"{prefix}业务方自报的编号"
+    r = client.post(
+        f"{BR}{path}",
+        json={"id": self_id, "project_id": PROJ, "title": "句柄对照", "severity": "medium"},
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, f"{path}: {r.status_code} {r.text[:300]}"
+    handle = str(r.json()["data"]["id"])
+    assert handle != self_id, f"{path} 把客户端自报的 {self_id!r} 原样还回来了"
+    assert handle.startswith(prefix), f"{path} 的句柄形状变了: {handle}"
+
+    rows = _rows_of_kind(await _raw_bid_review_findings(), kind)
+    assert len(rows) == 1, f"{path} 之后库里应当只有一行 {kind}，实际 {len(rows)}"
+    stored_project, stored_kind, stored_detail = rows[0]
+    assert stored_project == PROJ, "归档键被自报编号占了（N42 那一列的含义又混了一层）"
+    assert stored_kind == kind
+    assert stored_detail["id"] == handle, (
+        f"detail_json 里的 id 还是 {stored_detail['id']!r} —— 第二步查找会把它当合法键"
+    )
+
+    g = client.get(f"{BR}/records/{handle}", headers=auth_headers)
+    assert g.status_code == 200, g.text[:200]
+    assert g.json()["data"]["id"] == handle, "聚合 GET 回来的 id 不是响应给的那个"
+    assert g.json()["data"]["status"] != "unknown", "拿响应给的句柄去 GET 仍落到 unknown 兜底体"
+    if kind == "compliance":
+        single = client.get(f"{BR}{path}/{handle}", headers=auth_headers)
+        assert single.json()["data"]["status"] != "unknown", "单条 GET 认不出自己刚登记的行"
+
+    ghost = client.get(f"{BR}/records/{quote(self_id)}", headers=auth_headers)
+    assert ghost.json()["data"]["status"] == "unknown", "自报编号竟然查得回东西 —— 两份权威还在"
+
+
+@pytest.mark.parametrize(
+    ("path", "prefix"),
+    [
+        ("/collusion/records", "cr-"),
+        ("/compliance/records", "cpr-"),
+    ],
+)
+async def test_findings_side_handle_replacement_leaves_a_warning(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    path: str,
+    prefix: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """(b) 替换是**对外可见的行为变化**，必须留痕；没发生替换时不许打这条 warning。
+
+    与产物侧 `test_full_review_record_response_handle_is_the_server_one` 同一个判据，
+    口径见 `docs/KNOWN_GAPS.md` 9-B。后半句（不自报 id 就不该有 warning）是给这条 warning
+    设的下界：否则"每次都警告"也能把 (b) 跑绿，而运维再也分不清哪一次真被顶掉了。
+    """
+    with caplog.at_level(logging.WARNING, logger="audit.api.bid_review"):
+        r = client.post(
+            f"{BR}{path}",
+            json={"id": f"{prefix}自报编号", "project_id": PROJ, "title": "留痕对照"},
+            headers=auth_headers,
+        )
+    assert r.status_code == 200, r.text[:300]
+    assert "客户端自报句柄已被服务端句柄替换" in caplog.text, f"替换没有留痕: {caplog.text[-400:]}"
+    assert path in caplog.text, "warning 没点名是哪条端点，两条路混在一起没法查"
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="audit.api.bid_review"):
+        quiet = client.post(
+            f"{BR}{path}", json={"project_id": PROJ, "title": "没有自报编号"}, headers=auth_headers
+        )
+    assert quiet.status_code == 200, quiet.text[:300]
+    assert "客户端自报句柄已被服务端句柄替换" not in caplog.text, (
+        "没有替换发生也打了 warning —— 那条 warning 就不再是证据了"
+    )
+
+
+async def test_shared_self_reported_id_does_not_cross_two_projects(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """(c) **跨项目隔离**：两个项目用同一个自报编号，读与删都不许命中对方的行。
+
+    这是本工作项真正的伤害面，也是判据最强的一条：收口前 `GET /records/{自报编号}` 会经
+    `find_findings_by_ref()` 的第二步把**两个项目的行**都认成这个编号的（`detail_json` 里那个
+    `id` 就是键），响应给其中最新的一条；`DELETE` 走 `_row_carries_ref()` 同一个判据，
+    于是一次调用把两边一起硬删（N43 说的无痕删除，这里还跨了项目）。
+    "旧形状确实会这样"**不是这条用例的推理**，由
+    `test_the_old_handle_shape_reopens_the_cross_project_read_and_delete` 在同一套 fixture 上实测。
+
+    两个项目各用**一条不同的端点**（而不是同一条端点用两次），是为了让两个服务端句柄必然不同：
+    `cr-`/`cpr-` 都是**秒级**时间戳（`app/api/bid_review.py:552/824`），同一秒内两次 POST 会铸出
+    同一个值 —— 那是 N70(a) 尾记的另一族，混进这条用例会让判据说不清自己在测什么。
+    """
+    ref = "shared-self-reported-0001"
+    a = client.post(
+        f"{BR}/collusion/records",
+        json={"id": ref, "project_id": PROJ, "title": "甲项目的串标结论"},
+        headers=auth_headers,
+    )
+    b = client.post(
+        f"{BR}/compliance/records",
+        json={"id": ref, "project_id": OTHER_PROJ, "title": "乙项目的合规结论"},
+        headers=auth_headers,
+    )
+    assert a.status_code == 200 and b.status_code == 200, f"{a.status_code} / {b.status_code}"
+    handle_a = str(a.json()["data"]["id"])
+    handle_b = str(b.json()["data"]["id"])
+
+    # —— 伤害面本体：那个自报编号既不该读得到，也不该删得动 ——
+    for label, path in (
+        ("聚合读", f"{BR}/records/{quote(ref)}"),
+        ("合规读", f"{BR}/compliance/records/{quote(ref)}"),
+    ):
+        g = client.get(path, headers=auth_headers)
+        assert g.status_code == 200, f"{label}: {g.status_code}"
+        assert g.json()["data"]["status"] == "unknown", (
+            f"{label} 用自报编号读到了别人的行: {g.json()['data']}"
+        )
+
+    for label, path in (
+        ("聚合删", f"{BR}/records/{quote(ref)}"),
+        ("串标删", f"{BR}/collusion/records/{quote(ref)}"),
+        ("合规删", f"{BR}/compliance/records/{quote(ref)}"),
+    ):
+        d = client.delete(path, headers=auth_headers)
+        assert d.status_code == 200, f"{label}: {d.status_code} {d.text[:200]}"
+        after = await _raw_bid_review_findings()
+        assert sorted(r[0] for r in after) == sorted([PROJ, OTHER_PROJ]), (
+            f"{label} 按自报编号删掉了跨项目的行，剩下: {[(r[0], r[1]) for r in after]}"
+        )
+
+    # —— 句柄形状：响应给的是服务端那两个，库里那两行也各自写着它 ——
+    assert handle_a.startswith("cr-") and handle_b.startswith("cpr-")
+    assert ref not in (handle_a, handle_b), "自报编号又成了响应给的句柄"
+    findings = await _raw_bid_review_findings()
+    assert sorted(r[0] for r in findings) == sorted([PROJ, OTHER_PROJ]), (
+        f"两行没有各自归到本项目名下: {[r[0] for r in findings]}"
+    )
+    assert all(r[2]["id"] != ref for r in findings), "detail_json 里还留着自报编号（第二步查找的键）"
+    assert {r[2]["id"] for r in findings} == {handle_a, handle_b}, "库里写的 id 不是响应给的那两个"
+
+    # 三次跨项目删除一行都没伤到；按**各自的服务端句柄**删才只带走自己那一行。
+    assert client.delete(f"{BR}/collusion/records/{handle_a}", headers=auth_headers).status_code == 200
+    survivors = await _raw_bid_review_findings()
+    assert [r[0] for r in survivors] == [OTHER_PROJ], (
+        f"按自己的句柄删除应当只带走自己那一行，剩下: {[(r[0], r[1]) for r in survivors]}"
+    )
+    assert client.get(f"{BR}/records/{handle_b}", headers=auth_headers).json()["data"]["status"] != "unknown"
+
+
+def _old_server_handle_shape(
+    record: dict, *, handle: str, body: dict, endpoint: str, user: dict | None
+) -> dict:
+    """收口前那两个端点的**逐字等价形状**：`{"id": record_id, "status": …, **body}`。
+
+    收口后的写法是先构造 `{…, **body}`（body 自带的 `id` 此时已经在 dict 里），再交给
+    `_apply_server_handle()` 把 `record["id"]` 钉回服务端句柄。所以"把那一步绕开"的等价物
+    就是"把 `id` 放在展开之前"：body 有 `id` 时它顶掉句柄、没有时保留句柄 ——
+    两种情形都与收口前的表达式逐键一致（对照 git diff 的删除行）。
+    """
+    return {"id": handle, **record}
+
+
+async def test_the_old_handle_shape_reopens_the_cross_project_read_and_delete(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """变异证据（brief 要的"改前必须红"，且**不动工作树**）：把句柄那一步退回旧形状，
+    上一条用例的判据必须逐条翻面。
+
+    为什么这算证据而不是绕路：同一套 `isolated_settings` / `client` fixture、同一对端点、
+    同一个自报编号，**唯一变量就是那一步 `_apply_server_handle`**。它绿 = "旧形状下跨项目能读到、
+    能一次删掉两边"是当前代码里真实存在的能力（不是对着 docstring 想象出来的后果），
+    所以上一条用例那三条断言不是恒真断言。`monkeypatch` 由 fixture 自动撤销，
+    不留下任何跨用例状态。
+    """
+    import app.api.bid_review as br
+
+    monkeypatch.setattr(br, "_apply_server_handle", _old_server_handle_shape)
+
+    ref = "shared-self-reported-0001"
+    a = client.post(
+        f"{BR}/collusion/records",
+        json={"id": ref, "project_id": PROJ, "title": "甲项目的串标结论"},
+        headers=auth_headers,
+    )
+    b = client.post(
+        f"{BR}/compliance/records",
+        json={"id": ref, "project_id": OTHER_PROJ, "title": "乙项目的合规结论"},
+        headers=auth_headers,
+    )
+    assert a.json()["data"]["id"] == ref, "旧形状下响应不再还自报编号？这条复现就失效了"
+    assert b.json()["data"]["id"] == ref
+
+    findings = await _raw_bid_review_findings()
+    assert len(findings) == 2 and all(r[2]["id"] == ref for r in findings), (
+        f"旧形状下 detail_json 里的 id 应当就是自报编号: {[r[2].get('id') for r in findings]}"
+    )
+
+    # 1) 跨项目**读**：甲拿自己那个编号去查，读到的是最新那一行 —— 挂在乙的项目名下。
+    g = client.get(f"{BR}/records/{quote(ref)}", headers=auth_headers)
+    assert g.json()["data"]["status"] != "unknown", "旧形状下这条 GET 竟然也是 unknown（复现失败）"
+    assert g.json()["data"]["project_id"] == OTHER_PROJ, (
+        f"跨项目读没有复现: 读到的是 {g.json()['data'].get('project_id')}"
+    )
+
+    # 2) 跨项目**删**：一次 DELETE 把两个项目的行一起硬删掉。
+    d = client.delete(f"{BR}/records/{quote(ref)}", headers=auth_headers)
+    assert d.status_code == 200
+    assert await _raw_bid_review_findings() == [], (
+        "旧形状下这次删除竟然留下了行 —— 说明判据盯错了东西"
+    )
+
 
 
 

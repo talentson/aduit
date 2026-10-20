@@ -543,9 +543,25 @@ async def create_collusion_record(
     FIX-R2c 收紧三个 DELETE 端点一致（`app/api/data_collection.py:226` 同形）。
     severity 本身另有一层：落库前由 `finding_service.normalize_severity()` 按词表归一，
     词表外的值只能是 medium（见该模块 docstring）。
+
+    句柄（收口轮工作项 4）：响应与 `detail_json` 里的 `id` **一律是服务端那个 `cr-<时间戳>`**，
+    body 自带 `id` 会被替换并打 warning。GET/DELETE 走 `find_findings_by_ref()` 的两步查找，
+    第二步是从 `detail_json` 里捞编号 —— 采信客户端编号等于给同一行发第二份权威，
+    两个项目用同一个自报编号时还会跨项目互相读到/删掉对方的行。
     """
     record_id = f"cr-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
-    record = {"id": record_id, "status": "pending", "created_by": user.get("id"), "created_at": datetime.utcnow().isoformat() + "Z", **body}
+    # 句柄只有一份权威（收口轮工作项 4；Task 5 修复轮 F-2 的裁定补到这两条端点上）：
+    # 以前这里是 `{"id": record_id, …, **body}`，body 自带 `id` 就把服务端句柄顶掉，
+    # 而那个自报编号会进 `detail_json` 并被 `finding_service.find_findings_by_ref()` 的
+    # 第二步查找（`:500-511`，LIKE 预筛 + `_row_carries_ref()` 复核）当成合法键，删除同一个判据 ——
+    # 一行两个权威，且两个项目用同一个自报编号时能跨项目读到/删掉别人的行。
+    record = _apply_server_handle(
+        {"status": "pending", "created_by": user.get("id"), "created_at": datetime.utcnow().isoformat() + "Z", **body},
+        handle=record_id,
+        body=body,
+        endpoint="POST /collusion/records",
+        user=user,
+    )
     await record_raw_finding(
         session,
         project_id=_project_ref(body, record_id),
@@ -802,9 +818,18 @@ async def create_compliance_record(
 
     与 `/collusion/records` 同一个洞、同一味药：`severity` 来自请求体、路由只认"已登录"，
     任何人都能凭一个词把某个项目的文书流水线拦住。
+    句柄同那条：响应与库里的 `id` 认服务端那个 `cpr-<时间戳>`，自报编号被替换时留 warning
+    （收口轮工作项 4；这一步查找的第二步会从 `detail_json` 捞编号，两份权威必然出错）。
     """
     record_id = f"cpr-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
-    record = {"id": record_id, "status": "pending", "created_at": datetime.utcnow().isoformat() + "Z", **body}
+    # 同 /collusion/records：句柄只有服务端那一份是权威（收口轮工作项 4）。
+    record = _apply_server_handle(
+        {"status": "pending", "created_at": datetime.utcnow().isoformat() + "Z", **body},
+        handle=record_id,
+        body=body,
+        endpoint="POST /compliance/records",
+        user=user,
+    )
     await record_raw_finding(
         session,
         project_id=_project_ref(body, record_id),
