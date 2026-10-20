@@ -29,6 +29,16 @@ ix_findings_created_at），重复纯属写放大。因为这张表还没有任�
 均 nullable=True，**不加索引**）。`reviewed` 一列不动：门禁与既有
 `COUNT(*) FILTER (WHERE reviewed IS TRUE)` 的形状都依赖它。
 downgrade 依旧只 drop_table（索引随表消失，见上文）。
+
+**Phase 3 Task 1 修复轮（裁定 R8）给这次就地改写补了出路**：就地改写只对新库生效 ——
+被 dev 模式 `create_all` 塑形过的存量库里 `audit_findings` 已经存在，`create_all` 不会
+ALTER 已有的表，所以那种库里至今只有 12 列（本仓 `data/audit.db` 就是这个形状，
+md5 `34f932625de00348c203cf15c5c78369`）。光加"表已存在就跳过建表"的守卫只让
+`alembic upgrade head` 能跑，代码在这个库上仍然 500（`app/api/findings.py:203` 与
+报告生成读这两列）。所以 `upgrade()` 现在走 `ensure_columns()`：缺的列用
+`_table_columns()` 里**同一份**定义 `op.add_column` 补上，补完仍缺就抛（N74/R8）。
+常驻判据：`tests/test_migration_idempotent_replay.py`
+::`test_shaped_replay_leaves_every_column_the_revisions_declare`。
 """
 from collections.abc import Sequence
 from typing import Union
@@ -42,7 +52,7 @@ down_revision: Union[str, None] = "2026_07_26_project_audit_type"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
-# ── 存在性守卫（KNOWN_GAPS N74）────────────────────────────────────────────
+# ── 存在性守卫 + 缺列补齐（KNOWN_GAPS N74 / 裁定 R8）────────────────────────
 # 逐字内联，而不是 import 一个共享模块：alembic 只在**跑 env.py 的命令**
 # （upgrade / downgrade / check / current / stamp）里才把 `alembic/` 挂上 sys.path；
 # `alembic heads` / `alembic history` 不跑 env.py，版本文件里的
@@ -51,7 +61,11 @@ depends_on: Union[str, Sequence[str], None] = None
 # `alembic heads` 取唯一 head 的。重复四个文件是 alembic 版本文件的加载机制决定的，
 # 不是偷懒（Phase 3 Task 1 实测；裁定：能跑 > DRY，且不为共享模块去改加载方式）。
 # 口径沿用本仓已有先例 `2026_06_08_r171_postgres_perf.py:31-48`：一律 sa.inspect(bind)。
-# 守卫只决定"建不建"，绝不改变"建成什么样"：下面的列/索引定义与无守卫版本逐字一致。
+# 守卫决定"建不建"；`ensure_columns` 决定"缺的列按本修订自己的定义补上"（R8）——
+# 只跳过建表的话，被 create_all 塑形过又少列的库（`audit_findings` 就缺
+# `reviewed_by`/`reviewed_at` 这两列，它们是就地改写 FIX-1 加的）迁移能跑而代码照样 500。
+# 列定义只有 `_table_columns()` **这一份**，create_table 与 add_column 都从它取，
+# 所以两条路径不可能把类型/可空性写成两样东西。
 def has_table(bind: sa.engine.Connection, name: str) -> bool:
     return name in sa.inspect(bind).get_table_names()
 
@@ -66,52 +80,79 @@ def require_columns(bind: sa.engine.Connection, table: str, columns: Sequence[st
     present = {c["name"] for c in sa.inspect(bind).get_columns(table)}
     missing = [c for c in columns if c not in present]
     if missing:
-        raise RuntimeError(f"{table} 已存在但缺列 {missing}：这不是「跳过」能处理的形状（N74）")
+        raise RuntimeError(f"{table} 缺列 {missing}：本修订的 add_column 补完之后仍然缺（N74/R8）")
+
+
+def ensure_columns(bind: sa.engine.Connection, table: str, columns: Sequence[sa.Column]) -> None:
+    """表已在但少列 → 用本修订自己的列定义 `add_column` 补齐，补完再断言一次（R8）。
+
+    NOT NULL 列且库里已有行时 `ALTER TABLE ADD COLUMN` 会直接报错，那是这条路**该红**
+    的形状（库里没有足够信息凭空造出这一列，不许拿假值静默填）。补齐与建表用的是
+    同一份定义（`_table_columns()`），所以两条路径不会把类型/可空性说成两样。
+    """
+    present = {c["name"] for c in sa.inspect(bind).get_columns(table)}
+    for col in columns:
+        if col.name not in present:
+            op.add_column(table, col)
+    require_columns(bind, table, [c.name for c in columns])
+
+
+_TABLE_NAME = "audit_findings"
+
+
+def _table_columns() -> list[sa.Column]:
+    """本修订的列定义 —— 唯一一份（create_table 与补列共用，R8）。与
+    `app/infrastructure/audit_models.AuditFinding` 逐字对齐。"""
+    return [
+        sa.Column("id", sa.String(length=36), nullable=False),
+        sa.Column("project_id", sa.String(length=36), nullable=False),
+        sa.Column("module", sa.String(length=40), nullable=False),
+        sa.Column("kind", sa.String(length=40), nullable=False),
+        sa.Column("title", sa.String(length=300), nullable=False),
+        sa.Column("severity", sa.String(length=10), nullable=False),
+        sa.Column("detail_json", sa.Text(), nullable=False),
+        sa.Column("source", sa.String(length=20), nullable=False),
+        sa.Column("llm_provider", sa.String(length=20), nullable=False),
+        sa.Column("reviewed", sa.Boolean(), nullable=False),
+        # FIX-1：复核的可归因凭据（谁批的 / 什么时候批的）。都可空 ——
+        # 未复核的行两列都是 NULL，历史/DBA 手工置位的行只有 reviewed。
+        sa.Column("reviewed_by", sa.String(length=36), nullable=True),
+        sa.Column("reviewed_at", sa.DateTime(), nullable=True),
+        sa.Column("created_by", sa.String(length=36), nullable=True),
+        sa.Column("created_at", sa.DateTime(), nullable=False),
+    ]
 
 
 def upgrade() -> None:
     bind = op.get_bind()
-    if not has_table(bind, "audit_findings"):
+    if not has_table(bind, _TABLE_NAME):
         op.create_table(
-            "audit_findings",
-            sa.Column("id", sa.String(length=36), nullable=False),
-            sa.Column("project_id", sa.String(length=36), nullable=False),
-            sa.Column("module", sa.String(length=40), nullable=False),
-            sa.Column("kind", sa.String(length=40), nullable=False),
-            sa.Column("title", sa.String(length=300), nullable=False),
-            sa.Column("severity", sa.String(length=10), nullable=False),
-            sa.Column("detail_json", sa.Text(), nullable=False),
-            sa.Column("source", sa.String(length=20), nullable=False),
-            sa.Column("llm_provider", sa.String(length=20), nullable=False),
-            sa.Column("reviewed", sa.Boolean(), nullable=False),
-            # FIX-1：复核的可归因凭据（谁批的 / 什么时候批的）。都可空 ——
-            # 未复核的行两列都是 NULL，历史/DBA 手工置位的行只有 reviewed。
-            sa.Column("reviewed_by", sa.String(length=36), nullable=True),
-            sa.Column("reviewed_at", sa.DateTime(), nullable=True),
-            sa.Column("created_by", sa.String(length=36), nullable=True),
-            sa.Column("created_at", sa.DateTime(), nullable=False),
+            _TABLE_NAME,
+            *_table_columns(),
             sa.PrimaryKeyConstraint("id"),
         )
-    require_columns(bind, "audit_findings", ("module", "project_id", "reviewed", "severity", "created_at"))
+    # 全部 14 列都要在（R8：清单等于 create_table 会建出的列集，一列都不能少点名）。
+    ensure_columns(bind, _TABLE_NAME, _table_columns())
     # 索引名一律沿用原文件里的那一个表达式：带 op.f() 的继续用 op.f()，裸名的继续裸名。
-    # 守卫判的就是"要建的那个名字"，判错名字等于没守卫（N74）。
-    if not has_index(bind, "audit_findings", op.f("ix_audit_findings_module")):
-        op.create_index(op.f("ix_audit_findings_module"), "audit_findings", ["module"], unique=False)
-    if not has_index(bind, "audit_findings", op.f("ix_audit_findings_project_id")):
-        op.create_index(op.f("ix_audit_findings_project_id"), "audit_findings", ["project_id"], unique=False)
-    if not has_index(bind, "audit_findings", op.f("ix_audit_findings_reviewed")):
-        op.create_index(op.f("ix_audit_findings_reviewed"), "audit_findings", ["reviewed"], unique=False)
-    if not has_index(bind, "audit_findings", op.f("ix_audit_findings_severity")):
-        op.create_index(op.f("ix_audit_findings_severity"), "audit_findings", ["severity"], unique=False)
-    if not has_index(bind, "audit_findings", "ix_findings_created_at"):
-        op.create_index("ix_findings_created_at", "audit_findings", ["created_at"], unique=False)
-    if not has_index(bind, "audit_findings", "ix_findings_project_module"):
-        op.create_index("ix_findings_project_module", "audit_findings", ["project_id", "module"], unique=False)
+    # 守卫判的就是"要建的那个名字"，判错名字等于没守卫（N74）；库里缺的索引由这里补建，
+    # create_index 的列与 unique 参数一个字没改。
+    if not has_index(bind, _TABLE_NAME, op.f("ix_audit_findings_module")):
+        op.create_index(op.f("ix_audit_findings_module"), _TABLE_NAME, ["module"], unique=False)
+    if not has_index(bind, _TABLE_NAME, op.f("ix_audit_findings_project_id")):
+        op.create_index(op.f("ix_audit_findings_project_id"), _TABLE_NAME, ["project_id"], unique=False)
+    if not has_index(bind, _TABLE_NAME, op.f("ix_audit_findings_reviewed")):
+        op.create_index(op.f("ix_audit_findings_reviewed"), _TABLE_NAME, ["reviewed"], unique=False)
+    if not has_index(bind, _TABLE_NAME, op.f("ix_audit_findings_severity")):
+        op.create_index(op.f("ix_audit_findings_severity"), _TABLE_NAME, ["severity"], unique=False)
+    if not has_index(bind, _TABLE_NAME, "ix_findings_created_at"):
+        op.create_index("ix_findings_created_at", _TABLE_NAME, ["created_at"], unique=False)
+    if not has_index(bind, _TABLE_NAME, "ix_findings_project_module"):
+        op.create_index("ix_findings_project_module", _TABLE_NAME, ["project_id", "module"], unique=False)
 
 
 def downgrade() -> None:
     # 只 drop_table：索引随表一起删除，逐条 drop_index 会抛 no such index（见 docstring）。
     # 守卫同样必要（N74）：`downgrade base` 是本阶段判据，库里没这张表时不能炸在 DROP TABLE 上。
     bind = op.get_bind()
-    if has_table(bind, "audit_findings"):
-        op.drop_table("audit_findings")
+    if has_table(bind, _TABLE_NAME):
+        op.drop_table(_TABLE_NAME)

@@ -3,29 +3,67 @@
 形状说明：本用例**不碰 data/audit.db**，只把它当"真实形状的样本"复制一份 ——
 判据要的是那个形状（库里已有 audit_findings/audit_events/bid_review_artifacts，
 而 alembic_version 停在 2026_06_23_knowledge_title_idx），不是那份数据。
-没有开发库的机器（例如 CI 的全新 checkout）上，这条**不是通过而是跳过**，
-并且跳过原因里写明"没验到 N74 的形状"——见 skip 文案。
+没有开发库的机器（例如 CI 的全新 checkout）上，前两条**不是通过而是跳过**，
+并且跳过原因里写明"没验到 N74 的形状"——见 skip 文案；
+`test_downgrade_guards_run_on_a_stamped_empty_db` 不需要开发库，任何机器都判。
+
+四条判据各自钉什么（Phase 3 Task 1 修复轮 1，裁定 R8/R9/R11）：
+  1. 副本能 `upgrade head`（rc 0）且 stamp 落在唯一 head —— N74 的第一半。
+  2. **模型/修订声明的全列在重放之后都必须查得动** —— N74 的第二半（R8）。
+     `data/audit.db` 的 `audit_findings` 只有 12 列，`2026_10_18_audit_trust_tables`
+     的 create_table 声明 14 列（`reviewed_by`/`reviewed_at` 是就地改写 FIX-1 加的，
+     `create_all` 先建的表不会被 ALTER）。"跳过建表"只让迁移能跑，代码在这个库上
+     仍然 500，所以这一条必须红着把补齐逼出来，不能靠"少查几列"绕过去。
+  3. `stamp --purge <尾部前一个修订>` 后再 `upgrade head`：**真有修订跑过**
+     （stderr 的 Running upgrade 行数 > 0）且 rc 0（R9(i) + R11 的 seeded 判据）。
+     这条同时杀掉两件事：守卫从没被走到（空过的判据），以及播种行级探测被删掉
+     （`audit_seq_counter` 那一行此时已在库里，再裸 INSERT 一次必撞主键）。
+     —— 原来的"第二次 upgrade head 也该是 0"是 alembic 短路（current==head 时
+     一行修订都不跑，实测 Running 行数 0），永远红不了，已按 R9 删除。
+  4. 空库 `stamp head` 后 `downgrade -4`：4 条降级修订**逐条跑过**且 rc 0（R9(ii)）。
+     库里一张表都没有，降级守卫没写就等于 `DROP TABLE` 当场炸 —— 这是
+     `downgrade()` 幂等性唯一走得到的判据（存量库里表都在，只走 has_table=True 分支）。
+
+列清单的口径：**从修订文件自己读**（`sa.Column("名字"` 的声明），测试里不重抄一遍，
+否则"清单等于 create_table 全部列"这条裁定会变成另一个会过期的常量。
 """
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 DEV_DB = REPO / "data" / "audit.db"
+VERSIONS_DIR = REPO / "alembic" / "versions"
 HEAD = "2026_10_20_audit_seq_allocation"  # 已核：alembic/versions/2026_10_20_audit_seq_allocation.py 的 revision
+# 尾部 4 个修订（按链条顺序）与它们各自的表名；`PRE_TRAILING` 是第一个尾部修订的 down_revision。
+PRE_TRAILING = "2026_07_26_project_audit_type"
+TRAILING: tuple[tuple[str, str], ...] = (
+    ("2026_10_18_audit_trust_tables", "audit_findings"),
+    ("2026_10_18_audit_events_chain", "audit_events"),
+    ("2026_10_20_bid_review_artifacts", "bid_review_artifacts"),
+    ("2026_10_20_audit_seq_allocation", "audit_seq_counter"),
+)
+
+
+def _python() -> str:
+    """用跑 pytest 的这个解释器，别再指 `.venv/Scripts/python.exe`（换机/换 venv 名字就红）。"""
+    override = os.environ.get("MIGRATION_REPLAY_PYTHON")
+    return override if override else sys.executable
 
 
 def _alembic(db: Path, *args: str) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     env["DATABASE_URL"] = f"sqlite+aiosqlite:///{db.as_posix()}"
     return subprocess.run(
-        [str(REPO / ".venv" / "Scripts" / "python.exe"), "-X", "utf8", "-m", "alembic", *args],
+        [_python(), "-X", "utf8", "-m", "alembic", *args],
         cwd=str(REPO),
         capture_output=True,
         text=True,
@@ -52,16 +90,141 @@ def _versions(db: Path) -> list[str]:
         con.close()
 
 
+def _revision_columns(revision: str) -> list[str]:
+    """该修订自己声明的全部列（`sa.Column("名字"` 逐字取自版本文件，与 create_table 同源）。"""
+    src = (VERSIONS_DIR / f"{revision}.py").read_text(encoding="utf-8")
+    names = re.findall(r'sa\.Column\(\s*"([A-Za-z_][A-Za-z0-9_]*)"', src)
+    seen: list[str] = []
+    for name in names:
+        if name not in seen:
+            seen.append(name)
+    if len(seen) < 2:
+        raise AssertionError(f"{revision}.py 里只读到 {seen}：列清单口径本身失效了，这条判据不能空过")
+    return seen
+
+
+def _running_lines(proc: subprocess.CompletedProcess[str], direction: str) -> int:
+    """数 alembic 真正跑了几条修订。
+
+    alembic 把 `INFO [alembic.runtime.migration] Running upgrade …` 写在 **stderr**
+    （Phase 3 Task 1 复测教训：只数 stdout 会得到 0，判据于是自己空过），
+    所以这里必须 stdout+stderr 合起来数。
+    """
+    text = (proc.stdout or "") + (proc.stderr or "")
+    return len(re.findall(rf"Running {direction} ", text))
+
+
 def test_existing_shaped_db_can_replay_trailing_migrations(shaped_copy: Path) -> None:
     up = _alembic(shaped_copy, "upgrade", "head")
     assert up.returncode == 0, "存量库补跑尾部迁移失败（N74 回来了）。输出尾部：\n" + (up.stdout + up.stderr)[-1500:]
     assert _versions(shaped_copy) == [HEAD]
 
 
-def test_replay_is_idempotent_a_second_time(shaped_copy: Path) -> None:
-    """跑第二次必须还是 0：守卫不仅要救"表已存在"，也要救"已 stamp 到 head 后再 upgrade"。"""
+def test_shaped_replay_leaves_every_column_the_revisions_declare(shaped_copy: Path) -> None:
+    """R8：重放到 head 之后，用每个修订自己声明的**全列**去 SELECT 必须查得动。
+
+    今天会红：`audit_findings` 缺 `reviewed_by`/`reviewed_at`，报
+    `sqlite3.OperationalError: no such column: reviewed_by` —— 那正是"守卫让迁移能跑、
+    代码却在这个库上 500"的形状（`app/api/findings.py:203` 与报告生成读路径都读这两列）。
+    """
+    up = _alembic(shaped_copy, "upgrade", "head")
+    assert up.returncode == 0, (up.stdout + up.stderr)[-1500:]
+
+    problems: list[str] = []
+    con = sqlite3.connect(f"file:{shaped_copy}?mode=ro", uri=True)
+    try:
+        for revision, table in TRAILING:
+            declared = _revision_columns(revision)
+            # 列名**不加引号**：SQLite 会把库里不存在的 `"列名"` 当字符串字面量收下
+            # （双引号 misfeature），于是 select 假成功、这条判据跟着空过；裸名才复现
+            # 应用真实踩到的 `no such column`（口径与 `app/api/findings.py:203` 一致）。
+            cols = ", ".join(declared)
+            try:
+                con.execute(f"select {cols} from {table}").fetchall()
+            except sqlite3.OperationalError as exc:
+                problems.append(f"{revision} → {table}：查 {declared} 失败：{type(exc).__name__}: {exc}")
+                continue
+            present = {r[1] for r in con.execute(f'PRAGMA table_info("{table}")')}
+            absent = [c for c in declared if c not in present]
+            if absent:
+                problems.append(f"{revision} → {table}：PRAGMA 里没有 {absent}")
+    finally:
+        con.close()
+    assert not problems, (
+        "存量副本重放到 head 之后仍缺列 —— 守卫只跳过建表不补列，N74 就只是从启动失败换成运行时 500：\n"
+        + "\n".join(problems)
+    )
+
+
+def test_forced_replay_after_head_actually_runs_revisions(shaped_copy: Path) -> None:
+    """R9(i) + R11(seeded)：先升到 head，再 `stamp --purge <尾部前一个修订>` 强制重跑尾部 4 条。
+
+    可红性有两处：
+      * Running upgrade 行数必须是 4（不是 alembic 短路的 0）—— 守卫这条路真的被走到；
+      * 此时 `audit_seq_counter` 里那一行已经播过种，若播种的行级探测被删，
+        重跑直接 `UNIQUE constraint failed: audit_seq_counter.name` → rc 非 0。
+    """
+    first = _alembic(shaped_copy, "upgrade", "head")
+    assert first.returncode == 0, (first.stdout + first.stderr)[-1500:]
+
+    stamp = _alembic(shaped_copy, "stamp", "--purge", PRE_TRAILING)
+    assert stamp.returncode == 0, (stamp.stdout + stamp.stderr)[-1500:]
+    assert _versions(shaped_copy) == [PRE_TRAILING]
+
+    again = _alembic(shaped_copy, "upgrade", "head")
+    ran = _running_lines(again, "upgrade")
+    assert again.returncode == 0, (again.stdout + again.stderr)[-1500:]
+    assert ran == len(TRAILING), f"强制重放只跑了 {ran} 条修订，期望 {len(TRAILING)} 条（守卫没被走到 = 判据空过）"
+    assert _versions(shaped_copy) == [HEAD]
+
+    con = sqlite3.connect(f"file:{shaped_copy}?mode=ro", uri=True)
+    try:
+        rows = con.execute("select name, value from audit_seq_counter").fetchall()
+    finally:
+        con.close()
+    assert [r[0] for r in rows] == ["audit_events"], f"重放之后播种行不对：{rows}"
+
+
+def test_replay_short_circuit_is_not_counted_as_coverage(shaped_copy: Path) -> None:
+    """把 R9 的教训钉成一条判据：current == head 时 `upgrade head` 什么都不跑。
+
+    这条不是"幂等性证明"（那是上一那条的事），而是**防止下一个人再写出
+    "第二次 upgrade head 也是 0" 那种永远红不了的断言**：这里的期望值是 Running 行数
+    **恰好为 0**，一旦 alembic 的行为变了、真的又跑了一遍，这条就红，逼着发现它。
+    """
     first = _alembic(shaped_copy, "upgrade", "head")
     assert first.returncode == 0, (first.stdout + first.stderr)[-1500:]
     second = _alembic(shaped_copy, "upgrade", "head")
     assert second.returncode == 0, (second.stdout + second.stderr)[-1500:]
+    assert _running_lines(second, "upgrade") == 0, (
+        "已 stamp 在 head 的库上 `upgrade head` 现在又跑了修订 —— 原先"
+        '"第二次 upgrade 也该是 0" 之所以是空断言的口径变了，本文件所有"数 Running 行数"的判据要重新核'
+    )
     assert _versions(shaped_copy) == [HEAD]
+
+
+def test_downgrade_guards_run_on_a_stamped_empty_db(tmp_path: Path) -> None:
+    """R9(ii)：空库 `stamp head` 后 `downgrade -4`，4 条降级逐条跑过且 rc 0。
+
+    这是 `downgrade()` 守卫唯一走得到的判据 —— 存量库里四张表都在，
+    降级只会走 has_table=True 那一支，测不到"表不存在时不许炸在 DROP TABLE 上"。
+    """
+    db = tmp_path / "empty_stamped.db"
+    assert not db.exists()
+    stamp = _alembic(db, "stamp", "head")
+    assert stamp.returncode == 0, (stamp.stdout + stamp.stderr)[-1500:]
+    assert _versions(db) == [HEAD]
+
+    down = _alembic(db, "downgrade", "-4")
+    assert down.returncode == 0, (down.stdout + down.stderr)[-1500:]
+    ran = _running_lines(down, "downgrade")
+    assert ran == len(TRAILING), f"降级只跑了 {ran} 条修订，期望 {len(TRAILING)} 条（判据空过）"
+    assert _versions(db) == [PRE_TRAILING]
+
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        tables = {r[0] for r in con.execute("select name from sqlite_master where type='table'")}
+    finally:
+        con.close()
+    leftover = [t for _rev, t in TRAILING if t in tables]
+    assert not leftover, f"库里本来没有这些表，降级却报建过/留下：{leftover}"

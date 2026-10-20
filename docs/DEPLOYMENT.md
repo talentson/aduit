@@ -77,12 +77,23 @@ docker-compose logs -f api
 # ① 建表 / 升 schema —— 这一步是 alembic 的职责，别的脚本都替代不了
 docker-compose exec api alembic upgrade head
 
-# ② 一条命令给出三条路径的证据（全新库 / 存量形状副本 / PG），要求全 PASS
+# ② 一条命令给出四条路径的证据（全新 SQLite / 本仓开发库形状的副本 / 运维目标库 / PG）
+#    要求：没有 FAIL；BLOCKED 只允许是"这台机器确实没有的东西"（例如 PG 没起）
 docker-compose exec api python scripts/prove_migration_paths.py --allow-destructive
 
 # 导入知识库
 docker-compose exec api python scripts/import_seed_knowledge.py
 ```
+
+> 上面 ② 这一条**在本机（Windows、无 docker）没有实跑过容器版本**，所以 KNOWN_GAPS N74 记 🔶
+> 而不是 ✅。脚本本身在修复轮 R10 里改成了在容器里也能跑的形状：解释器取
+> `sys.executable`（镜像里是 `/usr/local/bin/python`，`Dockerfile:35/:88` 把依赖装在
+> `/usr/local`，镜像里**没有 `.venv`** —— 上一轮脚本写死 `.venv/Scripts/python.exe`，
+> 照本节命令执行必然 exit 4），scratch 目录取 `PROVE_MIG_SCRATCH_DIR`，没给就落
+> `tempfile.gettempdir()`（POSIX 上是 `/tmp`，上一轮的默认值 `C:/Users/admin/backups`
+> 在容器里不是绝对路径，同样一进门就 exit 4）。
+> **本机实跑的是等价命令**（见下面「存量库如何修复」小节贴的真实输出）。
+> 容器里第一次真跑之后请把小计行贴回本节，N74/N74(ii) 才升 ✅。
 
 > **建表由 alembic 负责；`app.scripts.bootstrap` 只建默认管理员与演示数据。**
 > `app/scripts/bootstrap.py:141` 只调 `db.init()`，而 production 分支的 `db.init()` 只
@@ -91,27 +102,63 @@ docker-compose exec api python scripts/import_seed_knowledge.py
 
 #### 存量库（曾被开发模式起过服务）如何修复
 
-现象：库能连、能查，但 `alembic upgrade head` 报
-`sqlite3.OperationalError: table audit_findings already exists`（或 `audit_events` /
-`bid_review_artifacts` / `audit_seq_counter` 之一），exit 1，容器随之起不来。
-成因：开发模式用 SQLAlchemy `create_all` 直接建过表，schema 的形状来自模型而不是迁移，
-而 `alembic_version` 停在旧修订上 —— 于是补跑尾部迁移时撞上"表已存在"。
+现象有两层，别只修第一层：
 
-判据（这一条脚本全 PASS 就算修好）：
+1. **起不来**：`alembic upgrade head` 报
+   `sqlite3.OperationalError: table audit_findings already exists`（或 `audit_events` /
+   `bid_review_artifacts` / `audit_seq_counter` 之一），exit 1，容器随之起不来
+   （`docker-entrypoint.sh:14` 是裸跑，迁移失败即启动失败）。
+2. **起来了也 500**：库里那张表是 `create_all` 按当时的模型建的，之后就地改写进修订的列
+   （`audit_findings.reviewed_by` / `reviewed_at`）不会被补上，`create_all(checkfirst=True)`
+   也救不了（表已存在）。本仓 `data/audit.db` 就是这个形状：14 列里只有 12 列。
+
+成因：开发模式用 SQLAlchemy `create_all` 直接建表，schema 的形状来自模型而不是迁移，
+而 `alembic_version` 停在旧修订上。
+
+判据 —— **对你的库**跑这一条（`--target-url` 就是给这个用的；X 组测的是本仓开发库的
+**形状副本**，不能替你回答"我的库好了吗"）：
 
 ```bash
-DATABASE_URL="<目标库>" .venv/Scripts/python.exe -X utf8 scripts/prove_migration_paths.py
+.venv/Scripts/python.exe -X utf8 scripts/prove_migration_paths.py \
+  --target-url "sqlite+aiosqlite:///D:/绝对路径/一次性副本.db"
 ```
 
+本机实跑输出（2026-10-20 修复轮，原件 `data/audit.db` 全程只读、md5 未变）：
+
+```
+[PASS   ] target:upgrade_head(N74)                          exit 0
+[PASS   ] target:full_columns_select(R8)                    目标库升到 head 后，4 个尾部修订声明的全列逐表 SELECT 全部查得动
+小计: PASS=17 FAIL=0 BLOCKED=7      结论: 没有 FAIL，但有 BLOCKED（PG 实例今天故意停着 + X 组之外的项没轮到）
+```
+
+副本修完之后 `PRAGMA table_info(audit_findings)` 是 **14 列**，
+`select id, reviewed_by, reviewed_at from audit_findings` 查得动 —— 这两句就是
+"从起不来变成跑得动"的分界，也是常驻判据
+`tests/test_migration_idempotent_replay.py::test_shaped_replay_leaves_every_column_the_revisions_declare`
+今天红着逼出来的那一条。
+
 尾部 4 个修订（`2026_10_18_audit_trust_tables` → `2026_10_18_audit_events_chain` →
-`2026_10_20_bid_review_artifacts` → `2026_10_20_audit_seq_allocation`）现在都带存在性守卫：
-表/索引已在就跳过建，**列定义与索引定义一个字没改**；表在但少列则直接
-`RuntimeError: audit_findings 已存在但缺列 [...]` 吼出来（守卫不掩盖真漂移）。
-常驻判据是 `tests/test_migration_idempotent_replay.py`（在 `data/audit.db` 的副本上重放）。
+`2026_10_20_bid_review_artifacts` → `2026_10_20_audit_seq_allocation`）现在的形状：
+表/索引已在就跳过建、**缺的列与缺的索引按本修订自己的定义补上**（`ensure_columns()` →
+`op.add_column`，列定义只有 `_table_columns()` 这一份，补列与建表不可能说成两样）；
+补完仍缺就抛 `RuntimeError: … 缺列 […]`。列与索引的**定义文字一个字没改**。
+
+⚠ 两条边界：
+- 修的是**你指给它的那个库**。`data/audit.db` 是 N74 的形状样本，md5 被
+  `tests/conftest.py` 的会话哨兵钉住（今天的好值 `34f932625de00348c203cf15c5c78369`），
+  脚本与常驻判据都只在它的**副本**上动手。若你确实把某个库当开发库用并就地补了列，
+  它的 md5 会变，要按哨兵提示更新 `AUDIT_DB_EXPECTED_MD5`，否则下一条测试会话就红。
+- 补列路径只对**可空列**或空表安全。库里已有行又缺 NOT NULL 列时，
+  `ALTER TABLE ADD COLUMN` 会直接报错 —— 那是有意的响亮失败（没人有权凭空缺造默认值），
+  需要一条带 backfill 的独立修订。
 
 注意：修好的库能启动、能升到 head，但 `alembic check` 仍可能报一批
-**create_all 时代留下的**漂移（`audit_findings` 缺 `reviewed_by` / `reviewed_at` 等）。
-那是 N74(ii) 的既有账目，需要一条独立的 `add_column` 修订来清，不属于"能不能启动"这一族。
+**create_all 时代留下的**漂移（本仓开发库副本重放到 head 后实测 **21 处**提议，
+口径是 alembic autogenerate 的 `Detected …` 行数；全是 `projects`/`users`/
+`knowledge_items`/`outbox_messages` 等**别的表**上"模型有 `index=True` 而库里没有"的索引，
+加 `users.mfa_enabled` 一列）。`audit_findings` 那两列已经不在清单里了 —— 就是本轮
+`add_column` 补掉的（补之前 23 处，补之后 21 处）。剩下的属于另一族，
+需要一条独立的 `add_index` 修订来清，不属于"能不能启动"这一族。
 
 ### 4. 反向代理 (Nginx)
 

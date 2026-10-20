@@ -55,7 +55,7 @@ down_revision: Union[str, None] = "2026_10_20_bid_review_artifacts"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
-# ── 存在性守卫（KNOWN_GAPS N74）────────────────────────────────────────────
+# ── 存在性守卫 + 缺列补齐（KNOWN_GAPS N74 / 裁定 R8）────────────────────────
 # 逐字内联，而不是 import 一个共享模块：alembic 只在**跑 env.py 的命令**
 # （upgrade / downgrade / check / current / stamp）里才把 `alembic/` 挂上 sys.path；
 # `alembic heads` / `alembic history` 不跑 env.py，版本文件里的
@@ -64,37 +64,62 @@ depends_on: Union[str, Sequence[str], None] = None
 # `alembic heads` 取唯一 head 的。重复四个文件是 alembic 版本文件的加载机制决定的，
 # 不是偷懒（Phase 3 Task 1 实测；裁定：能跑 > DRY，且不为共享模块去改加载方式）。
 # 口径沿用本仓已有先例 `2026_06_08_r171_postgres_perf.py:31-48`：一律 sa.inspect(bind)。
-# 守卫只决定"建不建"，绝不改变"建成什么样"：下面的列定义与 PG 那两步 raw SQL 逐字不变。
+# 守卫决定"建不建"；`ensure_columns` 决定"缺的列按本修订自己的定义补上"（R8）——
+# 只跳过建表的话，被 create_all 塑形过又少列的库（`audit_findings` 就缺
+# `reviewed_by`/`reviewed_at` 这两列，它们是就地改写 FIX-1 加的）迁移能跑而代码照样 500。
+# 列定义只有 `_table_columns()` **这一份**，create_table 与 add_column 都从它取，
+# 所以两条路径不可能把类型/可空性写成两样东西。
+# 本修订不建索引，所以这里没有 `has_index()`（Phase 3 Task 1 修复轮 R11：版本文件里的
+# 死代码会被 alembic 每条命令 import 一遍，不留）。
 def has_table(bind: sa.engine.Connection, name: str) -> bool:
     return name in sa.inspect(bind).get_table_names()
-
-
-def has_index(bind: sa.engine.Connection, table: str, name: str) -> bool:
-    if not has_table(bind, table):
-        return False
-    return name in {i["name"] for i in sa.inspect(bind).get_indexes(table)}
 
 
 def require_columns(bind: sa.engine.Connection, table: str, columns: Sequence[str]) -> None:
     present = {c["name"] for c in sa.inspect(bind).get_columns(table)}
     missing = [c for c in columns if c not in present]
     if missing:
-        raise RuntimeError(f"{table} 已存在但缺列 {missing}：这不是「跳过」能处理的形状（N74）")
+        raise RuntimeError(f"{table} 缺列 {missing}：本修订的 add_column 补完之后仍然缺（N74/R8）")
+
+
+def ensure_columns(bind: sa.engine.Connection, table: str, columns: Sequence[sa.Column]) -> None:
+    """表已在但少列 → 用本修订自己的列定义 `add_column` 补齐，补完再断言一次（R8）。
+
+    NOT NULL 列且库里已有行时 `ALTER TABLE ADD COLUMN` 会直接报错，那是这条路**该红**
+    的形状（库里没有足够信息凭空造出这一列，不许拿假值静默填）。补齐与建表用的是
+    同一份定义（`_table_columns()`），所以两条路径不会把类型/可空性说成两样。
+    """
+    present = {c["name"] for c in sa.inspect(bind).get_columns(table)}
+    for col in columns:
+        if col.name not in present:
+            op.add_column(table, col)
+    require_columns(bind, table, [c.name for c in columns])
+
+
+_TABLE_NAME = "audit_seq_counter"
+
+
+def _table_columns() -> list[sa.Column]:
+    """本修订的列定义 —— 唯一一份（create_table 与补列共用，R8）。"""
+    return [
+        sa.Column("name", sa.String(length=32), nullable=False),
+        # 没有 server_default：值只由 next_event_seq() 的 UPDATE … RETURNING 写，
+        # 库里不该有第二个赋值来源（模型侧是 Python default=0，两边必须一致，
+        # 否则 alembic check 会在这里长期报漂移）。
+        sa.Column("value", sa.Integer(), nullable=False),
+    ]
 
 
 def upgrade() -> None:
     bind = op.get_bind()
-    if not has_table(bind, "audit_seq_counter"):
+    if not has_table(bind, _TABLE_NAME):
         op.create_table(
-            "audit_seq_counter",
-            sa.Column("name", sa.String(length=32), nullable=False),
-            # 没有 server_default：值只由 next_event_seq() 的 UPDATE … RETURNING 写，
-            # 库里不该有第二个赋值来源（模型侧是 Python default=0，两边必须一致，
-            # 否则 alembic check 会在这里长期报漂移）。
-            sa.Column("value", sa.Integer(), nullable=False),
+            _TABLE_NAME,
+            *_table_columns(),
             sa.PrimaryKeyConstraint("name"),
         )
-    require_columns(bind, "audit_seq_counter", ("name", "value"))
+    # 全部 2 列都要在（R8：清单等于 create_table 会建出的列集）。
+    ensure_columns(bind, _TABLE_NAME, _table_columns())
 
     # 把水位交给现有链：空表 → 0（第一条留痕拿到 seq=1）；有行 → MAX(seq)，
     # 于是升级前后的链号连续，不会有人被夹出一个洞，也不会把已经用过的号再发一遍。
@@ -103,6 +128,10 @@ def upgrade() -> None:
     # 那一行都已经在了，主键是 name，再 INSERT 一次直接撞 `UNIQUE constraint failed`。
     # 所以"表已存在"不等于"这一步可以整段跳过"——要判的是**那一行在不在**。
     # 语句本身与无守卫版本逐字一致，守卫只决定它跑不跑。
+    # 这条探测有常驻判据（Phase 3 Task 1 修复轮 R11）：
+    # `tests/test_migration_idempotent_replay.py::test_forced_replay_after_head_actually_runs_revisions`
+    # 先把库升到 head（那一行就此播下），再 `stamp --purge` 强制重跑尾部 4 条 ——
+    # 删掉这句探测，重跑当场 `UNIQUE constraint failed: audit_seq_counter.name`。
     seeded = bind.execute(
         sa.text("SELECT 1 FROM audit_seq_counter WHERE name = 'audit_events'")
     ).scalar()

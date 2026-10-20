@@ -36,7 +36,7 @@ down_revision: Union[str, None] = "2026_10_18_audit_events_chain"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
-# ── 存在性守卫（KNOWN_GAPS N74）────────────────────────────────────────────
+# ── 存在性守卫 + 缺列补齐（KNOWN_GAPS N74 / 裁定 R8）────────────────────────
 # 逐字内联，而不是 import 一个共享模块：alembic 只在**跑 env.py 的命令**
 # （upgrade / downgrade / check / current / stamp）里才把 `alembic/` 挂上 sys.path；
 # `alembic heads` / `alembic history` 不跑 env.py，版本文件里的
@@ -45,7 +45,11 @@ depends_on: Union[str, Sequence[str], None] = None
 # `alembic heads` 取唯一 head 的。重复四个文件是 alembic 版本文件的加载机制决定的，
 # 不是偷懒（Phase 3 Task 1 实测；裁定：能跑 > DRY，且不为共享模块去改加载方式）。
 # 口径沿用本仓已有先例 `2026_06_08_r171_postgres_perf.py:31-48`：一律 sa.inspect(bind)。
-# 守卫只决定"建不建"，绝不改变"建成什么样"：下面的列/索引定义与无守卫版本逐字一致。
+# 守卫决定"建不建"；`ensure_columns` 决定"缺的列按本修订自己的定义补上"（R8）——
+# 只跳过建表的话，被 create_all 塑形过又少列的库（`audit_findings` 就缺
+# `reviewed_by`/`reviewed_at` 这两列，它们是就地改写 FIX-1 加的）迁移能跑而代码照样 500。
+# 列定义只有 `_table_columns()` **这一份**，create_table 与 add_column 都从它取，
+# 所以两条路径不可能把类型/可空性写成两样东西。
 def has_table(bind: sa.engine.Connection, name: str) -> bool:
     return name in sa.inspect(bind).get_table_names()
 
@@ -60,40 +64,61 @@ def require_columns(bind: sa.engine.Connection, table: str, columns: Sequence[st
     present = {c["name"] for c in sa.inspect(bind).get_columns(table)}
     missing = [c for c in columns if c not in present]
     if missing:
-        raise RuntimeError(f"{table} 已存在但缺列 {missing}：这不是「跳过」能处理的形状（N74）")
+        raise RuntimeError(f"{table} 缺列 {missing}：本修订的 add_column 补完之后仍然缺（N74/R8）")
+
+
+def ensure_columns(bind: sa.engine.Connection, table: str, columns: Sequence[sa.Column]) -> None:
+    """表已在但少列 → 用本修订自己的列定义 `add_column` 补齐，补完再断言一次（R8）。
+
+    NOT NULL 列且库里已有行时 `ALTER TABLE ADD COLUMN` 会直接报错，那是这条路**该红**
+    的形状（库里没有足够信息凭空造出这一列，不许拿假值静默填）。补齐与建表用的是
+    同一份定义（`_table_columns()`），所以两条路径不会把类型/可空性说成两样。
+    """
+    present = {c["name"] for c in sa.inspect(bind).get_columns(table)}
+    for col in columns:
+        if col.name not in present:
+            op.add_column(table, col)
+    require_columns(bind, table, [c.name for c in columns])
+
+
+_TABLE_NAME = "bid_review_artifacts"
+
+
+def _table_columns() -> list[sa.Column]:
+    """本修订的列定义 —— 唯一一份（create_table 与补列共用，R8）。"""
+    return [
+        sa.Column("id", sa.String(length=36), nullable=False),
+        sa.Column("kind", sa.String(length=24), nullable=False),
+        sa.Column("ref_id", sa.String(length=64), nullable=False),
+        sa.Column("project_id", sa.String(length=36), nullable=True),
+        sa.Column("project_name", sa.String(length=200), nullable=False),
+        sa.Column("title", sa.String(length=300), nullable=False),
+        sa.Column("status", sa.String(length=20), nullable=False),
+        sa.Column("payload_json", sa.Text(), nullable=False),
+        sa.Column("created_by", sa.String(length=36), nullable=True),
+        sa.Column("created_at", sa.DateTime(), nullable=False),
+    ]
 
 
 def upgrade() -> None:
     bind = op.get_bind()
-    if not has_table(bind, "bid_review_artifacts"):
+    if not has_table(bind, _TABLE_NAME):
         op.create_table(
-            "bid_review_artifacts",
-            sa.Column("id", sa.String(length=36), nullable=False),
-            sa.Column("kind", sa.String(length=24), nullable=False),
-            sa.Column("ref_id", sa.String(length=64), nullable=False),
-            sa.Column("project_id", sa.String(length=36), nullable=True),
-            sa.Column("project_name", sa.String(length=200), nullable=False),
-            sa.Column("title", sa.String(length=300), nullable=False),
-            sa.Column("status", sa.String(length=20), nullable=False),
-            sa.Column("payload_json", sa.Text(), nullable=False),
-            sa.Column("created_by", sa.String(length=36), nullable=True),
-            sa.Column("created_at", sa.DateTime(), nullable=False),
+            _TABLE_NAME,
+            *_table_columns(),
             sa.PrimaryKeyConstraint("id"),
         )
-    # kind + ref_id 是对外句柄，缺这两列等于产物读不回来；其余是 upsert 与列表页要的。
-    require_columns(
-        bind,
-        "bid_review_artifacts",
-        ("kind", "ref_id", "project_id", "status", "payload_json", "created_at"),
-    )
-    if not has_index(bind, "bid_review_artifacts", "ix_artifacts_kind_ref"):
+    # 全部 10 列都要在（R8：清单等于 create_table 会建出的列集 —— kind/ref_id 是对外句柄，
+    # 缺它就等于产物读不回来；其余是 upsert 与列表页要的）。
+    ensure_columns(bind, _TABLE_NAME, _table_columns())
+    if not has_index(bind, _TABLE_NAME, "ix_artifacts_kind_ref"):
         op.create_index(
-            "ix_artifacts_kind_ref", "bid_review_artifacts", ["kind", "ref_id"], unique=True
+            "ix_artifacts_kind_ref", _TABLE_NAME, ["kind", "ref_id"], unique=True
         )
-    if not has_index(bind, "bid_review_artifacts", "ix_artifacts_project_kind"):
+    if not has_index(bind, _TABLE_NAME, "ix_artifacts_project_kind"):
         op.create_index(
             "ix_artifacts_project_kind",
-            "bid_review_artifacts",
+            _TABLE_NAME,
             ["project_id", "kind"],
             unique=False,
         )
@@ -103,5 +128,5 @@ def downgrade() -> None:
     # 只 drop_table：两个索引随表一起消失（见 docstring，N12 / R2 的教训）。
     # 守卫同样必要（N74）：`downgrade base` 是本阶段判据，库里没这张表时不能炸在 DROP TABLE 上。
     bind = op.get_bind()
-    if has_table(bind, "bid_review_artifacts"):
-        op.drop_table("bid_review_artifacts")
+    if has_table(bind, _TABLE_NAME):
+        op.drop_table(_TABLE_NAME)
