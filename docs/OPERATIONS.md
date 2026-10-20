@@ -609,6 +609,13 @@ git config --local --get core.hooksPath          # 期望 .githooks
   `exec` venv 解释器的 `python -X utf8 -m pre_commit hook-impl --config=.pre-commit-config.yaml
   --hook-type=pre-commit`；找不到 `.venv/Scripts/python.exe` / `.venv/bin/python` / `venv/bin/python`
   时**响亮地 exit 1**，不静默放行。
+* `GIT_CONFIG_VALUE_0` 的值是 **`"$PWD"`（git 跑钩子时的工作目录 = worktree 顶层），不是 `'*'`**
+  （评审 R26）。差别不是风格而是范围：`'*'` 会把属主保护**整棵子进程树**关掉 —— pre-commit 自己、
+  ruff、bandit、它往 `~/.cache/pre-commit` 里做的 `git clone`、以及以后任何人加的钩子；
+  `$PWD` 只放行这一个库，效果在本机等价（git 从 worktree 顶层调用钩子，实测 `$PWD` 展开成
+  MSYS 形式的 `/d/工作/audit`，git 认这个写法：`git rev-parse --show-cdup` → rc 0）。
+  `check_hooks.py` 的 `wrapper-bytes` 判据按这几条字面量核（`GIT_CONFIG_VALUE_0="$PWD"` 在内），
+  包装里注入的赋值行被删掉或改回通配符都会 FAIL。通配符只有在证明了"scoped 值不够用"之后才回来。
 * 文件必须是 ASCII + LF（`git check-attr eol -- .githooks/pre-commit` → `: lf`，由 `.gitattributes:10`
   的 `* text=auto eol=lf` 覆盖，没有另加第二条规则）。
 * 索引模式已用 `git update-index --chmod=+x .githooks/pre-commit` 记成 **`100755`**。这一条不是为本机

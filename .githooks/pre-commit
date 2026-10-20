@@ -11,9 +11,13 @@
 # This script does exactly one thing: inject the safe.directory override into this
 # process and its children (environment only - no file on disk, no global git
 # config), then hand over to the venv's pre-commit.
+# The value is $PWD, i.e. the worktree top level git runs this hook from - NOT '*'.
+# A wildcard would switch the ownership protection off for the whole subprocess
+# tree (pre-commit itself, ruff, bandit, its `git clone` into ~/.cache/pre-commit
+# and any hook added later), which is not what this wrapper needs to work.
 GIT_CONFIG_COUNT=1
 GIT_CONFIG_KEY_0=safe.directory
-GIT_CONFIG_VALUE_0='*'
+GIT_CONFIG_VALUE_0="$PWD"
 export GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
 
 for cand in .venv/Scripts/python.exe .venv/bin/python venv/bin/python; do

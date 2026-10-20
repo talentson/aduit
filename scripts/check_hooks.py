@@ -79,24 +79,43 @@ WRAPPER_REL = Path(".githooks") / "pre-commit"
 # 与 .githooks/pre-commit 里的候选顺序一致，两处必须同序，否则"脚本说没解释器、
 # 钩子却跑得动"这种双标又会回来。
 INTERPRETERS = (".venv/Scripts/python.exe", ".venv/bin/python", "venv/bin/python")
-SAFE_DIR_ENV = {
-    "GIT_CONFIG_COUNT": "1",
-    "GIT_CONFIG_KEY_0": "safe.directory",
-    "GIT_CONFIG_VALUE_0": "*",
-}
+# 注入 safe.directory 时用的三个环境变量名。**值总是被放行的那一个目录本身，不是 '*'**：
+# 通配符会把整棵子进程树（pre-commit 自己、ruff、bandit、它往 ~/.cache/pre-commit 里的
+# git clone、以及以后任何钩子）的属主保护一起关掉。R26 把这条收窄回一个目录。
+SAFE_DIR_KEYS = ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0")
+# 包装里必须看得见的字面量：变量名 + 那个**scoped** 的值 + 交接给 pre-commit 的那一句。
+WRAPPER_NEEDLES = (
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0=safe.directory",
+    'GIT_CONFIG_VALUE_0="$PWD"',
+    "export GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0",
+    "pre_commit hook-impl",
+)
 
 
-def _env_with_override() -> dict[str, str]:
-    """本仓路径含非 ASCII，git 的属主检查要 safe.directory 才认这个库（N18 实测成因）。"""
+def _env_with_override(working_dir: Path) -> dict[str, str]:
+    """只给**这一个目录**放行属主检查（不落盘、不写任何 git 配置）。
+
+    本仓的库在这台机器上认不出来不是路径写了坏字符，而是它的属主 SID 属于另一台机器、
+    本机不可解析（N18 更正后的成因，R24）；git 因此拒绝读它，pre-commit 在第一步
+    `git rev-parse --show-cdup` 上就死。这里把 safe.directory 显式设成要用的那个目录，
+    与包装同口径 —— 不用 `'*'`，那个写法等于把保护整棵子进程树关掉。
+    """
     env = os.environ.copy()
-    env.update(SAFE_DIR_ENV)
+    env.update(
+        {
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "safe.directory",
+            "GIT_CONFIG_VALUE_0": os.fspath(working_dir),
+        }
+    )
     return env
 
 
 def _env_without_override() -> dict[str, str]:
     """把覆盖摘掉，用来探"这条危险还在不在"。"""
     env = os.environ.copy()
-    for key in SAFE_DIR_ENV:
+    for key in SAFE_DIR_KEYS:
         env.pop(key, None)
     return env
 
@@ -173,7 +192,7 @@ def _find_root(rep: Report) -> Path | None:
     if shutil.which("git") is None:
         rep.add(BLOCKED, "git-missing", "PATH 上没有 git，后面每条判据都无从判断。")
         return None
-    proc = _run(["git", "rev-parse", "--show-toplevel"], Path.cwd(), _env_with_override())
+    proc = _run(["git", "rev-parse", "--show-toplevel"], Path.cwd(), _env_with_override(Path.cwd()))
     if proc.returncode != 0:
         rep.add(FAIL, "git-repo", f"`git rev-parse --show-toplevel` exit {proc.returncode}：{_tail(proc)}")
         return None
@@ -183,7 +202,7 @@ def _find_root(rep: Report) -> Path | None:
 
 
 def _check_hooks_path(rep: Report, root: Path) -> None:
-    proc = _run(["git", "config", "--local", "--get", "core.hooksPath"], root, _env_with_override())
+    proc = _run(["git", "config", "--local", "--get", "core.hooksPath"], root, _env_with_override(root))
     value = proc.stdout.strip()
     if proc.returncode != 0 or not value:
         rep.add(
@@ -199,7 +218,7 @@ def _check_hooks_path(rep: Report, root: Path) -> None:
 
 
 def _check_wrapper_tracked(rep: Report, root: Path) -> None:
-    proc = _run(["git", "ls-files", "--stage", str(WRAPPER_REL)], root, _env_with_override())
+    proc = _run(["git", "ls-files", "--stage", str(WRAPPER_REL)], root, _env_with_override(root))
     if proc.returncode != 0 or not proc.stdout.strip():
         rep.add(FAIL, "wrapper-tracked", ".githooks/pre-commit 没有入库：新克隆里没有它，门禁随机器消失")
         return
@@ -229,17 +248,18 @@ def _check_wrapper_bytes(rep: Report, root: Path) -> None:
     text = data.decode("utf-8", errors="replace")
     if not text.startswith("#!/bin/sh"):
         problems.append("首行不是 #!/bin/sh")
-    for needle in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0=safe.directory", "GIT_CONFIG_VALUE_0", "pre_commit hook-impl"):
+    for needle in WRAPPER_NEEDLES:
         if needle not in text:
             problems.append(f"缺少 {needle!r}")
     if problems:
         rep.add(FAIL, "wrapper-bytes", "；".join(problems))
     else:
-        rep.add(PASS, "wrapper-bytes", f"{len(data)} 字节：LF、纯 ASCII、shebang、safe.directory 覆盖、hook-impl 都在")
+        rep.add(PASS, "wrapper-bytes", f"{len(data)} 字节：LF、纯 ASCII、shebang、"
+                                       "safe.directory 覆盖是 scoped 的（值为 $PWD，不是通配符）、hook-impl 都在")
 
 
 def _check_gitattributes(rep: Report, root: Path) -> None:
-    proc = _run(["git", "check-attr", "eol", "--", str(WRAPPER_REL)], root, _env_with_override())
+    proc = _run(["git", "check-attr", "eol", "--", str(WRAPPER_REL)], root, _env_with_override(root))
     value = proc.stdout.strip().rsplit(": ", 1)[-1]
     if proc.returncode != 0:
         rep.add(BLOCKED, "gitattributes", f"`git check-attr` exit {proc.returncode}：{_tail(proc)}")
@@ -263,7 +283,7 @@ def _find_interpreter(rep: Report, root: Path) -> str | None:
 
 
 def _check_pre_commit_module(rep: Report, root: Path, interpreter: str) -> None:
-    proc = _run([str(root / interpreter), "-X", "utf8", "-m", "pre_commit", "--version"], root, _env_with_override())
+    proc = _run([str(root / interpreter), "-X", "utf8", "-m", "pre_commit", "--version"], root, _env_with_override(root))
     if _timeout_or_blocked(rep, "pre-commit-module", proc):
         return
     out = proc.stdout + proc.stderr
@@ -307,7 +327,7 @@ def _check_live_fire(rep: Report, root: Path) -> None:
     索引都是非空的，把它记成 BLOCKED 就等于让正常路径给自己签发 `--no-verify` 的许可
     （评审 R23 的那条 Critical）。
     """
-    staged = _run(["git", "diff", "--staged", "--name-only"], root, _env_with_override())
+    staged = _run(["git", "diff", "--staged", "--name-only"], root, _env_with_override(root))
     if _timeout_or_blocked(rep, "live-fire", staged):
         return
     if staged.returncode != 0:
@@ -357,7 +377,7 @@ def _check_guard_actually_runs(rep: Report, root: Path, interpreter: str) -> Non
         [str(root / interpreter), "-X", "utf8", "-m", "pre_commit", "run", "check-yaml",
          "--files", ".pre-commit-config.yaml"],
         root,
-        _env_with_override(),
+        _env_with_override(root),
         timeout=900,
     )
     if _timeout_or_blocked(rep, "guard-runs", proc):
