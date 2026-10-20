@@ -27,9 +27,11 @@
 | `alembic/env.py:9` 把 `alembic/` 目录插进 `sys.path`，`:13` 因此能 `from migration_only import include_object`。版本文件由同一进程加载，所以**理论上**可 `from <模块> import` —— 本仓**没有任何版本文件 import 过本地模块**（grep 为空），这条路必须实测验证而不是假设 | `alembic/env.py:1-14` |
 | `migration_only.py` 是 **autogenerate 豁免登记表**（N72），不是"对象存在性"的清单；两者无关，别混用 | `alembic/migration_only.py:1-38` docstring |
 | **N18 记录的成因是错的（本计划要更正它）**：`git ls-remote https://github.com/astral-sh/ruff-pre-commit HEAD` **成功**（exit 0，返回 sha），github.com 可达；真实故障是 pre-commit 自己调 `git rev-parse --show-cdup` 撞上 `fatal: detected dubious ownership in repository at 'D:/工作/audit'`（属主 SID `(inconvertible)`，用的 git 是 `C:\Program Files\Git\ucrt64\bin\git.EXE`），pre-commit 抛 `FatalError: git failed` | `C:\Users\admin\.cache\pre-commit\pre-commit.log` 尾部（本轮实测） |
+| **且这个成因已经连根验证**：同一台机器上带上 `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'` 后，`pre_commit install --install-hooks` **exit 0**，三个远程 env（ruff-pre-commit / pre-commit-hooks / PyCQA-bandit）全部建成，`pre_commit run check-yaml --files .pre-commit-config.yaml` → **Passed / exit 0**。所以"远程 hook 配置不能用"这条也不成立，缺的只是钩子进程的环境变量 | `/tmp/p3_hooks2.txt`（控制器实测，2026-10-20） |
 | 现有 `.git/hooks/pre-commit` 是 pre-commit 生成的模板，`INSTALL_PYTHON='.venv/Scripts/python.exe'` 已是相对路径且 ASCII，`[ -x "$INSTALL_PYTHON" ]` 成立 → **钩子脚本本身不是瓶颈**，瓶颈是它 exec 之后 pre-commit 的 git 调用 | `head -30 .git/hooks/pre-commit` |
 | `language: system` 的 hook 会用**环境里**的 `python`，而本机 `python` = `C:\Users\admin\AppData\Local\Programs\Python\Python313\python.exe`（3.13.7，无 ruff）→ 把 entry 写成 `python -m ruff` 必然 `No module named ruff`。venv 里 `ruff.exe`/`mypy.exe`/`bandit.exe`/`pre-commit.exe`/`alembic.exe` 都在 | `which python`、`ls .venv/Scripts/` |
 | venv 工具清点：`ruff 0.17.1`、`mypy 2.4.0`、`bandit 1.9.4`、`pytest-cov 4.1.0`、`pip-audit 2.10.1`、`pre_commit 4.7.0` 已装；**`safety` 没装**（CI 用 `pip install safety` 现装） | `importlib.metadata.version` 逐条 |
+| **`pip-audit` 在本机跑得动，而且是红的**：`Found 149 known vulnerabilities in 8 packages`（`cryptography 44.0.3`→46.0.5、`ecdsa`、`lxml`、`pillow`、`pypdf`、`pytest`、`python-jose`、`starlette 0.46.2`→最高 1.3.x），另 `audit-system 7.1.0` 因不在 PyPI 被 skip（预期）。exit 1 → 本阶段镜像它只能是 **FAIL**，不是 BLOCKED；**修它要动版本 pin，属 Phase 4，本计划禁止**，Task 2 收口时给这条一个新编号 | `.venv/Scripts/python.exe -X utf8 -m pip_audit`（2026-10-20，输出 157 行存 `/tmp/p3_pipaudit.txt`） |
 | `main-ci.yml` 608 行，**jobs 的真实名字是 10 个**：`code-quality`(:29) `frontend-checks`(:99) `unit-tests`(:127) `integration-tests`(:241) `security-scan`(:359) `docker-build`(:416) `deploy-staging`(:474) `deploy-production`(:511) `generate-changelog`(:567) `repo-hygiene`(:595) | awk 扫 2 空格缩进键 |
 | `frontend-checks` 只有 `npx eslint src --ext ts,tsx`(:121) 与 `npx tsc --noEmit`(:124)——**vitest 根本没进 CI**；所以"把 vitest 纳入门禁"是新增步骤，不是复刻 | `main-ci.yml:99-124` |
 | 表数门禁在 `main-ci.yml:319`（`test "$n" -ge 13`，`n` 用 `information_schema` 且排除 `alembic_version`） | 直接读 |
@@ -69,8 +71,8 @@
 
 | 文件 | 职责 |
 |---|---|
-| `alembic/idempotent_guards.py`（新） | 唯一一份存在性守卫：`has_table` / `has_index` / `require_columns`，供 4 个尾部迁移 import（先实测 import 这条路走得通，见 Task 1 Step 3 的退路） |
-| `alembic/versions/2026_10_18_audit_trust_tables.py` 等 4 个尾部迁移 | `upgrade()`/`downgrade()` 加幂等守卫；**列定义一字不改** |
+| `alembic/versions/2026_10_18_audit_trust_tables.py` 等 4 个尾部迁移 | `upgrade()`/`downgrade()` 加幂等守卫；**列定义一字不改**。**实测结论（Task 1 → N78）**：守卫**逐字内联 4 遍**，共享模块 `alembic/idempotent_guards.py` 不存在。原因不是 import 路径没挂上——`env.py:9` 确实把 `alembic/` 挂进了 `sys.path`，`upgrade/downgrade/check/current/stamp` 都正常——而是 **`alembic heads`、`alembic history`、`alembic revision` 不跑 `env.py`**，建图阶段直接 `ModuleNotFoundError: No module named 'idempotent_guards'`；而 `scripts/prove_pg_readiness.py:351` 与 `tests/test_chain_concurrency.py:224` 都靠 `alembic heads` 取唯一 head，共享模块会把这两条已绿的门禁打红。代价与不修的理由见 N78 |
+| ~~`alembic/idempotent_guards.py`（新）~~ | 作废：见上一行与 N78 |
 | `scripts/prove_migration_paths.py`（新） | 两条迁移路径的机器判据：全新库 / 被 `create_all` 塑形过的存量库副本，SQLite + PG，逐项 PASS/FAIL/BLOCKED + 退出码 |
 | `tests/test_migration_idempotent_replay.py`（新） | 常驻判据：存量形状能补跑到 head，且第二次也 0 |
 | `docs/DEPLOYMENT.md` | 第 2、3 步改成真能用的命令；写清 bootstrap 只建管理员/演示数据；新增"存量库如何修复" |
@@ -91,7 +93,7 @@
 **为什么**：`docker-entrypoint.sh:14` 的"迁移失败即启动失败"是对的，但只要一个库被 dev 模式的 `create_all` 碰过一次，它就永远起不来；而 `docs/DEPLOYMENT.md:69-75` 教的那一步（`app.scripts.bootstrap`）在生产库里**建不出任何表**。这不是假想：N74 是在 `data/audit.db` 的字节级副本上实测出来的，且当前开发库确实是那个形状（见事实表）。
 
 **Files:**
-- Create: `alembic/idempotent_guards.py`
+- Create: `alembic/idempotent_guards.py`（**结果：没有创建**——Step 3 的单文件 import 实验证明版本文件不能 import `alembic/` 的兄弟模块，走了计划写明的退路，守卫逐字内联 4 遍，账记在 N78。评审时不要把这当成漏交付）
 - Modify: `alembic/versions/2026_10_18_audit_trust_tables.py:47-77`、`alembic/versions/2026_10_18_audit_events_chain.py:47-74`、`alembic/versions/2026_10_20_bid_review_artifacts.py:41-68`、`alembic/versions/2026_10_20_audit_seq_allocation.py:60-97`
 - Create: `scripts/prove_migration_paths.py`
 - Create: `tests/test_migration_idempotent_replay.py`
@@ -392,9 +394,9 @@ def test_deploy_jobs_are_never_executed_locally() -> None:
 每条 step 从 YAML 抄来并在注释里标行号（`# 来自 main-ci.yml:319 的表数判据`）。映射表（**按 YAML 实测行号，不要改动别的 job 的语义**）：
 - `code-quality`：`ruff check app/ tests/ alembic/ --output-format=github`(:59)、`mypy app/ --ignore-missing-imports --warn-unused-configs --no-error-summary`(:63)、`ruff format --check app/ tests/ scripts/`(:80，YAML 是 `continue-on-error: true` → 镜像里 `blocking=False`，并在 detail 里保留"基线未建立"的原话)、`python scripts/check_type_debt.py --md`(:88)。`pip install` 类步骤(:46-52)：argv=None、BLOCKED，`requires="不新增依赖的硬约束；CI 侧由 actions 安装"`。
 - `frontend-checks`：`npx eslint src --ext ts,tsx`(:121)、`npx tsc --noEmit`(:124)、**新增** `npx vitest run`（YAML 里今天没有，Step 4 一并加进去；Task 4 之前它必须是 FAIL，且这就是 Task 4 的改前红）。`npm ci`(:118)：BLOCKED，理由同依赖冻结。
-- `unit-tests`：`pytest tests/ -v --cov=app --cov-report=term-missing --cov-branch --tb=short --timeout=120 -n 0`(:208-218)。本机 `pytest-cov 4.1.0` 已装，所以这条**能真跑**（约 20 分钟，`--cov` 不改测试语义）。`apt-get`(system deps) 与 codecov 上传：BLOCKED。
+- `unit-tests`：`pytest tests/ -v --cov=app --cov-report=term-missing --cov-branch --tb=short --timeout=120 -n 0`(:208-218)。本机 `pytest-cov 4.1.0` 已装，所以这条**能真跑**（约 20 分钟，`--cov` 不改测试语义）。`apt-get`(system deps) 与 codecov 上传：BLOCKED。**env 口径（R4）**：这个 job 的"PG"其实从来没生效过——`.env.test` 全仓无人读，Settings 只认 `.env`，所以它今天跑的是默认 SQLite；Step 4 要在 job 级 `env:` 显式注入 `postgresql+asyncpg://`，ci_local 侧对自己起的子进程等价注入同一组 env（本机没有 5432 的 PG → 这一组如实 BLOCKED，**不许**降回 SQLite 然后报成"unit-tests PASS"）。
 - `integration-tests`：schema gate(:303-319)、`pytest tests/ -m "integration and not slow"`(:333)、起 uvicorn + `-m slow`(:335-348)。PG 可达性先探（5433 监听？服务已停 → 那三条整组 BLOCKED 并写明怎么起），**不许** skip 成通过。uvicorn 那条要连本机 127.0.0.1:8000，控制者决定是否在有服务时跑。**另加一条本计划新增的 step**（YAML 今天没有，Step 4 要同时写进 YAML）：`scripts/prove_migration_paths.py`——这就是 Interfaces 里"Consumes Task 1"的落点，没有它那条 Interfaces 就是空话。
-- `security-scan`：`pip-audit`(:385，已装但需 PyPI/OSV 网络 → 实测后 PASS 或 BLOCKED，写明网络结论)、`safety check`(:392，本机没装 → BLOCKED，`requires="safety 未安装（Global Constraints 禁止新增依赖）"`，**不许**悄悄换成 pip-audit 冒充两条判据)、`bandit -r app/ -ll -f json -o bandit-report.json`(:402，已装)。
+- `security-scan`：`pip-audit`(:385，**控制器已实测：本机跑得到，结果是 `149 known vulnerabilities in 8 packages` / exit 1 —— 所以这条镜像出来就是 FAIL，不许为了"本地能过"把它标成 BLOCKED 或干脆删掉**；修漏洞要动版本 pin，Global Constraints 禁止，属 Phase 4，Task 2 收口时给这条一个新 KNOWN_GAPS 编号)、`safety check`(:392，本机没装 → BLOCKED，`requires="safety 未安装（Global Constraints 禁止新增依赖）"`，**不许**悄悄换成 pip-audit 冒充两条判据)、`bandit -r app/ -ll -f json -o bandit-report.json`(:402，已装)。
 - `repo-hygiene`：`git diff --staged --name-only` + 那份正则(:602-608)。**这条必须自己注入 safe.directory env**（Global Constraints 写法），否则在本机就是 `dubious ownership` 假红；并且不许把"git 调用失败"记成 PASS。
 - `docker-build` / `deploy-staging` / `deploy-production` / `generate-changelog`：全部 argv=None + BLOCKED，`requires` 分别写"本机无 docker"/"无 AWS 凭据与 infrastructure 仓（`main-ci.yml:488` 引用 `audit-system/infrastructure`，该仓不存在于本机可见范围）"/同上/"需要 release tag 与事件上下文"。
 `generate-changelog` 是 `git log`(:585)——虽然本地能跑，但它要 `${{ github.event.release.tag_name }}`，给 None + BLOCKED，别自己编一个 tag 跑。
@@ -404,16 +406,16 @@ def test_deploy_jobs_are_never_executed_locally() -> None:
 - [ ] **Step 4: 把 YAML 改成调用它**
 
 每个 job 的检查类 run 步骤收成一行 `python -X utf8 scripts/ci_local.py --job <name>`（**已定，不留给实现者选**：CI 上 `python` 是 `setup-python` 装的 3.12 且已 `pip install -e ".[dev]"`；本机一律 `.venv/Scripts/python.exe`（Step 5）。两条路要得出同一结论，所以 `ci_local.py` 给自己起的子进程一律用 `sys.executable` 而不是裸 `python`——谁启动脚本就用谁的解释器，PATH 上那个 3.13 不参与。）保留 `services: postgres/redis`、env 注入与 artifacts 上传步骤不动。YAML 顶部注释加一句："改步骤请改 `scripts/ci_local.py` 的 STEPS，两边不能各写一套；`tests/test_ci_local_contract.py` 会钉住两边的 job 集合。"
-另：`frontend-checks` 加 `npx vitest run` 步骤（就是 Step 3 里那条，Task 4 之前它会如实报红）。若 Step 0 判 `:185` 是真 bug，一并修驱动前缀并在 KNOWN_GAPS 新增编号。
+另：`frontend-checks` 加 `npx vitest run` 步骤（就是 Step 3 里那条，Task 4 之前它会如实报红）；`:185` 那行按控制器裁定 R4 处理（`.env.test` 是死配置，改用 job 级 `env:` 显式注入），并新开一条 KNOWN_GAPS 编号记这笔账（附 Step 0 的两条实测输出）。
 
 - [ ] **Step 5: 实测**
 
 `.venv/Scripts/python.exe -X utf8 scripts/ci_local.py --job code-quality`（应 PASS，约 2 分钟）
 `.venv/Scripts/python.exe -X utf8 scripts/ci_local.py --job repo-hygiene`（应 PASS，且注入 env 的证据）
-`.venv/Scripts/python.exe -X utf8 scripts/ci_local.py --job security-scan`（bandit 真跑、pip-audit/safety 按实测）
+`.venv/Scripts/python.exe -X utf8 scripts/ci_local.py --job security-scan`（**期望退出码 1**：pip-audit 实测 149 条漏洞是真红，bandit 本地能跑；safety 是 BLOCKED。三条各有各的结论，一条都不许抹平）
 `.venv/Scripts/python.exe -X utf8 scripts/ci_local.py --job deploy-production`（应 3 条 BLOCKED、exit 3，**且没有执行任何命令**）
 `.venv/Scripts/python.exe -X utf8 scripts/ci_local.py --job frontend-checks`（vitest 那条应为 FAIL——这就是"门禁今天真的在红"的证据）
-`--job unit-tests` 由控制者跑（约 20 分钟）。全部输出贴报告。
+`--job unit-tests`：**本机整组 BLOCKED**（R4：这个 job 的 PG 是 `localhost:5432` 的 service 容器，本机没有；不许降回 SQLite 再报 PASS），实现者不要跑它、也不要为了让它绿而改 step 定义。控制者在收口时自行决定要不要把 `DATABASE_URL` 指到本机 5433 跑一次来证明 argv 本身是对的——那是控制器的证据，不是你的验收项。全部输出贴报告。
 
 - [ ] **Step 6: 提交** `feat(scripts): ci_local 一条命令复刻 CI 全部 10 个 job，YAML 改为调用它（Phase 3 Task 2）`
 
@@ -423,24 +425,36 @@ def test_deploy_jobs_are_never_executed_locally() -> None:
 
 ## Task 3: 提交钩子真的会跑，之后禁用 `--no-verify`（N18 的成因更正与收口）
 
-**为什么**：本会话每条提交都靠 `--no-verify`。N18 记的原因是"hook 环境需访问 GitHub（网络被重置）"——**本轮实测推翻了这个成因**：`git ls-remote` 到 ruff-pre-commit 成功；真实故障是 pre-commit 调 `git rev-parse --show-cdup` 撞上 `detection dubious ownership`（`D:/工作/audit` 属主 SID 在本机不可解析，且它用的是 `C:\Program Files\Git\ucrt64\bin\git.EXE`），于是抛 `FatalError: git failed`，连配置都不用读就死了。修错成因会留下一份"改了但没修好"的配置。
+**为什么**：本会话每条提交都靠 `--no-verify`。N18 记的原因是"hook 环境需访问 GitHub（网络被重置）"——**本轮实测推翻了这个成因**：`git ls-remote` 到 ruff-pre-commit 成功；真实故障是 pre-commit 调 `git rev-parse --show-cdup` 撞上 `detected dubious ownership`（`D:/工作/audit` 属主 SID 在本机不可解析，且它用的是 `C:\Program Files\Git\ucrt64\bin\git.EXE`），于是抛 `FatalError: git failed`，连配置都不用读就死了。再往下一层：只要给钩子进程注入 `safe.directory` 的环境变量覆盖，三个远程 env 全部建得起来、`check-yaml` 能跑到 Passed（控制器实测 exit 0）。**所以本任务的正确答案不是重写配置，而是把那一个环境变量固化进钩子**——修错成因会留下一份"改了但没修好"的配置。
 
 **Files:**
 - Create: `.githooks/pre-commit`（入库、ASCII、LF）
-- Modify: `.pre-commit-config.yaml`（**仅在 Step 3 实测证明远程 hook env 建不起来时**才动，见退路）
+- Modify: `.pre-commit-config.yaml`（**默认不动**；只有 Step 1 的复核失败——即"没有 env 也能过"或"有 env 仍建不起远程 env"——才按 Step 4 退路改）
 - Create: `scripts/check_hooks.py`（自证脚本，运维一条命令；**不**塞进 Task 2 的 STEPS——ci_local 的步骤只能来自 YAML，自己加 step 就是发明步骤）
 - Modify: `docs/OPERATIONS.md`、`docs/KNOWN_GAPS.md`（N18 改 ✅ 并更正成因）
 
-- [ ] **Step 1: 复现并归档真实故障**
+- [ ] **Step 1: 复现并确认成因（控制器已跑完转折点实验，你只需复核结论成立）**
 
-```bash
-.venv/Scripts/python.exe -X utf8 -m pre_commit --version
-.venv/Scripts/python.exe -X utf8 -m pre_commit install --install-hooks   # 期望 FatalError: git failed
-tail -30 /c/Users/admin/.cache/pre-commit/pre-commit.log                  # 贴 dubious ownership 那段
-GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*' \
-  .venv/Scripts/python.exe -X utf8 -m pre_commit install --install-hooks   # 关键实验：env 覆盖能不能救
+控制器实测（2026-10-20，本任务派发之前）：
 ```
-第 4 条是本任务的转折点：若它成功（远程 env 也建起来了），就**不需要**改 `.pre-commit-config.yaml`，只需把 env 注入固化进钩子；若它成功但接着 pip 失败，才走退路。真实输出全部贴报告，不许只写结论。
+不带 env：  pre_commit install --install-hooks → FatalError: git failed
+            日志尾部 = command: ('C:\\Program Files\\Git\\ucrt64\\bin\\git.EXE','rev-parse','--show-cdup')
+                       returncode 128 / fatal: detected dubious ownership in repository at 'D:/工作/audit'
+带 env：    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*' → install_exit=0
+            三个远程 env（ruff-pre-commit / pre-commit-hooks / PyCQA-bandit）全部装成
+            随后 pre_commit run check-yaml --files .pre-commit-config.yaml → Passed, run_exit=0
+```
+**裁定（已定，不要再花时间论证）**：远程 hook 配置是好的，N18 的唯一成因就是"钩子进程里缺 safe.directory"。
+所以本任务**只加钩子包装，不改 `.pre-commit-config.yaml`**；Step 4 的 `repo: local` 只在下面这条复核失败时才动。
+
+你要做的复核（一条命令，别重复装 env）：
+```bash
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'
+.venv/Scripts/python.exe -X utf8 -m pre_commit run check-yaml --files .pre-commit-config.yaml   # 期望 Passed
+unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+.venv/Scripts/python.exe -X utf8 -m pre_commit run check-yaml --files .pre-commit-config.yaml   # 期望又是 git failed
+```
+两条输出都贴报告：**没有 env 就死、有 env 就活**，这就是本任务存在的唯一理由。若第二条今天居然也能过，停下报告控制器（说明有别的机制在兜，方案的必要性要重估）。
 
 - [ ] **Step 2: 落一个入库的钩子包装（不依赖 `pre-commit install` 重新生成）**
 
@@ -490,7 +504,7 @@ git -c safe.directory='D:/工作/audit' reset HEAD scripts/_hook_probe.py && rm 
 ```
 (a) 的红是本任务的核心证据：一个从不拦任何东西的门禁没有价值。若 (a) 里 ruff 的 `files: ^(app|tests|scripts)/` 因 `scripts/` 存量 591 条而"红得没有信息量"，如实记录并把"钩子对 scripts/ 生效"推到 Task 5 之后复验，不许为了让 (a) 好看而把 `files:` 改窄。
 
-- [ ] **Step 4: 退路（仅当 Step 1 的第 4 条命令证明远程 env 建不起来）**
+- [ ] **Step 4: 退路（仅当 Step 1 的复核显示"有 env 也建不起远程 env"才走；控制器已实测远程 env 建得起来，正常路径不许动配置）**
 
 改成 `repo: local` + `language: system`，但必须守住两条：
 (a) entry 不许写裸 `python`——本机 PATH 上的 `python` 是 3.13 且没有 ruff（事实表已证）。统一走一个解释器解析器 `scripts/gate.sh`（POSIX sh，解析 `.venv/Scripts/python.exe` → `.venv/bin/python` → `venv/bin/python`，然后 `exec "$PY" -m <tool> …`）。
