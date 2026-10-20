@@ -49,11 +49,22 @@ from app.core.offload import run_blocking
 logger = get_logger("audit.vector")
 
 COLLECTION_NAME = "audit_knowledge"
-# 单次 Chroma 调用/嵌入调用的上限。嵌入模型冷启动可能上百秒，那发生在
-# `LazyEmbedder._ensure()`（独立线程），不受这个超时约束。
+# 单次 Chroma 调用/嵌入调用的上限。
 VECTOR_OP_TIMEOUT_SECONDS: float = 60.0
+# 第一次"建模型"的预算（Phase 2 收口轮工作项 2）。
+# 为什么是 180s：本仓库自己的记录是"嵌入模型冷启动可能上百秒"（原来那句注释写的），
+# 180s = 上百秒的冷启动再加一倍余量；超过它就是真挂了 —— 以前这一步走
+# `run_in_executor(None, …)` 且**没有任何超时**，所以"嵌入端点挂了"在 API 上
+# 长成"请求一直转圈"，而不是 503（`build_retry_cooldown` 那 30s 只在失败**之后**生效）。
+# 走 run_blocking 之后：有界池 + 超时 + 统一错误形状，Task 1 立的规矩补齐了这处漏网。
+EMBEDDER_BUILD_TIMEOUT_SECONDS: float = 180.0
 # "仓库没有接线"时 Chroma 的实际服务方，state() 用它作为可读的字面值。
 CHROMA_DEFAULT_EMBEDDING = "chroma-default"
+# 503 错误体里的故障归属（收口轮工作项 2：归属必须跟着调用点走，
+# 不再由 `run_blocking` 默认成 document_parse、也不再由各调用点自己重述文案）。
+VECTOR_STORE_SERVICE = "vector_store"
+EMBEDDING_SERVICE = "embedding"
+
 
 
 class ChromaDBPool:
@@ -168,8 +179,24 @@ class LazyEmbedder:
                 details={"provider": self._provider, "embedding": self.provider_label},
             )
         try:
-            # 建模型是同步阻塞 IO：进线程池，不碰事件循环。
-            inner, is_semantic = await loop.run_in_executor(None, self._build)
+            # 建模型是同步阻塞 IO。实话实说这一步以前长什么样：
+            # `await loop.run_in_executor(None, self._build)` —— 借的是**事件循环的默认
+            # executor**（Task 1 明确要隔离的那个共享池），而且**没有超时**，
+            # 所以模型加载悬挂时请求跟着悬挂，而不是 503。
+            # 现在走 run_blocking：专用有界池 + `EMBEDDER_BUILD_TIMEOUT_SECONDS` 上限
+            # + 统一错误形状（超时/异常都由调用点决定归属，见 service/what）。
+            inner, is_semantic = await run_blocking(
+                self._build,
+                timeout=EMBEDDER_BUILD_TIMEOUT_SECONDS,
+                label=f"embedder.build.{self._provider}",
+                service=VECTOR_STORE_SERVICE,
+                what="嵌入模型加载",
+                remedy=(
+                    "请检查嵌入后端（模型文件/Ollama 端点）是否可用后重试；"
+                    "服务本身仍在运行。索引会先进入 30s 冷却，不会每个请求重试一次加载。"
+                ),
+            )
+
         except VectorUnavailable:
             raise
         except Exception as e:  # noqa: BLE001 - 必须把任意失败变成 503
@@ -426,22 +453,29 @@ class ChromaVectorStore:
                 )
 
     async def _chroma_call(self, op: str, fn: Callable[..., Any], **kwargs: Any) -> Any:
-        """同步 Chroma 调用统一经 `run_blocking` 出事件循环（Task 1 的出口）。"""
+        """同步 Chroma 调用统一经 `run_blocking` 出事件循环（Task 1 的出口）。
+
+        收口轮工作项 2：故障归属**在这里就说清**（`service=vector_store`、
+        `what=向量索引{op}调用`），所以下面不再重述一份文案 ——
+        以前 run_blocking 只会报"文档解析失败/超时"那一族，本方法只能自己改写一遍
+        （`store.py` 重述了一份、`ocr/registry.py` 没重述，同一个形状两处说法不一，
+        运维对不上账）。这里只保留向量索引自己必须做的事：把状态标成不可用。
+        """
         try:
             return await run_blocking(
                 functools.partial(fn, **kwargs),
                 timeout=VECTOR_OP_TIMEOUT_SECONDS,
                 label=f"chroma.{op}",
+                service=VECTOR_STORE_SERVICE,
+                what=f"向量索引{op}调用",
+                remedy="请稍后重试；索引仍在运行，这一项会显式失败而不是返回空结果。",
             )
         except VectorUnavailable:
             raise
         except ServiceError as e:
-            # run_blocking 的错误文案是"文档解析失败"那一族的措辞，这里按向量索引
-            # 的口径重述，并把真实原因留在 details 里。
-            cause = e.__cause__ if e.__cause__ is not None else e
-            raise self._fail(
-                f"向量索引{op}调用失败（{type(cause).__name__}: {cause}）", op=op
-            ) from e
+            # 文案已由 run_blocking 按调用点给出，这里原样传下去，只做状态标记。
+            raise self._fail(e.message, op=op) from e
+
 
     async def fresh_count(self) -> int:
         """**当场**读 collection 的条数（本仓库唯一的条数新鲜度来源）。

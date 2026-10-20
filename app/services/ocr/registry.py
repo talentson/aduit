@@ -19,6 +19,12 @@ from app.services.ocr.base import OcrBackend, OcrBackendAdapter, OcrInput, OcrRe
 
 logger = get_logger("audit.ocr.registry")
 
+#: 503 错误体里的故障归属。收口轮工作项 2 之前，`run_blocking` 把 `service`
+#: 硬编码成 `document_parse`，于是"OCR 后端起不来"在错误体里冒充文档解析，
+#: 而 `store.py` 那边只能自己重述一份文案（同一个形状两处说法不一）。
+#: 归属跟着调用点走：这里就是 OCR。
+OCR_SERVICE = "ocr"
+
 # `app/core/offload.py` 的专用线程池 thread_name_prefix="parse"（见该文件 `_get_pool`）。
 _PARSE_THREAD_PREFIX = "parse"
 
@@ -131,7 +137,13 @@ class OcrRegistry:
         if _caller_is_already_off_the_loop():
             self._ensure_backends_sync()
             return
-        await run_blocking(self._ensure_backends_sync, label="ocr.initialize")
+        await run_blocking(
+            self._ensure_backends_sync,
+            label="ocr.initialize",
+            service=OCR_SERVICE,
+            what="OCR 后端准备",
+            remedy="请检查 OCR 依赖（paddleocr/easyocr/tesseract）是否可用；服务本身仍在运行。",
+        )
 
     def _ensure_backends_sync(self) -> None:
         """后端准备核心：纯同步、幂等、线程安全。
@@ -305,6 +317,9 @@ class OcrRegistry:
                     self._activate_standby_backend_sync,
                     backend_name,
                     label=f"ocr.fallback_prepare.{backend_name.value}",
+                    service=OCR_SERVICE,
+                    what="OCR 降级后端准备",
+                    remedy="请检查该 OCR 后端依赖是否可用；服务本身仍在运行。",
                 )
             if backend is None:
                 continue

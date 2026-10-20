@@ -24,10 +24,47 @@ import hashlib
 import logging
 import math
 from collections import OrderedDict
+from collections.abc import Sequence
 from threading import Lock
 from typing import Any, Protocol
 
+from app.core.offload import run_blocking
+
 logger = logging.getLogger(__name__)
+
+# ─── 嵌入侧的超时预算（Phase 2 收口轮工作项 2；整条账见 docs/KNOWN_GAPS.md N77）───
+# 为什么要有这几个数：`SentenceTransformerEmbedder` 的两处 encode 以前是
+# `loop.run_in_executor(None, lambda: self._model.encode(...))` —— 借事件循环的
+# **默认 executor**（Task 1 明确要隔离掉的那个共享池），而且**完全没有超时**。
+# 后果写在这里：嵌入后端挂起 = 请求挂起，没有 503、没有可读的失败原因，
+# `LazyEmbedder` 那 30s 冷却只在失败**之后**生效，悬挂时根本不触发。
+#
+# 数值理由：
+#   - 载入 180s：本地语义模型冷启动"可能上百秒"（store.py 里原来的那句注释），
+#     180s 是上百秒 + 一倍余量；再久就当故障处理。与 `store.EMBEDDER_BUILD_TIMEOUT_SECONDS`
+#     同一个预算，两个口子必须给同一个数，否则先红的那个才是真上限。
+#   - 单条 60s：CPU 上编一条 384 维的实测尺度在毫秒级，60s 已经是"这台机出问题了"；
+#     同时它必须 **小于** `store.VECTOR_OP_TIMEOUT_SECONDS`(60s) 之外请求侧的总预算，
+#     否则调用方先超时、这里还在跑，故障归属又会错位。
+#   - 批量：按条数线性给（1s/条），下限 60s。线性是因为批量重建（Task 4 的 3524 条）
+#     本来就应该是 O(n) 时间；给一个固定小值会把正常的大批量重建判成超时，
+#     给"无穷"就是本次要修的缺陷。
+EMBED_LOAD_TIMEOUT_SECONDS: float = 180.0
+EMBED_SINGLE_TIMEOUT_SECONDS: float = 60.0
+EMBED_BATCH_TIMEOUT_PER_ITEM_SECONDS: float = 1.0
+EMBED_BATCH_TIMEOUT_MIN_SECONDS: float = 60.0
+#: 503 错误体里的故障归属：嵌入就是嵌入，不再冒充 `document_parse`。
+EMBEDDING_SERVICE: str = "embedding"
+
+
+def _batch_embed_timeout(count: int) -> float:
+    """批量嵌入的超时预算：线性 + 下限（理由见上面那组常数）。"""
+    return max(EMBED_BATCH_TIMEOUT_MIN_SECONDS, EMBED_BATCH_TIMEOUT_PER_ITEM_SECONDS * max(1, count))
+
+
+def _encode_sync(model: Any, texts: Sequence[str]) -> Any:
+    """同步核心：真的调模型编码。交给 `run_blocking` 在线程里跑。"""
+    return model.encode(list(texts), normalize_embeddings=True)
 
 
 class Embedder(Protocol):
@@ -257,19 +294,63 @@ class SentenceTransformerEmbedder:
                     logger.warning("SentenceTransformer 模型加载失败: %s", e)
                 raise
 
+    async def _ensure_loaded_async(self) -> None:
+        """第一次建模也走出事件循环（同步核心 `_ensure_loaded()` 一个字不改）。
+
+        为什么需要这个包装：`_ensure_loaded()` 是**同步**的，`create_embedder()`
+        与 `is_available` 这些同步调用点必须继续能直接用它（它们在哪个线程用就用
+        `self._load_lock` 守），而服务路径上的第一次加载必须由事件循环让开、
+        并带超时 —— 所以异步侧一律走这里，不在同步核心里塞 asyncio。
+        """
+        if self._model is not None:
+            return
+        await run_blocking(
+            self._ensure_loaded,
+            timeout=EMBED_LOAD_TIMEOUT_SECONDS,
+            label=f"embed.model_load.{self._model_name}",
+            service=EMBEDDING_SERVICE,
+            what="嵌入模型加载",
+            remedy=(
+                "请确认模型文件在本地可读（本仓库设了 HF_HUB_OFFLINE=1，"
+                "不会现场下载）；服务本身仍在运行。"
+            ),
+        )
+
     async def embed(self, text: str) -> list[float]:
-        self._ensure_loaded()
-        import asyncio
-        loop = asyncio.get_event_loop()
-        vec = await loop.run_in_executor(None, lambda: self._model.encode([text], normalize_embeddings=True)[0])
-        return vec.tolist() if hasattr(vec, "tolist") else list(vec)
+        await self._ensure_loaded_async()
+        vec = await run_blocking(
+            _encode_sync,
+            self._model,
+            [text],
+            timeout=EMBED_SINGLE_TIMEOUT_SECONDS,
+            label=f"embed.one.{self._model_name}",
+            service=EMBEDDING_SERVICE,
+            what="嵌入计算",
+            remedy="请检查嵌入后端是否还在响应；单条向量的上限是 60 秒。",
+        )
+        first = vec[0] if len(vec) else vec
+        return first.tolist() if hasattr(first, "tolist") else list(first)
 
     async def embed_batch(self, texts: list[str]) -> list[list[float]]:
-        self._ensure_loaded()
-        import asyncio
-        loop = asyncio.get_event_loop()
-        vecs = await loop.run_in_executor(None, lambda: self._model.encode(texts, normalize_embeddings=True))
+        if not texts:
+            return []
+        await self._ensure_loaded_async()
+        vecs = await run_blocking(
+            _encode_sync,
+            self._model,
+            list(texts),
+            timeout=_batch_embed_timeout(len(texts)),
+            label=f"embed.batch.{self._model_name}",
+            service=EMBEDDING_SERVICE,
+            what="嵌入计算",
+            remedy=(
+                f"批量嵌入的预算是每条 {EMBED_BATCH_TIMEOUT_PER_ITEM_SECONDS:g} 秒"
+                f"（下限 {EMBED_BATCH_TIMEOUT_MIN_SECONDS:g} 秒）；"
+                "请检查嵌入后端或把批次拆小。"
+            ),
+        )
         return [v.tolist() if hasattr(v, "tolist") else list(v) for v in vecs]
+
 
     @property
     def dimension(self) -> int:

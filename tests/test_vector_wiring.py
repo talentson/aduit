@@ -15,7 +15,10 @@
 """
 from __future__ import annotations
 
+import asyncio
 import sys
+import threading
+import time
 import types
 from typing import Any
 
@@ -670,3 +673,210 @@ def importlib_available(name: str) -> bool:
     import importlib.util
 
     return importlib.util.find_spec(name) is not None
+
+
+# ─── F. 悬挂的嵌入后端必须变成 503（Phase 2 收口轮工作项 2，整枝 Important #1）───
+#
+# 被修的缺陷有三处同形：`store.py:_ensure` 与 `embedder.py` 的两处 encode 都是
+# `loop.run_in_executor(None, …)` —— 借事件循环的**默认 executor**（Task 1 明确要
+# 隔离掉的那个共享池），而且**没有超时**。后果：嵌入端点挂起 = 请求挂起，
+# 没有 503、没有可读的失败原因；`LazyEmbedder` 那 30s 冷却只在失败**之后**生效，
+# 悬挂时根本不触发。验收脚本只探"已就绪的服务"，结构上看不见这条路。
+#
+# 下面每条都自带一个 5 秒（或 20 秒）的墙钟护栏：**改前的形状是"挂住"，
+# 护栏就是把"挂住"变成红**（TimeoutError / 线程还活着），而不是让用例自己也挂死。
+
+
+class _HangingEncodeModel:
+    """语义模型挂死的形状：`encode()` 同步阻塞且不返回。
+
+    用 `threading.Event` 而不是 `sleep`：不拖时间，且线程一定在 `finally` 里被放行。
+    """
+
+    def __init__(self, release: threading.Event) -> None:
+        self._release = release
+        self.entered = threading.Event()
+
+    def encode(self, texts: Any, normalize_embeddings: bool = True) -> list[list[float]]:
+        self.entered.set()
+        self._release.wait(30)
+        return [[0.0] * 8 for _ in texts]
+
+    def get_sentence_embedding_dimension(self) -> int:
+        return 8
+
+
+async def test_hanging_encode_times_out_into_a_503(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`SentenceTransformerEmbedder.embed`（原 embedder.py:264）：挂起必须翻成 503。"""
+    from app.core.exceptions import ServiceUnavailableError
+    from app.knowledge import embedder as embedder_module
+    from app.knowledge.embedder import SentenceTransformerEmbedder
+
+    release = threading.Event()
+    st = SentenceTransformerEmbedder()
+    st._model = _HangingEncodeModel(release)
+    st._dim = 8
+    # 预算调小只为把"有预算"这件事测成秒级；语义与生产值一致（raising=False：
+    # 改前的代码根本没有这个常数，用例照样要在改前红，而不是红在 AttributeError 上）。
+    monkeypatch.setattr(embedder_module, "EMBED_SINGLE_TIMEOUT_SECONDS", 0.2, raising=False)
+
+    started = time.perf_counter()
+    try:
+        with pytest.raises(ServiceUnavailableError) as info:
+            await asyncio.wait_for(st.embed("审计法"), timeout=5.0)
+    finally:
+        release.set()
+    elapsed = time.perf_counter() - started
+    assert elapsed < 5.0, f"没有超时预算：调用挂了 {elapsed:.1f}s 才脱身"
+    assert "超时" in info.value.message, info.value.message
+    # 故障归属跟着调用点走：嵌入的 503 不许冒充 document_parse。
+    assert info.value.details.get("service") == embedder_module.EMBEDDING_SERVICE, info.value.details
+    assert "文档解析" not in info.value.message, info.value.message
+
+
+async def test_hanging_encode_batch_times_out_with_a_linear_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`embed_batch`（原 embedder.py:271）：批量同样有上限，且预算按条数线性给。"""
+    from app.core.exceptions import ServiceUnavailableError
+    from app.knowledge import embedder as embedder_module
+    from app.knowledge.embedder import SentenceTransformerEmbedder
+
+    release = threading.Event()
+    st = SentenceTransformerEmbedder()
+    st._model = _HangingEncodeModel(release)
+    st._dim = 8
+    monkeypatch.setattr(embedder_module, "EMBED_BATCH_TIMEOUT_MIN_SECONDS", 0.2, raising=False)
+    monkeypatch.setattr(embedder_module, "EMBED_BATCH_TIMEOUT_PER_ITEM_SECONDS", 0.2, raising=False)
+
+    started = time.perf_counter()
+    try:
+        with pytest.raises(ServiceUnavailableError) as info:
+            await asyncio.wait_for(st.embed_batch(["审计法", "预算法", "政府采购法"]), timeout=5.0)
+    finally:
+        release.set()
+    assert time.perf_counter() - started < 5.0
+    assert "超时" in info.value.message and info.value.details.get("label")
+
+
+async def test_hanging_model_build_becomes_503_not_a_hung_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`LazyEmbedder._ensure`（原 store.py:172）：第一次建模也必须有界。"""
+    from app.infrastructure.vector import store as store_module
+
+    release = threading.Event()
+    entered = threading.Event()
+
+    def _hang(model_name: str | None = None, *, provider: str | None = None) -> Any:
+        entered.set()
+        release.wait(30)
+        raise AssertionError("构建被超时打断后不该才返回；这条只用于暴露失控的阻塞")
+
+    monkeypatch.setattr("app.knowledge.embedder.create_embedder", _hang)
+    monkeypatch.setattr(store_module, "EMBEDDER_BUILD_TIMEOUT_SECONDS", 0.2, raising=False)
+
+    lazy = LazyEmbedder("auto")
+    started = time.perf_counter()
+    try:
+        with pytest.raises(VectorUnavailable) as info:
+            await asyncio.wait_for(lazy.embed("审计法"), timeout=5.0)
+    finally:
+        release.set()
+    assert entered.is_set(), "构建根本没被调用（用例没打到那一步）"
+    assert time.perf_counter() - started < 5.0, "模型加载挂起时请求跟着挂起"
+    assert "超时" in info.value.message, info.value.message
+    assert lazy.built is False and lazy.last_error, "超时后必须留下可读的失败原因"
+
+
+async def test_run_blocking_attributes_the_failure_to_the_call_site() -> None:
+    """`run_blocking` 的 service/what 必须跟着调用点，不再一律 document_parse。"""
+    from app.core.exceptions import ServiceUnavailableError
+    from app.core.offload import run_blocking
+
+    def _boom() -> None:
+        raise RuntimeError("后端无响应")
+
+    with pytest.raises(ServiceUnavailableError) as info:
+        await run_blocking(
+            _boom,
+            timeout=5,
+            label="embed.one.test",
+            service="embedding",
+            what="嵌入计算",
+            remedy="请检查嵌入后端。",
+        )
+    assert "嵌入计算失败" in info.value.message, info.value.message
+    assert "文档解析" not in info.value.message, info.value.message
+    assert info.value.details.get("service") == "embedding", info.value.details
+
+    # 默认值仍是"文档解析"那一族：既有调用方与既有断言一字不动。
+    with pytest.raises(ServiceUnavailableError) as default_info:
+        await run_blocking(_boom, label="parse.only")
+    assert "文档解析失败" in default_info.value.message, default_info.value.message
+    assert default_info.value.details.get("service") == "document_parse", default_info.value.details
+
+
+def test_reindex_with_a_hanging_embed_backend_answers_503(
+    fake_chroma: FakeClient,
+    hash_provider: Any,
+    client,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """端点级实测：嵌入后端挂死时 `/knowledge/reindex` 按时给 503，而不是把请求挂住。
+
+    先按正常 hash provider 灌一条知识（`test_text_knowledge_reaches_the_vector_store`
+    同一个形状），再把建模型换成"永不返回"，最后打端点。
+    请求发在**另一个线程**并只等 20 秒：改前的形状是"挂住"，
+    那样这条用例会红在"线程还活着"上，而不是把整个套件拖死。
+    """
+    from app.infrastructure.vector import store as store_module
+
+    vs = get_container().vector_store()
+    body = "专项资金不得截留挪用。违规须追责，责令退回并追究相关责任人责任。"
+    r0 = client.post(
+        "/api/v1/knowledge/upload",
+        headers=auth_headers,
+        files=[("files", ("挂起验证.txt", body.encode("utf-8"), "text/plain"))],
+    )
+    assert r0.status_code == 200, r0.text[:300]
+
+    release = threading.Event()
+    entered = threading.Event()
+
+    def _hang(model_name: str | None = None, *, provider: str | None = None) -> Any:
+        entered.set()
+        release.wait(30)
+        raise AssertionError("构建被超时打断后不该才返回")
+
+    monkeypatch.setattr("app.knowledge.embedder.create_embedder", _hang)
+    monkeypatch.setattr(store_module, "EMBEDDER_BUILD_TIMEOUT_SECONDS", 0.5, raising=False)
+    # 让下一次嵌入重新走"建模型"那一步：只归零嵌入器（`_embedding_fn` 这个私有一致的
+    # 用法本文件早有先例），不动 store —— 动了就变成"索引不可用"的另一种 503，测不到目标路径。
+    inner_embedder = vs._embedding_fn
+    assert inner_embedder is not None, "容器没把嵌入器接到向量库上：这条用例打不到要修的路径"
+    asyncio.run(inner_embedder.aclose())
+    holder: dict[str, Any] = {}
+
+    def _call() -> None:
+        holder["r"] = client.post("/api/v1/knowledge/reindex", headers=auth_headers)
+
+    started = time.perf_counter()
+    worker = threading.Thread(target=_call, daemon=True)
+    worker.start()
+    try:
+        worker.join(20)
+        assert not worker.is_alive(), (
+            f"请求挂住：{time.perf_counter() - started:.1f}s 仍无响应"
+            "（嵌入后端挂起 = 请求挂起，没有 503）"
+        )
+    finally:
+        release.set()
+
+    response = holder.get("r")
+    assert response is not None, "端点调用没产出响应"
+    assert entered.is_set(), "重建根本没走建模型这一步：用例没打到要修的路径"
+    assert response.status_code == 503, f"{response.status_code} :: {response.text[:400]}"
+    assert "超时" in response.text, response.text[:400]
+
