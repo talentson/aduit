@@ -775,7 +775,8 @@ grep -n "_compliance_results\|_full_review_records\|_reports\|_batch_results\|_b
 
 **Interfaces:**
 - Consumes: `ChainAuditLogger.log()`、`verify_chain()`、`scripts/verify_audit_chain.py` 的四个退出码（Phase 1 已交付）
-- Produces: `next_event_seq(session) -> int`（事务内分配，回滚即不消费）；`pg_advisory_xact_lock(session, key: int) -> None`；`scripts/prove_pg_readiness.py` 的输出清单（每项一个 PASS/FAIL + 命令）
+- Produces: `next_event_seq(session) -> int`（事务内分配，回滚即不消费）；`pg_advisory_xact_lock(session, key: int) -> None`；
+  （**实现落地后的形状更正（修复轮 1）**：锁的封装交付为 `acquire_chain_write_lock(session)`，key 是模块常量 `CHAIN_ADVISORY_LOCK_KEY` 而不是入参 —— 调用方选不了 key 比能选更安全，见 `app/services/chain_audit.py:249-256`；本行保留原文以留证据链，最终评审不要再按原文找 `pg_advisory_xact_lock(session, key)`。）`scripts/prove_pg_readiness.py` 的输出清单（每项一个 PASS/FAIL + 命令）
 
 - [ ] **Step 1: 建立 PG 实例并记录它**
 

@@ -41,6 +41,7 @@ downgrade 里补建对象、下一次 upgrade 撞已存在"这一族；而 `upgr
 （`DROP DEFAULT` / `DROP SEQUENCE IF EXISTS`）本来就是幂等的，`upgrade → downgrade -1 →
 upgrade head` 重跑成立（实测见 task-6b-report.md 工作项 2）。
 """
+from __future__ import annotations
 
 from collections.abc import Sequence
 from typing import Union
