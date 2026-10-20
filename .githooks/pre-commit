@@ -22,5 +22,5 @@ for cand in .venv/Scripts/python.exe .venv/bin/python venv/bin/python; do
             --config=.pre-commit-config.yaml --hook-type=pre-commit -- "$@"
     fi
 done
-echo "pre-commit: no venv interpreter found (.venv/Scripts/python.exe or .venv/bin/python)" >&2
+echo "pre-commit: no venv interpreter found (tried .venv/Scripts/python.exe, .venv/bin/python, venv/bin/python)" >&2
 exit 1

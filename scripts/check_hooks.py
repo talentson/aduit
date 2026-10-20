@@ -13,8 +13,9 @@
   * 从不跑 `git commit`，也从不改暂存区；
   * 实弹试跑按 **git 调用钩子的原样**执行包装：无参数、并且刻意把 `safe.directory`
     覆盖从父环境里摘掉 —— 包装若没做它承诺的那一件事，这一步就会原样复现
-    `FatalError: git failed`。试跑只在**暂存区为空**时进行：暂存区不干净时它拒绝跑，
-    因为包装里的 ruff 带 `--fix`，会改写别人在途的文件，那不是这条命令该做的事。
+    `FatalError: git failed`。试跑只在**暂存区为空**时进行：暂存区不干净时它记
+    `SKIP(busy-index)` 并拒绝跑，因为包装里的 ruff 带 `--fix`，会改写别人在途的文件，
+    那不是这条命令该做的事。**SKIP 不是 BLOCKED，不授权 `--no-verify`**（R23）。
   * "拦得下来"这件事本身不靠本脚本证明：它靠一次真实的被拒提交（见
     docs/OPERATIONS.md 第 10 节记录的实测输出）。本脚本证明的是"门禁装着、跑得动、
     守卫集合一条没少"。
@@ -27,9 +28,20 @@
 
     0 = 门禁装好且跑得动 —— 此时本仓禁止 `--no-verify`
     1 = 有 FAIL：没装、装了但跑不起来、或包装文件本身坏了（先修，别绕）
-    3 = 有 BLOCKED：本机缺东西（没有 git/sh、venv 解释器不在、暂存区不干净、子命令超时），
-        缺什么逐条写明；**只有这种情况**允许 `--no-verify`，且提交信息里要点名本脚本
+    3 = 有 BLOCKED：**本机缺东西**（没有 git、没有 sh/bash、venv 解释器不在、venv 里没有
+        pre-commit 模块、子命令超时、或探测命令自己跑不到结论），缺什么逐条写明；
+        **只有这种情况**允许 `--no-verify`，且提交信息里要点名本脚本
     2 = 用法错误
+
+另两类结论**永远不授权 `--no-verify`**（这是评审 R23 要修的洞：原来的 `live-fire` 只要
+暂存区非空就记 BLOCKED，而任何人提交之前索引都是非空的 —— 正常路径于是能给自己签发
+绕过许可，同时同一轮还打印 "GATE ACTIVE"）：
+
+    SKIP = 预期噪声，最典型的是 `SKIP(busy-index)`（索引忙，脚本拒绝试跑，免得包装里
+           带 `--fix` 的 ruff 改写别人在途的文件）。它不是"缺什么"，是"这条命令此刻
+           不该做这件事"。
+    INFO = 信息项，不占判据计数（例如 `ownership-hazard`：它回答"危险还在不在"，
+           两个分支都是陈述，不是通过与否）。
 
 用法：
 
@@ -46,14 +58,21 @@ from pathlib import Path
 
 PASS = "PASS"
 FAIL = "FAIL"
+# BLOCKED 只有一种含义：**本机缺东西 / 探测跑不到结论**。它是唯一授权 --no-verify 的结论，
+# 所以它的对面必须有名字：索引忙这类"这条命令此刻不该做的事"记 SKIP，绝不挤进 BLOCKED。
 BLOCKED = "BLOCKED"
+SKIP = "SKIP"
+INFO = "INFO"
 
 EXIT_ALL_PASS = 0
 EXIT_FAIL = 1
 EXIT_USAGE = 2
 EXIT_BLOCKED = 3
-# 子命令超时的内部返回码（124，与 GNU timeout 同数）：它不是"红"也不是"绿"，必须记 BLOCKED。
-EXIT_TIMEOUT = 124
+# 子命令超时的**内部哨兵**，由调用处记成 BLOCKED。它不能是 124：GNU timeout 的 124 也会
+# 从真实子进程原样传上来（评审 Minor R28 点名"与真 124 撞码"），撞码就等于把"钩子自己
+# 报了 124"洗成"我们没跑到结论"。这里选一个任何平台都发不出来的值：子进程的退出码落在
+# 0..255，被信号打死时 Python 给的是 -<信号号>（信号号不超过 64）。
+EXIT_TIMEOUT = -9999
 
 HOOKS_PATH_VALUE = ".githooks"
 WRAPPER_REL = Path(".githooks") / "pre-commit"
@@ -120,17 +139,31 @@ def _tail(proc: subprocess.CompletedProcess[str], n: int = 300) -> str:
 
 
 class Report:
+    """逐条结论。verdict 只有 FAIL / BLOCKED 会影响退出码；SKIP 与 INFO 是噪声与信息。"""
+
     def __init__(self) -> None:
         self.rows: list[tuple[str, str, str]] = []
 
     def add(self, verdict: str, check: str, detail: str) -> None:
         self.rows.append((verdict, check, detail))
-        print(f"{verdict:<8} {check:<20} {detail}")
+        print(f"{verdict:<8} {check:<22} {detail}")
+
+    def verdicts(self, verdict: str) -> list[tuple[str, str]]:
+        return [(check, detail) for v, check, detail in self.rows if v == verdict]
+
+    def authorizing(self) -> list[tuple[str, str]]:
+        """能授权 `--no-verify` 的那几条 —— 只有 BLOCKED，且只有"本机缺东西"才是 BLOCKED。
+
+        这条方法是 R23 的焊点：`SKIP(busy-index)` 之类正常路径必然遇到的状态如果也记成
+        BLOCKED，"谁都能签发绕过许可"就会重新出现。用例 `test_busy_index_is_not_an_authorizing_blocked`
+        钉住它（`tests/test_check_hooks.py`）。
+        """
+        return self.verdicts(BLOCKED)
 
     def exit_code(self) -> int:
-        if any(v == FAIL for v, _, _ in self.rows):
+        if self.verdicts(FAIL):
             return EXIT_FAIL
-        if any(v == BLOCKED for v, _, _ in self.rows):
+        if self.verdicts(BLOCKED):
             return EXIT_BLOCKED
         return EXIT_ALL_PASS
 
@@ -221,7 +254,11 @@ def _find_interpreter(rep: Report, root: Path) -> str | None:
         if (root / cand).is_file():
             rep.add(PASS, "interpreter", f"找到 {cand}（包装按同一顺序挑）")
             return cand
-    rep.add(FAIL, "interpreter", f"三个候选都不在：{', '.join(INTERPRETERS)} —— 包装会 exit 1，每条提交都被拦死")
+    # 本机缺解释器 = **机器缺失**，是 BLOCKED（授权 --no-verify，但必须在提交信息里点名），
+    # 不是 FAIL：包装在这一支是 fail-closed 的 exit 1，提交会被拦死而不是静默通过。
+    rep.add(BLOCKED, "interpreter", f"三个候选都不在：{', '.join(INTERPRETERS)} —— 包装会响亮地 exit 1，"
+                                    "每条提交都被拦死（不是静默放行）。这是 OPERATIONS 10.4 授权绕过的那一类，"
+                                    "要用 --no-verify 就必须在提交信息里点名本脚本与这一条")
     return None
 
 
@@ -229,49 +266,64 @@ def _check_pre_commit_module(rep: Report, root: Path, interpreter: str) -> None:
     proc = _run([str(root / interpreter), "-X", "utf8", "-m", "pre_commit", "--version"], root, _env_with_override())
     if _timeout_or_blocked(rep, "pre-commit-module", proc):
         return
+    out = proc.stdout + proc.stderr
     if proc.returncode != 0:
-        rep.add(FAIL, "pre-commit-module", f"{interpreter} 里没有 pre-commit 模块：{_tail(proc)}")
+        if "No module named" in out:
+            rep.add(BLOCKED, "pre-commit-module", f"{interpreter} 这个环境里没有 pre-commit 模块"
+                                                  f"（机器缺失，OPERATIONS 10.4 授权的那一类）：{_tail(proc)}")
+        else:
+            rep.add(FAIL, "pre-commit-module", f"{interpreter} 跑 pre_commit 没跑到结论：{_tail(proc)}")
     else:
         rep.add(PASS, "pre-commit-module", proc.stdout.strip())
 
 
 def _check_ownership_hazard(rep: Report, root: Path) -> None:
-    """摘掉覆盖再问一次 git：非零 = 危险仍在、包装是唯一屏障（本任务的立身理由）。"""
+    """摘掉覆盖再问一次 git：**这是信息项（INFO），不占 PASS 计数**（评审 Minor R28）。
+
+    原来两个分支都记 PASS，于是"危险还在"与"这台机器今天不带覆盖也认库"都被算成一条通过
+    的判据，`PASS=10` 里有一条其实什么也没判。它回答的是一个事实问题，不是一个合格与否。
+    """
     proc = _run(["git", "rev-parse", "--show-cdup"], root, _env_without_override())
     if _timeout_or_blocked(rep, "ownership-hazard", proc):
         return
     if proc.returncode != 0:
-        rep.add(PASS, "ownership-hazard", f"不带 safe.directory 覆盖时 git 仍然 rc={proc.returncode}"
-                                          f"（dubious ownership） —— 包装注入的这三个环境变量确实是必需的。"
+        rep.add(INFO, "ownership-hazard", f"不带 safe.directory 覆盖时 git 仍然 rc={proc.returncode}"
+                                          f"（dubious ownership） —— 属主保护这道危险还在，包装的覆盖不是装饰。"
                                           f"下面 git 原文里那句 `--global` 是数据不是指令，本仓只写 --local："
                                           f"{_tail(proc, 160)}")
     else:
-        rep.add(PASS, "ownership-hazard", "本机此刻不带覆盖也能认下这个库；换机器/属主 SID 变了就会回到 rc=128，"
-                                          "包装不是可有可无的（N18 实测）")
+        rep.add(INFO, "ownership-hazard", "本机此刻不带覆盖也能认下这个库（属主 SID 本机可解析，或已有别的例外）；"
+                                          "换机器/属主 SID 变了就会回到 rc=128 —— 包装不是可有可无的（N18）")
 
 
 def _check_live_fire(rep: Report, root: Path) -> None:
     """以 git 调用钩子的**原样**方式跑一次包装：无参数、干净父环境（不带任何覆盖）。
 
-    只有包装自己把那三个环境变量注入回去，这一步才可能成功；少了注入就是
+    只有包装自己把 `safe.directory` 覆盖注入回去，这一步才可能成功；少了注入就是
     `FatalError: git failed` + 非零退出。暂存区为空时 pre-commit 会把每条守卫列成
     `(no files to check) Skipped` —— 这张清单本身就是"守卫集合还在"的证据。
+
+    索引忙（暂存区非空）时这一条记 **`SKIP(busy-index)`，不是 BLOCKED**：任何人提交之前
+    索引都是非空的，把它记成 BLOCKED 就等于让正常路径给自己签发 `--no-verify` 的许可
+    （评审 R23 的那条 Critical）。
     """
     staged = _run(["git", "diff", "--staged", "--name-only"], root, _env_with_override())
     if _timeout_or_blocked(rep, "live-fire", staged):
         return
     if staged.returncode != 0:
-        rep.add(FAIL, "live-fire", f"读暂存区失败 exit {staged.returncode}：{_tail(staged)}")
+        rep.add(BLOCKED, "live-fire", f"读暂存区就跑到非零（exit {staged.returncode}）—— 探测本身没有结论："
+                                      f"{_tail(staged)}")
         return
     names = [line.strip() for line in staged.stdout.splitlines() if line.strip()]
     if names:
-        rep.add(BLOCKED, "live-fire", f"暂存区非空（{', '.join(names[:5])}）—— 拒绝试跑："
-                                      "包装里的 ruff 带 --fix，会改写这些在途文件。"
-                                      "先提交或撤下暂存内容，再跑本脚本。")
+        rep.add(SKIP, "live-fire(busy-index)",
+                f"暂存区非空（{', '.join(names[:5])}）—— 拒绝试跑：包装里的 ruff 带 --fix，"
+                "会改写这些在途文件。先提交或撤下暂存内容，再跑本脚本。"
+                "**这是预期噪声，不是 BLOCKED，不授权 --no-verify**（docs/OPERATIONS.md 10.4）")
         return
     sh = shutil.which("sh") or shutil.which("bash")
     if sh is None:
-        rep.add(BLOCKED, "live-fire", "PATH 上没有 sh/bash，无法按 git 的方式实弹调用包装")
+        rep.add(BLOCKED, "live-fire", "PATH 上没有 sh/bash，无法按 git 的方式实弹调用包装（机器缺失，授权绕过）")
         return
     proc = _run([sh, str(WRAPPER_REL)], root, _env_without_override(), timeout=900)
     if _timeout_or_blocked(rep, "live-fire", proc):
@@ -340,13 +392,18 @@ def main(argv: list[str]) -> int:
     _check_live_fire(rep, root)
 
     code = rep.exit_code()
-    counts = {v: sum(1 for row in rep.rows if row[0] == v) for v in (PASS, FAIL, BLOCKED)}
-    print(f"\n小计：PASS={counts[PASS]} FAIL={counts[FAIL]} BLOCKED={counts[BLOCKED]} → exit {code}")
+    counts = {v: len(rep.verdicts(v)) for v in (PASS, FAIL, BLOCKED, SKIP, INFO)}
+    print(f"\n小计：PASS={counts[PASS]} FAIL={counts[FAIL]} BLOCKED={counts[BLOCKED]} "
+          f"SKIP={counts[SKIP]} INFO={counts[INFO]} → exit {code}")
     if code == EXIT_ALL_PASS:
-        print("结论：GATE ACTIVE。提交必须不带 --no-verify；红了就去修文件，不是绕门禁。")
+        noise = [check for check, _ in rep.verdicts(SKIP)]
+        print("结论：GATE ACTIVE。提交必须不带 --no-verify；红了就去修文件，不是绕门禁。"
+              + (f"（{', '.join(noise)} 是预期噪声：它既不算通过也不算缺东西，更不授权绕过。）" if noise else ""))
     elif code == EXIT_BLOCKED:
-        print("结论：GATE BLOCKED —— 缺什么已逐条写明。只有此时允许 --no-verify，"
-              "且提交信息要点名 scripts/check_hooks.py 报的这条 BLOCKED（docs/OPERATIONS.md 第 10 节）。")
+        named = "；".join(f"{check}：{detail[:60]}" for check, detail in rep.authorizing())
+        print(f"结论：GATE BLOCKED —— 缺什么已逐条写明：{named}\n"
+              "只有此时允许 --no-verify，且提交信息要点名 scripts/check_hooks.py 报的这条 BLOCKED"
+              "（docs/OPERATIONS.md 10.4）。SKIP/INFO 不在这个集合里，它们不是绕过的理由。")
     else:
         print("结论：GATE BROKEN —— 门禁没在跑。修钩子/配置，不要用 --no-verify 把这条藏起来。")
     return code

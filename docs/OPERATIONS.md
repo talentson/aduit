@@ -627,12 +627,17 @@ git config --local --get core.hooksPath          # 期望 .githooks
 ```
 
 退出码与 9.2 同口径（0/1/2/3，**BLOCKED 绝不冒充绿灯**）：`0` = 门禁装着且跑得动；
-`1` = 有 FAIL（没设 `core.hooksPath`、包装没入库、包装字节坏了、解释器/pre-commit 不在）；
-`3` = 有 BLOCKED（PATH 上没有 sh、暂存区非空所以拒绝试跑、子命令超时 —— "没跑到结论"永远是
-BLOCKED，既不算红也不算绿）；`2` = 用法错误（它没有别的开关）。
+`1` = 有 FAIL（没设 `core.hooksPath`、包装没入库或索引模式不是 100755、包装字节坏了、
+`eol` 不是 lf、包装实弹跑出来是 `FatalError`/非零、守卫自己给不出结论）；
+`3` = 有 BLOCKED，**含义收窄为"本机缺东西/探测跑不到结论"**：PATH 上没有 git、没有 sh/bash、
+venv 解释器不在、venv 里没有 pre-commit 模块、子命令超时、读不到暂存区；
+`2` = 用法错误（它没有别的开关）。
+另外两类结论**不参与退出码、也永不授权 `--no-verify`**：`SKIP`（预期噪声，见 10.4 的
+`SKIP(busy-index)`）与 `INFO`（信息项，如 `ownership-hazard`，它两个分支都是陈述、不占判据计数）。
 判据分两层：`live-fire` 用**摘掉覆盖的父环境**按 git 的原样无参调用包装（少了注入这里就复现
-`FatalError`），并列出守卫集合（9 条：ruff / end-of-file-fixer / trailing-whitespace / check-yaml /
-check-json / check-toml / detect-private-key / check-added-large-files / bandit）；
+`FatalError`），并列出守卫集合（以 `.pre-commit-config.yaml` 为唯一事实，`tests/test_check_hooks.py`
+钉住不许缩小：ruff / end-of-file-fixer / trailing-whitespace / check-yaml / check-json / check-toml /
+detect-private-key / check-added-large-files / bandit；`ruff-format` 在 manual 阶段，不在提交路径上）；
 `guard-runs` 再挑一条真判据真跑一次（`check-yaml` 打在 `.pre-commit-config.yaml` 上）。
 试跑只在暂存区为空时进行 —— 包装里的 ruff 带 `--fix`，动别人在途的文件不是这条命令的权限。
 
@@ -641,10 +646,33 @@ check-json / check-toml / detect-private-key / check-added-large-files / bandit�
 
 ### 10.4 `--no-verify` 现在是被禁止的，不是被默认的
 
-规则：**本仓每条提交都必须跑钩子。** 唯一的例外是 `scripts/check_hooks.py` 当场输出 BLOCKED
-（exit 3），**并且**提交信息里点名它（写清"`check_hooks.py` exit 3：`live-fire` BLOCKED，因为
-暂存区非空/没有 sh —— 本次提交因此带 `--no-verify`"）。除此之外，钩子红了就去改文件，
-不要绕。Phase 3 之前"每条提交都 `--no-verify`"的批准（裁定 R12）随 N18 关闭一起作废。
+规则：**本仓每条提交都必须跑钩子。** Phase 3 之前"每条提交都 `--no-verify`"的批准（裁定 R12）
+随 N18 关闭一起作废。
+
+**只有 `scripts/check_hooks.py` 报 BLOCKED（exit 3）才授权绕过**，而 BLOCKED 的含义在评审 R23
+之后已经收窄成一句话：**这台机器缺东西，或缺到探测跑不到结论**。逐条列全，别自己扩：
+
+| 授权 `--no-verify` 的 BLOCKED（本机缺失类） | 为什么它算 |
+|---|---|
+| PATH 上没有 `git` | 无从判断，也没有可跑的钩子 |
+| PATH 上没有 `sh`/`bash` | 无法按 git 的方式实弹调用包装 |
+| venv 解释器三个候选都不在 | 包装这一支是 fail-closed：每次提交都被拦死，不是静默放行 |
+| venv 里没有 `pre_commit` 模块 | 同上，钩子跑不起来 |
+| 子命令超时 / 读不到暂存区 / 探测本身非零 | 没有结论 —— 既不算红也不算绿 |
+
+用与不用之外还要补一条：**用了就必须在提交信息里点名**"哪一条 BLOCKED、由
+`scripts/check_hooks.py` 当场报出"，让绕过在历史里可归因。不点名的 `--no-verify` 视为违规。
+
+**以下状态是预期噪声，不授权绕过**（这一族是 R23 修的那个洞：原来 `live-fire` 只要暂存区非空
+就记 BLOCKED，而任何人提交之前索引都是非空的 —— 正常路径于是能给自己签发绕过许可，
+同一轮还打印 "GATE ACTIVE"）：
+
+* `SKIP(busy-index)`：索引忙，自证脚本拒绝试跑（包装里的 ruff 带 `--fix`，会改写别人在途的文件）。
+  这是**这条命令的权限边界**，不是门禁坏了。先提交或撤下暂存内容再跑它。
+* `INFO(ownership-hazard)`：不带覆盖时 git 到底认不认这个库 —— 两个分支都是陈述，不占判据计数。
+* `GATE BROKEN`（有 FAIL，exit 1）：门禁没在跑或被改坏了 —— 这是**去修文件**的信号，
+  更不是绕过的理由。
+* 守卫自己红（ruff/bandit/hygiene 报出真问题）：改文件。ruff 的 FAIL 不在上面那张表里。
 
 ### 10.5 门禁的两半都真跑过（一半红、一半绿）
 
