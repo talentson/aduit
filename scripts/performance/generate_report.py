@@ -95,7 +95,7 @@ def generate_markdown_report(
     # 生成报告内容
     report = f"""# 性能测试报告
 
-**测试时间**: {timestamp}
+**测试时间**: {timestamp}<br>
 **报告生成时间**: {time.strftime("%Y-%m-%d %H:%M:%S")}
 
 ---
@@ -317,7 +317,7 @@ def generate_markdown_report(
 
 ---
 
-**报告生成工具**: 审计系统性能测试框架
+**报告生成工具**: 审计系统性能测试框架<br>
 **联系方式**: 开发团队
 """
 
