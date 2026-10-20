@@ -15,15 +15,26 @@ from app.api.deps import get_current_user
 
 
 @pytest.fixture
-def client():
+def client(isolated_settings):
+    # `isolated_settings` 不是装饰：本文件历史上**不请求**它，于是 `with TestClient(app)`
+    # 会跑真实 lifespan，把 `.env` 指向的开发库当作测试目标库（N57(c) 记的正是这一条）。
+    # 后果实测过一次：Phase 2 Task 5 新增 `bid_review_artifacts` 之后，一次全量跑用
+    # `create_all(checkfirst=True)` 把这张表建进了开发库，把"data/audit.db md5 不变"
+    # 那条门禁判据直接打破（表 0 行、无数据损失，但判据从此不可信）。
+    #
     # `app.main` 在 import 时就执行 create_app()，因此这里刻意做成函数级导入：
     #   1) 顶层导入发生在 pytest collection 阶段，早于 tests/conftest.py 设
     #      `LLM_PROVIDER=mock`（conftest.py:35）。在 ENV=production 的机器上，
     #      Phase 1 完成定义 #5 的那道守卫会让整个会话 collection 直接报错。
     #   2) 模块级 create_app() 里的 setup_logging() 会摘掉 root handler，
     #      同会话里靠 caplog 的断言会静默捕不到东西（Task 4 评审记录的仓库级陷阱）。
-    from app.main import app
+    # 用 `create_app()` 现场建一个 app，而不是 `from app.main import app` 那个模块级单例：
+    # 单例里的数据库句柄绑的是**第一次** import 时的那份 settings，而 `isolated_settings`
+    # 每条用例换一个新的临时目录并在 teardown 删掉它 —— 于是第二条用例起
+    # `sqlite3.OperationalError: unable to open database file`（实测过，别退回单例）。
+    from app.main import create_app
 
+    app = create_app()
     app.dependency_overrides[get_current_user] = lambda: {"id": "test-user", "username": "tester"}
     with TestClient(app) as c:
         yield c
