@@ -52,6 +52,17 @@ def upgrade() -> None:
     bind = op.get_bind()
     is_postgres = bind.dialect.name == "postgresql"
 
+    # ── Postgres 扩展必须先建 ──
+    # 这一段原本在函数**末尾**，于是下面 `ix_knowledge_title_trgm` 用的
+    # `gin_trgm_ops` 操作符类在 PG 上还不存在 —— SQLite 侧 `postgresql_using` 这个
+    # kwarg 被方言直接忽略，所以这条错从来没在任何开发机上现形过（CI 也从未真跑过 PG）。
+    # 顺序还有一层后果：PG 的 DDL 在事务里，一条语句失败就把整个事务打成
+    # `current transaction is aborted`，之后**每一条**语句（包括本文件里的 inspector 查询）
+    # 都只报那个次生错误，真正的第一条错误被下面原来那个 `except Exception: pass` 吞掉了。
+    if is_postgres:
+        op.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm;")
+        op.execute("CREATE EXTENSION IF NOT EXISTS unaccent;")
+
     # ── 知识库索引 ──
     if _has_columns(bind, "knowledge_items", ["category", "created_at"]):
         if "ix_knowledge_category_created" not in _existing_indexes(bind, "knowledge_items"):
@@ -83,18 +94,17 @@ def upgrade() -> None:
                 unique=False,
             )
 
-    # ── 用户索引(UNIQUE 已在模型中)──
-    # username 已是 UNIQUE;补充 email 索引
-    if _has_columns(bind, "users", ["email"]):
-        try:
-            op.create_index(
-                "ix_users_email",
-                "users",
-                ["email"],
-                unique=True,
-            )
-        except Exception:
-            pass  # 字段可能不存在
+    # ── 用户索引 ──
+    # 这里原本有一段 `try: op.create_index("ix_users_email", unique=True) except Exception: pass`
+    # （注释猜的是"字段可能不存在"），**整段删除**，两个理由都成立：
+    #   1. `users.email` 在 0001 baseline 里已经带 `sa.UniqueConstraint('email')`
+    #      （`alembic/versions/0001_baseline_schema.py:149`），PG 会为一个 UNIQUE 约束建出
+    #      `users_email_key` 索引 —— 再建一条 unique 索引纯属重复写放大；
+    #   2. 那个 `except Exception: pass` 在 PG 上是**证伪器销毁器**：事务里的第一条失败语句
+    #      被吞掉之后，事务进入 aborted 状态，后续每条语句只报
+    #      `current transaction is aborted`，真正的错误在任何日志里都看不见
+    #      （本仓的硬约束"禁止 except Exception: pass"就是为了这个）。
+    # 若将来真的需要一条单独的 email 索引，请显式判断并让它失败可见，别恢复 try/except。
 
     # ── 工作底稿索引 ──
     if _has_columns(bind, "work_papers", ["project_id", "status"]):
@@ -153,9 +163,8 @@ def upgrade() -> None:
             )
 
     # ── Postgres 全文搜索配置 ──
+    # （pg_trgm / unaccent 已在函数开头建好 —— 顺序是有原因的，见上）
     if is_postgres:
-        op.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm;")
-        op.execute("CREATE EXTENSION IF NOT EXISTS unaccent;")
         op.execute("""
             ALTER TABLE knowledge_items
             ADD COLUMN IF NOT EXISTS search_vector tsvector

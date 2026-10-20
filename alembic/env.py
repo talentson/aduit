@@ -104,6 +104,16 @@ async def run_async_migrations() -> None:
 
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)
+        # 必须显式 commit。SQLAlchemy 2.0 的 `Connection` 是 commit-as-you-go，
+        # `async with connectable.connect()` 退出时把**没提交的事务回滚掉** —— 而 alembic 在
+        # PostgreSQL 上是"transactional DDL"（日志里的 `Will assume transactional DDL`），
+        # 于是整个 schema 连同 `alembic_version` 一起被回滚：命令 exit 0、七条修订逐条打印
+        # `Running upgrade …`，而库里一张表都没有（实测：`information_schema.tables` = 0，
+        # `select version_num from alembic_version` 报 relation does not exist）。
+        # SQLite 侧看不出这个问题，因为 DDL 非事务（`Will assume non-transactional DDL`），
+        # 回滚不掉已经建出来的表 —— 这就是"CI 里 postgres:16-alpine 写了却从未真跑过"的代价，
+        # 也是本仓所有 PG 结论此前只能靠推理的原因（KNOWN_GAPS N12/N46）。
+        await connection.commit()
 
     await connectable.dispose()
 
