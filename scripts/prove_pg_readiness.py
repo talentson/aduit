@@ -574,6 +574,13 @@ async def _sql_items(url: str) -> tuple[list[Check], dict[str, object]]:
             # 上那个 cast 自己就抛 `relation "public.audit_findings" does not exist`，
             # 于是把 E 组后面三条判据一起带走（清单完整性自检实测抓到了它，但那三条本来该跑）。
             # 改成 join pg_class 按名字取，缺表时计数为 0，不再制造第二个失败源。
+            # 但"计数为 0"于是又成了**第二种空过**：表根本不存在的库照样 PASS（收口轮复审实测）。
+            # 所以先问一次表在不在：不在就是 BLOCKED（缺什么写清楚），绝不报成"这一列不受保护，符合预期"。
+            findings_exists = (
+                await conn.execute(
+                    text("select to_regclass('public.audit_findings')")
+                )
+            ).scalar()
             findings_fk = (
                 await conn.execute(
                     text(
@@ -587,12 +594,22 @@ async def _sql_items(url: str) -> tuple[list[Check], dict[str, object]]:
             checks.append(
                 Check(
                     "fk:audit_findings_has_no_constraint(N42)",
-                    "PASS" if findings_fk == 0 else "FAIL",
+                    (
+                        "PASS"
+                        if findings_exists is not None and findings_fk == 0
+                        else ("FAIL" if findings_exists is not None and findings_fk else "BLOCKED")
+                    ),
                     (
                         "audit_findings 上 0 条 FK —— 这一列不受数据库保护（N42 的复用列，"
                         "拆分前就这样）"
-                        if findings_fk == 0
-                        else f"audit_findings 上出现 {findings_fk} 条 FK：N42 已改？请同步 KNOWN_GAPS"
+                        if findings_exists is not None and findings_fk == 0
+                        else (
+                            f"audit_findings 上出现 {findings_fk} 条 FK：N42 已改？请同步 KNOWN_GAPS"
+                            if findings_exists is not None
+                            else "public.audit_findings 不存在：这是一张没被迁移管过的空库，"
+                            "FK 计数为 0 说明不了任何事。缺什么：先跑 B 组的 `alembic upgrade head`"
+                            "（或加 --allow-destructive 让本脚本自己跑）。"
+                        )
                     ),
                     "select count(*) from pg_constraint c join pg_namespace n on n.oid=c.connamespace "
                     "join pg_class t on t.oid=c.conrelid "
