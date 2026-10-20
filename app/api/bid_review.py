@@ -11,18 +11,21 @@
     （见 app/services/finding_service.py），进程重启不再丢失结论。
     原先承载这三类结论的三个模块级 dict 已整体删除 —— 读路径都来自数据库后，
     留一份"写了不读"的缓存只会让人误判状态。
-  - Phase 2 Task 5B 正在把剩下的过程产物逐类落库（表 `bid_review_artifacts`，
-    唯一读写口 `app/services/bid_artifact_service.py`）。已搬的四类：
-    **合规检查结果**（`/compliance/check` 的结果 + `/compliance/results` 的列表）、
-    **上传文档元数据**（并新增读取端点 `GET /bid-review/documents/{doc_id}` ——
-    那份元数据历史上**只写不读**，用户上传后完全取不回来）、
-    **全流程审查记录**（`/full-review/records*` 与 `/records*` 的读写删）、
-    **审查报告**（`/reports*` 的列表/登记/取回/下载/删除；列表改为真分页，
-    下载字节与迁移前逐字一致，见 `_report_download_response`）。
+  - Phase 2 Task 5B 把剩下的五类过程产物全部落库（表 `bid_review_artifacts`，
+    唯一读写口 `app/services/bid_artifact_service.py`）。五类 = `kind` 的五个取值：
+    **compliance_result**（`/compliance/check`、`/compliance/analyze` 的结果与
+    `/compliance/results` 的列表）、**document**（`/documents/upload` 的元数据，
+    并新增读取端点 `GET /bid-review/documents/{doc_id}` —— 那份元数据历史上
+    **只写不读**，用户上传后完全取不回来）、**full_review**
+    （`/full-review/records*` 与 `/records*` 的读写删）、**report**
+    （`/reports*` 的列表/登记/取回/下载/删除；列表改为真分页，
+    下载字节与迁移前逐字一致，见 `_report_download_response`）、
+    **batch_result**（`/documents/upload` 的批量分析结果与
+    `/documents/batch/{id}`、`/documents/batch/{id}/image-matches`）。
+    本文件**不再有模块级 dict 充当任何产物的权威存储**，守卫用例见
+    `tests/test_bid_review_artifact_endpoints.py::test_no_module_level_dict_is_left_as_storage`。
     `POST /records` 过去铸一个 `rec-` 句柄返回却哪儿都不写（幽灵记录），现在写进
     `full_review` 并保留句柄，回归用例钉"返回的句柄必须能 GET 到"。
-    仍未搬的一类（投标文档批次的批量分析结果）仍是本文件的模块级 dict，
-    由 5B 的最后一个工作项接手。
   - 来源标记（R6）：本模块全部结论出自规则引擎，落库时恒为
     source="rule_engine" / llm_provider="none"，绝不伪造成 llm/hybrid/mock。
 
@@ -89,6 +92,7 @@ from app.core.logging import get_logger
 from app.core.offload import run_blocking
 from app.core.permissions import Action, Resource, require_action
 from app.infrastructure.bid_models import (
+    KIND_BATCH_RESULT,
     KIND_COMPLIANCE_RESULT,
     KIND_DOCUMENT,
     KIND_FULL_REVIEW,
@@ -1301,8 +1305,6 @@ async def delete_report(
 
 # ─── 批量投标文档上传与图片相似度检测 ───
 
-_batch_results: dict[str, dict] = {}
-
 # 共享可变对象的串行化锁（P2-1 修复轮 B1；锁本体见 F-5.3）。
 # 这**不是**防重入的装饰品：`BidBatchAnalyzer.analyze_batch()`
 # (app/services/bid_doc_parser.py:571) 在比对前会就地改写文档对象上的指纹
@@ -1453,7 +1455,16 @@ async def upload_bid_documents(
             label="bid_review.analyze_batch",
         )
     batch_dict = _batch_to_dict(batch_result)
-    _batch_results[batch_result.batch_id] = batch_dict
+    await save_artifact(
+        session,
+        kind=KIND_BATCH_RESULT,
+        ref_id=batch_result.batch_id,
+        title=f"批量分析 {project_name}",
+        payload=batch_dict,
+        project_name=project_name,
+        status="completed",
+        user_id=(user or {}).get("id"),
+    )
 
     findings_summary = {
         "image_match_groups": batch_result.risk_summary["image_match_groups"],
@@ -1518,12 +1529,18 @@ async def get_batch_result(
     request: Request,
     batch_id: str,
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
 ):
-    """获取批量文档分析完整结果。"""
-    result = _batch_results.get(batch_id)
-    if not result:
+    """获取批量文档分析完整结果（读 `bid_review_artifacts`，kind=batch_result）。
+
+    那份结果是深度嵌套的（`_batch_to_dict`：documents/images/matches/risk_summary），
+    原样存进 payload、原样还（`payload_of` 不改键位）。改前它住在本模块的进程级 dict 里，
+    重启之后这条端点一律 404，而上传响应里的 `batch_id` 已经在调用方手里。
+    """
+    row = await get_artifact(session, kind=KIND_BATCH_RESULT, ref_id=batch_id)
+    if row is None:
         raise HTTPException(404, f"批次不存在: {batch_id}")
-    return _ok(**result)
+    return _ok(**payload_of(row))
 
 
 @router.get("/documents/batch/{batch_id}/image-matches", summary="获取图片相似匹配详情")
@@ -1532,12 +1549,13 @@ async def get_image_matches(
     batch_id: str,
     severity: str = Query(default="", description="按严重度过滤: 重大/重要/一般"),
     user: dict = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
 ):
-    """获取跨投标人图片相似匹配组详情。"""
-    result = _batch_results.get(batch_id)
-    if not result:
+    """获取跨投标人图片相似匹配组详情（同一行 payload 里的 `image_matches`）。"""
+    row = await get_artifact(session, kind=KIND_BATCH_RESULT, ref_id=batch_id)
+    if row is None:
         raise HTTPException(404, f"批次不存在: {batch_id}")
-    matches = result.get("image_matches", [])
+    matches = payload_of(row).get("image_matches", [])
     if severity:
         matches = [m for m in matches if m.get("severity") == severity]
     return _ok(

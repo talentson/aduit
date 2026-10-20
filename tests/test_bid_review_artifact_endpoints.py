@@ -739,3 +739,213 @@ async def test_report_payload_keeps_the_handle_the_client_holds(
     assert created["id"] == "rpt-业务方给的编号", "响应里的 id 被换掉了"
     got = client.get(f"{BR}/reports/{created['id']}", headers=auth_headers)
     assert got.json()["data"]["id"] == "rpt-业务方给的编号"
+
+
+# ═══════════════════ 工作项 5：batch_result 接线 + dict 清零守卫 ═══════════════════
+
+
+async def test_batch_result_is_persisted_and_both_readers_read_the_table(
+    client: TestClient, auth_headers: dict[str, str], reset_bid_parser: None
+) -> None:
+    """批量分析结果（那份深度嵌套的 `_batch_to_dict` 输出）必须落库，两条读路径都从表里读。"""
+    r = client.post(
+        f"{BR}/documents/upload",
+        data={"project_name": "批量落库工程"},
+        files=[
+            ("files", ("甲公司A_报价.txt", "投标人：甲公司A".encode(), "text/plain")),
+            ("files", ("乙公司B_报价.txt", "投标人：乙公司B".encode(), "text/plain")),
+        ],
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text[:400]
+    data = r.json()["data"]
+    batch_id = data["batch_id"]
+    assert data["parsed_count"] == 2, data.get("errors")
+
+    row = await _fetch_row("batch_result", batch_id)
+    assert row is not None, "批量分析结果没有落库（重启后这个 batch_id 就再也取不回来了）"
+    stored = payload_of(row)
+    assert stored["risk_summary"] == data["risk_summary"], "嵌套的 risk_summary 被改写了形状"
+    assert [d["doc_id"] for d in stored["documents"]] == [
+        d["doc_id"] for d in data["documents"]
+    ], "payload 里的 documents 与响应给的不是同一批"
+
+    g = client.get(f"{BR}/documents/batch/{batch_id}", headers=auth_headers)
+    assert g.status_code == 200, g.text[:200]
+    got = g.json()["data"]
+    assert got["batch_id"] == batch_id
+    assert got["project_name"] == "批量落库工程"
+    assert len(got["documents"]) == 2
+    # 契约加法（与 compliance_result 同一类）：payload_of 补出 id = 句柄，历史键位一个没少
+    assert got["id"] == batch_id
+    assert {
+        "analyzed_at",
+        "image_matches",
+        "metadata_matches",
+        "text_similarity_groups",
+        "price_findings",
+        "risk_summary",
+    } <= set(got)
+
+    m = client.get(f"{BR}/documents/batch/{batch_id}/image-matches", headers=auth_headers)
+    assert m.status_code == 200, m.text[:200]
+    md = m.json()["data"]
+    assert set(md) == {"batch_id", "matches", "total"}
+    assert md["total"] == len(md["matches"])
+
+
+async def test_batch_readers_return_404_for_an_unknown_handle(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """两条批量读路径的 404 形状不变（改前就是 `HTTPException(404, "批次不存在: …")`）。"""
+    for path in (
+        f"{BR}/documents/batch/no-such-batch",
+        f"{BR}/documents/batch/no-such-batch/image-matches",
+    ):
+        r = client.get(path, headers=auth_headers)
+        assert r.status_code == 404, f"{path} → {r.status_code} {r.text[:200]}"
+        assert "no-such-batch" in r.text
+
+
+def test_no_module_level_dict_is_left_as_storage() -> None:
+    """**dict 清零守卫**：五个模块级 dict 必须从属性、声明、注释三个层面都消失。
+
+    这是 Phase 1 那条 `test_bid_review_in_memory_stores_are_gone` 的续篇（那三个结论类
+    dict 早一轮已经消失）。三种判据都要有，少一种就会留下"看着没了其实还在"的余地：
+      1. 模块上不再有那些属性；
+      2. 源码里不再有 `xxx: dict[str, dict] = {}` 这种声明形状；
+      3. 源码文本里连**字面出现**都没有（注释与 docstring 也算 —— 指向不存在对象的
+         注释是下一条缺陷的种子）。这里用 `\\b` 词边界，因为 `list_reports`、
+         `upload_bid_documents` 这类**路由函数名**含同名子串，改它们会动 OpenAPI 的
+         operationId，不属本任务范围（附注给的字面版 grep 的同一问题，详见报告）。
+    """
+    import inspect
+    import re
+
+    import app.api.bid_review as br
+
+    dead_names = (
+        "_compliance_results",
+        "_full_review_records",
+        "_reports",
+        "_batch_results",
+        "_bid_documents",
+    )
+
+    still_there = [n for n in dead_names if hasattr(br, n)]
+    assert not still_there, f"模块上还有这些 dict 属性: {still_there}"
+
+    src = inspect.getsource(br)
+    decls = re.findall(r"^[a-z_]+: dict\[str, dict\] = \{\}", src, re.M)
+    assert not decls, f"还有模块级 dict 声明: {decls}"
+
+    for name in dead_names:
+        hits = [
+            i + 1
+            for i, line in enumerate(src.splitlines())
+            if re.search(rf"\b{re.escape(name)}\b", line)
+        ]
+        assert not hits, f"{name} 仍在源码里出现（含注释/docstring），行号: {hits}"
+
+
+# ═══════════════ 工作项 5：真实重启证明（brief Step 6 要的那条 slow 用例） ═══════════════
+
+_WRITE_SCRIPT = """
+import asyncio, json, os, sys
+
+from app.core.container import get_container
+from app.services.bid_artifact_service import save_artifact
+
+
+async def main():
+    ref = "rpt-real-restart-probe"
+    payload = {
+        "id": ref,
+        "status": "completed",
+        # 真实端点写进去的报告 payload 一定带 created_at（`create_report` 就是
+        # `{"id":…, "status":…, "created_at":…, **body}`）。这里带上它，
+        # `payload_of()` 才不会因为 setdefault 补出一个新键而让"逐字段相等"这条断言失去意义。
+        "created_at": "2026-10-20T01:00:00Z",
+        "title": "真重启存活",
+        "content": "正文：IP 相同的投标人 3 组\\n金额 1,234,567.89 元",
+        "summary": "摘要",
+    }
+    async with get_container().database().transaction() as session:
+        await save_artifact(
+            session, kind="report", ref_id=ref, title=payload["title"], payload=payload
+        )
+    await get_container().database().close()
+    json.dump({"pid": os.getpid(), "ref": ref, "payload": payload}, sys.stdout, ensure_ascii=False)
+
+
+asyncio.run(main())
+"""
+
+_READ_SCRIPT = """
+import asyncio, json, os, sys
+
+from app.core.container import get_container
+from app.services.bid_artifact_service import get_artifact, payload_of
+
+
+async def main():
+    async with get_container().database().session() as session:
+        row = await get_artifact(session, kind="report", ref_id="rpt-real-restart-probe")
+        body = payload_of(row) if row is not None else None
+    await get_container().database().close()
+    json.dump({"pid": os.getpid(), "payload": body}, sys.stdout, ensure_ascii=False)
+
+
+asyncio.run(main())
+"""
+
+
+@pytest.mark.slow
+async def test_report_survives_a_real_process_restart(isolated_settings) -> None:
+    """**进程真的死了**还能读回来：一个子进程写、另一个子进程读同一个 sqlite 文件。
+
+    与 5A 那条 `reset_container()` 的同进程重建用例互补 —— 后者钉的是"容器与引擎丢了"，
+    这条钉的是"解释器连同它的全部模块状态都没了"，也就是那份报告 dict 当年消失的整类原因。
+    两个子进程各自 `import app`、各自建引擎，唯一共享的东西是那个 sqlite 文件。
+    """
+    import json
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    url = isolated_settings.database_url
+    assert url.startswith("sqlite+aiosqlite:///"), f"这条用例的前提是临时 sqlite 文件: {url}"
+    db_path = Path(url.replace("sqlite+aiosqlite:///", ""))
+    assert db_path.parent.exists()
+
+    env = {**os.environ, "DATABASE_URL": url, "ENV": "test", "PYTHONIOENCODING": "utf-8"}
+    root = Path(__file__).resolve().parent.parent
+
+    def _run(script: str) -> dict:
+        proc = subprocess.run(
+            [sys.executable, "-X", "utf8", "-c", script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=env,
+            cwd=str(root),
+            timeout=300,
+        )
+        assert proc.returncode == 0, (
+            f"子进程退出码 {proc.returncode}\n"
+            f"stdout={proc.stdout[:400]}\nstderr={proc.stderr[-1500:]}"
+        )
+        return json.loads(proc.stdout)
+
+    written = _run(_WRITE_SCRIPT)
+    assert written["payload"]["content"].startswith("正文：IP 相同")
+    assert db_path.exists(), "写进程没有把库文件落在临时目录里"
+
+    read_back = _run(_READ_SCRIPT)
+    assert read_back["pid"] != written["pid"], "两次读写不是两个不同进程，这条就不算真重启证明"
+    assert read_back["payload"] == written["payload"], (
+        f"重启后取回的 payload 与写入时不一致:\n  写入 {written['payload']}\n  取回 {read_back['payload']}"
+    )
+    # 交付物的判据：正文逐字节一致（下载端点发给用户的正是这一串）
+    assert read_back["payload"]["content"] == written["payload"]["content"]
