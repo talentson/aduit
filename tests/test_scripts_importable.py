@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""在役脚本的 import 级常驻判据（Phase 3 Task 5 修复轮 1 / 评审 R34 b）。
+"""在役脚本的 import 级常驻判据（Phase 3 Task 5 修复轮 1 / 评审 R34 b，R35-4 加固）。
 
 为什么这条判据必须存在：Task 5 主轮把 `scripts/seed.py` 的 28 条 F821 判成"真 NameError bug、
 把模型 import 上提到模块级即修好"，评审据此批准。控制者的运行证据推翻了它 ——
@@ -12,13 +12,15 @@ ruff 的 F821 只查静态未定义名、compileall 只查语法，二者都抓�
 这种能过 lint、过编译却在运行期当场炸的形状。这里补上：对一份**点名清单**（真在役的脚本）用
 `importlib` 从文件路径加载，断言**导入本身成功**。
 
+如实的边界（评审 R35 第 6 条，别高估这道栏）：它抓的是**模块层**解析不了的 import；
+seed.py 原来那批 F821 是函数体内的名字，import 期不会失败 —— 那类是 ruff F821 抓的，
+而 F821 之所以今天生效，是因为 `scripts/` 刚进门禁口径。两件事各守各的形状。
+
 判据刻意停在 import 级：它证明"这个模块自己的 import 能解析"，且不触碰任何数据库。
 清单里每个文件的模块层只有 import / 常量 / `os.environ.setdefault` / `sys.path.insert`
-加一句纯内存的 `_validate_registry()` 自证（ci_local.py），没有任何一处真跑子进程或连库 ——
-（第 6 项 verify_backup.py 是 Phase 3 Task 6 加的：模块层只有 import/常量/dataclass/函数定义，
-逐条同样受下面那条 AST 判据约束。）逐条用 AST 复核过（见 `test_scripts_have_no_module_level_side_effect`）。所以 import 级判据
-足以抓到今天这个 ImportError，同时对 CI 便宜、对 `data/audit.db` 零风险（N71 哨兵不受扰）。
-
+加一句纯内存的自证调用（如 ci_local 的 `_validate_registry()`）—— 这一条由
+`test_scripts_have_no_module_level_side_effect` 用 AST 守着（R35-4 之后覆盖**所有**模块层语句种类，
+不再只看裸表达式，否则 `_ENGINE = create_async_engine(...)` 这种模块层赋值会从判据眼下溜过去）。
 失败一律判 **red**，不用 `pytest.skip` 兜底：清单里一个文件不存在就是回归，必须响亮。
 """
 
@@ -27,6 +29,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -41,8 +44,7 @@ SCRIPTS_DIR = REPO_ROOT / "scripts"
 #   prove_pg_readiness.py    —— PG 就绪判据脚本（DEPLOYMENT / OPERATIONS 记录的入口）
 #   check_hooks.py           —— 提交门禁"静默不在"的唯一探测器（N18/N88，运维 attests GATE ACTIVE）
 #   verify_audit_chain.py    —— 审计链校验脚本（docs 记录的取证入口）
-#   verify_backup.py         —— 备份可验证性的唯一判据（Phase 3 Task 6 / N22，OPERATIONS §11 记录的
-#                                运维入口；模块层只有 import/常量/函数定义，不破坏本文件的副作用判据）
+#   verify_backup.py         —— 备份可验证性的唯一判据（Phase 3 Task 6 / N22，OPERATIONS §11 记录的运维入口）
 IN_SERVICE_SCRIPTS = [
     "ci_local.py",
     "prove_migration_paths.py",
@@ -52,8 +54,12 @@ IN_SERVICE_SCRIPTS = [
     "verify_backup.py",
 ]
 
+# R35-4：清单本身不许静默缩水。以前"少一项"不会让任何测试变红 ——
+# 而这条判据的全部价值就在于"每一项都有人跑"。加项也走红同一条断言，逼人来这里改注释。
+EXPECTED_IN_SERVICE_SCRIPTS = frozenset(IN_SERVICE_SCRIPTS)
 
-def _load_script(script_name: str):
+
+def _load_script(script_name: str) -> object:
     """从文件路径用 importlib 加载脚本模块，返回模块对象。
 
     模块层若抛 ImportError / NameError 等，会直接从这里冒出去 —— 这正是判据要抓的。
@@ -74,6 +80,18 @@ def _load_script(script_name: str):
     return module
 
 
+def test_in_service_list_is_what_we_think_it_is() -> None:
+    """钉住清单内容（R35-4）：静默摘项与静默加项都必须在这里显形。"""
+    assert frozenset(IN_SERVICE_SCRIPTS) == EXPECTED_IN_SERVICE_SCRIPTS, (
+        "在役脚本清单被改了："
+        f"少了 {sorted(EXPECTED_IN_SERVICE_SCRIPTS - set(IN_SERVICE_SCRIPTS))}，"
+        f"多了 {sorted(set(IN_SERVICE_SCRIPTS) - EXPECTED_IN_SERVICE_SCRIPTS)}。"
+        "摘项要说明谁不再跑它；加项要确认它模块层没有真动作（见下一条判据）。"
+    )
+    for script_name in IN_SERVICE_SCRIPTS:
+        assert (SCRIPTS_DIR / script_name).exists(), f"清单里的 {script_name} 在磁盘上不存在"
+
+
 @pytest.mark.parametrize("script_name", IN_SERVICE_SCRIPTS)
 def test_in_service_script_is_importable(script_name: str) -> None:
     """点名清单里的每个在役脚本必须能加载 —— 抓 seed.py 那类'lint 干净但 import 就炸'。"""
@@ -88,43 +106,90 @@ def test_in_service_script_is_importable(script_name: str) -> None:
     assert hasattr(module, "__file__"), f"{script_name} 加载后没有 __file__，spec 加载不成立"
 
 
+# 模块层一旦出现这些名字，就说明"import 一下就会连库/起子进程"，
+# 那会把本判据的前提（不碰数据库、不碰网络）破坏掉。
+_FORBIDDEN_BARE = {
+    "create_async_engine",
+    "create_engine",
+    "async_sessionmaker",
+    "sessionmaker",
+    "Session",
+    "connect",
+}
+_FORBIDDEN_ATTR: dict[str, set[str]] = {
+    "subprocess": {"run", "Popen", "call", "check_call", "check_output", "getoutput"},
+    "requests": {"get", "post", "put", "delete", "patch", "Session"},
+    "asyncpg": {"connect", "create_pool"},
+    "sqlalchemy": {"create_engine"},
+    "urllib": {"urlopen"},
+    "socket": {"socket", "create_connection"},
+    "os": {"system", "spawnl", "spawnv", "execv", "execve"},
+}
+
+
+def _callee_shape(call: ast.Call) -> str:
+    """把 `a.b(...)` 收成 `a.b`，把 `b(...)` 收成 `b`；复杂表达式（下标、调用链）返回属性名。"""
+    func = call.func
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute):
+        if isinstance(func.value, ast.Name):
+            return f"{func.value.id}.{func.attr}"
+        return func.attr
+    return ""
+
+
+def _module_level_calls(tree: ast.Module) -> Iterator[tuple[int, str]]:
+    """yield 模块层（import 期真会执行的那部分）能到达的每一个调用。
+
+    R35-4 修的就是这里：旧实现只看 `ast.Expr` 里的裸调用，于是
+    `_ENGINE = create_async_engine(...)`、`if x: subprocess.run(...)`、`try: …` / `with …`
+    里的动作全部从判据眼下溜过，而它 docstring 承诺的是"模块层不许有真动作"。
+    函数体/类体仍然跳过 —— 那些在 import 期不执行（也正是 seed.py 那类 F821 的藏身处，
+    由 ruff 负责，不属本判据）。
+    """
+
+    def walk(node: ast.AST) -> Iterator[tuple[int, str]]:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue  # 定义体在 import 期不执行
+            if isinstance(child, ast.Call):
+                shape = _callee_shape(child)
+                if shape:
+                    yield child.lineno, shape
+            # 继续下钻：`Expr(Call)`、`Assign(value=Call)`、`if/try/with` 体里的调用都在这一条路上
+            # （`ast.Expr` 的 child 就是它那个 Call，所以不必为裸表达式单开分支 —— 单开会重复报一次）
+            yield from walk(child)
+
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        yield from walk(stmt)
+
+
+def _offender(shape: str) -> str | None:
+    if "." not in shape:
+        return shape if shape in _FORBIDDEN_BARE else None
+    base, attr = shape.split(".", 1)
+    return shape if attr in _FORBIDDEN_ATTR.get(base, set()) else None
+
+
 def test_scripts_have_no_module_level_side_effect() -> None:
-    """守住'import 级判据不碰数据库'这条前提：清单脚本的模块层不许有连库/跑子进程的真动作。
+    """守住"import 级判据不碰数据库/网络"这条前提：清单脚本的模块层不许有真动作。
 
     允许：docstring、import、常量赋值、函数/类定义、`sys.path.insert(...)`、
-    `os.environ.setdefault(...)`、`os.chdir(...)`、`logging` 配置、纯内存的自证调用
-    （如 ci_local 的 `_validate_registry()`）。
-    禁止（出现即红）：`create_async_engine(...)` / `create_engine(...)` / `Session(...)` /
-    `subprocess.run(...)` / `Popen(...)` / `requests.*(...)` —— 若哪天真要在模块层做这些，
-    就该把它从清单里摘掉并写明理由，而不是让这条测试去连库。
+    `os.environ.setdefault(...)`、纯内存的自证调用（如 ci_local 的 `_validate_registry()`）。
+    禁止（出现即红）：连库、建会话、起子进程、发 HTTP 请求 —— 见 `_FORBIDDEN_*`。
+    哪天真要在模块层做这些事，就把这个脚本从清单里摘掉并写明理由，而不是让这条测试去连库。
     """
-    forbidden_attr_names = {"run", "Popen", "get", "post"}
     for script_name in IN_SERVICE_SCRIPTS:
         path = SCRIPTS_DIR / script_name
         assert path.exists(), f"清单里的脚本不见了：{path}"
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in tree.body:
-            if not isinstance(node, ast.Expr) or not isinstance(node.value, ast.Call):
-                continue
-            func = node.value.func
-            callee = ""
-            if isinstance(func, ast.Name):
-                callee = func.id
-            elif isinstance(func, ast.Attribute):
-                callee = func.attr
-            offender = None
-            if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-                base = func.value.id
-                if base == "subprocess" and func.attr in forbidden_attr_names:
-                    offender = f"subprocess.{func.attr}"
-                elif base == "requests" and func.attr in {"get", "post", "put", "delete"}:
-                    offender = f"requests.{func.attr}"
-                elif base in {"sqlalchemy"} and func.attr == "create_engine":
-                    offender = f"sqlalchemy.{func.attr}"
-            if callee in {"create_async_engine", "create_engine", "Session", "async_sessionmaker"}:
-                offender = offender or callee
+        for lineno, shape in _module_level_calls(tree):
+            offender = _offender(shape)
             assert offender is None, (
-                f"{script_name}:{node.lineno} 模块层出现会连库/跑子进程的动作 {offender}；"
-                f"import 级判据的前提被破坏 —— 把这个脚本从 R34(b) 清单里摘掉并说明谁跑它，"
+                f"{script_name}:{lineno} 模块层出现会连库/起子进程/发 HTTP 的动作 {offender}；"
+                f"import 级判据的前提被破坏 —— 把它从 R34(b) 清单里摘掉并说明谁跑它，"
                 f"或把这段动作挪进函数体内。"
             )

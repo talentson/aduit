@@ -971,6 +971,26 @@ CRLF；同时接受 GNU 二进制模式 `<hash> *<path>`。逐行判据与用例
 未经任何校验**——按 N97 入账，不许用"我记得都拷了"盖过去。完整 223 行输出见
 `.superpowers/sdd/2026-10-20-phase3-landing-readiness/task-6-report.md` §3。
 
+### 11.3b 当前有效的可验证备份（2026-10-21 新建，控制器执行）
+
+旧档 `audit-2026-10-17/` 的清单只覆盖 1/214 个文件（N97）。处置方式是**不回填旧清单**
+（给一份来源已无法证明的快照补凭据就是造假），而是新建一个从第一步就有完整清单的档：
+
+```bash
+DEST=/c/Users/admin/backups/audit-2026-10-21
+mkdir -p "$DEST"
+git bundle create "$DEST/all-refs-2026-10-21.bundle" --all     # 203,185,678 字节
+git bundle verify "$DEST/all-refs-2026-10-21.bundle"           # "records a complete history"
+# status.txt：分支 / HEAD / commit 数 / 全部 refs 清单 / 工作树是否干净 / 密钥不在本档内
+( cd "$DEST" && sha256sum all-refs-2026-10-21.bundle status.txt > SHA256SUMS.txt )
+.venv/Scripts/python.exe -X utf8 scripts/verify_backup.py --root "C:/Users/admin/backups/audit-2026-10-21"
+```
+
+今天实跑：`小计: PASS=6 FAIL=0 BLOCKED=1`、**exit 3**（唯一 BLOCKED 是 NAS 第三副本未挂载），
+两个文件都逐字节流式校验通过。**这份档不含 `.env` 与任何密钥** —— 恢复时密钥由运维单独提供，
+不把凭据复制到第三个地方。做新档时至少要做这三步：bundle `--all`、写 `status.txt`、当场生成并校验清单；
+只拷文件不写清单，就是 N97 那个形状。
+
 ### 11.4 NAS 第三副本：BLOCKED 与挂载步骤（占位，无任何口令入库）
 
 本机 `net use` 空表、无 Z: 盘，`nas_third_copy` 如实 BLOCKED。挂载步骤（运维在
