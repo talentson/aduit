@@ -7,11 +7,12 @@ Validates knowledge_index.json format and content completeness
 import json
 import sys
 from pathlib import Path
-from typing import Dict, List, Any
+from typing import Any
 
-def load_json(file_path: Path) -> Dict:
+
+def load_json(file_path: Path) -> dict:
     try:
-        with open(file_path, 'r', encoding='utf-8') as f:
+        with open(file_path, encoding='utf-8') as f:
             return json.load(f)
     except json.JSONDecodeError as e:
         print(f"[ERROR] JSON parse error: {file_path}")
@@ -22,7 +23,7 @@ def load_json(file_path: Path) -> Dict:
         print(f"   Error: {e}")
         return None
 
-def validate_regulation(reg: Dict, index: int) -> List[str]:
+def validate_regulation(reg: dict, index: int) -> list[str]:
     errors = []
     required_fields = ['id', 'name', 'version', 'category', 'content', 'key_points', 'related_issues']
 
@@ -38,7 +39,7 @@ def validate_regulation(reg: Dict, index: int) -> List[str]:
 
     return errors
 
-def validate_issue(issue: Dict, index: int) -> List[str]:
+def validate_issue(issue: dict, index: int) -> list[str]:
     errors = []
     required_fields = ['id', 'category', 'severity', 'keywords', 'description', 'regulations', 'handling', 'suggestion']
 
@@ -58,7 +59,7 @@ def validate_issue(issue: Dict, index: int) -> List[str]:
 
     return errors
 
-def validate_case(case: Dict, index: int) -> List[str]:
+def validate_case(case: dict, index: int) -> list[str]:
     errors = []
     required_fields = ['id', 'title', 'category', 'case_type', 'summary', 'key_facts', 'legal_basis', 'handling_result', 'lessons']
 
@@ -74,7 +75,7 @@ def validate_case(case: Dict, index: int) -> List[str]:
 
     return errors
 
-def validate_knowledge_index(data: Dict) -> tuple:
+def validate_knowledge_index(data: dict) -> tuple:
     all_errors = []
 
     print("[INFO] Validating audit regulations...")

@@ -6,7 +6,7 @@ import time
 import traceback
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Optional
 from urllib.parse import urljoin
 
 import requests
@@ -17,7 +17,7 @@ class TestResult:
     name: str
     status: str
     message: str = ""
-    details: Dict[str, Any] = field(default_factory=dict)
+    details: dict[str, Any] = field(default_factory=dict)
     response_time_ms: float = 0.0
 
 
@@ -26,12 +26,12 @@ class APITester:
         self.base_url = base_url.rstrip("/")
         self.username = username
         self.password = password
-        self.token: Optional[str] = None
-        self.results: List[TestResult] = []
+        self.token: str | None = None
+        self.results: list[TestResult] = []
         self.session = requests.Session()
-        self.test_knowledge_ids: List[str] = []
-        self.test_entity_ids: List[str] = []
-        self.issues: List[Dict[str, Any]] = []
+        self.test_knowledge_ids: list[str] = []
+        self.test_entity_ids: list[str] = []
+        self.issues: list[dict[str, Any]] = []
 
     def _log_result(self, result: TestResult):
         self.results.append(result)
@@ -54,7 +54,7 @@ class APITester:
             "details": details,
         })
 
-    def _request(self, method: str, endpoint: str, **kwargs) -> Tuple[requests.Response, float]:
+    def _request(self, method: str, endpoint: str, **kwargs) -> tuple[requests.Response, float]:
         url = urljoin(f"{self.base_url}/", endpoint.lstrip("/"))
         headers = kwargs.pop("headers", None)
         if headers is None:
@@ -70,7 +70,7 @@ class APITester:
             )
             elapsed = (time.time() - start) * 1000
             return response, elapsed
-        except Exception as e:
+        except Exception:
             elapsed = (time.time() - start) * 1000
             raise
 
@@ -82,7 +82,7 @@ class APITester:
         expected_status: int = 200,
         expect_wrapped: bool = True,
         **kwargs,
-    ) -> Tuple[TestResult, Optional[Dict]]:
+    ) -> tuple[TestResult, dict | None]:
         try:
             response, elapsed = self._request(method, endpoint, **kwargs)
             result = TestResult(name=name, status="fail", response_time_ms=elapsed)
@@ -825,7 +825,7 @@ class APITester:
     # ──────────────────────────────────────────────────────
     # 生成报告
     # ──────────────────────────────────────────────────────
-    def generate_report(self) -> Dict:
+    def generate_report(self) -> dict:
         total = len(self.results)
         passed = sum(1 for r in self.results if r.status == "pass")
         failed = sum(1 for r in self.results if r.status == "fail")
@@ -879,7 +879,7 @@ class APITester:
 
         if self.issues:
             print("\n问题清单:")
-            for i, issue in enumerate(self.issues, 1):
+            for _i, issue in enumerate(self.issues, 1):
                 print(f"  [{issue['severity'].upper()}] {issue['category']}: {issue['message']}")
 
         return report

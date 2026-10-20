@@ -151,8 +151,8 @@ def extract_docx_text(path: Path) -> str:
 def extract_doc_text(path: Path) -> str:
     text = ""
     try:
-        import win32com.client
         import pythoncom
+        import win32com.client
         pythoncom.CoInitialize()
         word = win32com.client.Dispatch("Word.Application")
         word.Visible = False
@@ -377,12 +377,13 @@ def make_source_label(path: Path) -> str:
     return str(path)
 
 
-async def do_import(dry_run: bool = False, limit: Optional[int] = None, reset: bool = False):
+async def do_import(dry_run: bool = False, limit: int | None = None, reset: bool = False):
+    from sqlalchemy import delete, func, select
+
     from app.core.config import get_settings
     from app.core.container import init_container
     from app.infrastructure.database import get_session_context
     from app.infrastructure.models import KnowledgeItem
-    from sqlalchemy import select, func, delete
 
     settings = get_settings()
     container = init_container(settings)
@@ -415,7 +416,7 @@ async def do_import(dry_run: bool = False, limit: Optional[int] = None, reset: b
             logger.info("已有内容指纹: %d", len(existing_hashes))
 
     prepared = []
-    for fpath, fmt, content in files:
+    for fpath, _fmt, content in files:
         cleaned = clean_content(content)
         core = re.sub(r"【来源:[^】]+】\n?", "", cleaned[:500]).strip()
         h = hashlib.md5(core.encode("utf-8")).hexdigest()[:16]
@@ -429,7 +430,7 @@ async def do_import(dry_run: bool = False, limit: Optional[int] = None, reset: b
     if dry_run:
         cat_counts: dict[str, int] = {}
         samples: dict[str, list[str]] = {}
-        for h, title, cat, src, cleaned in prepared:
+        for _h, title, cat, src, _cleaned in prepared:
             cat_counts[cat] = cat_counts.get(cat, 0) + 1
             samples.setdefault(cat, []).append(f"  - [{CATEGORY_NAMES[cat]}] {title[:55]}  ({src[:60]})")
         print("\n" + "=" * 70)
@@ -450,7 +451,7 @@ async def do_import(dry_run: bool = False, limit: Optional[int] = None, reset: b
         return
 
     logger.info("待导入 %d 条, 开始写入...", len(prepared))
-    stats = {"created": 0, "errors": 0, "by_category": {k: 0 for k in CATEGORY_NAMES}}
+    stats = {"created": 0, "errors": 0, "by_category": dict.fromkeys(CATEGORY_NAMES, 0)}
     BATCH = 100
     async with get_session_context() as session:
         for i, (h, title, cat, src, cleaned) in enumerate(prepared, 1):
@@ -478,12 +479,14 @@ async def do_import(dry_run: bool = False, limit: Optional[int] = None, reset: b
             logger.error("向量索引核对不上: %s", vec_counts)
     except Exception as e:
         logger.warning("向量同步失败: %s", e)
-        stats["vectors"] = -1
+        # N67(c)：同步失败时向量条数是"未知"，不是 -1。-1 已被 sync_all_vectors 四个数的
+        # collection_count=-1（"读不出来"）占用，往计数位写 -1 会让同一个 -1 说两件事。
+        stats["vector_sync_failed"] = True
 
     logger.info("开始构建知识图谱...")
     try:
-        from app.core.knowledge_graph import get_global_graph
         from app.core.graph_builder import GraphBuilder
+        from app.core.knowledge_graph import get_global_graph
         g = get_global_graph()
         gb = GraphBuilder(g)
         async with get_session_context() as session:
@@ -505,11 +508,13 @@ async def do_import(dry_run: bool = False, limit: Optional[int] = None, reset: b
     print(f"  有效文件总数:   {len(files)}")
     print(f"  新增条目:       {stats['created']}")
     print(f"  写入错误:       {stats['errors']}")
-    print(f"\n分类明细:")
+    print("\n分类明细:")
     for cat, cn in CATEGORY_NAMES.items():
         print(f"  {cn}: {stats['by_category'].get(cat, 0)}")
-    if stats.get("vectors", -1) >= 0:
-        print(f"\n向量索引条目: {stats.get('vectors', 0)}")
+    if stats.get("vector_sync_failed"):
+        print("\n向量索引条目: 同步失败，未知（不计为 0；可用 /knowledge/reindex 补）")
+    elif stats.get("vectors") is not None:
+        print(f"\n向量索引条目: {stats['vectors']}")
     if "graph_entities" in stats:
         print(f"图谱实体: {stats['graph_entities']}, 关系: {stats['graph_relations']}")
 

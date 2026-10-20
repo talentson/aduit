@@ -21,20 +21,25 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
+# Task 5 / F821×28：原先这些 import 只在 seed() 函数体内做，
+# 但 _seed_admin_user 等模块级辅助函数直接按名引用 User/CaseCategory/...
+# 与 hash_password —— 真跑 python scripts/seed.py 会在第一个辅助函数处 NameError
+# （与 Phase 2 的 WRITE_HOLD_SECONDS 同一形状）。上提到模块级（sys.path.insert 之后，
+# E402 对 scripts/ 已 per-file-ignore）。
+from app.core.config import Settings
+from app.core.security import hash_password
+from app.infrastructure.models import (
+    AuditProject,
+    AuditRule,
+    CaseCategory,
+    KnowledgeItem,
+    RectificationTask,
+    SystemSetting,
+    User,
+)
+
 
 async def seed():
-    from app.core.config import Settings
-    from app.core.security import hash_password
-    from app.infrastructure.models import (
-        AuditProject,
-        AuditRule,
-        CaseCategory,
-        KnowledgeItem,
-        RectificationTask,
-        SystemSetting,
-        User,
-    )
-
     settings = Settings()
     engine = create_async_engine(settings.database_url, echo=False)
     async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)

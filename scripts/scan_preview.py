@@ -1,7 +1,10 @@
 """纯扫描预览：不加载DB/模型，只统计所有磁盘上的审计文档。"""
-import os, re, sys, hashlib
-from pathlib import Path
+import hashlib
+import os
+import re
+import sys
 from collections import defaultdict
+from pathlib import Path
 
 sys.stdout.reconfigure(encoding='utf-8')
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -40,7 +43,7 @@ def quick_content_check(path: Path, ext: str) -> tuple[bool, str]:
         if ext in (".md", ".txt"):
             for enc in ("utf-8", "gbk", "gb18030"):
                 try:
-                    with open(path, "r", encoding=enc, errors="ignore") as f:
+                    with open(path, encoding=enc, errors="ignore") as f:
                         sample = f.read(3000)
                     break
                 except Exception:
@@ -72,7 +75,8 @@ def quick_content_check(path: Path, ext: str) -> tuple[bool, str]:
                     for page in pdf.pages[:5]:
                         t = page.extract_text() or ""
                         text += t
-                        if len(text) > 1500: break
+                        if len(text) > 1500:
+                            break
             except Exception:
                 pass
             if not text:
@@ -81,13 +85,14 @@ def quick_content_check(path: Path, ext: str) -> tuple[bool, str]:
                     doc = fitz.open(str(path))
                     for page in doc[:5]:
                         text += page.get_text()
-                        if len(text) > 1500: break
+                        if len(text) > 1500:
+                            break
                     doc.close()
                 except Exception:
                     pass
             chinese = len(re.findall(r"[\u4e00-\u9fff]", text))
             return chinese >= 50, text[:1500]
-    except Exception as e:
+    except Exception:
         return False, ""
     return False, ""
 
@@ -171,7 +176,7 @@ for cat in ("regulation","method","case","issue","general"):
 
 print("\n各类样例（前5个）:")
 by_cat = defaultdict(list)
-for p, ext, cat, sample in all_valid:
+for p, ext, cat, _sample in all_valid:
     by_cat[cat].append((p, ext))
 for cat in ("regulation","method","case","issue","general"):
     cn = {"regulation":"审计法规","method":"审计方法","case":"审计案例","issue":"审计问题","general":"通用知识"}[cat]

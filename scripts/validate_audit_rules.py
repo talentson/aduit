@@ -7,24 +7,24 @@ Validates audit_rules.json format and content
 import json
 import sys
 from pathlib import Path
-from typing import Dict, List, Any
+from typing import Any
+
 
 def load_json(file_path: Path) -> Any:
     try:
-        with open(file_path, 'r', encoding='utf-8') as f:
+        with open(file_path, encoding='utf-8') as f:
             return json.load(f)
     except Exception as e:
         print(f"[ERROR] File read error: {file_path}")
         print(f"   Error: {e}")
         return None
 
-def validate_code_audit_rule(rule: Dict, index: int) -> List[str]:
+def validate_code_audit_rule(rule: dict, index: int) -> list[str]:
     """Validate code audit rule (has different fields than knowledge issues)"""
     errors = []
 
     # For code audit rules, check these fields
     required_fields = ['id', 'category', 'severity']
-    optional_fields = ['keywords', 'patterns', 'regulations', 'suggestion', 'name', 'description']
 
     for field in required_fields:
         if field not in rule:
@@ -84,7 +84,7 @@ def validate_audit_rules(data: Any) -> tuple:
     # Try to extract metadata if available
     if isinstance(data, dict) and 'metadata' in data:
         metadata = data['metadata']
-        print(f"\n[INFO] Rule metadata:")
+        print("\n[INFO] Rule metadata:")
         print(f"   Version: {metadata.get('version', 'N/A')}")
         print(f"   Last updated: {metadata.get('last_updated', 'N/A')}")
         print(f"   Total count: {metadata.get('total_count', len(rules))}")

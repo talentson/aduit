@@ -1,8 +1,8 @@
 """扫描所有磁盘上的审计相关文档。"""
 import os
 import sys
-from pathlib import Path
 from collections import defaultdict
+from pathlib import Path
 
 sys.stdout.reconfigure(encoding='utf-8')
 
@@ -68,8 +68,8 @@ for root in SCAN_ROOTS:
         for ext in [".md", ".pdf", ".doc", ".docx", ".txt", ".wps", ".rtf"]:
             if stats.get(ext, 0) > 0:
                 print(f"    {ext}: {stats[ext]}")
-        print(f"  审计相关样例:")
-        for ext, paths in samples.items():
+        print("  审计相关样例:")
+        for _ext, paths in samples.items():
             for p in paths[:2]:
                 print(f"    - {p}")
         for k, v in stats.items():

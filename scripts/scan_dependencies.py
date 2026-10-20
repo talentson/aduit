@@ -9,15 +9,15 @@ from __future__ import annotations
 import ast
 import sys
 from collections import defaultdict, deque
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Dict, List, Set, Tuple
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 APP_DIR = PROJECT_ROOT / "app"
 OUTPUT = PROJECT_ROOT / "docs" / "dependency_graph.md"
 
 
-def collect_python_files(root: Path) -> List[Path]:
+def collect_python_files(root: Path) -> list[Path]:
     """收集所有 .py 文件(排除 __pycache__)。"""
     return sorted(
         p for p in root.rglob("*.py")
@@ -37,9 +37,9 @@ def module_name_from_path(path: Path, root: Path) -> str:
     return ".".join(parts)
 
 
-def extract_imports(path: Path) -> Set[str]:
+def extract_imports(path: Path) -> set[str]:
     """AST 解析文件,提取所有 import 目标模块名(只关注 app.*)。"""
-    imports: Set[str] = set()
+    imports: set[str] = set()
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"))
     except SyntaxError:
@@ -56,13 +56,13 @@ def extract_imports(path: Path) -> Set[str]:
     return imports
 
 
-def build_graph(files: List[Path], root: Path) -> Tuple[Dict[str, Set[str]], Set[str]]:
+def build_graph(files: list[Path], root: Path) -> tuple[dict[str, set[str]], set[str]]:
     """构建 import 图: {module: set(imported_modules)}
 
     所有节点和边都使用相对模块名(如 `api.audit`),
     以保证 `topological_levels` 中的查找一致。
     """
-    graph: Dict[str, Set[str]] = defaultdict(set)
+    graph: dict[str, set[str]] = defaultdict(set)
     for f in files:
         mod = module_name_from_path(f, root)
         graph[mod]  # ensure key exists
@@ -75,12 +75,12 @@ def build_graph(files: List[Path], root: Path) -> Tuple[Dict[str, Set[str]], Set
     return graph, nodes
 
 
-def find_cycles(graph: Dict[str, Set[str]]) -> List[List[str]]:
+def find_cycles(graph: dict[str, set[str]]) -> list[list[str]]:
     """Tarjan 简化版 - 找出所有循环路径。"""
-    cycles: List[List[str]] = []
-    seen: Set[Tuple[str, ...]] = set()
+    cycles: list[list[str]] = []
+    seen: set[tuple[str, ...]] = set()
 
-    def dfs(start: str, current: str, path: List[str], visiting: Set[str]) -> None:
+    def dfs(start: str, current: str, path: list[str], visiting: set[str]) -> None:
         for nxt in graph.get(current, ()):
             if nxt == start and len(path) >= 1:
                 cycle = tuple(path + [start])
@@ -98,22 +98,22 @@ def find_cycles(graph: Dict[str, Set[str]]) -> List[List[str]]:
     return cycles
 
 
-def tarjan_scc(graph: Dict[str, Set[str]]) -> List[Set[str]]:
+def tarjan_scc(graph: dict[str, set[str]]) -> list[set[str]]:
     """Tarjan 强连通分量算法。
 
     返回按"完成发现"逆序排列的 SCC 列表,每个 SCC 是节点集合。
     单节点且自环的也算独立 SCC。
     """
     index_counter = [0]
-    stack: List[str] = []
-    on_stack: Set[str] = set()
-    index: Dict[str, int] = {}
-    lowlink: Dict[str, int] = {}
-    sccs: List[Set[str]] = []
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    index: dict[str, int] = {}
+    lowlink: dict[str, int] = {}
+    sccs: list[set[str]] = []
 
     def strongconnect(v: str) -> None:
         # iterative implementation to avoid recursion limit on large graphs
-        work: List[Tuple[str, Iterator[str]]] = [(v, iter(sorted(graph.get(v, ()))))]
+        work: list[tuple[str, Iterator[str]]] = [(v, iter(sorted(graph.get(v, ()))))]
         index[v] = index_counter[0]
         lowlink[v] = index_counter[0]
         index_counter[0] += 1
@@ -126,7 +126,7 @@ def tarjan_scc(graph: Dict[str, Set[str]]) -> List[Set[str]]:
                 w = next(it)
             except StopIteration:
                 if lowlink[node] == index[node]:
-                    component: Set[str] = set()
+                    component: set[str] = set()
                     while True:
                         w2 = stack.pop()
                         on_stack.discard(w2)
@@ -156,7 +156,7 @@ def tarjan_scc(graph: Dict[str, Set[str]]) -> List[Set[str]]:
     return sccs
 
 
-def topological_levels(graph: Dict[str, Set[str]]) -> Dict[str, int]:
+def topological_levels(graph: dict[str, set[str]]) -> dict[str, int]:
     """计算每个模块的层级 (0=无依赖, 1=依赖 0, ...)。
 
     算法:
@@ -169,13 +169,13 @@ def topological_levels(graph: Dict[str, Set[str]]) -> Dict[str, int]:
         return {}
 
     sccs = tarjan_scc(graph)
-    node_to_scc: Dict[str, int] = {}
+    node_to_scc: dict[str, int] = {}
     for i, comp in enumerate(sccs):
         for n in comp:
             node_to_scc[n] = i
 
     scc_count = len(sccs)
-    scc_deps: List[Set[int]] = [set() for _ in range(scc_count)]
+    scc_deps: list[set[int]] = [set() for _ in range(scc_count)]
     for n, deps in graph.items():
         s = node_to_scc[n]
         for d in deps:
@@ -185,7 +185,7 @@ def topological_levels(graph: Dict[str, Set[str]]) -> Dict[str, int]:
                     scc_deps[s].add(t)
 
     scc_in_degree = [0] * scc_count
-    scc_adj: Dict[int, List[int]] = {i: [] for i in range(scc_count)}
+    scc_adj: dict[int, list[int]] = {i: [] for i in range(scc_count)}
     for s, targets in enumerate(scc_deps):
         for t in targets:
             scc_adj[t].append(s)  # reverse edge: t -> s (s depends on t)
@@ -201,7 +201,7 @@ def topological_levels(graph: Dict[str, Set[str]]) -> Dict[str, int]:
     while queue:
         s = queue.popleft()
         visited += 1
-        for t in scc_deps[s]:  # s's deps are t; t's level feeds s
+        for _t in scc_deps[s]:  # s's deps are t; t's level feeds s
             pass
         # levels_scc[s] already set when its deps were processed
         for predecessor in scc_adj[s]:
@@ -219,19 +219,19 @@ def topological_levels(graph: Dict[str, Set[str]]) -> Dict[str, int]:
             if scc_in_degree[i] > 0:
                 levels_scc[i] = max(levels_scc)
 
-    levels: Dict[str, int] = {}
+    levels: dict[str, int] = {}
     for i, comp in enumerate(sccs):
         for n in comp:
             levels[n] = levels_scc[i]
     return levels
 
 
-def render_markdown(graph: Dict[str, Set[str]], cycles: List[List[str]], levels: Dict[str, int]) -> str:
+def render_markdown(graph: dict[str, set[str]], cycles: list[list[str]], levels: dict[str, int]) -> str:
     """渲染 Markdown 报告。"""
-    lines: List[str] = []
+    lines: list[str] = []
     lines.append("# 项目依赖图 (Dependency Graph)")
     lines.append("")
-    lines.append(f"- 生成时间: 自动 (R11 审计)")
+    lines.append("- 生成时间: 自动 (R11 审计)")
     lines.append(f"- 模块总数: {len(graph)}")
     lines.append(f"- 循环路径数: {len(cycles)}")
     lines.append(f"- 最大依赖深度: {max(levels.values()) if levels else 0}")
@@ -240,7 +240,7 @@ def render_markdown(graph: Dict[str, Set[str]], cycles: List[List[str]], levels:
     lines.append("")
     lines.append("| 层级 | 模块 |")
     lines.append("|------|------|")
-    by_level: Dict[int, List[str]] = defaultdict(list)
+    by_level: dict[int, list[str]] = defaultdict(list)
     for n, lv in levels.items():
         by_level[lv].append(n)
     for lv in sorted(by_level):

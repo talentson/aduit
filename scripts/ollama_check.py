@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 Ollama 本地环境全面检测
 """
-import subprocess
-import os
-import sys
 import json
+import os
+import subprocess
+import sys
 
 # 常见Ollama安装路径
 OLLAMA_PATHS = [
@@ -42,10 +41,12 @@ def check_ollama_status(ollama_path):
         )
         if "RUNNING" in result.stdout:
             lines = result.stdout.strip().split("\n")
-            running = [l.split()[0] for l in lines[1:] if "RUNNING" in l]
+            running = [ln.split()[0] for ln in lines[1:] if "RUNNING" in ln]
             return "running", running
         return "stopped", []
-    except:
+    except Exception:
+        # E722→except Exception（Task 5）：原裸 except 会把 Ctrl-C/SystemExit 也吞掉；
+        # 本函数是"探测 ollama 状态"，只应吞运行时故障，收不到结果时已返回 unknown/[]。
         return "unknown", []
 
 def get_model_info(ollama_path, model_name):
@@ -57,7 +58,7 @@ def get_model_info(ollama_path, model_name):
         )
         if result.returncode == 0:
             return json.loads(result.stdout)
-    except:
+    except Exception:
         pass
     return None
 
@@ -104,7 +105,7 @@ def main():
                 try:
                     size_mb = int(size) / (1024 * 1024)
                     size_str = f"{size_mb:.0f}MB"
-                except:
+                except Exception:
                     size_str = size
 
                 info = get_model_info(ollama, name)
@@ -119,7 +120,7 @@ def main():
                     mm = info.get("model_info", {}).get("general.multi_modal_pipeline", "")
                     if mm:
                         print(f"    {chr(27)}[92m✓ 支持多模态 (pipeline: {mm}){chr(27)}[0m")
-    except:
+    except Exception:
         pass
 
     # 推荐操作
@@ -144,7 +145,7 @@ def main():
                     if mm:
                         has_vision = True
                         print(f"  {chr(27)}[92m✓ {name} 支持图像输入{chr(27)}[0m")
-    except:
+    except Exception:
         pass
 
     if not has_vision:

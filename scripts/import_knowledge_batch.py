@@ -1,10 +1,10 @@
-import sys
-import os
-import json
 import argparse
 import asyncio
-import logging
 import hashlib
+import json
+import logging
+import os
+import sys
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -60,7 +60,7 @@ def _read_file_content(file_path: Path) -> str | None:
     encodings = ["utf-8", "gbk", "gb2312", "utf-16"]
     for enc in encodings:
         try:
-            with open(file_path, "r", encoding=enc) as fh:
+            with open(file_path, encoding=enc) as fh:
                 return fh.read()
         except (UnicodeDecodeError, UnicodeError):
             continue
@@ -255,7 +255,7 @@ async def run_import(args: argparse.Namespace) -> None:
         bm25_rebuild_interval=settings.perf.bm25_rebuild_interval_seconds
         if settings.perf.bm25_lazy_rebuild_enabled else 0,
     )
-    ai_service = AIService(llm=llm_manager, vector_store=vector_store)
+    AIService(llm=llm_manager, vector_store=vector_store)
 
     existing = await load_existing_keys(vector_store)
     logger.info(f"向量库中已有 {len(existing)} 条记录")
@@ -301,7 +301,7 @@ async def run_import(args: argparse.Namespace) -> None:
 
     if args.dry_run:
         logger.info("DRY RUN — 将导入以下条目（预览前10条）:")
-        for i, entry in enumerate(to_import[:10]):
+        for _i, entry in enumerate(to_import[:10]):
             logger.info(f"  [{entry['category']}] {entry['title']}")
         if len(to_import) > 10:
             logger.info(f"  ... 还有 {len(to_import) - 10} 条")

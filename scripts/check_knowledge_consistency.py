@@ -7,19 +7,19 @@
 import json
 import sys
 from pathlib import Path
-from typing import Dict, List, Set
 
-def load_json(file_path: Path) -> Dict:
+
+def load_json(file_path: Path) -> dict:
     """加载 JSON 文件"""
     try:
-        with open(file_path, 'r', encoding='utf-8') as f:
+        with open(file_path, encoding='utf-8') as f:
             return json.load(f)
     except Exception as e:
         print(f"❌ 文件读取错误: {file_path}")
         print(f"   错误信息: {e}")
         return None
 
-def check_duplicate_ids(data: Dict) -> List[str]:
+def check_duplicate_ids(data: dict) -> list[str]:
     """检查重复的 ID"""
     errors = []
     seen_ids = set()
@@ -44,7 +44,7 @@ def check_duplicate_ids(data: Dict) -> List[str]:
 
     return errors
 
-def check_orphan_regulations(data: Dict) -> List[str]:
+def check_orphan_regulations(data: dict) -> list[str]:
     """检查孤立的法规（没有被任何问题引用）"""
     warnings = []
 
@@ -68,7 +68,7 @@ def check_orphan_regulations(data: Dict) -> List[str]:
 
     return warnings
 
-def check_case_legal_basis(data: Dict) -> List[str]:
+def check_case_legal_basis(data: dict) -> list[str]:
     """检查案例的法规引用是否存在于法规库"""
     errors = []
 
@@ -78,7 +78,7 @@ def check_case_legal_basis(data: Dict) -> List[str]:
 
     for case in data.get('audit_cases', []):
         case_id = case.get('id')
-        case_title = case.get('title')
+        case.get('title')
 
         for legal_basis in case.get('legal_basis', []):
             legal_basis_clean = legal_basis.strip()
@@ -104,7 +104,7 @@ def check_case_legal_basis(data: Dict) -> List[str]:
 
     return errors
 
-def check_keyword_consistency(data: Dict) -> List[str]:
+def check_keyword_consistency(data: dict) -> list[str]:
     """检查问题关键词的一致性"""
     warnings = []
 
@@ -128,7 +128,7 @@ def check_keyword_consistency(data: Dict) -> List[str]:
                 similar_groups[group_key].add(kw1)
                 similar_groups[group_key].add(kw2)
 
-    for group_key, keywords in similar_groups.items():
+    for _group_key, keywords in similar_groups.items():
         if len(keywords) > 1:
             warnings.append(
                 f"⚠️ 可能存在重复的相似关键词: {', '.join(sorted(keywords))}"
@@ -136,7 +136,7 @@ def check_keyword_consistency(data: Dict) -> List[str]:
 
     return warnings
 
-def check_category_consistency(data: Dict) -> List[str]:
+def check_category_consistency(data: dict) -> list[str]:
     """检查分类一致性"""
     warnings = []
 
@@ -243,7 +243,7 @@ def main():
         errors = [i for i in all_issues if i.startswith('❌')]
         warnings = [i for i in all_issues if i.startswith('⚠️')]
 
-        print(f"\n📊 检查结果:")
+        print("\n📊 检查结果:")
         print(f"   错误: {len(errors)}")
         print(f"   警告: {len(warnings)}")
 

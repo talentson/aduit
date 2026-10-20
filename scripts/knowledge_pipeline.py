@@ -3,11 +3,17 @@ Knowledge Base Import & Vectorization Pipeline
 一键导入知识文档 -> 向量化 -> 加入检索库
 """
 
-import os, sys, json, sqlite3, time, hashlib
-import numpy as np
-from pathlib import Path
+import hashlib
+import json
+import os
+import sqlite3
+import sys
+import time
 from datetime import datetime
-from typing import List, Dict, Optional
+from pathlib import Path
+from typing import Optional
+
+import numpy as np
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
@@ -27,7 +33,7 @@ class KnowledgePipeline:
         self.supported_ext = ['.txt', '.md', '.json', '.csv']
         self.batch_size = 5
 
-    def scan_folder(self, folder: str) -> List[Dict]:
+    def scan_folder(self, folder: str) -> list[dict]:
         """扫描文件夹"""
         docs = []
         folder = Path(folder)
@@ -49,7 +55,7 @@ class KnowledgePipeline:
                     print(f"  Skip {fp.name}: {e}")
         return docs
 
-    def import_to_db(self, docs: List[Dict], category: str = 'imported') -> int:
+    def import_to_db(self, docs: list[dict], category: str = 'imported') -> int:
         """导入到数据库"""
         conn = sqlite3.connect(DB_PATH)
         c = conn.cursor()
@@ -58,7 +64,7 @@ class KnowledgePipeline:
         for doc in docs:
             try:
                 c.execute('''
-                    INSERT OR REPLACE INTO knowledge_items 
+                    INSERT OR REPLACE INTO knowledge_items
                     (knowledge_id, title, content, category, created_at, updated_at)
                     VALUES (?, ?, ?, ?, ?, ?)
                 ''', (doc['id'], doc['title'], doc['content'][:4000], category,
@@ -71,7 +77,7 @@ class KnowledgePipeline:
         conn.close()
         return count
 
-    def vectorize(self, docs: List[Dict]) -> int:
+    def vectorize(self, docs: list[dict]) -> int:
         """向量化并添加到索引"""
         import faiss
         import requests
@@ -81,7 +87,7 @@ class KnowledgePipeline:
         id_map_file = os.path.join(VECTOR_DIR, 'id_map.json')
 
         index = faiss.read_index(index_file)
-        with open(id_map_file, 'r', encoding='utf-8') as f:
+        with open(id_map_file, encoding='utf-8') as f:
             id_map = json.load(f)
 
         existing_ids = set(id_map.get('ids', []))
@@ -96,10 +102,10 @@ class KnowledgePipeline:
         new_ids = []
         new_texts = []
 
-        for i, doc in enumerate(new_docs):
+        for _i, doc in enumerate(new_docs):
             try:
-                r = requests.post(OLLAMA_URL, 
-                    json={'model': EMBED_MODEL, 'prompt': doc['content'][:500]}, 
+                r = requests.post(OLLAMA_URL,
+                    json={'model': EMBED_MODEL, 'prompt': doc['content'][:500]},
                     timeout=30)
                 if r.status_code == 200:
                     new_embs.append(r.json()['embedding'])
@@ -123,7 +129,7 @@ class KnowledgePipeline:
 
         return len(new_embs)
 
-    def import_folder(self, folder: str, category: str = 'imported') -> Dict:
+    def import_folder(self, folder: str, category: str = 'imported') -> dict:
         """完整导入流程"""
         t0 = time.time()
         print(f"\n{'=' * 50}")
@@ -225,7 +231,7 @@ class KnowledgePipeline:
             parts.append(f"标签：{'、'.join(tags)}")
         return '\n'.join(parts)
 
-    def load_seed_data(self) -> List[Dict]:
+    def load_seed_data(self) -> list[dict]:
         docs = []
 
         json_files = {
@@ -259,10 +265,10 @@ class KnowledgePipeline:
 
         return docs
 
-    def import_seed(self) -> Dict:
+    def import_seed(self) -> dict:
         t0 = time.time()
         print(f"\n{'=' * 50}")
-        print(f"Import Seed Data from knowledge_base/")
+        print("Import Seed Data from knowledge_base/")
         print(f"{'=' * 50}")
 
         print("\n[1] Loading seed JSON files...")

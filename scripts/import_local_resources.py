@@ -365,7 +365,9 @@ async def do_import(
             logger.error("向量索引核对不上: %s", vec_counts)
     except Exception as e:
         logger.warning("向量索引同步失败(可稍后手动/reindex): %s", e)
-        stats["vectors"] = -1
+        # N67(c)：同步失败时向量条数是"未知"，不是 -1。-1 已被 sync_all_vectors 四个数的
+        # collection_count=-1（"读不出来"）占用，往计数位写 -1 会让同一个 -1 说两件事。
+        stats["vector_sync_failed"] = True
 
     try:
         from sqlalchemy import select
@@ -400,8 +402,10 @@ async def do_import(
     print("\n分类明细:")
     for cat, cn in CATEGORY_NAMES.items():
         print(f"  {cn}: {stats['by_category'].get(cat, 0)}")
-    if stats.get("vectors", -1) >= 0:
-        print(f"\n向量索引条目: {stats.get('vectors', 0)}")
+    if stats.get("vector_sync_failed"):
+        print("\n向量索引条目: 同步失败，未知（不计为 0；可用 /knowledge/reindex 补）")
+    elif stats.get("vectors") is not None:
+        print(f"\n向量索引条目: {stats['vectors']}")
     if "graph_entities" in stats:
         print(f"图谱实体: {stats['graph_entities']}, 关系: {stats['graph_relations']}")
     print("\n✅ 导入完成! 可在前端知识库问答面板验证查询效果。")

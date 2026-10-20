@@ -22,13 +22,13 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Optional
 
 SERVICES_DIR = Path(__file__).resolve().parents[1] / "app" / "services"
 
 # Logical groupings: (subdirectory_name, [file_stems...])
 # Each entry maps a flat-file stem to its target subdirectory
-GROUPINGS: Dict[str, List[str]] = {
+GROUPINGS: dict[str, list[str]] = {
     "retrieval": [
         "hybrid_retrieval",
         "hybrid_search",
@@ -185,10 +185,10 @@ GROUPINGS: Dict[str, List[str]] = {
 }
 
 
-def find_importers(project_root: Path) -> Dict[str, Set[str]]:
+def find_importers(project_root: Path) -> dict[str, set[str]]:
     """Scan the project for imports from app.services.<module>."""
-    imports: Dict[str, Set[str]] = {}
-    for root, dirs, files in os.walk(project_root):
+    imports: dict[str, set[str]] = {}
+    for root, _dirs, files in os.walk(project_root):
         if ".git" in root or "__pycache__" in root or "venv" in root or ".venv" in root:
             continue
         for f in files:
@@ -196,7 +196,7 @@ def find_importers(project_root: Path) -> Dict[str, Set[str]]:
                 continue
             fp = os.path.join(root, f)
             try:
-                with open(fp, "r", encoding="utf-8") as fh:
+                with open(fp, encoding="utf-8") as fh:
                     for line in fh:
                         if line.startswith("from app.services."):
                             parts = line.strip().split()
@@ -214,11 +214,11 @@ def get_module_stem(filepath: Path) -> str:
     return filepath.stem  # removes .py
 
 
-def get_module_classes(filepath: Path) -> List[str]:
+def get_module_classes(filepath: Path) -> list[str]:
     """Extract top-level class names from a module file (heuristic via ast)."""
     import ast
     try:
-        with open(filepath, "r", encoding="utf-8") as f:
+        with open(filepath, encoding="utf-8") as f:
             tree = ast.parse(f.read())
         return [
             node.name
@@ -229,7 +229,7 @@ def get_module_classes(filepath: Path) -> List[str]:
         return []
 
 
-def make_shim_content(subdir: str, stem: str, classes: List[str]) -> str:
+def make_shim_content(subdir: str, stem: str, classes: list[str]) -> str:
     """Generate backward-compatible shim content."""
     shim = f'''"""
 Backward-compatibility shim — redirects to app.services.{subdir}.{stem}.
@@ -256,7 +256,7 @@ def dry_run_reorganize():
         target_dir = SERVICES_DIR / subdir
         for stem in stems:
             src = SERVICES_DIR / f"{stem}.py"
-            dst = target_dir / f"{stem}.py"
+            target_dir / f"{stem}.py"
             if src.exists():
                 grouped.add(stem)
                 importer_count = len(importers.get(stem, set()))
@@ -279,7 +279,7 @@ def dry_run_reorganize():
     print(f"{len(ungrouped)} files have no group assignment (will remain flat).")
     print()
 
-    for subdir in sorted(set(m[0] for m in moved)):
+    for subdir in sorted({m[0] for m in moved}):
         group_files = [m for m in moved if m[0] == subdir]
         print(f"\n  {subdir}/  ({len(group_files)} files)")
         for _, stem, ic, cc, kb in group_files:
@@ -346,7 +346,7 @@ def commit_reorganize(wipe: bool = False):
         _wipe_shims()
 
 
-def _add_to_init(init_file: Path, subdir: str, stem: str, classes: List[str]):
+def _add_to_init(init_file: Path, subdir: str, stem: str, classes: list[str]):
     """Add a re-export line to the subdirectory's __init__.py."""
     name_line = f"from app.services.{subdir}.{stem} import (\n"
     name_line += "".join(f"    {c},\n" for c in classes)
@@ -364,7 +364,7 @@ def _wipe_shims():
         print("Wipe cancelled.")
         return
 
-    for subdir, stems in GROUPINGS.items():
+    for _subdir, stems in GROUPINGS.items():
         for stem in stems:
             shim = SERVICES_DIR / f"{stem}.py"
             if shim.exists():

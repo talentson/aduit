@@ -1,10 +1,14 @@
 """验证银行流水PDF解析功能 - 用fitz创建简单测试PDF。"""
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import tempfile
+
 import fitz
+
 from app.services.bank_flow_analyzer import BankFlowAnalyzer
+
 
 def create_test_pdf():
     tmp = tempfile.NamedTemporaryFile(suffix='.pdf', delete=False)
@@ -44,6 +48,8 @@ try:
     print(f'\n=== 银行流水PDF解析验证完成 (解析到{len(txs)}笔交易) ===')
 except Exception as e:
     print(f'PDF解析异常: {e}')
-    import traceback; traceback.print_exc()
+    import traceback
+
+    traceback.print_exc()
 finally:
     Path(pdf_path).unlink(missing_ok=True)

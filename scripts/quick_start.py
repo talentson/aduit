@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 Audit AI System - 一键本地启动脚本 (轻量版)
 """
 
 import os
-import sys
 import subprocess
+import sys
 
 PROJECT_ROOT = r"E:\audit"
 
@@ -14,9 +13,9 @@ def check_python():
     print("  [1] 检查Python版本 ... ", end="", flush=True)
     v = sys.version_info
     if v.major >= 3 and v.minor >= 12:
-        print("OK (Python %d.%d.%d)" % (v.major, v.minor, v.micro))
+        print(f"OK (Python {v.major}.{v.minor}.{v.micro})")
         return True
-    print("FAIL (需要3.12+, 当前%d.%d)" % (v.major, v.minor))
+    print(f"FAIL (需要3.12+, 当前{v.major}.{v.minor})")
     return False
 
 def ensure_directories():
@@ -35,7 +34,7 @@ def check_deps():
         except ImportError:
             missing.append(mod)
     if missing:
-        print("FAIL (缺少: %s)" % ", ".join(missing))
+        print("FAIL (缺少: {})".format(", ".join(missing)))
         return False
     print("OK")
     return True
@@ -74,11 +73,11 @@ def check_syntax():
             err = r.stderr.strip().split("\n")[-1] if r.stderr else "unknown"
             errors.append(os.path.basename(f) + ": " + err[:60])
     if errors:
-        print("FAIL (%d个错误)" % len(errors))
+        print(f"FAIL ({len(errors)}个错误)")
         for e in errors:
             print("    - " + e)
         return False
-    print("OK (%d个文件)" % len(core_files))
+    print(f"OK ({len(core_files)}个文件)")
     return True
 
 def quick_test():
@@ -117,7 +116,7 @@ def main():
     ]
 
     passed = 0
-    for name, func in checks:
+    for _name, func in checks:
         if func():
             passed += 1
 
@@ -125,8 +124,8 @@ def main():
     print("-" * 60)
     ratio = int(passed * 100 / len(checks))
     bar = "#" * int(ratio / 100 * 30) + "-" * (30 - int(ratio * 30 // 100))
-    print("  进度: [%s] %d%%" % (bar, ratio))
-    print("  通过: %d/%d" % (passed, len(checks)))
+    print(f"  进度: [{bar}] {ratio}%")
+    print(f"  通过: {passed}/{len(checks)}")
 
     if passed >= 5:
         print()

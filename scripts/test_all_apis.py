@@ -1,4 +1,7 @@
-import requests, json, sys
+import json
+import sys
+
+import requests
 
 BASE = 'http://localhost:8000/api/v1'
 
@@ -6,7 +9,8 @@ def login():
     r = requests.post(f'{BASE}/auth/login', json={'username':'admin','password':'Audit@2026!'})
     d = r.json()
     if d.get('code') != 0:
-        print('LOGIN FAILED:', d); sys.exit(1)
+        print('LOGIN FAILED:', d)
+        sys.exit(1)
     return d['data']['access_token']
 
 def test(method, path, expected=200, **kwargs):
