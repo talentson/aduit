@@ -1,0 +1,306 @@
+"""审计链在多连接/并发下的行为（Phase 2 Task 6B，docs/KNOWN_GAPS.md N46）。
+
+为什么这个文件存在：Phase 1 的全部链上结论都是在 SQLite 上测的，PG 侧只有推理。
+2026-10-20 Task 6A 在真 PostgreSQL 17.11 上第一次做了那个实验，结果是**更坏**：
+一次性库里按 `[a1, a2, (a3 真回滚), a4]` 写四条，读回 `seqs = [1, 2, 4]`、
+`verify_chain() → ok=False / broken_at=4 / reason=seq_gap`，而且 logger 自己就报了
+`本行 seq=4 的前一行 seq=3 不在库里，prev_hash 只能记空串` —— 空串一旦提交，这段链
+**永远**验不回来（除非法庭级伪造）。原因有两条，各自独立：
+
+1. `audit_events.seq` 在 PG 上是 **SERIAL**（`alembic check` 的原话：
+   `Detected sequence named 'audit_events_seq_seq' as owned by integer column
+   'audit_events(seq)', assuming SERIAL`），而 SERIAL 发出的号**不随事务回滚回收**
+   → 一次回滚就留下一个不是删除造成的空洞，而 `verify_chain` 见洞即报断（FIX-C 的规则）。
+2. `chain_audit._write_lock()` 只是**进程内、按事件循环分桶**的 asyncio.Lock，
+   多连接/多 worker 下不管用；PG 的 READ COMMITTED 又读不到尚未提交的 `seq-1`，
+   于是并发写会把 `prev_hash` 写成空串（不是假告警，是写坏）。
+
+本文件钉住修法之后的两条性质，**PG 与 SQLite 两侧各有用例**：
+
+* 回滚掉的审计写**不吃号** → 链上不留洞（PG 侧改号由 `audit_seq_counter` 在同一事务里
+  `UPDATE … RETURNING` 分配；SQLite 侧原来是 `sqlite_autoincrement` 的事务性计数器，
+  改后同样由行内计数器分配，回滚一起退回）。
+* 8 路并发写完之后 `verify_chain()` 必须 `ok=True / total=8`、seq 连续、每行 prev_hash
+  接得上（PG 侧靠 `pg_advisory_xact_lock`：在读 `prev_hash` 之前拿到、覆盖到 INSERT 完成）。
+
+PG 专属用例只在给了 PG 目标库时跑（见 `_pg_url()`），SQLite 上跳过 —— 跳过的理由与
+"SQLite 侧已被哪条用例覆盖"写在 `needs_pg` 的 reason 里，不在这里重复。
+
+目标库：**只允许一次性库**。用例会把 `audit_events`（以及有 `audit_seq_counter` 时连它
+一起）清空后重写，所以 `TEST_PG_DATABASE_URL` 指向的库必须是可丢弃的，绝不要指向
+`data/audit.db` 或任何有真实留痕的库（本仓的 dev 库 md5 门禁见 docs/KNOWN_GAPS.md N71）。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+
+import pytest
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import Settings
+from app.core.container import get_container
+from app.infrastructure.audit_models import AuditEvent
+from app.infrastructure.database import Base, Database
+from app.services.chain_audit import ChainAuditLogger, verify_chain
+
+# 仓库的 pytest 配置是 asyncio_mode=auto，异步用例自动识别，不要再加 pytest.mark.asyncio。
+
+SECRET = "chain-concurrency-secret-value-long-enough"
+CONCURRENCY = 8
+
+
+def _pg_url() -> str | None:
+    """PG 目标库只从环境变量取，取不到就 None（用例随之跳过，绝不退回到开发库）。
+
+    优先 `TEST_PG_DATABASE_URL`（一次性库）；其次允许 `DATABASE_URL` 本身就是 PG
+    （CI 的 PG job 就是这种形状）。前缀必须是 `postgresql+asyncpg://` —— 与
+    `app/core/config.py` 的白名单一致，写 `postgresql://` 会被 Settings 当场拒掉。
+    """
+    for env_name in ("TEST_PG_DATABASE_URL", "DATABASE_URL"):
+        value = os.environ.get(env_name, "").strip()
+        if value.startswith("postgresql+asyncpg://"):
+            return value
+    return None
+
+
+def _is_pg() -> bool:
+    """当前容器指向的是不是 PG（决定 SQLite 对照用例是否要跑）。
+
+    brief 里那支 `_is_pg()` 写的是 `get_settings(_env_file=None)`，实测直接
+    `TypeError: get_settings() got an unexpected keyword argument '_env_file'`
+    （`app/core/config.py:627` 是被 `@lru_cache` 包住的零参函数，构造参数只透传到
+    里面的 `Settings()` 那一层，传不进去）。这里读容器当下真正生效的那份 settings：
+    跑过 `isolated_settings` 之后它就是那条临时 SQLite。
+    """
+    from app.core.config import get_settings
+
+    return get_settings().database_url.startswith("postgresql")
+
+
+needs_pg = pytest.mark.skipif(
+    _pg_url() is None,
+    reason=(
+        "本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，"
+        "这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺 TEST_PG_DATABASE_URL 即跳过）。"
+        "SQLite 侧的同性质由本文件的 test_rolled_back_audit_write_leaves_no_seq_gap_on_sqlite"
+        "（同一支四步脚本）与 tests/test_audit_chain.py 的 "
+        "::test_request_rollback_takes_the_audit_row_and_leaves_no_seq_gap、"
+        "::test_deleting_the_newest_row_then_appending_is_a_detected_gap 守住；"
+        "并发那侧由 ::test_concurrent_chain_writes_verify_ok_on_sqlite 守住。"
+    ),
+)
+
+
+def _pg_database() -> Database:
+    """一次性 PG 库上的 Database 实例（自己建，不走容器 —— 容器的 URL 可能是 SQLite）。
+
+    pool_size=CONCURRENCY+2：8 路并发就是要 8 条**真实连接**，默认 5+2 会在拿连接时
+    排队超时，那样测的是连接池不是链。
+    """
+    url = _pg_url()
+    assert url is not None, "到这里就该被 needs_pg 跳过了"
+    settings = Settings(
+        _env_file=None,
+        env="test",  # dev/test 走 create_all(checkfirst=True)：空库能起，已有表不动
+        database_url=url,
+        secret_key=SECRET,
+        llm_provider="mock",
+        debug=False,
+        db_pool_size=CONCURRENCY + 2,
+        db_max_overflow=0,
+        db_pool_timeout=60,
+    )
+    return Database(settings)
+
+
+async def _wipe(db: Database) -> None:
+    """清链（以及链号分配器本身，若它已经在模型里）。
+
+    `audit_seq_counter` 是链状态的一部分：只清 `audit_events` 而留着计数器，
+    重长的链会从中间某个号开始，用例断言的 `[1, 2, 3]` 就成了假命题。
+    用 `Base.metadata.tables` 查表而不是 import 类：本文件在实现之前要先跑出红。
+    """
+    async with db.transaction() as session:
+        await session.execute(delete(AuditEvent))
+        counter = Base.metadata.tables.get("audit_seq_counter")
+        if counter is not None:
+            await session.execute(delete(counter))
+
+
+async def _read_chain(session: AsyncSession, secret: str = SECRET) -> tuple[list[int], dict[str, object]]:
+    rows = (
+        await session.scalars(select(AuditEvent).order_by(AuditEvent.seq.asc()))
+    ).all()
+    report = await verify_chain(session, secret=secret)
+    return [row.seq for row in rows], report.to_dict()
+
+
+# ─── N46 的核心判据：回滚掉的审计写不许在链上留洞 ───
+
+
+@needs_pg
+async def test_rolled_back_audit_write_leaves_no_seq_gap_on_pg() -> None:
+    """写两条 → 第三条真实回滚 → 第四条落库，seq 必须正好是 [1, 2, 3] 且链验得过。
+
+    改前必然红（6A 实测 `[1, 2, 4]` / `ok=False` / `seq_gap`）：PG 的 SERIAL 发出去的号
+    不回来，回滚只是把行撤走、号留下了，于是 `verify_chain` 把一个不是删除造成的洞读成
+    "尾部被删过" —— 永久假告警，真出篡改时也没有基线。
+    改后：号由 `audit_seq_counter` 在同一事务里 `UPDATE … RETURNING` 分配，那一次 +1
+    跟着事务一起回滚，号就回来了。
+    """
+    db = _pg_database()
+    try:
+        await _wipe(db)
+        log = ChainAuditLogger(secret=SECRET)
+
+        async with db.transaction() as session:
+            await log.log(session, action="a1", username="u")
+            await log.log(session, action="a2", username="u")
+
+        # 第三条**真的**回滚：业务写完了，事务没提交。
+        async with db.session() as session:
+            await log.log(session, action="a3-rolled-back", username="u")
+            await session.rollback()
+
+        async with db.transaction() as session:
+            await log.log(session, action="a4", username="u")
+
+        async with db.session() as session:
+            seqs, report = await _read_chain(session)
+    finally:
+        await db.close()
+
+    assert seqs == [1, 2, 3], f"回滚消费掉了号，链上留下空洞：{seqs}"
+    assert report["ok"] is True, report
+
+
+@needs_pg
+async def test_rolled_back_audit_write_does_not_stick_the_pg_sequence() -> None:
+    """取证用：PG 上号到底是谁发的。
+
+    分配走计数器时，`audit_events` 的序列（若还存在）不该被消费；这条把
+    `pg_get_serial_sequence` 与 `last_value` 的真实值钉在测试里，
+    这样"SERIAL 不回收"这件事不再是文档里的一句转述。
+    """
+    db = _pg_database()
+    try:
+        await _wipe(db)
+        log = ChainAuditLogger(secret=SECRET)
+        async with db.transaction() as session:
+            await log.log(session, action="b1", username="u")
+            await log.log(session, action="b2", username="u")
+        async with db.session() as session:
+            await log.log(session, action="b3-rolled-back", username="u")
+            await session.rollback()
+        async with db.transaction() as session:
+            await log.log(session, action="b4", username="u")
+
+        async with db.session() as session:
+            seqs, report = await _read_chain(session)
+            conn = await session.connection()
+            seq_name = (
+                await conn.exec_driver_sql(
+                    "select pg_get_serial_sequence('audit_events', 'seq')"
+                )
+            ).scalar()
+            default = (
+                await conn.exec_driver_sql(
+                    "select column_default from information_schema.columns "
+                    "where table_name='audit_events' and column_name='seq'"
+                )
+            ).scalar()
+    finally:
+        await db.close()
+
+    assert seqs == [1, 2, 3], f"回滚消费掉了号，链上留下空洞：{seqs}"
+    assert report["ok"] is True, report
+    # 应用赋值之后，seq 不该再带着 nextval 默认值（号由计数器发，与序列无关）。
+    assert default is None, f"seq 仍带库端默认值 {default!r}（号还是库在发）"
+    assert seq_name is None, f"seq 仍挂着序列 {seq_name!r}"
+
+
+async def test_rolled_back_audit_write_leaves_no_seq_gap_on_sqlite(isolated_settings) -> None:  # noqa: B008 - pytest 依赖注入写法
+    """同一支四步脚本在 SQLite 上必须同样成立（不得因为改到 PG 而把 SQLite 做差）。
+
+    SQLite 侧这条不是"对照着好看"：改完之后两个引擎走的是**同一条**分配语句
+    （`UPDATE … RETURNING`），所以它是新实现的主要回归防线，而不是旧行为的存档。
+    `needs_pg` 的跳过理由指向的就是这里。
+    """
+    assert not _is_pg(), "本条是 SQLite 对照用例，容器指向 PG 时应走 needs_pg 那两条"
+    await _wipe(get_container().database())
+    log = ChainAuditLogger(secret=SECRET)
+
+    async with get_container().database().transaction() as session:
+        await log.log(session, action="a1", username="u")
+        await log.log(session, action="a2", username="u")
+
+    async with get_container().database().session() as session:
+        await log.log(session, action="a3-rolled-back", username="u")
+        await session.rollback()
+
+    async with get_container().database().transaction() as session:
+        await log.log(session, action="a4", username="u")
+
+    async with get_container().database().session() as session:
+        seqs, report = await _read_chain(session)
+
+    assert seqs == [1, 2, 3], f"SQLite 上回滚消费掉了号：{seqs}"
+    assert report["ok"] is True, report
+
+
+# ─── 并发写链：串行化必须由数据库负责，不能是进程内的 asyncio.Lock ───
+
+
+async def _write_one(db: Database, index: int) -> int:
+    """在**自己的事务/自己的连接**里写一条留痕（这正是进程内锁管不到的形状）。"""
+    log = ChainAuditLogger(secret=SECRET)
+    async with db.transaction() as session:
+        return await log.log(session, action=f"concurrent_{index}", username="u")
+
+
+@needs_pg
+async def test_concurrent_chain_writes_verify_ok_on_pg() -> None:
+    """8 路并发写链之后：total=8、seq 连续、每行 prev_hash 接得上、verify_chain 全绿。
+
+    锁若拿错位置（在读 prev_hash 之后，或只盖住 INSERT 而没盖到提交），PG 上会出现两种
+    坏形状之一：两个事务拿到同一个号（主键冲突），或者后一条读不到前一条而把
+    `prev_hash` 写成空串 —— 后者当场看不出来，要等 verify_chain 全量重算才报
+    `prev_hash_mismatch`，而且已经提交进库、不可恢复。
+    """
+    db = _pg_database()
+    try:
+        await _wipe(db)
+        seqs_written = await asyncio.gather(*(_write_one(db, i) for i in range(CONCURRENCY)))
+        async with db.session() as session:
+            seqs, report = await _read_chain(session)
+    finally:
+        await db.close()
+
+    assert sorted(seqs_written) == list(range(1, CONCURRENCY + 1)), seqs_written
+    assert seqs == list(range(1, CONCURRENCY + 1)), f"链上不连续：{seqs}"
+    assert report["ok"] is True, report
+    assert report["total"] == CONCURRENCY, report
+
+
+async def test_concurrent_chain_writes_verify_ok_on_sqlite(isolated_settings) -> None:  # noqa: B008 - pytest 依赖注入写法
+    """同一支 8 路并发脚本在 SQLite 上也要全绿（新分配器不能把 SQLite 做差）。
+
+    要说清楚它**证明不了**什么：SQLite 是单写者库，并发写由库自己排成一条队，
+    进程内的 asyncio.Lock 又替同一事件循环排了一次队，所以这里看不出 advisory lock
+    的作用；它守的是"分配语句与两趟 flush 在 SQLite 上同样成立、且不比改前差"。
+    数据库级串行化那一半只能由上面那条 PG 用例证明。
+    """
+    assert not _is_pg(), "本条是 SQLite 对照用例"
+    db = get_container().database()
+    await _wipe(db)
+    seqs_written = await asyncio.gather(*(_write_one(db, i) for i in range(CONCURRENCY)))
+    async with db.session() as session:
+        seqs, report = await _read_chain(session)
+
+    assert sorted(seqs_written) == list(range(1, CONCURRENCY + 1)), seqs_written
+    assert seqs == list(range(1, CONCURRENCY + 1)), f"链上不连续：{seqs}"
+    assert report["ok"] is True, report
+    assert report["total"] == CONCURRENCY, report
