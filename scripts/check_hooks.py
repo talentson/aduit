@@ -166,11 +166,20 @@ def _check_hooks_path(rep: Report, root: Path) -> None:
 
 
 def _check_wrapper_tracked(rep: Report, root: Path) -> None:
-    proc = _run(["git", "ls-files", "--error-unmatch", str(WRAPPER_REL)], root, _env_with_override())
-    if proc.returncode != 0:
+    proc = _run(["git", "ls-files", "--stage", str(WRAPPER_REL)], root, _env_with_override())
+    if proc.returncode != 0 or not proc.stdout.strip():
         rep.add(FAIL, "wrapper-tracked", ".githooks/pre-commit 没有入库：新克隆里没有它，门禁随机器消失")
+        return
+    # 索引里的模式必须是 100755：Windows 不看执行位（core.filemode=false，git 用自带 sh 跑钩子），
+    # 但 Linux/macOS 的 git 要求钩子可执行 —— 模式记在索引里才随 checkout 走，否则部署机上的
+    # 门禁会**静默不在**（本机验不了 POSIX，见 N88(a) 同一族）。
+    mode = proc.stdout.split()[0]
+    if mode != "100755":
+        rep.add(FAIL, "wrapper-tracked", f"已入库但索引模式是 {mode}，不是 100755 —— POSIX 上钩子不可执行就等于没有。"
+                                         "修法：git update-index --chmod=+x .githooks/pre-commit")
     else:
-        rep.add(PASS, "wrapper-tracked", ".githooks/pre-commit 在版本控制里")
+        rep.add(PASS, "wrapper-tracked", ".githooks/pre-commit 在版本控制里，索引模式 100755（POSIX 可执行）")
+
 
 
 def _check_wrapper_bytes(rep: Report, root: Path) -> None:

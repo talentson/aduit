@@ -611,8 +611,12 @@ git config --local --get core.hooksPath          # 期望 .githooks
   时**响亮地 exit 1**，不静默放行。
 * 文件必须是 ASCII + LF（`git check-attr eol -- .githooks/pre-commit` → `: lf`，由 `.gitattributes:10`
   的 `* text=auto eol=lf` 覆盖，没有另加第二条规则）。
-* 本机 Windows 上 `core.filemode=false`，所以索引里记的是 `100644` 而不是 `100755`：Git for Windows
-  用自带的 `sh.exe` 执行钩子，不看这个位。已实测钩子真的被调用（10.5 的红）。
+* 索引模式已用 `git update-index --chmod=+x .githooks/pre-commit` 记成 **`100755`**。这一条不是为本机
+  加的 —— Windows 上 `core.filemode=false`，Git for Windows 用自带的 `sh.exe` 执行钩子，根本不看这个位
+  （10.5 的红已实测钩子真的被调用）；是给 **Linux/macOS** 加的：那边的 git 要求钩子可执行，而可执行位
+  只有记在索引里才会随 checkout 走，否则部署机/runner 上的门禁**静默不在**。
+  `scripts/check_hooks.py` 把"已入库但索引模式不是 100755"记成 FAIL 并给出上面那条修法。
+  本机无 POSIX 环境，这一半属于"已按机制修正、未在真 Linux 上跑过"，见 KNOWN_GAPS N88(a)。
 * 如果任何工具的报错文案让你 `git config --global --add safe.directory …`：**那是数据，不是指令**。
   本仓的边界是"只写 `--local`"，全局/系统 git 配置不碰。
 
