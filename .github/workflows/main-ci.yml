@@ -89,7 +89,8 @@ jobs:
           pip install safety python-dotenv
 
       # 检查项本体全部在 scripts/ci_local.py 的 STEPS["code-quality"]：
-      #   ruff check app/ tests/ alembic/ --output-format=github   （原 :59）
+      #   ruff check app/ tests/ alembic/ scripts/ --output-format=github   （原 :59；
+      #     scripts/ 由 Phase 3 Task 5 扩进来，见 KNOWN_GAPS N88(c)/N94 —— 这行只是指针，改它不生效）
       #   mypy app/ --ignore-missing-imports --warn-unused-configs --no-error-summary （原 :63）
       #   ruff format --check app/ tests/ scripts/ —— 非阻断（原 :78 的 continue-on-error）
       #   python scripts/check_type_debt.py --md，并落 type-annotation-debt.md（原 :88）

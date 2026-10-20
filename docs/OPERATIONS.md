@@ -585,10 +585,10 @@ directory?` —— **`.pre-commit-config.yaml` 根本还没被读到**。旧账�
 GitHub、网络被重置"那半条是错的：`git ls-remote` 到 ruff-pre-commit 成功，三个远程 hook env
 （ruff-pre-commit / pre-commit-hooks / PyCQA-bandit）本机都已建好并且能用。
 
-同机、同 `.venv`、同 git 2.56.0.windows.2 的两条对照实测：
+同机、同 `.venv`、同 git 2.56.0.windows.2 的两条对照实测（**值用仓根，不要用 `'*'`**）：
 
 ```bash
-export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD"   # $PWD = 仓根，见 10.2
 .venv/Scripts/python.exe -X utf8 -m pre_commit run check-yaml --files .pre-commit-config.yaml
 #   check yaml...............................................................Passed   → exit 0
 
@@ -596,6 +596,12 @@ unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
 .venv/Scripts/python.exe -X utf8 -m pre_commit run check-yaml --files .pre-commit-config.yaml
 #   An error has occurred: FatalError: git failed. …                      → exit 1
 ```
+
+> 这段示例原先写的是 `GIT_CONFIG_VALUE_0='*'`（Task 3 当年那次对照实验确实用的是通配符，历史取证如此）。
+> **照抄那句话的后果不是风格问题**：它会给这个 shell 的**整棵子进程树**关掉 `safe.directory` 保护 ——
+> pre-commit 自己、ruff、bandit、它往 `~/.cache/pre-commit` 里做的 `git clone`，以及以后任何人加的钩子。
+> R26 之后本仓的口径是**scoped 到仓根**（包装里就是 `"$PWD"`，10.2），复核也照这个值复现；
+> 2026-10-21 修复轮 2 用上面那两行重跑，两半结论与当年一致（有覆盖 → `Passed`/exit 0，无覆盖 → `FatalError`/exit 1）。
 
 > 别用 `env -u GIT_CONFIG_COUNT … <命令>` 做这个对照：8.7 记过本机的坑 ——
 > MSYS 的 `env` 配相对路径的 Windows 可执行文件会**什么都不跑还回 0**，于是"没跑成"会被

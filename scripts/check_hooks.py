@@ -141,11 +141,13 @@ def _env_without_override() -> dict[str, str]:
 
 
 def _run(argv: list[str], cwd: Path, env: dict[str, str], timeout: int = 300) -> subprocess.CompletedProcess[str]:
-    """跑一条子命令。**超时不等于失败**：它折成内部返回码 124，由调用处记成 BLOCKED。
+    """跑一条子命令。**超时不等于失败**：它折成内部哨兵 `EXIT_TIMEOUT`（-9999），由调用处记成 BLOCKED。
 
     上一轮这里不接 `TimeoutExpired`，于是"钩子在新机器上下载远程 env 卡住"会变成一条裸
     traceback（Python 自己 exit 1），而 1 在本脚本的口径里是"门禁坏了" —— 把"没跑到结论"
-    报成"红"正是本仓反复抓的那类假账。
+    报成"红"正是本仓反复抓的那类假账。哨兵**不是 124**：124 是 GNU timeout 的码，真实子进程
+    原样回 124 就会被洗成"没跑到结论"，`EXIT_TIMEOUT` 的定义处写了为什么那个值任何平台都发不出来
+    （退出码落在 0..255；被信号打死时 Python 给的是 -信号号，信号号 ≤ 64）。
     """
     try:
         return subprocess.run(
