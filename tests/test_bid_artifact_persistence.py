@@ -298,7 +298,10 @@ async def test_each_kind_round_trips_through_the_database(isolated_settings, kin
         rows, total = await list_artifacts(session, kind=kind, project_id=PROJECT)
         assert total == 1 and len(rows) == 1
 
-    async with get_container().database().session() as session:
+    # 删除是**写**，必须走 transaction()：服务层只 flush 不 commit（提交权属于调用方的事务
+    # 边界，与 finding_service 同规），放进 session() 里会在上下文退出时被回滚，
+    # 那么"删掉了"这条断言测的就是回滚而不是删除。
+    async with get_container().database().transaction() as session:
         deleted = await delete_artifact(session, kind=kind, ref_id=ref)
     assert deleted == 1
 
@@ -316,7 +319,7 @@ async def test_delete_artifact_removes_only_the_named_row(isolated_settings) -> 
         await save_artifact(session, kind="report", ref_id=keep, title="留下", payload={"k": 1})
         await save_artifact(session, kind="report", ref_id=drop, title="删掉", payload={"k": 2})
 
-    async with get_container().database().session() as session:
+    async with get_container().database().transaction() as session:
         assert await delete_artifact(session, kind="report", ref_id=drop) == 1
         # 再删一次是 0，不是异常：端点要靠这个数区分"删掉了"和"本来就没有"
         assert await delete_artifact(session, kind="report", ref_id=drop) == 0
