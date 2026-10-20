@@ -660,7 +660,8 @@ git config --local --get core.hooksPath          # 期望 .githooks
   * 索引**忙**时（每个人提交之前的正常形状）：`live-fire` 记 `SKIP(busy-index)`，于是过去确实只剩
     `BLOCKED interpreter` ⇒ exit 3 ⇒ 自我签发绕过许可 —— 这一格现在被摘出授权集合，同一形状给
     `FIXABLE` ⇒ **exit 1 / `GATE NOT RUNNABLE HERE`**。
-  分界（R33(c)）：**"这台机器没有 git / 没有 sh / 模块装不出来 / 探测超时"才授权 `--no-verify`；
+  分界（R33(c)）：**"这台机器没有 git / 没有 sh / 模块装不出来 / 探测超时"才授权 `--no-verify`
+  退出码排序见 10.4 开头（FAIL > BLOCKED(授权类) > FIXABLE）：一条被 FAIL/FIXABLE 占码的运行如果同时含授权类 BLOCKED，结论行会照 10.4 把它们念出来并要求**控制器裁定**，不再由退出码替它们闭嘴。；
   "这个位置没人建 venv" 不授权** —— 后者两条命令就能自己补上，把它算成机器缺失等于让
   "没人跑过 pip install" 变成绕过许可证。授权清单见 10.4。
 * 设了 `core.hooksPath` 之后，`.git/hooks/pre-commit`（`pre-commit install` 生成的那一份）就
@@ -696,7 +697,7 @@ git config --local --get core.hooksPath          # 期望 .githooks
 .venv/Scripts/python.exe -X utf8 scripts/check_hooks.py
 ```
 
-退出码与 9.2 同口径（0/1/2/3，**BLOCKED 绝不冒充绿灯**）：`0` = 门禁装着且跑得动；
+退出码用同一组数字（0/1/2/3），但**语义不与 9.2 等同**，别照 `ci_local` 那张表来读它：9.2 的 `1` 只有「至少一条阻断性 FAIL」一种含义，而本脚本的 `1` 现在还包含 `FIXABLE`，且优先级是 **FAIL > BLOCKED(授权类) > FIXABLE > 全绿**（评审残留：让「这个位置没建 venv」这种本地琐事盖住「这台机器真的缺东西」，等于悄悄改了下面 10.4 那张声明不许往任一方向改的清单）。`0` = 门禁装着且跑得动；
 `1` = 有 FAIL **或有 FIXABLE(本地可修)** —— 前者是没设 `core.hooksPath`、包装没入库或索引模式不是
 100755、包装字节坏了、`eol` 不是 lf、包装实弹跑出来是 `FatalError`/非零、守卫自己给不出结论；
 后者是**这个位置少一次本地安装**（没有 venv 解释器、或 venv 里没装 `pre_commit` 而 pip 用得上）。
@@ -795,6 +796,8 @@ PROBE_COMMIT_EXIT=1        # 提交没有发生，HEAD 未移动
 `.superpowers/sdd/2026-10-20-phase3-landing-readiness/task-3-report.md`。
 
 ### 10.6 什么会挡你：按文件说（2026-10-21 修复轮 2 重测）
+
+本节所有具体数字（130 / 31 / 158 / 805 / 11 个点名文件，以及"ruff 现在挡 0 个文件"）都是 **2026-10-21 这一棵树的快照**，不是永久属性：任何一次把空白/行尾清掉的提交都会让它们变小。重测就是本节末尾那条只读命令；引用这些数字时把日期一起带走。
 
 先分开两件事：`--all-files` 是**存量体检**，钩子（`hook-impl`）是**逐提交、逐暂存文件**的判据。
 本节只管后者 —— "我这次提交会不会被挡"。
