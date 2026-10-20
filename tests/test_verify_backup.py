@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
@@ -34,18 +35,27 @@ REPO = Path(__file__).resolve().parents[1]
 VERIFY_SCRIPT = REPO / "scripts" / "verify_backup.py"
 
 
-def _sha(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 @pytest.fixture(scope="module")
 def vb():
-    """按文件路径加载被测脚本（scripts/ 不是包）。"""
+    """按文件路径加载被测脚本（scripts/ 不是包）。
+
+    必须先登记进 sys.modules 再 exec —— 与 test_scripts_importable._load_script 同一个坑：
+    `@dataclass(frozen=True)` 的注解解析要 sys.modules[cls.__module__]，不登记会在
+    exec_module 里抛无关的 AttributeError（本机实测踩过）。
+    """
     spec = importlib.util.spec_from_file_location("verify_backup_under_test", VERIFY_SCRIPT)
     assert spec is not None and spec.loader is not None, f"加载不到 {VERIFY_SCRIPT}"
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    sys.modules["verify_backup_under_test"] = module
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.modules.pop("verify_backup_under_test", None)
     return module
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 def _make_backup(
@@ -179,7 +189,7 @@ def test_nas_unreachable_is_blocked_with_prerequisite(runner, tmp_path: Path) ->
 
     code, out = runner(root, missing_mount)
     assert code == 3, out
-    assert "FAIL" not in out
+    assert not any(line.startswith("FAIL") for line in out.splitlines()), out
     assert "BLOCKED" in out
     assert "nas_third_copy" in out
     assert "net use" in out  # 缺的前置：挂载命令占位
@@ -221,6 +231,7 @@ def test_manifest_format_variants_parse(vb) -> None:
 def test_end_to_end_with_crlf_note_manifest(runner, tmp_path: Path) -> None:
     """真实格式（双空格+括注+CRLF）端到端也得绿，而不是把每条都报成"文件缺失"。"""
     root = tmp_path / "backup"
+    root.mkdir(parents=True)
     files = {"bundle.tar": b"payload"}
     lines = [f"{_sha(files['bundle.tar'])}  bundle.tar (post-scrub)"]
     for name, payload in files.items():

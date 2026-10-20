@@ -1,0 +1,429 @@
+#!/usr/bin/env python
+"""一条命令把"有备份"从"我记得拷过"变成机器可校验（Phase 3 Task 6 / KNOWN_GAPS N22）.
+
+为什么存在：备份口径（工作树 → C: → NAS 第三副本）定了，但没有任何东西能回答
+"C:/Users/admin/backups/audit-2026-10-17/ 里的字节还是当时的字节吗"。本脚本对一份
+备份目录逐档校验 `SHA256SUMS.txt`，并把 NAS 第三副本如实报成 PASS/FAIL/BLOCKED。
+
+清单行格式**按真实备份里那份来定**（写本脚本前实测 `head -3` 的结论，不是猜的）：
+
+    4194fe19…f53bc75  all-refs-final.bundle (post-scrub)<CRLF>
+
+即 `<sha256><两个空格><相对路径><可选的 " (括注)">`，行尾 CRLF，路径相对清单所在根目录。
+解析规则：接受文本模式（双空格）与二进制模式（`<hash> *<path>`）两种分隔符；尾部
+` (…)` 拆成括注字段；CRLF/LF 都吃。若拆分后路径在磁盘上不存在而"路径 (括注)"全名存在，
+回退用全名 —— 防把真实文件名里的括号误当括注后假红。
+
+判据（每条都在 tests/test_verify_backup.py 里有对应用例）：
+    * 缺 `SHA256SUMS.txt` 是 **FAIL，不是跳过** —— 验不了的备份不是备过的备份；
+    * 磁盘上有、清单里没有 → FAIL（"备份只备了一半"的形状，真实目录今天正是如此：
+      一份 12 项的目录清单只有 1 行）；
+    * 清单里有、磁盘上没有 → FAIL；逐字节不符 → FAIL 并点名文件；
+    * NAS 第三副本目录不存在 → **BLOCKED 并写明缺什么**（挂载命令只写占位形式，
+      口令绝不进输出、绝不进仓库）；可达则对清单逐项重算哈希，缺文件/不符 → FAIL；
+    * 台账自检：声明过的行必须逐条出现在输出里，某项从账上消失 = FAIL/BLOCKED 行，
+      绝不静默 —— 沿用 `scripts/prove_pg_readiness.py` 的 check_ledger_complete 模式
+      （只借形状，不 import、不改那个文件）。
+
+安全边界：本脚本**只读**。绝不写目标目录、绝不打印任何文件内容（`pre-scrub-dotenv`、
+`pre-scrub-secret_key` 这类文件只按哈希校验、按名字出现）。哈希流式分块（4 MiB），
+633 MB 的 bundle 也不整读进内存。NAS 可达性只按 `Path.exists()` 判定 —— 本机
+`net use` 输出是 GBK 会乱码，**绝不**按它的中文文本判定。
+
+退出码（与 prove_pg_readiness / ci_local 同口径，但只有三态）：
+
+    0 = 全部 PASS（含台账自检）
+    1 = 至少一项 FAIL —— 备份完整性不成立，不得宣称"已备份"
+    3 = 没有 FAIL 但有 BLOCKED（今天 NAS 未挂载就是这一态）—— 这不是绿灯
+
+重要限定：**PASS 证明的是"这份快照的内容与清单一致"，不是"存在新鲜的备份"。**
+清单本身是哪天生成的、快照之后又发生了什么，本脚本不回答（台账里写明为 KNOWN_GAPS）。
+
+    .venv/Scripts/python.exe -X utf8 scripts/verify_backup.py \
+        --root /c/Users/admin/backups/audit-2026-10-17 [--nas-dir Z:/audit-2026-10-17]
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+EXIT_ALL_PASS = 0
+EXIT_FAIL = 1
+EXIT_BLOCKED = 3
+
+MANIFEST_NAME = "SHA256SUMS.txt"
+CHUNK_BYTES = 4 * 1024 * 1024
+
+LEDGER_CHECK_NAME = "check_ledger_complete(项数不许变少)"
+PRE_CHECKS = ("root_dir_exists", "manifest_present", "manifest_parse")
+NAS_CHECK_NAME = "nas_third_copy"
+
+_BINARY_RE = re.compile(r"^([0-9a-fA-F]{64}) \*(.+)$")
+_TEXT_RE = re.compile(r"^([0-9a-fA-F]{64})  (.+)$")
+_NOTE_RE = re.compile(r"^(.*?)\s+\(([^()]*)\)$")
+
+
+@dataclass(frozen=True)
+class ManifestEntry:
+    """一行清单：hexdigest（小写）、相对路径（posix 分隔符）、尾部括注（可为空）。"""
+
+    digest: str
+    path: str
+    note: str
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    status: str  # "PASS" | "FAIL" | "BLOCKED"
+    message: str
+
+
+def parse_manifest(text: str) -> list[ManifestEntry]:
+    """把 `SHA256SUMS.txt` 的文本解析成条目；无法解析的行直接跳过（由 manifest_parse 判红）。
+
+    支持：文本模式 `<hash>  <path>`、二进制模式 `<hash> *<path>`、尾部 ` (括注)`、
+    CRLF/LF、Windows 反斜杠路径（归一为 posix）。
+    """
+    entries: list[ManifestEntry] = []
+    for raw in text.splitlines():
+        line = raw.strip("\r\n").rstrip()
+        if not line.strip():
+            continue
+        digest: str | None = None
+        rest: str | None = None
+        binary = _BINARY_RE.match(line)
+        if binary:
+            digest, rest = binary.group(1), binary.group(2)
+        else:
+            textm = _TEXT_RE.match(line)
+            if textm:
+                digest, rest = textm.group(1), textm.group(2)
+        if digest is None or rest is None:
+            continue
+        note = ""
+        note_match = _NOTE_RE.match(rest)
+        if note_match:
+            rest, note = note_match.group(1), note_match.group(2)
+        entries.append(ManifestEntry(digest.lower(), rest.replace("\\", "/"), note))
+    return entries
+
+
+def unparsed_lines(text: str) -> list[str]:
+    """返回无法按两种模式解析的非空行 —— 半截清单比没清单更危险，必须显式判红。"""
+    bad: list[str] = []
+    for raw in text.splitlines():
+        line = raw.strip("\r\n").rstrip()
+        if not line.strip():
+            continue
+        if not (_BINARY_RE.match(line) or _TEXT_RE.match(line)):
+            bad.append(line)
+    return bad
+
+
+def sha256_of(path: Path) -> str:
+    """流式哈希，分块 4 MiB；633 MB 的 bundle 也不整读进内存。"""
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(CHUNK_BYTES), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _safe_rel(entry_path: str) -> str | None:
+    """清单路径必须留在 root 内：拒绝绝对路径、盘符与 `..` 逃逸。返回 posix 相对路径或 None。"""
+    if entry_path.startswith("/") or re.match(r"^[A-Za-z]:", entry_path):
+        return None
+    pure = PurePosixPath(entry_path)
+    if pure.is_absolute() or ".." in pure.parts:
+        return None
+    return pure.as_posix()
+
+
+def _unique_name(base: str, counts: dict[str, int]) -> str:
+    n = counts.get(base, 0)
+    counts[base] = n + 1
+    return base if n == 0 else f"{base}#{n}"
+
+
+def _check_entries(root: Path, entries: list[ManifestEntry]) -> tuple[list[Check], set[str]]:
+    """逐条对清单条目重算哈希。返回 (行列表, 已被清单覆盖的相对路径集合)。"""
+    checks: list[Check] = []
+    covered: set[str] = set()
+    counts: dict[str, int] = {}
+    for entry in entries:
+        rel = _safe_rel(entry.path)
+        name = _unique_name(f"sha256:{entry.path}", counts)
+        if rel is None:
+            checks.append(
+                Check(name, "FAIL", "清单路径越界（绝对路径/盘符/..）—— 拒绝校验，防清单把 root 外的文件冒充成备份")
+            )
+            continue
+        target = root / rel
+        covered_rel = rel
+        if not target.is_file() and entry.note:
+            fallback = root / f"{rel} ({entry.note})"
+            if fallback.is_file():
+                target = fallback
+                covered_rel = f"{rel} ({entry.note})"
+        if not target.is_file():
+            checks.append(
+                Check(name, "FAIL", f"清单有此条目、磁盘上没有对应文件：{rel} —— 清单比实物乐观，按未备份对待")
+            )
+            continue
+        covered.add(covered_rel)
+        try:
+            actual = sha256_of(target)
+        except OSError as exc:
+            checks.append(
+                Check(name, "FAIL", f"{rel} 读不了，无法校验（按未备份对待）：{type(exc).__name__}: {exc.strerror or exc}")
+            )
+            continue
+        if actual == entry.digest:
+            size = target.stat().st_size
+            checks.append(
+                Check(name, "PASS", f"{rel} 逐字节一致（sha256={actual[:16]}…，{size:,} 字节，流式分块校验）")
+            )
+        else:
+            checks.append(
+                Check(name, "FAIL", f"{rel} 内容不符：期望 {entry.digest}，实算 {actual} —— 哪怕只差一个字节也是这条")
+            )
+    return checks, covered
+
+
+def _check_unlisted(root: Path, covered: set[str]) -> list[Check]:
+    """磁盘上有、清单里没有的文件逐个 FAIL —— 防"备份只备了一半"。"""
+    checks: list[Check] = []
+    counts: dict[str, int] = {}
+    for path in sorted(root.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(root).as_posix()
+        if rel == MANIFEST_NAME or rel in covered:
+            continue
+        name = _unique_name(f"unlisted:{rel}", counts)
+        checks.append(
+            Check(
+                name,
+                "FAIL",
+                f"{rel} 在磁盘但不在清单 —— 内容未经任何校验（清单覆盖 {len(covered)} 项，"
+                "不含这一项 —— 备份只备了一半的形状）",
+            )
+        )
+    return checks
+
+
+def _check_nas(nas_dir: Path, entries: list[ManifestEntry], manifest_usable: bool, root: Path) -> Check:
+    """第三副本：不可达 BLOCKED（点名缺什么），可达则对清单逐项重算哈希。"""
+    try:
+        exists = nas_dir.exists()
+    except OSError as exc:  # 盘符不存在一类的-winerror 也会被 Path.exists 吞成 False，这里兜住真异常
+        return Check(NAS_CHECK_NAME, "BLOCKED", f"探测 {nas_dir} 本身出错（{exc}）—— 按不可达处理")
+    if not exists:
+        mount_hint = (
+            f"缺的前置：NAS 未挂载（判定只按路径存在性，不按 `net use` 的 GBK 文本）。"
+            f"挂载命令（占位，口令绝不入库/入输出）：net use Z: \\\\\\\\NAS-HOST\\\\audit-backup "
+            f"/user:<账号> <口令：当场输入，不落任何文件>；挂好后加 --nas-dir Z:/{root.name} 重跑"
+        )
+        return Check(NAS_CHECK_NAME, "BLOCKED", f"第三副本目录不存在：{nas_dir} —— {mount_hint}")
+    if not nas_dir.is_dir():
+        return Check(NAS_CHECK_NAME, "FAIL", f"{nas_dir} 存在但不是目录 —— 第三副本不成立")
+    if not manifest_usable or not entries:
+        return Check(
+            NAS_CHECK_NAME,
+            "BLOCKED",
+            f"NAS 路径 {nas_dir} 可达，但清单不可用（0 条目可比）—— 第三副本无从比对，先修 root 侧",
+        )
+    missing: list[str] = []
+    mismatched: list[str] = []
+    unreadable: list[str] = []
+    for entry in entries:
+        rel = _safe_rel(entry.path)
+        if rel is None:
+            missing.append(entry.path)
+            continue
+        target = nas_dir / rel
+        if not target.is_file() and entry.note and (nas_dir / f"{rel} ({entry.note})").is_file():
+            target = nas_dir / f"{rel} ({entry.note})"
+        if not target.is_file():
+            missing.append(rel)
+            continue
+        try:
+            actual = sha256_of(target)
+        except OSError:
+            unreadable.append(rel)
+            continue
+        if actual != entry.digest:
+            mismatched.append(rel)
+    if not missing and not mismatched and not unreadable:
+        return Check(
+            NAS_CHECK_NAME,
+            "PASS",
+            f"{len(entries)} 项在 {nas_dir} 逐一存在且哈希一致（第三副本成立）",
+        )
+    parts = []
+    for label, items in (("缺失", missing), ("不符", mismatched), ("读不了", unreadable)):
+        if items:
+            shown = "、".join(items[:5]) + ("…" if len(items) > 5 else "")
+            parts.append(f"{label} {len(items)} 项（{shown}）")
+    return Check(
+        NAS_CHECK_NAME,
+        "FAIL",
+        f"NAS 可达但第三副本不完整/损坏：{'；'.join(parts)} —— "
+        "「能摸到挂载点」不等于「副本在」，只有逐字节一致才许说已备份",
+    )
+
+
+def _collect(root: Path, nas_dir: Path) -> tuple[list[Check], tuple[str, ...]]:
+    """跑全部校验，同时登记声明名（供台账自检核对，模式来自 prove_pg_readiness）。"""
+    declared: list[str] = list(PRE_CHECKS)
+    checks: list[Check] = []
+
+    if not root.is_dir():
+        checks.append(Check("root_dir_exists", "FAIL", f"--root 不是可读目录：{root}"))
+        checks.append(Check("manifest_present", "FAIL", f"root 都不存在，谈不上 {MANIFEST_NAME}"))
+        checks.append(Check("manifest_parse", "FAIL", "清单无从解析（root 不存在）"))
+        declared.append(NAS_CHECK_NAME)
+        checks.append(_check_nas(nas_dir, [], False, root))
+        return checks, tuple(declared)
+    checks.append(Check("root_dir_exists", "PASS", f"{root}"))
+
+    manifest_path = root / MANIFEST_NAME
+    raw_text = ""
+    manifest_read_ok = False
+    if manifest_path.is_file():
+        try:
+            raw_text = manifest_path.read_text(encoding="utf-8", errors="replace")
+            manifest_read_ok = True
+            checks.append(Check("manifest_present", "PASS", f"清单在位：{manifest_path}"))
+        except OSError as exc:
+            checks.append(Check("manifest_present", "FAIL", f"{MANIFEST_NAME} 读不了：{type(exc).__name__}: {exc.strerror or exc}"))
+    else:
+        checks.append(
+            Check("manifest_present", "FAIL",
+                  f"{MANIFEST_NAME} 不存在 —— 缺清单判 FAIL 而不是跳过：验不了的备份不是备过的备份")
+        )
+
+    entries: list[ManifestEntry] = []
+    if manifest_read_ok:
+        bad = unparsed_lines(raw_text)
+        entries = parse_manifest(raw_text)
+        if bad:
+            checks.append(
+                Check("manifest_parse", "FAIL",
+                      f"{len(bad)} 行无法解析（半截清单比没清单更危险），首例：{bad[0]!r}")
+            )
+        else:
+            checks.append(Check("manifest_parse", "PASS", f"{len(entries)} 行全部可解析（文本/二进制/括注/CRLF 口径见脚本头）"))
+    else:
+        checks.append(Check("manifest_parse", "FAIL", "清单缺失或读不了，无从解析"))
+
+    entry_checks, covered = _check_entries(root, entries)
+    declared.extend(c.name for c in entry_checks)
+    checks.extend(entry_checks)
+
+    unlisted_checks = _check_unlisted(root, covered)
+    declared.extend(c.name for c in unlisted_checks)
+    checks.extend(unlisted_checks)
+
+    declared.append(NAS_CHECK_NAME)
+    checks.append(_check_nas(nas_dir, entries, manifest_read_ok, root))
+    return checks, tuple(declared)
+
+
+def _assemble_ledger(
+    checks: list[Check], declared: tuple[str, ...]
+) -> tuple[list[Check], list[str], list[str], list[str]]:
+    """声明==实发的核对：没跑到的显式补 BLOCKED 行，重复/未登记留在输出里判红。
+
+    沿用 prove_pg_readiness 的 check_ledger_complete 模式（只借形状不 import）：
+    某一项若从账上**消失**，小计会跟着变少 —— 那正是"静默不在"的形状，必须成为
+    一条 FAIL/BLOCKED 行，绝不许用沉默代替。
+    """
+    first: dict[str, Check] = {}
+    repeated: list[Check] = []
+    for item in checks:
+        if item.name in first:
+            repeated.append(item)
+        else:
+            first[item.name] = item
+    missing = [n for n in declared if n != LEDGER_CHECK_NAME and n not in first]
+    extra = sorted(n for n in first if n not in declared)
+    for name in missing:
+        first[name] = Check(
+            name,
+            "BLOCKED",
+            "本轮没跑到：所在检查组在它之前就被打断（这种项以前会直接从清单上消失、"
+            f"小计跟着变少）。现在显式铺成 BLOCKED，真因见同组 FAIL 项与 {LEDGER_CHECK_NAME}。",
+        )
+    ordered = [first[n] for n in declared if n != LEDGER_CHECK_NAME and n in first]
+    return (
+        ordered + [first[n] for n in extra] + repeated,
+        missing,
+        sorted({c.name for c in repeated}),
+        extra,
+    )
+
+
+def _exit_code(counts: dict[str, int]) -> int:
+    if counts["FAIL"] > 0:
+        return EXIT_FAIL
+    if counts["BLOCKED"] > 0:
+        return EXIT_BLOCKED
+    return EXIT_ALL_PASS
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="verify_backup.py",
+        description="对一份备份目录逐档校验 SHA256SUMS.txt，并如实报告 NAS 第三副本（只读）",
+    )
+    parser.add_argument("--root", required=True, type=Path, help="备份目录（本脚本对其只读）")
+    parser.add_argument(
+        "--nas-dir",
+        type=Path,
+        default=None,
+        help=f"NAS 上第三副本所在目录；缺省探测占位挂载点 Z:/<备份集名>（{NAS_CHECK_NAME} 行会写明挂载前置）",
+    )
+    args = parser.parse_args(argv)
+    root: Path = args.root
+    nas_dir: Path = args.nas_dir if args.nas_dir is not None else Path(f"Z:/{root.name}")
+
+    checks, declared = _collect(root, nas_dir)
+    full, missing, duplicated, extra = _assemble_ledger(checks, declared)
+    ledger_ok = not missing and not duplicated and not extra
+    ledger_detail = (
+        f"声明 {len(declared)} 项（含本项），逐条出现且各出现一次。"
+        if ledger_ok
+        else f"声明 {len(declared)} 项：没跑到 {len(missing)} 项 {missing or ''}；"
+        f"重复 {len(duplicated)} 项 {duplicated or ''}；未登记 {len(extra)} 项 {extra or ''}"
+    )
+    full.append(Check(LEDGER_CHECK_NAME, "PASS" if ledger_ok else "FAIL", ledger_detail))
+
+    print(f"# verify_backup（只读校验，绝不打印文件内容） root={root} nas={nas_dir}")
+    counts = {"PASS": 0, "FAIL": 0, "BLOCKED": 0}
+    for item in full:
+        counts[item.status] += 1
+        print(f"{item.status:<8}{item.name} —— {item.message}")
+
+    print(f"\n小计: PASS={counts['PASS']} FAIL={counts['FAIL']} BLOCKED={counts['BLOCKED']}")
+    code = _exit_code(counts)
+    if code == EXIT_FAIL:
+        print("结论: 有 FAIL —— 备份完整性不成立，禁止把这套东西说成「已备份」。逐条见上。")
+    elif code == EXIT_BLOCKED:
+        print("结论: 没有 FAIL，但有 BLOCKED —— 缺的前置已逐条写明（NAS 挂载），这不是绿灯。")
+    else:
+        print(
+            "结论: 全部 PASS —— 清单与磁盘/第三副本逐字节一致。"
+            "注意：这证明的是**本快照的内容完整性**，不证明存在新鲜备份；快照之后发生的事本脚本不回答。"
+        )
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

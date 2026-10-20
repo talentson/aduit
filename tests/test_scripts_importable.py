@@ -13,9 +13,10 @@ ruff 的 F821 只查静态未定义名、compileall 只查语法，二者都抓�
 `importlib` 从文件路径加载，断言**导入本身成功**。
 
 判据刻意停在 import 级：它证明"这个模块自己的 import 能解析"，且不触碰任何数据库。
-清单里五个文件的模块层只有 import / 常量 / `os.environ.setdefault` / `sys.path.insert`
+清单里每个文件的模块层只有 import / 常量 / `os.environ.setdefault` / `sys.path.insert`
 加一句纯内存的 `_validate_registry()` 自证（ci_local.py），没有任何一处真跑子进程或连库 ——
-逐条用 AST 复核过（见 `test_scripts_have_no_module_level_side_effect`）。所以 import 级判据
+（第 6 项 verify_backup.py 是 Phase 3 Task 6 加的：模块层只有 import/常量/dataclass/函数定义，
+逐条同样受下面那条 AST 判据约束。）逐条用 AST 复核过（见 `test_scripts_have_no_module_level_side_effect`）。所以 import 级判据
 足以抓到今天这个 ImportError，同时对 CI 便宜、对 `data/audit.db` 零风险（N71 哨兵不受扰）。
 
 失败一律判 **red**，不用 `pytest.skip` 兜底：清单里一个文件不存在就是回归，必须响亮。
@@ -40,12 +41,15 @@ SCRIPTS_DIR = REPO_ROOT / "scripts"
 #   prove_pg_readiness.py    —— PG 就绪判据脚本（DEPLOYMENT / OPERATIONS 记录的入口）
 #   check_hooks.py           —— 提交门禁"静默不在"的唯一探测器（N18/N88，运维 attests GATE ACTIVE）
 #   verify_audit_chain.py    —— 审计链校验脚本（docs 记录的取证入口）
+#   verify_backup.py         —— 备份可验证性的唯一判据（Phase 3 Task 6 / N22，OPERATIONS §11 记录的
+#                                运维入口；模块层只有 import/常量/函数定义，不破坏本文件的副作用判据）
 IN_SERVICE_SCRIPTS = [
     "ci_local.py",
     "prove_migration_paths.py",
     "prove_pg_readiness.py",
     "check_hooks.py",
     "verify_audit_chain.py",
+    "verify_backup.py",
 ]
 
 
