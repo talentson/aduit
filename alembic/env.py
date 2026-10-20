@@ -16,7 +16,10 @@ from sqlalchemy.ext.asyncio import create_async_engine
 # 单 `import app.models` 也注册不上，必须逐个模块导入。
 # Phase 1 Task 3 的 audit_models（audit_findings）同理，必须在这里显式导入
 # 才会进迁移元数据（R2）；Task 4 的 audit_events 在同一个模块里，一并被覆盖。
+# Phase 2 Task 5A 的 bid_models（bid_review_artifacts）同理：不 import 就 autogenerate
+# 不到这张表，`alembic check` 还会把"库里有、模型没有"当成反向漂移。
 import app.infrastructure.audit_models  # noqa: F401  (audit_findings / audit_events)
+import app.infrastructure.bid_models  # noqa: F401  (bid_review_artifacts)
 import app.infrastructure.models  # noqa: F401  (users/projects/... 共 11 张表)
 import app.models.feedback  # noqa: F401  (feedbacks)
 import app.models.survey  # noqa: F401  (nps_surveys)
