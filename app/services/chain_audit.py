@@ -269,6 +269,22 @@ async def acquire_chain_write_lock(session: AsyncSession) -> None:
     且本函数的 no-op 不是推理 —— `_write_lock()` 之外还有
     `tests/test_chain_concurrency.py::test_concurrent_chain_writes_verify_ok_on_sqlite`
     在跑同支 8 路并发脚本。
+
+    **这把锁在今天的代码形状下不是唯一的串行化来源，这是实测出来的**（一次性 PG 库
+    `audit_6b_mig`，8 路 `asyncio.gather`，每路自己的事务与连接）：把它换成 no-op 之后
+    仍然得到 `seqs=[1..8]`、`verify_chain ok=True`。原因是第 2 步那条
+    `UPDATE audit_seq_counter … RETURNING` 会在计数器行上持有**行锁直到提交**，
+    而它正好排在"读 `seq-1` 与 INSERT"之前 —— 于是它顺带把整段也串行了。
+    那为什么还要留这把 advisory lock：
+      1. 不变量要**写在一句一眼能读懂的话里**，而不是藏在"UPDATE 恰好先于 SELECT 执行、
+         且 RETURNING 的行锁语义不变、且没人把计数器改成别的形状"这三层巧合里；
+      2. 它保护的是**不走计数器的写链路径**（DBA 手工补行、将来任何直接 INSERT
+         `audit_events` 的代码），行锁对后者一文不值；
+      3. 范围可测：holder 事务未提交时第二条连接 `pg_try_advisory_xact_lock(key)` 返回
+         `False`、`pg_locks` 里有 1 条 `locktype='advisory' … objsubid=1`（事务级），
+         提交后两者翻回 `True` / 0 —— 由
+         `tests/test_chain_concurrency.py::test_advisory_xact_lock_covers_the_previous_row_read_on_pg`
+         钉住。行锁没有这种"范围可断言"的性质。
     """
     if _dialect_name(session) == "postgresql":
         # key 是模块常量、不是拼接进来的外部输入，所以照 `alembic/env.py:81` 的写法
@@ -402,10 +418,15 @@ async def _prev_hash_for(session: AsyncSession, seq: int) -> str:
     伪造。后果比红灯更糟：这条链从这一刻起永远验不过，真出篡改时也没有基线可对比，
     证据属性已经没了。
 
-    根治不是"再宽容一点"，而是把"读 seq-1 + 写本行"这一对动作放进数据库级的串行化里：
-    PG 用 `pg_advisory_lock`（本仓库已有先例：`alembic/env.py:79`）或 `SELECT … FOR UPDATE`
-    锁住前驱行；SQLite 侧今天由单写锁天然串行化，所以只是推理、没有实测（本机无 PG 实例）。
-    这条账挂在 docs/KNOWN_GAPS.md **N46**，PG 上线前必须先解决。
+    根治不是"再宽容一点"，而是把"读 seq-1 + 写本行"这一对动作放进数据库级的串行化里 ——
+    **这一条已经在 Phase 2 Task 6B 落地并实测过**（PG 17.11 一次性库，8 路并发各自事务/连接）：
+    `next_event_seq()` 在读 `prev_hash` 之前先拿 `pg_advisory_xact_lock`（事务级，覆盖到提交），
+    号由同一事务里的 `audit_seq_counter` 发。改后 `test_concurrent_chain_writes_verify_ok_on_pg`
+    给出 `seqs=[1..8]`、每行 prev_hash 都接得上、`verify_chain ok=True`；
+    本函数的"前驱不在库里"告警在并发场景里**不再可能**被触发 —— 现在它只剩第 1 种含义：
+    那一行被删过。上面第 2 种的成因仍然写在这里，因为它是这段代码为什么长成这样的那笔账
+    （改前的实测形状：`seqs=[1,2,4]` + 本告警 + 空串已提交，见 docs/KNOWN_GAPS.md **N46**
+    与 task-6b-report.md 工作项 1/3）。
     """
     if seq <= 1:
         return ""
@@ -438,33 +459,46 @@ async def verify_chain(session: AsyncSession, secret: str | None = None) -> Chai
     seq 空洞 = 断链（修复轮 FIX-C）。以前这里对不连续是"宽容"的（`expected_prev` 直接
     退化成空串），于是"删掉最新一行、应用接着往下写"能把最近一段轨迹换掉而整条链仍然
     `ok=True`（评审篡改矩阵第 11 场景）：`seq` 是普通 rowid 时那个号会被下一条复用。
-    现在 `seq` 是真 AUTOINCREMENT，`verify_chain` 见洞就报断，`broken_at` 指向**前驱
-    缺失的那一行**（洞在它前面）。
+    现在号由 `audit_seq_counter` 在同一事务里发（Task 6B），它只被 `+1`、`DELETE` 碰不到它，
+    `verify_chain` 见洞就报断，`broken_at` 指向**前驱缺失的那一行**（洞在它前面）。
 
-    链头规则（批 1 F1.2，与 FIX-C 是同一条性质的两半）：`seq` 由 AUTOINCREMENT 分配，
+    链头规则（批 1 F1.2，与 FIX-C 是同一条性质的两半）：`seq` 由事务内计数器分配，
     只会往前走，所以一条从没被删空过的链**必然从 seq=1 开始**。首行的 seq 大于 1 就报断
     （`reason="chain_head_not_first"`，`broken_at` 指向那个首行）—— 它补上了"整表删空后
-    重新写入"这个此前被误判成"只能靠外部锚点"的形状：本机 SQLite 实测删空不会清零
-    `sqlite_sequence`，重写的行是从下一个号开始的，因此链头自己就暴露了"前面的号用过"。
+    重新写入"这个此前被误判成"只能靠外部锚点"的形状：删空 `audit_events` 不会清零分配器
+    （SQLite 侧"删空不清零"是 Phase 1 终审在 `sqlite_sequence` 上实测的（wipe 后 regrow
+    首行 seq=7）；改后两个引擎都由 `audit_seq_counter` 记水位，PG 侧今天第一次实测到同一个
+    形状：写两条 → 整表删空 → 再写一条，库里只剩 `seq=3`，`verify_chain` 报
+    `ok=False / reason=chain_head_not_first / broken_at=3`
+    （`tests/test_chain_concurrency.py::test_wiping_rows_but_keeping_the_counter_is_a_reportable_chain_head_on_pg`）。
+    改前那种"SERIAL 把整张表清空也拨不回去"的形状也在同一批实验里取到过：`[5,6,8]`、`[9,10,…]`），
+    重写的行是从下一个号开始的，因此链头自己就暴露了"前面的号用过"。
     空表（0 行）不进这条规则，它由 `empty` 承载。
 
-    为什么这样不会造出"永久误报"——合法的空洞来源，逐个查过。SQLite 侧这些结论今天
-    **都由仓库里的用例守着**，不依赖任何机器本地的探针（批 1 F2.3：这里原先引用的是
+    为什么这样不会造出"永久误报"——合法的空洞来源，逐个查过。这些结论**两个引擎都由仓库里
+    的用例守着**（改之前只有 SQLite 侧有，PG 侧全是推理），不依赖任何机器本地的探针
+    （批 1 F2.3：这里原先引用的是
     写这份实现时放在本机 scratch 目录的一个脚本路径，它不在仓库里、别人复查不到，
     所以把"证据"换成能被重跑的那一条）：
 
-      * **回滚掉的 INSERT 不吃 seq**：`sqlite_sequence` 和普通数据一样是事务性的，
-        整笔事务回滚、或 FIX-A 那种审计 SAVEPOINT 回滚，计数器一起退回去，下一条
-        复用同一个号 → 没有洞（由
+      * **回滚掉的 INSERT 不吃 seq**：号是 `audit_seq_counter` 那一行上的 `+1`，
+        它和普通数据一样是事务性的，整笔事务回滚、或 FIX-A 那种审计 SAVEPOINT 回滚，
+        计数器一起退回去，下一条复用同一个号 → 没有洞（由
         `tests/test_audit_chain.py::test_request_rollback_takes_the_audit_row_and_leaves_no_seq_gap`
-        钉住：先回滚一次审计写，随后写两行必须正好是 `[1, 2]`）。
+        钉住：先回滚一次审计写，随后写两行必须正好是 `[1, 2]`；两个引擎各一条同形状脚本在
+        `tests/test_chain_concurrency.py`，PG 侧那条就是 Task 6B 改前的红）。
+        改之前这条只对 SQLite 成立（`sqlite_sequence` 恰好也是事务性的），
+        PG 的 SERIAL 反过来 —— 那正是 N46 的账本体。
       * **失败/中断的请求**：登录留痕与业务写同事务，请求回滚 → 留痕也回滚 → 同样不吃号
         （同上那条用例，另有 `::test_failed_audit_savepoint_leaves_no_half_written_event`
         证明回滚后库里一行都不剩）。
       * **`SQLITE_BUSY` 之类写失败**：整批 INSERT 回滚 → 不产生洞
         （`::test_flush_waits_the_engine_busy_timeout_when_the_write_lock_is_held`，挂 slow）。
-      * `AUTOINCREMENT` 本身是真的（不是普通 rowid 会被复用）：
-        `::test_seq_column_is_real_autoincrement_on_sqlite` 直接读 DDL 断言。
+      * 分配器不是"取当前最大值 +1"那种会被复用出去的 rowid：
+        `::test_seq_column_is_real_autoincrement_on_sqlite` 直接读两个引擎的 DDL 断言形状
+        （SQLite 侧 AUTOINCREMENT 仍在、PG 侧无 SERIAL/nextval），
+        `tests/test_chain_concurrency.py::test_next_event_seq_creates_its_own_counter_row`
+        再从库里读那张表的 `value` 确号确实是它发的。
       * 唯一的"非人为"来源是**有人绕过应用直接 `DELETE`**，那正是要报的东西。
       * **整表删空之后重新写入不是合法形状，本规则现在就抓得住它**（批 1 F1.2 更正）：
         这里原先写的是"不带 WHERE 的 `DELETE FROM audit_events` 会走 SQLite 的 truncate
@@ -478,14 +512,16 @@ async def verify_chain(session: AsyncSession, secret: str | None = None) -> Chai
         真的被清零并重写成一条从 1 开始的链，仍然是本规则看不见的（那才需要 N47(a) 的
         外部锚点）。残余局限与这条更正都记在 docs/KNOWN_GAPS.md **N47(a)**。
 
-    PostgreSQL 侧**只有推理、没有实测**（本机无 PG 实例，见 task-4-report.md 未验证项）：
-    `serial`/identity 分配出的号同样只增不减，所以"洞 = 有行被删掉"这条推理成立。但 PG
-    上有一条 SQLite 没有的合法来源：**回滚掉的事务照样消耗 identity 号**（这是
-    identity/serial 的定义行为，不随事务回滚而回收）。也就是说，只要有一条留痕写在
-    了后来回滚的事务里，PG 上就会留下一个不是删除造成的洞，本规则会把它报成断链。
-    这条差异和它需要的处置（写留痕要么用 advisory lock + 独立事务、要么接受洞并改用
-    外部锚点判定）已经记在 docs/KNOWN_GAPS.md 的 N46 里，**PG 上线前必须先解决**；
-    这里不把检查按方言放宽，因为"放宽后就没证据了"和"误报"同样糟。
+    PostgreSQL 侧**已经在真 PG 17.11 上实测过**（Phase 2 Task 6B，一次性库；改前的原文输出
+    在 task-6b-report.md 工作项 1，改后在 工作项 2/3）：`serial` 发出的号确实不随回滚回收，
+    所以改前"回滚掉一条留痕"在这里会造出一个**不是删除造成**的洞，本规则把它报成断链，
+    而且是永久报不回来的那种（6A 与本任务各测到一次：`seqs=[1,2,4]`；`DELETE` 清表之后
+    重新写入仍然从旧水位继续，实测 `[5,6,8]` / `[9,10,…]`）。
+    现在号由 `audit_seq_counter` 在同一事务里发（`next_event_seq()`），那次 +1 跟着事务一起
+    回滚，于是"洞 == 有行被删掉"这条推理在两个引擎上都成立 —— 本规则**没有**按方言放宽过分
+    （"放宽后就没证据了"和"误报"同样糟），PG 侧的误报是靠让空洞不再可能被合法制造出来的方式
+    消掉的，实测：同一支四步脚本在 PG 上给出 `seqs=[1,2,3]` 且 `ok=True`。
+    删中间一行仍然报断（实测：`[1,3,4]` → `ok=False / broken_at=3 / reason=seq_gap`）。
 
     换密钥 ≠ 篡改（修复轮 FIX-D）：`settings.secret_key` 在 `data/.secret_key` 缺失时
     会自动重新生成（`app/core/config.py`），所以"密钥和写入时不是同一个"是常规运维事件。
@@ -505,7 +541,7 @@ async def verify_chain(session: AsyncSession, secret: str | None = None) -> Chai
     continuity_ok = True          # seq 连续 + 每行 prev_hash 都接得上前一行
     last_seq: int | None = None
     last_hash = ""
-    # 链头规则（批 1 F1.2）：AUTOINCREMENT 分配的号只会往前走，所以一条**没有被删空过**
+    # 链头规则（批 1 F1.2）：分配器（audit_seq_counter）发的号只会往前走，所以一条**没有被删空过**
     # 的链必然从 seq=1 开始。首行不是 1 = 前面那些号已经被用过、而那些行现在不在表里，
     # 正是"整表删空后重新写入"留下的形状（本机 SQLite 实测计数器不会被清零，见上面
     # docstring 的更正）。空表不进这里：`total=0` 由 `empty` 承载，不是断链。

@@ -44,7 +44,13 @@ from app.core.config import Settings
 from app.core.container import get_container
 from app.infrastructure.audit_models import AuditEvent
 from app.infrastructure.database import Base, Database
-from app.services.chain_audit import ChainAuditLogger, next_event_seq, verify_chain
+from app.services.chain_audit import (
+    CHAIN_ADVISORY_LOCK_KEY,
+    REASON_CHAIN_HEAD_NOT_FIRST,
+    ChainAuditLogger,
+    next_event_seq,
+    verify_chain,
+)
 
 # 仓库的 pytest 配置是 asyncio_mode=auto，异步用例自动识别，不要再加 pytest.mark.asyncio。
 
@@ -354,6 +360,94 @@ async def test_concurrent_chain_writes_verify_ok_on_pg() -> None:
     assert seqs == list(range(1, CONCURRENCY + 1)), f"链上不连续：{seqs}"
     assert report["ok"] is True, report
     assert report["total"] == CONCURRENCY, report
+
+
+@needs_pg
+async def test_advisory_xact_lock_covers_the_previous_row_read_on_pg() -> None:
+    """锁的**范围**取证：holder 事务没提交时，第二条连接拿不到同一把 key。
+
+    这条测的是"锁买的是哪一段"，而不是"链好不好看"：
+      * `log()` 之后再从另一条连接 `pg_try_advisory_xact_lock(key)` → 必须 False，
+        说明锁在写链那次事务里已经拿到、并且**盖到了 INSERT 之后**（否则这里会拿到 True，
+        并发写就有机会把 `prev_hash` 写成空串 —— N46 的坏形状）；
+      * `pg_locks` 里同时必须有 1 条 `locktype='advisory'` 且 `objsubid=1`
+        （PG 把 64 位 key 拆成 `classid`/`objid`，`objsubid=1` 表示事务级、2 表示会话级；
+        单 key 形式**不是** database-local，按 `database=` 过滤会一条都查不到
+        —— 这个错法本任务踩过，改前输出在 task-6b-report.md 工作项 3）；
+      * holder 提交之后两者翻回 True / 0：事务级锁随提交释放，不会跟着连接留在池里。
+
+    顺带把一条不好听的实测结论钉在这里：**把这把锁换成 no-op，8 路并发仍然全绿**
+    （`seqs=[1..8]`、`ok=True`），因为 `UPDATE audit_seq_counter … RETURNING` 的行锁
+    本来就持有到提交、且正好排在"读 seq-1"之前。这把锁买的是"不变量写在明面上 +
+    覆盖不走计数器的写链路径 + 范围可断言"，不是"目前唯一在起作用的那道闸"。
+    详见 `chain_audit.acquire_chain_write_lock()` 的 docstring。
+    """
+    db = _pg_database()
+    key = CHAIN_ADVISORY_LOCK_KEY
+    # PG 在 pg_locks 里把单 key advisory 锁存成 classid=高32位 / objid=低32位 / objsubid=1(事务级)。
+    probe = (
+        f"select count(*) from pg_locks where locktype='advisory' "
+        f"and objid=({key} & 4294967295)::int4 and objsubid=1"
+    )
+    try:
+        await _wipe(db)
+        log = ChainAuditLogger(secret=SECRET)
+        async with db.session() as holder:
+            async with holder.begin():
+                written = await log.log(holder, action="lock-holder", username="u")
+                async with db.session() as second:
+                    got_while_held = await second.scalar(
+                        text(f"select pg_try_advisory_xact_lock({key})")
+                    )
+                    held_rows = (await second.execute(text(probe))).scalar()
+                    await second.commit()
+                # 离开 begin() 即提交，锁应当随之释放。
+                # 顺序要紧：先查 pg_locks 再 try-lock —— 反过来 `third` 自己就成了
+                # pg_locks 里那条 advisory 记录的持有者，计数永远减不到 0（本任务踩过）。
+            async with db.session() as third:
+                rows_after_commit = (await third.execute(text(probe))).scalar()
+                got_after_commit = await third.scalar(text(f"select pg_try_advisory_xact_lock({key})"))
+                await third.commit()
+    finally:
+        await db.close()
+
+    assert written == 1, written
+    assert got_while_held is False, "holder 事务还开着，第二条连接竟然拿到了同一把锁"
+    assert int(held_rows) == 1, f"pg_locks 里没有那条事务级 advisory 锁：{held_rows}"
+    assert got_after_commit is True, "提交后锁没释放，它会跟着连接一直留在池里"
+    assert int(rows_after_commit) == 0, rows_after_commit
+
+
+@needs_pg
+async def test_wiping_rows_but_keeping_the_counter_is_a_reportable_chain_head_on_pg() -> None:
+    """整表删空但**留着**计数器 → 重长的链首行不是 1 → 必须报 `chain_head_not_first`。
+
+    链头规则（批 1 F1.2 加在 SQLite 上）此前在 PG 上从没实测过：那里当时的证据是
+    "SERIAL 清表后也不会归零"（改前实测 `[5,6,8]`、`[9,10,…]`）。改后分配器是
+    `audit_seq_counter`，`DELETE FROM audit_events` 同样碰不到它，所以这条性质应当
+    **换库不换形**成立 —— 这一条就是把它从推理变成数字。
+    """
+    db = _pg_database()
+    try:
+        await _wipe(db)
+        log = ChainAuditLogger(secret=SECRET)
+        async with db.transaction() as session:
+            for i in range(2):
+                await log.log(session, action=f"w{i}", username="u")
+        async with db.transaction() as session:
+            await session.execute(delete(AuditEvent))  # 只删行，不动分配器
+        async with db.transaction() as session:
+            await log.log(session, action="after-wipe", username="u")
+
+        async with db.session() as session:
+            seqs, report = await _read_chain(session)
+    finally:
+        await db.close()
+
+    assert seqs == [3], f"删空后重长的首行应当是下一个号：{seqs}"
+    assert report["ok"] is False, report
+    assert report["reason"] == REASON_CHAIN_HEAD_NOT_FIRST, report
+    assert report["broken_at"] == 3, report
 
 
 async def test_concurrent_chain_writes_verify_ok_on_sqlite(isolated_settings) -> None:  # noqa: B008 - pytest 依赖注入写法
