@@ -126,9 +126,44 @@ export const knowledgeAPI = {
     )
   },
 
-  /** 重建向量索引 — POST /knowledge/reindex */
+  /** 重建向量索引 — POST /knowledge/reindex
+   *
+   *  N67(a) 收口：字段逐条对齐后端 `app/api/knowledge.py:1113-1120` 的
+   *  `api_success(data={**counts, "indexed": counts["written"], "status": status})`。
+   *  `counts` 是 `sync_all_vectors()` 交出的四个真值
+   *  `{requested, written, collection_count, mismatch}`；此前这里只写
+   *  `{indexed, status}`，于是**"核对没通过"这件事在类型上是隐形的** ——
+   *  `mismatch`/`collection_count` 读不到，前端只能看见一个漂亮的数字。
+   *  - `status` 取值集合见 `app/services/knowledge_service.py:80-108` 的
+   *    `reindex_status()`：`unverified`(collection_count < 0，条数根本读不出来) /
+   *    `empty`(requested == 0，这轮没建任何东西) / `mismatch`(对不上或部分写成) /
+   *    `ok`(requested > 0 且四个数自洽)。**2xx 只会出现 `ok` 与 `empty`**：
+   *    `mismatch > 0 or collection_count < 0` 在 `:1093` 就改走 503 了，
+   *    这里把四档都写进联合类型是为了"读得懂这一轮算什么"，不是声称 200 会回 mismatch。
+   *  - `empty` ≠ 索引可用：库里 0 条时四个数全 0、HTTP 200，"没东西可建"不是验收通过。
+   *  - 503 走 Phase 2 的 `unavailable` 信封（`app/core/errors.py:55` →
+   *    `app/api/error_handler.py:155-159` 的 `_format_response`）：
+   *    `{code:"service_unavailable", message, data, request_id}`，其中
+   *    `data` = `{service:"vector_store", requested, written, collection_count, mismatch, status}`
+   *    —— 同一份四个数，只是状态码不给绿；`client.ts` 的响应拦截器把它挂到
+   *    抛出的 `err.data` 上，所以要读"没核对上"得在 catch 里取，不是成功分支。
+   *  - `collection_count < 0` 的含义是"读不出来"(-1)，**不是**"空的"；
+   *    `indexed` 是 `written` 的同义别名（后端为兼容既有脚本/ curl 保留），别当第五个度量。
+   */
   reindex: (opts?: { signal?: AbortSignal }) =>
-    api.post<{ indexed: number; status: string }>('/knowledge/reindex', {}, opts?.signal ? { signal: opts.signal } : {}),
+    api.post<{
+      /** 这一轮打算写几条 */
+      requested: number
+      /** 存储实际收下几条 */
+      written: number
+      /** collection 里的条数；-1 = 读不出来（索引是坏的，不是空的） */
+      collection_count: number
+      /** 对不上的条数，> 0 时后端直接 503 */
+      mismatch: number
+      /** `written` 的同义别名，见上方注释 */
+      indexed: number
+      status: 'ok' | 'empty' | 'mismatch' | 'unverified'
+    }>('/knowledge/reindex', {}, opts?.signal ? { signal: opts.signal } : {}),
 
   /** 初始化状态 — GET /knowledge/init-status */
   initStatus: (opts?: { signal?: AbortSignal }) =>

@@ -97,8 +97,34 @@ export const bidReviewAPI = {
   analyzeFullReview: (documentText: string, title?: string, opts?: { signal?: AbortSignal }) =>
     api.post('/bid-review/full-review/analyze', { document_text: documentText, title }, opts?.signal ? { signal: opts.signal } : {}),
 
+  /** 审查记录聚合列表 — GET /bid-review/records
+   *
+   *  N67 收口：字段逐条对齐后端 `app/api/bid_review.py:1101-1144`
+   *  （`_ok(items=..., total=..., page=..., page_size=..., truncated=...)`，
+   *  经 `client.ts` 的响应拦截器把 `body.data` 原样交到这一层）。
+   *  - **`total` 是下界，不是"库里共有多少条"**：`full_review` 那一侧按页取到
+   *    `_AGGREGATE_CAP=500` 后用真实条数补回来了（`full_review_total`），而
+   *    `audit_findings` 那一侧仍按 `list_findings(limit=500)` **每种 kind 各截 500**
+   *    且不比较总数（`app/api/bid_review.py:1121`），超出部分根本不进这个加法 ——
+   *    库里 501 条 collusion + 501 条 full_review 时这里报 1001，真实是 1002。
+   *    代价是分页不变量不闭合：`ceil(total/page_size)` 可能翻出一个空页，别拿它
+   *    当"翻得完"的依据。
+   *  - **`truncated` 只说 full_review 那一侧**（`:1136`）：`truncated: false`
+   *    读不出"整个视图一条没少"，结论那一侧今天既不置旗标也不留痕。
+   *  - 顺带记下的同族漂移（登记为 N90，本任务不改请求形状）：后端这个端点的
+   *    查询参数只有 `page` / `page_size`（`:1104-1105`），**没有 `review_type`** ——
+   *    下面这个 `review_type` 会被 FastAPI 静默丢掉，调用方以为筛过了，实际拿到的是全量。
+   */
   listRecords: (reviewType?: string, opts?: { signal?: AbortSignal }) =>
-    api.get('/bid-review/records', { params: { review_type: reviewType }, ...(opts?.signal ? { signal: opts.signal } : {}) }),
+    api.get<{
+      items: Array<Record<string, unknown>>
+      /** 下界，见上方注释：结论那一侧被 `limit=500` 截着取且不比较总数 */
+      total: number
+      page: number
+      page_size: number
+      /** 只代表 full_review 那一侧触了 `_AGGREGATE_CAP` */
+      truncated: boolean
+    }>('/bid-review/records', { params: { review_type: reviewType }, ...(opts?.signal ? { signal: opts.signal } : {}) }),
 
   createRecord: (data: Record<string, unknown>, opts?: { signal?: AbortSignal }) =>
     api.post('/bid-review/records', data, opts?.signal ? { signal: opts.signal } : {}),

@@ -102,7 +102,7 @@
 | `POST` | `/knowledge/qa` | 知识库智能问答 |
 | `POST` | `/knowledge/web-search` | 网络搜索 |
 | `POST` | `/knowledge/upload` | 上传知识文件（支持多文件/文件夹） |
-| `POST` | `/knowledge/reindex` | 重建向量索引 |
+| `POST` | `/knowledge/reindex` | 重建向量索引。**响应**（`app/api/knowledge.py:1113-1120`）：`data = {requested, written, collection_count, mismatch, indexed, status}`，`indexed` 是 `written` 的同义别名（兼容既有脚本/curl，不是第五个度量）。`status` 见 `app/services/knowledge_service.py:80-108`：`ok` / `empty` / `mismatch` / `unverified`，其中 **2xx 只会出现 `ok` 与 `empty`**（`mismatch > 0 or collection_count < 0` 在 `:1093` 改走 503）。**503**（`code="service_unavailable"`，`errors.unavailable("vector_store", ...)`）的 `data` 里带着**同一份四个数**加 `status` 与 `service`——核对不过不是 200+好数字。**空结果 ≠ 索引可用**：库里 0 条时四个数全 0、HTTP 200、`status="empty"`，"这一轮没建任何东西"不能被读成验收通过；`collection_count = -1` 是"条数读不出来"（索引坏），也不是"空的"。前端类型 `frontend/src/api/knowledge.ts` 的 `knowledgeAPI.reindex` 已按此对齐（N67(a)） |
 | `GET` | `/knowledge/init-status` | 初始化状态检查 |
 
 ## 知识库批量 (/knowledge/bulk)
@@ -577,7 +577,7 @@
 | `DELETE` | `/bid-review/full-review/records/{record_id}` | - |
 | `POST` | `/bid-review/full-review/analyze` | - |
 | `POST` | `/bid-review/full-review/run` | 全流程招标审查 |
-| `GET` | `/bid-review/records` | 审查记录列表 |
+| `GET` | `/bid-review/records` | 审查记录列表。**响应**（`app/api/bid_review.py:1101-1144`）：`data = {items, total, page, page_size, truncated}`。`total` 是**下界**（`full_review` 侧按 `_AGGREGATE_CAP=500` 取、用真实条数补回，`audit_findings` 侧每种 kind 各截 500 且不比较总数），所以 `ceil(total/page_size)` 可能翻出空页；`truncated` **只代表 `full_review` 那一侧触顶**，`false` 不等于"整个视图一条没少"。查询参数只有 `page`/`page_size`——**没有 `review_type`**（前端那个是死参数，见 N90） |
 | `POST` | `/bid-review/records` | - |
 | `GET` | `/bid-review/records/{record_id}` | - |
 | `DELETE` | `/bid-review/records/{record_id}` | - |
