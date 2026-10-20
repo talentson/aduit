@@ -747,13 +747,70 @@ PROBE_COMMIT_EXIT=1        # 提交没有发生，HEAD 未移动
 `Exit 0` —— 完整输出（含 10.1 两条对照、红的拒绝、绿的提交、`--all-files` 的真实结论）记在
 `.superpowers/sdd/2026-10-20-phase3-landing-readiness/task-3-report.md`。
 
-### 10.6 `pre-commit run --all-files` 今天会红，这是真话不是门禁坏了
+### 10.6 `pre-commit run --all-files` 今天会红；而 `scripts/` 的存量**按文件**决定要不要挡你
+
+先分开两件事：`--all-files` 是**存量体检**，钩子（`hook-impl`）是**逐提交、逐文件**的判据。
+`--all-files` 今天红是事实（2026-10-21 只读复测）：
 
 ```bash
-.venv/Scripts/python.exe -X utf8 -m pre_commit run --all-files
+.venv/Scripts/python.exe -X utf8 -m pre_commit run --all-files            # 会改写文件，别随便跑
+.venv/Scripts/python.exe -X utf8 -m ruff check --output-format=json scripts/   # 只读，取的是同一份事实
 ```
 
-`--all-files` 会把 `scripts/` 的存量债一起拉进来（ruff 约 591 条存量项，另有 bandit/pip-audit 的
-既有红，见 N79/N81/N83）。**不许**为了让它好看而收窄 `.pre-commit-config.yaml` 的 `files:`
-或删钩子 —— 存量清理归 Phase 3 Task 5。逐提交（staged）的门禁只看这次改的文件，
-因此这批存量不会挡正常提交；两件事分开判，别互相顶。
+红全部落在存量上：ruff 在 `scripts/` 报 **591** 条（`app/`、`tests/`、`alembic/` 各 0），另有
+bandit 2 处 HIGH（N81）、pip-audit 149 条（N79）、`check-yaml` 3 个 `kubernetes/*.yaml` 多文档、
+`check-json` 在 `frontend/.eslintrc.json` 解析失败、`detect-private-key` 命中
+`tests/test_security.py` 的私钥形状夹具。**不许**为了让它好看而收窄
+`.pre-commit-config.yaml` 的 `files:` 或删守卫 —— 存量清理归 Phase 3 Task 5 / N88(c)。
+
+#### 一句被 R27 判为错的旧话
+
+本节原先写"逐提交的门禁只看这次改的文件，因此这批存量不会挡正常提交"。**这句不成立**：
+门禁确实只看暂存的文件，但它是**按文件**逐个交给 ruff 的 —— 一个带存量硬项的文件被暂存，
+那次提交就被这个文件挡住。`--fix` 修不掉的项（`F821` 未定义名 29 条、`invalid-syntax` 21 处、`E722`
+bare-except 5 条、`UP035`/`UP031` 这类要人判断的改写 30 条，另加 `B007`/`E701`/`E702`/`E741`/`I001` 等）
+会让钩子既**改写你的文件**又**回非零**：
+
+* ruff 带 `--fix` ⇒ 它先把该文件里**能自动修的那部分**改掉（改动落在你的工作区，超出你这次的意图）；
+* 剩下的硬项 ⇒ `exit 1` ⇒ 提交被拒。
+
+**而 ruff 的 FAIL 不是 10.4 那张表里的任何一条 BLOCKED，所以它不授权 `--no-verify`。**
+政策上今天没有"合法的"第三条路：既不能绕，也不能靠 `--fix` 把硬项洗掉。
+
+2026-10-21 实测的分布（`.venv/Scripts/python.exe -X utf8 -m ruff check --output-format=json scripts/`，
+按 `fix` 字段与 `fix.applicability` 分类）：591 条里 **449 条**有 safe 修复、**34 条**只有 unsafe 修复、
+**108 条根本没有修复**。有硬项因而**会挡提交的文件是 22 个**（另有 47 个文件只有可自动修的项，
+暂存它们时钩子会改写但会放行）：
+
+```
+scripts/seed.py 28 条硬项（0 条可自动修）        scripts/build_sft_dataset.py 19
+scripts/ollama_check.py 6    scripts/quick_start.py 6    scripts/scan_dependencies.py 6
+scripts/scheduled/daily_quality_inspection.py 6
+scripts/check_knowledge_consistency.py 4  scripts/import_d_new_folder.py 4
+scripts/reorganize_services.py 4        以及 14 个 1-3 条的（generate_ait_dataset.py、
+import_all_audit_docs.py、validate_audit_rules.py、verify_bank_pdf.py、…）
+```
+
+（名单会随 Task 5 的推进变，重测就是上面那条只读命令。）
+
+#### 运维决定规则（碰到那 22 个文件之一时只有两条路）
+
+1. **先清那个文件**：把它的硬项按 Phase 3 Task 5 / N88(c) 的口径修干净再提交 —— 默认走这条。
+   只改你因手的部分可以接受（"这次顺带把 seed.py 的 28 条 F821 清了"是正常 diff，不是越界）。
+2. **控制器显式批准的例外**：只有这一条能让你带着硬项提交，而且它**不是** `--no-verify` 的授权：
+   要提交就得由控制器当场裁定并写进提交信息（点名是哪个文件、哪几条硬项、批准人、为什么这一轮不清）。
+   没有这样一条裁定，就把红当成"该修文件"的信号，而不是障碍。
+
+把"暂存区里混进一个未清理的文件"当成常态去放宽钩子（收窄 `files:`、加 `exclude:`、
+`--no-verify`）是把 N18 刚收口的洞重新挖开，本任务之后不再接受。
+
+#### 为什么 c82c7af / 583fa87 / a7b735b 这三条不带 `--no-verify` 也能过
+
+**不是因为门禁不看 `scripts/`，是因为它们碰的正好是已合规的那一小撮。**实测
+（`git show --stat` + 只读 ruff）：`c82c7af` 改 `scripts/ci_local.py` 与
+`tests/test_ci_local_contract.py`；`583fa87` 改 `scripts/prove_migration_paths.py`、
+`tests/test_migration_idempotent_replay.py`、`docs/KNOWN_GAPS.md`；`a7b735b` 改的是前端两个
+`src/api/*`、一份 `KnowledgeGraph.test.tsx` 与两份文档 —— 这几个 Python 文件
+`ruff check` 回 `All checks passed!`（2026-10-21 复测，5 个文件一起跑），
+而 `tests/` 与 `app/` 两个目录整体存量是 0。换句话说：**逐提交门禁今天能放行，
+靠的是"没人暂存那 22 个文件"，不是靠任何豁免**。谁暂存了，就被挡 —— 那是设计行为。
