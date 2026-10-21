@@ -5,7 +5,11 @@
 不是凑数的分支覆盖：
 
     (1) 清单与文件都对 → 全 PASS、exit 0（基线，证明判据不是永红）；
-    (2) **改一个字节必须红**且点名那个文件 —— 备份损坏最便宜的出现方式，检测不到就是假绿灯；
+    (2) **改一个字节必须红**且点名那个文件 —— 备份损坏最便宜的出现方式，检测不到就是假绿灯。
+        顺序是这条用例的命门：**先把三副本对齐，再只改 root 侧一个字节**。反过来（先改再拷）
+        第三副本带的就是坏内容，那行 FAIL 由 NAS 侧发出、root 侧的摘要比较被整条绕过 ——
+        上一轮的假绿灯正是这个形状（修复轮 1 的变异证据：把 `verify_backup.py:187` 的
+        `if actual == entry.digest:` 改成 `if True:`，10/10 仍全绿）；
     (3) `SHA256SUMS.txt` 缺失是 **FAIL 不是跳过** —— 验不了的备份不是备过的备份，
         "没清单 → 静默 PASS"会把"备份只拷了文件没拷清单"这种半件事读成整件事；
     (4) 磁盘上有文件但不在清单里 → FAIL —— 防"备份只备了一半"（清单生成后又拷了东西、
@@ -17,7 +21,16 @@
         尾部括注、CRLF 都要能解析 —— 解析错会把全部条目报成"文件缺失"，假红也是红；
     (9) 无法解析的清单行 → FAIL —— 半截清单比没清单更危险；
     (10) 台账完整性自检行必须存在且绿 —— 沿用 prove_pg_readiness 的声明==实发口径，
-         某一项从输出上消失必须是 FAIL/BLOCKED 行，不许静默。
+         某一项从输出上消失必须是 FAIL/BLOCKED 行，不许静默；
+    (11) **清单本身是唯一差异**：三副本对齐、内容一致之后只删 `SHA256SUMS.txt` ——
+         这一行必须是 FAIL 且结论 exit 1。这条专治"把 manifest_present 的 FAIL 翻成 BLOCKED
+         照样全绿"：未列文件那几行本来就各自带 FAIL，所以只断 exit 码、或只断
+         `"FAIL" in out`，都证不到 `manifest_present` 这一行自己的等级。
+
+断言口径（修复轮 1 统一收紧）：凡"某一项该是什么等级"的说法，都走 `_named_line()` 取
+**等级 + 检查名**的整行，并要求它**恰好出现一次**；不再用裸 `"FAIL" in out` —— 那种断言
+在"另一行替它红"的时候照样绿。root 侧与 NAS 侧各守各的声明：root 侧摘要比较的红不许由
+NAS 侧的行代劳；NAS 侧则显式断言它 PASS（第三副本与清单一致）或它 FAIL 且理由点名第三副本。
 
 全部用 `tmp_path`，不碰仓库状态、不联网、不碰 `data/audit.db`，也不碰真实备份目录。
 """
@@ -87,6 +100,19 @@ def _mirror(root: Path, dst: Path, names: list[str]) -> None:
         out.write_bytes(src.read_bytes())
 
 
+def _named_line(out: str, status: str, name: str) -> str:
+    """取 `等级 + 检查名` 的整行，并要求它恰好出现一次 —— 具名行断言的最小工具。
+
+    为什么不用 `"FAIL" in out`：输出里任何一行红都能满足它，于是"这一行本该 FAIL 却被
+    翻成 BLOCKED/PASS"这类变异照样绿（修复轮 1 的两处假绿灯都是这么漏掉的）。前缀按
+    脚本的 `f"{status:<8}{name} —— "` 逐字对齐：等级左对齐 8 列，随后是 `检查名 —— `。
+    """
+    prefix = f"{status:<8}{name} —— "
+    hits = [line for line in out.splitlines() if line.startswith(prefix)]
+    assert len(hits) == 1, f"期望恰好一行 {prefix.strip()}，实得 {len(hits)} 行\n--- 输出 ---\n{out}"
+    return hits[0]
+
+
 class _Runner:
     """把 (main + capsys) 包成一次调用，测试读退出码与全文。"""
 
@@ -120,23 +146,69 @@ def test_valid_manifest_all_pass(runner, tmp_path: Path) -> None:
     assert "小计" in out
     assert "结论" in out
     assert "check_ledger_complete" in out
-    assert "nas_third_copy" in out
+    # 具名 PASS：这条基线是"判据不是永红"的证据，也是上面两条红用例的对照面
+    _named_line(out, "PASS", "sha256:a.txt")
+    _named_line(out, "PASS", "sha256:sub/b.bin")
+    _named_line(out, "PASS", "nas_third_copy")
+    assert not any(line.startswith(("FAIL", "BLOCKED")) for line in out.splitlines()), out
 
 
 def test_flipped_byte_must_fail_and_name_the_file(runner, tmp_path: Path) -> None:
-    """改一个字节必须红，且点名是哪个文件 —— 这是本判据存在的第一理由。"""
+    """改一个字节必须红，且点名是哪个文件 —— 这是本判据存在的第一理由。
+
+    顺序要紧：**先对齐三副本，再只改 root 侧一个字节**。（上一轮是反的：先改字节再 mirror，
+    于是第三副本带上坏内容，`FAIL sub/b.bin` 由 NAS 侧发出，root 侧 `:187` 的摘要比较
+    根本没被这条用例走到 —— 把它改成 `if True:` 后 10/10 仍全绿。）
+    """
     root = tmp_path / "backup"
     files = {"a.txt": b"alpha", "sub/b.bin": b"beta"}
     _make_backup(root, files)
-    (root / "sub" / "b.bin").write_bytes(b"betA")  # 一字之差
     nas = tmp_path / "nas-copy"
-    _mirror(root, nas, list(files))  # 第三副本仍按原内容（对齐清单）
+    _mirror(root, nas, list(files))  # 先对齐三副本（此刻 root 仍是清单上的原内容）
+    (root / "sub" / "b.bin").write_bytes(b"betA")  # 再只改 root 侧一个字节
 
     code, out = runner(root, nas)
     assert code == 1, out
-    assert "FAIL" in out
-    assert "sub/b.bin" in out  # 点名
+    # root 侧摘要比较：必须自己这行红，并点名是哪个文件
+    line = _named_line(out, "FAIL", "sha256:sub/b.bin")
+    assert "sub/b.bin" in line and "内容不符" in line, out
+    assert "哪怕只差一个字节" in line, out
+    # 同一份清单里没被改的那一项必须仍是 PASS —— 否则"永红"也能满足上面的断言
+    _named_line(out, "PASS", "sha256:a.txt")
+    # NAS 侧各守各的声明：第三副本与清单一致，所以它这里必须是 PASS（不许由它替 root 侧红）
+    nas_line = _named_line(out, "PASS", "nas_third_copy")
+    assert "第三副本成立" in nas_line, out
     assert "结论" in out
+
+
+def test_missing_manifest_is_the_only_difference_is_a_named_fail(runner, tmp_path: Path) -> None:
+    """三副本先对齐（基线 exit 0），然后**只删清单** —— 清单本身是唯一差异。
+
+    `manifest_present` 这一行必须是 FAIL（不是 BLOCKED、不是静默消失）且结论 exit 1。
+    把 FAIL 翻成 BLOCKED 的变异一定会红在这一行上：未列文件那几行虽然也红、exit 也仍是 1，
+    但这一行的等级被 `_named_line` 钉死，翻级就命中 0 行。
+    """
+    root = tmp_path / "backup"
+    files = {"a.txt": b"alpha", "sub/b.bin": b"beta"}
+    _make_backup(root, files)
+    nas = tmp_path / "nas-copy"
+    _mirror(root, nas, list(files))
+
+    code, out = runner(root, nas)  # 唯一差异之前：一切一致，必须绿
+    assert code == 0, out
+
+    (root / "SHA256SUMS.txt").unlink()  # ← 这就是"唯一差异"
+    assert not (root / "SHA256SUMS.txt").exists()
+
+    code, out = runner(root, nas)
+    assert code == 1, out
+    _named_line(out, "FAIL", "manifest_present")
+    # 清单没了 → 两个文件都成了未列文件，各自点名（"备份只备了一半"的另一个方向）
+    _named_line(out, "FAIL", "unlisted:a.txt")
+    _named_line(out, "FAIL", "unlisted:sub/b.bin")
+    # 无从解析的一行也在场，且这一行不许被读成"0 行 = 没问题"
+    _named_line(out, "FAIL", "manifest_parse")
+    assert "验不了的备份不是备过的备份" in out, out
 
 
 def test_missing_manifest_is_fail_not_skip(runner, tmp_path: Path) -> None:
@@ -149,7 +221,7 @@ def test_missing_manifest_is_fail_not_skip(runner, tmp_path: Path) -> None:
 
     code, out = runner(root)
     assert code == 1, out
-    assert "FAIL" in out
+    _named_line(out, "FAIL", "manifest_present")
     assert "SHA256SUMS" in out
 
 
@@ -164,8 +236,10 @@ def test_unlisted_file_on_disk_is_fail(runner, tmp_path: Path) -> None:
 
     code, out = runner(root, nas)
     assert code == 1, out
-    assert "FAIL" in out
-    assert "half-copied.txt" in out
+    line = _named_line(out, "FAIL", "unlisted:half-copied.txt")
+    assert "不在清单" in line, out
+    # 已入清单的那一项仍按内容判定，不许被未列文件那一行掩盖
+    _named_line(out, "PASS", "sha256:a.txt")
 
 
 def test_manifest_entry_with_missing_file_is_fail(runner, tmp_path: Path) -> None:
@@ -177,8 +251,8 @@ def test_manifest_entry_with_missing_file_is_fail(runner, tmp_path: Path) -> Non
 
     code, out = runner(root)
     assert code == 1, out
-    assert "FAIL" in out
-    assert "a.txt" in out
+    line = _named_line(out, "FAIL", "sha256:a.txt")
+    assert "磁盘上没有对应文件" in line, out
 
 
 def test_nas_unreachable_is_blocked_with_prerequisite(runner, tmp_path: Path) -> None:
@@ -190,10 +264,9 @@ def test_nas_unreachable_is_blocked_with_prerequisite(runner, tmp_path: Path) ->
     code, out = runner(root, missing_mount)
     assert code == 3, out
     assert not any(line.startswith("FAIL") for line in out.splitlines()), out
-    assert "BLOCKED" in out
-    assert "nas_third_copy" in out
-    assert "net use" in out  # 缺的前置：挂载命令占位
-    assert "/user:<账号>" in out  # 占位形式，不含任何真实口令
+    line = _named_line(out, "BLOCKED", "nas_third_copy")
+    assert "net use" in line  # 缺的前置：挂载命令占位
+    assert "/user:<账号>" in line  # 占位形式，不含任何真实口令
     assert "结论" in out
 
 
@@ -207,8 +280,11 @@ def test_nas_reachable_but_copy_incomplete_is_fail(runner, tmp_path: Path) -> No
 
     code, out = runner(root, nas)
     assert code == 1, out
-    assert "FAIL" in out
-    assert "nas_third_copy" in out
+    # 具名行 + 理由必须点名第三副本本身；root 侧这两项仍各自 PASS（不许由 root 侧替它红）
+    line = _named_line(out, "FAIL", "nas_third_copy")
+    assert "第三副本" in line and "缺失" in line, out
+    _named_line(out, "PASS", "sha256:a.txt")
+    _named_line(out, "PASS", "sha256:b.txt")
 
 
 def test_manifest_format_variants_parse(vb) -> None:
@@ -242,6 +318,7 @@ def test_end_to_end_with_crlf_note_manifest(runner, tmp_path: Path) -> None:
 
     code, out = runner(root, nas)
     assert code == 0, out
+    _named_line(out, "PASS", "sha256:bundle.tar")  # 真实格式（括注 + CRLF）逐项钉住，不许是"永红抵消"
 
 
 def test_unparseable_manifest_line_is_fail(runner, tmp_path: Path) -> None:
@@ -254,5 +331,4 @@ def test_unparseable_manifest_line_is_fail(runner, tmp_path: Path) -> None:
 
     code, out = runner(root)
     assert code == 1, out
-    assert "FAIL" in out
-    assert "manifest_parse" in out
+    _named_line(out, "FAIL", "manifest_parse")
