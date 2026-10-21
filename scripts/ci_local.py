@@ -12,8 +12,12 @@ run 步骤现在只是一行 `python -X utf8 scripts/ci_local.py --job <name>`�
 号**，那是溯源线索而不是依赖 —— 行号漂了不会让本脚本变红；`tests/test_ci_local_contract.py`
 钉住的是"两边的 job 集合相等"与"部署类 job 一条都不许真执行"。
 
-退出码（与 `scripts/prove_pg_readiness.py` / `scripts/prove_migration_paths.py` 同口径，
-**三态必须可区分，BLOCKED 绝不能被读成绿灯**）：
+退出码（**只在结论态 `0/1/3` 上**与 `scripts/prove_pg_readiness.py` / `scripts/prove_migration_paths.py`
+同口径 —— **三态必须可区分，BLOCKED 绝不能被读成绿灯**。差异也写清楚，别读成"整张表一样"：
+那两份额外有一个**结论**态 `4`（环境不满足 / 连库地址都没给出），本脚本没有 4；
+而 `2 = 用法错误` 这一档本脚本与那两份**都一样** —— 2026-10-21 实测五个脚本
+（prove_pg_readiness / prove_migration_paths / ci_local / check_hooks / verify_backup）
+带 `--bogus-flag` 全部 exit 2，因为 argparse 自己退的。`2` 不是结论态，别拿它当"验不了"。）：
 
     0 = 没有阻断性 FAIL，且**检查类**步骤一条 BLOCKED 都没有
     1 = 至少一条**阻断性** FAIL

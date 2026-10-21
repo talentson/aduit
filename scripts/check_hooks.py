@@ -33,7 +33,9 @@ relief 连 `git commit` 本身都跑不起来，所以钩子进程必然继承�
 `main-ci.yml` 的 job（Phase 3 Task 2 的硬约束），自己造一条 step 就是发明步骤。
 这里是给运维的一条命令，不是给 CI 的一条判据。
 
-退出码（与 `scripts/ci_local.py` / `prove_pg_readiness.py` 同口径，BLOCKED 绝不冒充绿灯）：
+退出码（**只在结论态 `0/1/3` 上**与 `scripts/ci_local.py` / `prove_pg_readiness.py` 同口径，
+BLOCKED 绝不冒充绿灯；差异：`prove_pg_readiness.py` 另有结论态 `4`，本脚本没有 4，
+而 `2 = 用法错误` 是全族都有的 —— 2026-10-21 实测五个脚本带 `--bogus-flag` 一律 exit 2）：
 
     0 = 门禁装好且跑得动 —— 此时本仓禁止 `--no-verify`
     1 = 有 FAIL，或有 FIXABLE(本地可修)：没装、装了但跑不起来、包装文件本身坏了，

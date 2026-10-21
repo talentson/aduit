@@ -28,7 +28,11 @@
          `"FAIL" in out`，都证不到 `manifest_present` 这一行自己的等级；
     (12) **台账的期望值必须从输入派生**（WI2 的常驻负例两条）：在"声明之后、产出之前"删掉
          一个应存在的名字，合成 BLOCKED 行必须点名它、台账自检行必须红、期望项数不许跟着
-         产出缩水。期望值若从已生成的行回填，"项数不许变少"这句话就是空的。
+         产出缩水。期望值若从已生成的行回填，"项数不许变少"这句话就是空的；
+    (13) **输出诚实性**（WI4）：表头声称"绝不打印文件内容"，那未解析清单行的 `首例：` 回显
+         就不许把整行原样搬出去 —— 必须截断 + ascii 转义，并留下截断痕迹；
+    (14) **退出码里有 2**（WI4）：`--root` 是 argparse 必填项，不带它跑就是 exit 2（用法错误）。
+         文档里"本脚本没有 2/4 态"那句话是错的，这条用例把它钉住。
 
 断言口径（修复轮 1 统一收紧）：凡"某一项该是什么等级"的说法，都走 `_named_line()` 取
 **等级 + 检查名**的整行，并要求它**恰好出现一次**；不再用裸 `"FAIL" in out` —— 那种断言
@@ -349,6 +353,40 @@ def test_unparseable_manifest_line_is_fail(runner, tmp_path: Path) -> None:
     code, out = runner(root)
     assert code == 1, out
     _named_line(out, "FAIL", "manifest_parse")
+
+
+def test_unparsed_line_echo_is_truncated_and_escaped(runner, tmp_path: Path) -> None:
+    """表头说"绝不打印文件内容"，那 `首例：` 就不许把清单行**原样**吐出去：截断 + ascii 转义。"""
+    root = tmp_path / "backup"
+    root.mkdir(parents=True)
+    long_line = "✳" * 300 + "  某个中文文件名.txt"
+    (root / "SHA256SUMS.txt").write_text(long_line + "\n", encoding="utf-8")
+
+    code, out = runner(root)
+    assert code == 1, out
+    line = _named_line(out, "FAIL", "manifest_parse")
+    assert "✳" not in line and "某个中文文件名" not in line, line  # 原始字符一个都不外泄
+    assert line.count("\\u2733") == 80, line  # 只回显前 SAMPLE_MAX_CHARS=80 个，且是 ascii 转义
+    assert line.endswith("…"), line  # 截断痕迹如实标出来，不假装这是整行
+    assert len(line) < 560, line  # 行长有上限：旧写法 {bad[0]!r} 会跟着清单行长度无界增长
+
+
+def test_missing_root_argument_is_exit_two():
+    """用法错误就是 exit 2（argparse `--root` required）—— 文档里"本脚本没有 2 态"那句是错的。"""
+    spec = importlib.util.spec_from_file_location("verify_backup_exit_probe", VERIFY_SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["verify_backup_exit_probe"] = module
+    try:
+        spec.loader.exec_module(module)
+        try:
+            module.main([])  # 不带 --root
+        except SystemExit as exc:
+            assert exc.code == 2, f"期望 argparse 的用法错误 2，实得 {exc.code}"
+        else:
+            pytest.fail("不带 --root 竟然没退 —— argparse 的 2 态被吞了")
+    finally:
+        sys.modules.pop("verify_backup_exit_probe", None)
 
 
 def test_zero_line_manifest_fails_on_a_named_row(runner, tmp_path: Path) -> None:

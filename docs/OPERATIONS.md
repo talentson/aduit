@@ -1,5 +1,12 @@
 # 运维操作手册 (R138)
 
+> **关于本文里的 `.superpowers/sdd/<计划>/…` 路径**（Phase 3 Task 6 修复轮 1 统一说明，适用于全文）：
+> 那些都是**本机会话的 git-ignored 取证目录**（`.superpowers/sdd/.gitignore` 内容为 `*`），
+> fresh clone / 别的机器上**不存在**，`docs/` 里也没有对应副本。引用它们只为了记下证据的出处，
+> **凡是有可复现命令的，命令已经写在同一句/同一节里** —— 照着命令跑就能在这台机器之外复核，
+> 不需要那份文件。本文共 3 处这样的引用（§10.5 两处、§11.3 一处），本条说明覆盖全部三处，
+> 没有逐处重写；其中 §11.3 那一处已按 R37 另在同一句里补上"本机路径，未入库"与复现命令。
+
 ## 1. 启动与停止
 
 ### 本地开发
@@ -469,7 +476,14 @@ docker）。这一节回答的是"CI 会跑什么、在这台机器上跑出来�
 除 `--base`（只服务 `repo-hygiene`，见 9.3 那行的说明）之外刻意**没有任何模式开关** ——
 尤其没有 `--checks-only` 那类"只判可执行步骤"的开关：那等于造出第二种方言，两边又会各说各话。
 
-### 9.2 退出码口径（与 `prove_pg_readiness.py` / `prove_migration_paths.py` 一致）
+### 9.2 退出码口径（结论态 `0/1/3` 与 `prove_pg_readiness.py` / `prove_migration_paths.py` 一致）
+
+> **"一致"限于结论三态，差异有两个方向**（2026-10-21 逐脚本实测，别再读成"整张表一样"）：
+> 那两份额外有一个**结论**态 `4`（环境不满足 / 连库地址都没给出），`ci_local.py` 没有 4；
+> 而 `2 = 用法错误` 是**全族都有**的 —— 五个脚本（`prove_pg_readiness` / `prove_migration_paths` /
+> `ci_local` / `check_hooks` / `verify_backup`）带 `--bogus-flag` **一律 exit 2**（argparse 自己退的）。
+> `prove_pg_readiness.py` 文件头那句"本脚本根本没有 2 这一态"要按"2 不是它的**结论**态"来读，
+> 它同样会因为用法错误退 2 —— 那句话已在 Phase 3 Task 6 修复轮 1 里就地更正。
 
 | 码 | 含义 | 注意 |
 |---|---|---|
@@ -948,13 +962,26 @@ cd D:\工作\audit
 
 校验口径按真实备份里那份清单定（实测）：`<sha256><双空格><相对路径><可选 " (括注)">`、
 CRLF；同时接受 GNU 二进制模式 `<hash> *<path>`。逐行判据与用例一一对应，
-见 `tests/test_verify_backup.py`（10 条，全 `tmp_path`，不碰仓库状态/网络/`data/audit.db`）。
+见 `tests/test_verify_backup.py`（25 条，全 `tmp_path`，不碰仓库状态/网络/`data/audit.db`；
+Phase 3 Task 6 修复轮 1 从 10 条涨到 25 条，涨的就是"变异必须真红"与"判定补严"那批）。
 
 ### 11.2 PASS / FAIL / BLOCKED 在这里各是什么意思
 
-- **退出码**：`0` 全部 PASS；`1` 至少一项 FAIL；`3` 没有 FAIL 但有 BLOCKED。
-  与 9.2 的三态同口径；**本脚本没有 2/4 态**，别与 6.2/8.3 的 `verify_audit_chain.py`
-  四态混读。
+- **退出码**（2026-10-21 修复轮 1 按实测整段重写；原先这一段写的是错的，见本节末）：
+
+  | 码 | 在本工具里的确切含义 | 实测出处（2026-10-21） |
+  |---|---|---|
+  | `0` | 全部 PASS，含台账自检 | 今天两档真备份都给不出：唯一 BLOCKED 项是 NAS 第三副本未挂载 |
+  | `1` | 至少一项 FAIL —— 备份完整性不成立 | `--root C:/Users/admin/backups/audit-2026-10-17` → `小计: PASS=6 FAIL=213 BLOCKED=1`、exit 1 |
+  | `2` | **用法错误**（argparse 自己退的，与校验结论无关）：`--root` 是 `required=True`，缺它、或给了本脚本没有的选项都退 2 | 不带 `--root` → `verify_backup.py: error: the following arguments are required: --root`、**exit 2**；带 `--json`（没有这个选项）→ `unrecognized arguments: --json`、**exit 2** |
+  | `3` | 没有 FAIL 但有 BLOCKED —— 这不是绿灯 | `--root C:/Users/admin/backups/audit-2026-10-21` → `小计: PASS=7 FAIL=0 BLOCKED=1`、exit 3 |
+
+  与 9.2 只在**结论三态 `0/1/3`** 上同口径。**原先这里写的"本脚本没有 2/4 态"是错的**，
+  已被实测推翻：`2` 有（argparse 的用法错误态，`--root` 必填），`4` 确实没有。
+  `scripts/verify_audit_chain.py` 那套四态里 `2 = 验不了（连不上库/表不存在）`、`3 = 空表无轨迹可验`，
+  **与本脚本的 2/3 数字相同而含义不同**，不许混读 —— 四态对照表见 **§8.4**（原来这句错指 6.2/8.3）。
+  回归钉法：`tests/test_verify_backup.py::test_missing_root_argument_is_exit_two` 常驻钉住 `2` 这一态。
+
 - **PASS**：清单条目与磁盘文件逐字节一致；第三副本存在且逐项一致；台账自检
   （声明==实发，沿用 `prove_pg_readiness.py` 的 `check_ledger_complete` 模式）通过。
 - **FAIL**：改一个字节、缺 `SHA256SUMS.txt`（**缺清单判 FAIL，不是跳过**——验不了的
@@ -968,11 +995,15 @@ CRLF；同时接受 GNU 二进制模式 `<hash> *<path>`。逐行判据与用例
 ### 11.3 今天（2026-10-21）的真实档位实测
 
 `--root C:/Users/admin/backups/audit-2026-10-17` 实跑 **exit 1**：
-`小计: PASS=5 FAIL=213 BLOCKED=1`。唯一入清单的 `all-refs-final.bundle`
+`小计: PASS=6 FAIL=213 BLOCKED=1`（Phase 3 Task 6 修复轮 1 重测；修复轮前为 `PASS=5 FAIL=213 BLOCKED=1`，
+多出来的那 1 个 PASS 是新增的 `manifest_empty —— 清单覆盖 1 项（非零覆盖）` 一行，
+**FAIL 数与 exit 码一字未变**）。唯一入清单的 `all-refs-final.bundle`
 （633,490,855 字节）逐字节验证 **PASS**；其余 213 个文件（含 `all-refs.bundle`、
 `pre-scrub-full.bundle`、`working-tree.patch`、`untracked/` 全树）**不在清单里，内容
-未经任何校验**——按 N97 入账，不许用"我记得都拷了"盖过去。完整 223 行输出见
-`.superpowers/sdd/2026-10-20-phase3-landing-readiness/task-6-report.md` §3。
+未经任何校验**——按 N97 入账，不许用"我记得都拷了"盖过去。完整 224 行输出见
+`.superpowers/sdd/2026-10-20-phase3-landing-readiness/task-6-report.md` §3
+（**本机 git-ignored 的取证目录，fresh clone 里不存在**；要复现就在本机跑上面那条命令，
+2026-10-17 这档重跑仍是 exit 1、`PASS=6 FAIL=213 BLOCKED=1`）。
 
 ### 11.3b 当前有效的可验证备份（2026-10-21 新建，控制器执行）
 
@@ -989,8 +1020,10 @@ git bundle verify "$DEST/all-refs-2026-10-21.bundle"           # "records a comp
 .venv/Scripts/python.exe -X utf8 scripts/verify_backup.py --root "C:/Users/admin/backups/audit-2026-10-21"
 ```
 
-今天实跑：`小计: PASS=6 FAIL=0 BLOCKED=1`、**exit 3**（唯一 BLOCKED 是 NAS 第三副本未挂载），
-两个文件都逐字节流式校验通过。**这份档不含 `.env` 与任何密钥** —— 恢复时密钥由运维单独提供，
+今天实跑：`小计: PASS=7 FAIL=0 BLOCKED=1`、**exit 3**（唯一 BLOCKED 是 NAS 第三副本未挂载；
+Phase 3 Task 6 修复轮 1 重测，修复轮前为 `PASS=6 FAIL=0 BLOCKED=1`，多的 1 个 PASS 同样是
+新增的 `manifest_empty` 行，FAIL/BLOCKED 与 exit 码未变），两个文件都逐字节流式校验通过。
+**这份档不含 `.env` 与任何密钥** —— 恢复时密钥由运维单独提供，
 不把凭据复制到第三个地方。做新档时至少要做这三步：bundle `--all`、写 `status.txt`、当场生成并校验清单；
 只拷文件不写清单，就是 N97 那个形状。
 

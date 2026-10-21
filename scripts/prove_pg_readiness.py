@@ -44,14 +44,16 @@ Phase 1 全程在 SQLite 上验证，`docker-compose.prod.yml` 与 CI 里写了
 
 退出码（三态必须可区分，理由同 `scripts/verify_audit_chain.py` 的 R9 裁定）。
 **两个脚本的口径不一样，别混着读**（修复轮 1 的账：派发里说过"2 = 连不上"，
-那个 2 其实是 `verify_audit_chain.py` 的 `EXIT_CANNOT_VERIFY`，本脚本根本没有 2 这一态）：
+那个 2 其实是 `verify_audit_chain.py` 的 `EXIT_CANNOT_VERIFY`。Task 6 修复轮 1 更正措辞：
+本脚本的**结论态**里没有 2，但"根本没有 2 这一态"说过头了 —— `2 = 用法错误` 全族都有，
+2026-10-21 实测本脚本带 `--bogus-flag` 就退 2，那是 argparse 退的，与校验结论无关）：
 
     本脚本 prove_pg_readiness.py：
         0 = 全部 PASS
         1 = 至少一项 FAIL（真出问题；**连不上 PG 也走这一态**，不是静默跳过）
         3 = 没有 FAIL，但有 BLOCKED（缺东西，没验成 —— 不是绿灯）
         4 = 连库地址都没给出来 / 给的不是 PG（连清单都进不去）
-        （没有 2）
+        （2 不是结论态；argparse 的用法错误仍退 2）
 
     scripts/verify_audit_chain.py：
         0 = 链连续且逐行 HMAC 对得上

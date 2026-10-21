@@ -40,10 +40,17 @@
 633 MB 的 bundle 也不整读进内存。NAS 可达性只按 `Path.exists()` 判定 —— 本机
 `net use` 输出是 GBK 会乱码，**绝不**按它的中文文本判定。
 
-退出码（与 prove_pg_readiness / ci_local 同口径，但只有三态）：
+退出码（**只在结论态 `0/1/3` 上**与 prove_pg_readiness / ci_local 同口径；把差异一起写清：
+`2 = 用法错误` 不是本脚本独有的 —— 2026-10-21 实测五个脚本（prove_pg_readiness /
+prove_migration_paths / ci_local / check_hooks / verify_backup）带 `--bogus-flag` **一律 exit 2**，
+那是 argparse 自己退的；本脚本 `--root` 是 `required=True`，不带它就是这一档。
+本脚本**没有 4**，但"4 是 verify_audit_chain 独有"也别这么读：prove_pg_readiness 与
+prove_migration_paths 各有一个结论态 `4`（环境不满足 / 连库地址都没给出），
+verify_audit_chain 的 `2/3` 又与本脚本数字相同而含义不同 —— 四态对照表见 docs/OPERATIONS.md §8.4）：
 
     0 = 全部 PASS（含台账自检）
     1 = 至少一项 FAIL —— 备份完整性不成立，不得宣称"已备份"
+    2 = 用法错误（缺 --root / 未知选项，argparse 自己退的，与校验结论无关）
     3 = 没有 FAIL 但有 BLOCKED（今天 NAS 未挂载就是这一态）—— 这不是绿灯
 
 重要限定：**PASS 证明的是"这份快照的内容与清单一致"，不是"存在新鲜的备份"。**
@@ -69,6 +76,7 @@ EXIT_BLOCKED = 3
 
 MANIFEST_NAME = "SHA256SUMS.txt"
 CHUNK_BYTES = 4 * 1024 * 1024
+SAMPLE_MAX_CHARS = 80
 
 LEDGER_CHECK_NAME = "check_ledger_complete(项数不许变少)"
 MANIFEST_EMPTY_CHECK_NAME = "manifest_empty"
@@ -204,6 +212,17 @@ def _walk_classified(root: Path, covered: set[str]) -> list[tuple[str, str]]:
         elif not _is_covered(rel, covered):
             out.append(("unlisted", rel))
     return out
+
+
+def _sample_line(line: str) -> str:
+    """未解析清单行的回显口径：**先截断，再 `ascii()`**。
+
+    表头声称"只读校验，绝不打印文件内容"，而旧写法 `{bad[0]!r}` 会把清单行**原样**吐出去
+    （行里可能带非 ASCII 文件名，长度也无上限）。截到 SAMPLE_MAX_CHARS 再 ascii 转义，
+    既不假装"不打印"，也不把整行内容搬运进日志。
+    """
+    head = line[:SAMPLE_MAX_CHARS]
+    return f"{ascii(head)}" + ("…" if len(line) > SAMPLE_MAX_CHARS else "")
 
 
 def _check_entries(root: Path, entries: list[ManifestEntry]) -> tuple[list[Check], set[str]]:
@@ -452,7 +471,8 @@ def _collect(root: Path, nas_dir: Path | None) -> tuple[list[Check], tuple[str, 
         if bad:
             checks.append(
                 Check("manifest_parse", "FAIL",
-                      f"{len(bad)} 行无法解析（半截清单比没清单更危险），首例：{bad[0]!r}")
+                      f"{len(bad)} 行无法解析（半截清单比没清单更危险），"
+                      f"首例（截到 {SAMPLE_MAX_CHARS} 字符并 ascii 转义，不整行外搬）：{_sample_line(bad[0])}")
             )
         else:
             checks.append(Check("manifest_parse", "PASS", f"{len(entries)} 行全部可解析（文本/二进制/括注/CRLF 口径见脚本头）"))
