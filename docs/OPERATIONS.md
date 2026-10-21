@@ -414,6 +414,52 @@ export TEST_PG_DATABASE_URL="postgresql+asyncpg://audit_test:$(tr -d '\r\n' < "$
 那七条 SQLite 对照用例**自带临时库**，所以它们在 CI 的 PG job（`DATABASE_URL=postgresql+…`）上
 同样成立 —— 这一点是实测过的，不是推出来的。脚本与用例都绝不把 `data/audit.db` 当目标库。
 
+### 8.4c Phase 3 收口时的真跑记录（2026-10-21，N84 的 PG 那一半在这里结案）
+
+命令序列（全部本机实跑；**口令只走 env，不进命令行、不进任何落档文件**）：
+
+```bash
+cd /c/Users/admin/backups/pg17
+./pgsql/bin/pg_ctl.exe -D data -o "-p 5433 -c listen_addresses=127.0.0.1" -l pg.log start   # stdout 不许接管道
+export PGPASSWORD="$(tr -d '\r\n' < pgpass)"
+./pgsql/bin/createdb.exe -w -h 127.0.0.1 -p 5433 -U audit_test audit_n84  < /dev/null
+./pgsql/bin/createdb.exe -w -h 127.0.0.1 -p 5433 -U audit_test audit_n84b < /dev/null
+
+cd /d/工作/audit
+export PROVE_PG_DATABASE_URL="postgresql+asyncpg://audit_test:${PGPASSWORD}@127.0.0.1:5433/audit_n84"
+.venv/Scripts/python.exe -X utf8 scripts/prove_pg_readiness.py --allow-destructive
+#   小计: PASS=22 FAIL=0 BLOCKED=0 → exit 0；台账行：声明 22 项（含本项），逐条出现且各出现一次
+#   观测: fk_constraints = 7
+
+export PATH="/c/Users/admin/backups/pg17/pgsql/bin:$PATH"          # ← 见下面"坑 3"
+export PROVE_MIG_PG_URL="postgresql+asyncpg://audit_test:${PGPASSWORD}@127.0.0.1:5433/audit_n84b"
+cp data/audit.db .superpowers/tmp/n84-target.db                     # 开发库只验副本，原件不动
+.venv/Scripts/python.exe -X utf8 scripts/prove_migration_paths.py --allow-destructive \
+    --target-url "sqlite+aiosqlite:///D:/工作/audit/.superpowers/tmp/n84-target.db"
+#   小计: PASS=24 FAIL=0 BLOCKED=0 → exit 0（S/X/T/P 四组全过，含 pg_fresh:* 六项）
+
+./pgsql/bin/dropdb.exe -w -h 127.0.0.1 -p 5433 -U audit_test audit_n84  < /dev/null
+./pgsql/bin/dropdb.exe -w -h 127.0.0.1 -p 5433 -U audit_test audit_n84b < /dev/null
+./pgsql/bin/pg_ctl.exe -D data stop -m fast                        # 一样不许接管道
+```
+
+三个坑，都是这次真撞上的，不是转抄：
+
+1. **`pg_ctl start` 的 stdout 接管道会让命令永不返回**。这次写成 `pg_ctl … | tail -3`，命令挂到超时
+   被移到后台；postmaster 其实已经起来了（`netstat` 见 5433 LISTENING），但那条 bash 调用一直占着句柄，
+   直到 `pg_ctl stop` 才带着 exit 1 结束。N73 早就记过这条，这次是**它第三次证明自己是真的**。
+2. **`--target-url` 必须是带盘符的绝对路径且真的存在**。第一次我拼了一个 `C:/Users/admin/.../../../工作/...`
+   这种不存在的目标，脚本没放过：`FAIL target:upgrade_head(N74)`，PG 组因此整组没跑到 → 合成 BLOCKED，
+   然后 `check_ledger_complete` 判 FAIL 并点名"没跑到"的六项，总退出码照实红。
+   **工具没有把我的操作错误读成"环境是好的"** —— 这条就是判据该有的样子。
+3. **`psql` 不在 PATH 上时 P 组是 exit 4，不是 traceback**（R29 修的那条，这次现场复现）：
+   `环境不满足（exit 4）：PATH 里找不到 psql/psql.exe：P 组的建库/删库无法表达`，而且 24 项清单照样铺完。
+   Portable 版 PG 不注册 PATH，所以跑 P 组前要么 `export PATH=…/pgsql/bin:$PATH`，要么认下这一组的 BLOCKED/4。
+
+收尾核对（可复现）：`select count(*) from pg_database where datname like '%n84%' or datname like '_p3%'` → **0**
+（脚本自己的 `_p3_t1_pg_scratch` 也已回收）；`netstat -ano | grep 5433` → 空；
+`md5sum data/audit.db` 全程 `2bc291a60a9436c7da458c34fe4b7a7b` 未变；临时副本已删。**容器那一半仍未验**（本机无 docker）。
+
 ### 8.5 收尾（这台机器上留下的东西必须能清干净，见 KNOWN_GAPS N73）
 
 ```bash

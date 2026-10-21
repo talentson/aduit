@@ -94,6 +94,14 @@ docker-compose exec api python scripts/import_seed_knowledge.py
 > 在容器里不是绝对路径，同样一进门就 exit 4）。
 > **本机实跑的是等价命令**（见下面「存量库如何修复」小节贴的真实输出）。
 > 容器里第一次真跑之后请把小计行贴回本节，N74/N74(ii) 才升 ✅。
+>
+> **2026-10-21 更新（收口动作，N84 的 PG 半在此结案）**：`--allow-destructive` 已经在本机的 5433 实例上
+> **真跑过**（不是容器）—— `prove_migration_paths.py` = `小计: PASS=24 FAIL=0 BLOCKED=0` / exit 0，
+> `prove_pg_readiness.py --allow-destructive` = `PASS=22 FAIL=0 BLOCKED=0` / exit 0，命令序列、
+> 一次性库的建与删，以及撞到的三个坑（`pg_ctl` 的 stdout 不许接管道；`--target-url` 必须是存在的
+> 带盘符绝对路径；`psql` 不在 PATH 上时 P 组如实 exit 4）都记在 `docs/OPERATIONS.md` 8.4c。
+> **这不等于容器版验过了**：`docker-compose exec api …` 这条仍未跑（本机 `command -v docker` 为空），
+> 所以 N74/N74(ii) 保持 🔶，容器第一次真跑后仍要把小计行贴回来。
 
 > **建表由 alembic 负责；`app.scripts.bootstrap` 只建默认管理员与演示数据。**
 > `app/scripts/bootstrap.py:141` 只调 `db.init()`，而 production 分支的 `db.init()` 只
