@@ -582,6 +582,7 @@ JOURNEY_CHECKS: tuple[str, ...] = (
     "j9_error_envelopes_readable",
     "breadth_summary",
     "teardown_clean",
+    "teardown_no_repo_writes",
 )
 BREADTH_SUFFIXES = ("read", "unauth_write", "no_traceback")
 TIMEBOX = {"journey": 6 * 60.0, "breadth": 20 * 60.0, "total": 30 * 60.0}
@@ -600,14 +601,19 @@ class Check:
     hints: list[str] = field(default_factory=list)
 
 
-def boot_checks(*, port: int, scratch: Path) -> list[Check]:
+def boot_checks(*, port: int, scratch: Path, admin_password: str | None = None) -> list[Check]:
+    # 口令必须**由调用方给或当场生成后留在父进程内存里**（R-H1）：早先的设计是 boot_checks 内部
+    # new_admin_password()，父进程拿不到 → j1 的 _creds() 永远是空 → 整条主旅程永远 BLOCKED。
+    # --serve-only 给 Playwright 用时同理：由 globalSetup 经 HUSH_ADMIN_PASSWORD 传进来，
+    # 全程只在**进程环境**里，绝不落文件（R-H2）。
     """起服务这一步自己也要进台账：起不来 = BLOCKED（不是 FAIL，不是绿灯）。"""
     try:
         db = hush_server.make_scratch_db(scratch)
         handle = hush_server.spawn_server(
             db_path=db, port=port, log_path=scratch / "server.log",
-            admin_password=hush_server.new_admin_password(),
+            admin_password=admin_password or hush_server.new_admin_password(),
         )
+        _RUNTIME["admin_password"] = admin_password or hush_server.new_admin_password()
         hush_server.wait_ready(handle)
     except hush_server.ServerLifecycleError as exc:
         return [Check("boot_server", CHECK_BLOCKED, f"服务起不来：{exc}",
@@ -682,13 +688,16 @@ def main(argv: list[str] | None = None) -> int:
     started = time.monotonic()
     checks: list[Check] = []
     scratch = hush_server.make_scratch_dir(time.strftime("%Y%m%d-%H%M%S"))
+    admin_password = os.environ.get("HUSH_ADMIN_PASSWORD") or hush_server.new_admin_password()
     before_status = hush_server.worktree_snapshot()
     try:
         if args.base_url:
             checks.append(Check("boot_server", CHECK_PASS, f"复用已运行的服务 {args.base_url}"))
             _RUNTIME["base_url"] = args.base_url.rstrip("/")
         else:
-            checks.extend(boot_checks(port=hush_server.pick_free_port(), scratch=scratch))
+            checks.extend(
+                boot_checks(port=hush_server.pick_free_port(), scratch=scratch, admin_password=admin_password)
+            )
             _RUNTIME["base_url"] = _RUNTIME["handle"].base_url  # type: ignore[attr-defined]
         if args.serve_only:
             port_file = args.port_file or (scratch / "port")
@@ -696,23 +705,54 @@ def main(argv: list[str] | None = None) -> int:
             print(f"# HUSH serve-only ready {_RUNTIME['base_url']}（写进 {port_file}）")
             _wait_for_stdin_close()
             return EXIT_ALL_PASS
-        # 旅程与巡检在 Task 3–6 接线；本任务先保证台账与退出码可跑通
-        expected = expected_names(journey_ran={"boot_server"}, breadth_ran=set())
-        full, missing, duplicated, extra = assemble_ledger(checks, expected)
-        ledger_ok = not missing and not duplicated and not extra
-        full.append(Check(LEDGER_CHECK_NAME, CHECK_PASS if ledger_ok else CHECK_FAIL,
-                          f"期望 {len(expected)} 项（从输入派生）；实发 {len(checks)} 项"))
-        _emit(full, started, as_json=args.json)
-        return exit_code(full)
+        # 旅程与巡检在 Task 3–6 接线；本任务先保证"起服务 + 台账 + 退出码"这条最小闭环真的跑通
     finally:
-        handle = _RUNTIME.get("handle")
-        if handle is not None:
-            hush_server.shutdown(handle)  # type: ignore[arg-type]
-        if not args.base_url:
-            after = hush_server.worktree_snapshot()
-            if after != before_status:
-                print(f"# 警告: 跑完仓库状态变了（HUSH 自己不该写仓库）：{set(after) - set(before_status)}")
-        hush_server.remove_scratch_dir(scratch)
+        # R-H3：声明过的项必须有人产出；R-H5：finally 里不许 return（会把 try 里的异常吞掉）。
+        # 因此拆场只**产 Check**，台账与输出留在正常路径上做。
+        checks.extend(_teardown_checks(args, scratch, before_status))
+
+    expected = list(expected_names(journey_ran={"boot_server"}, breadth_ran=set()))
+    expected += [c.name for c in checks if c.name.startswith("teardown_")]
+    full, missing, duplicated, extra = assemble_ledger(checks, tuple(dict.fromkeys(expected)))
+    ledger_ok = not missing and not duplicated and not extra
+    full.append(
+        Check(
+            LEDGER_CHECK_NAME,
+            CHECK_PASS if ledger_ok else CHECK_FAIL,
+            f"期望 {len(expected)} 项（从输入派生）；实发 {len(checks)} 项"
+            + (f"：没跑到 {missing}" if missing else ""),
+        )
+    )
+    _emit(full, started, as_json=args.json)
+    return exit_code(full)
+
+
+def _teardown_checks(args: argparse.Namespace, scratch: Path, before_status: list[str]) -> list[Check]:
+    """拆场三判：进程没了 / scratch 没了 / 仓库没被写脏。"""
+    out: list[Check] = []
+    handle = _RUNTIME.get("handle")
+    if handle is not None:
+        try:
+            hush_server.shutdown(handle)
+            gone = handle.proc.poll() is not None
+            out.append(Check(
+                "teardown_clean", CHECK_PASS if gone else CHECK_FAIL,
+                f"子进程已终止 rc={handle.proc.returncode}" if gone else "残留子进程（下一轮就会把端口冲突读成产品缺陷）",
+            ))
+        except hush_server.ServerLifecycleError as exc:
+            out.append(Check("teardown_clean", CHECK_FAIL, f"拆场失败：{exc}"))
+    if not args.base_url:
+        dirty = [ln for ln in hush_server.worktree_snapshot() if ln not in before_status]
+        out.append(Check(
+            "teardown_no_repo_writes", CHECK_PASS if not dirty else CHECK_FAIL,
+            "跑完 git status 没多出行" if not dirty else f"HUSH 把仓库写脏了：{dirty[:5]}",
+            hints=["运行期产物只准落 .superpowers/tmp；出现在 git status 里就是 N24 同族病"],
+        ))
+        try:
+            hush_server.remove_scratch_dir(scratch)
+        except hush_server.ServerLifecycleError as exc:
+            out.append(Check("teardown_scratch_removed", CHECK_FAIL, str(exc)))
+    return out
 
 
 def _wait_for_stdin_close() -> None:
@@ -811,6 +851,16 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parent.parent
+
+
+def _load_run_human_journey():
+    """按文件路径加载执行器（scripts/ 不是包；先登记 sys.modules 再 exec，同 test_scripts_importable）。"""
+    spec = importlib.util.spec_from_file_location("jh_for_findings", REPO / "scripts" / "run_human_journey.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["jh_for_findings"] = mod
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def _config_module():
@@ -940,11 +990,11 @@ class JourneyClient:
 
 ```python
 def _creds() -> tuple[str, str, str, str]:
-    """admin 口令来自 HUSH 注入的环境变量（不落任何文件）；auditor 是 bootstrap 的演示账号，
-    口令是源码字面量 `Auditor@2026!`（app/scripts/bootstrap.py:71）—— 这条本身是发现，登记为 F-3。"""
+    """admin 口令取自 `_RUNTIME["admin_password"]`（R-H1：父进程内存，绝不落文件/日志）；
+    auditor 是 bootstrap 的演示账号，口令是源码字面量 `Auditor@2026!`（app/scripts/bootstrap.py:71）
+    —— 这条本身是发现，登记为 F-3。"""
     admin_user = os.environ.get("DEFAULT_ADMIN_USERNAME", "admin")
-    admin_pw = os.environ.get("HUSH_ADMIN_PASSWORD", "")
-    return admin_user, admin_pw, "auditor", "Auditor@2026!"
+    return admin_user, str(_RUNTIME.get("admin_password") or ""), "auditor", "Auditor@2026!"
 
 
 def j1_login_two_roles(client) -> Check:
@@ -1142,7 +1192,7 @@ def test_f5_second_approver_path_is_reported_missing() -> None:
     （app/api/auth.py:150-185），`app/api/admin.py` 的 11 条端点里没有角色管理 ——
     于是"由另一个人复核"这条法定动作在真人层面做不到。
     """
-    jh = _load_journey_module()
+    jh = _load_run_human_journey()          # 本文件顶部就定义这个 loader（R-H4：预检抓到它被引用却未定义）
     check = jh.j6b_second_approver_available(_FakeClient())
     assert check.status == "FAIL", check.detail
     assert "reviewer" in check.detail and "注册" in check.detail, check.detail
@@ -1560,8 +1610,13 @@ export default async () => {
   const dir = mkdtempSync(join(tmpdir(), 'hush-e2e-'))
   const portFile = join(dir, 'base_url')
   const py = process.env.HUSH_PYTHON ?? '.venv/Scripts/python.exe'
+  const adminPassword = 'Hush@e2e-' + Math.random().toString(36).slice(2, 12)
+  // R-H2：口令只经子进程环境传递，绝不写进 portFile 或任何文件（规格 §3）。
   const child = spawn(py, ['-X', 'utf8', 'scripts/run_human_journey.py', '--serve-only',
-                           '--port-file', portFile], { stdio: ['pipe', 'inherit', 'inherit'] })
+                           '--port-file', portFile],
+                      { stdio: ['pipe', 'inherit', 'inherit'],
+                        env: { ...process.env, HUSH_ADMIN_PASSWORD: adminPassword } })
+  process.env.HUSH_ADMIN_PASSWORD = adminPassword
   global.hushServer = child
   const deadline = Date.now() + 120_000
   while (!process.env.HUSH_API_BASE) {
