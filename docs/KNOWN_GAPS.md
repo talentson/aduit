@@ -306,6 +306,8 @@
 | `alembic upgrade head`（全新空库，指向本机 scratch 目录下的一个临时 sqlite 文件；重跑方法：`DATABASE_URL="sqlite+aiosqlite:///<临时路径>/probe.db" .venv/Scripts/python.exe -X utf8 -m alembic upgrade head`，再用 `sqlite3` 读 `sqlite_master`。**该库不在仓库里**，所以这里给的是命令而不是路径） | **15 张域表**（含新增的 `audit_findings`、`audit_events`）+ `alembic_version` + SQLite 自管的 `sqlite_sequence`，53 个 `ix_*` 索引；head = `2026_10_18_audit_events_chain` | 批 1 本机实测（`sqlite3` 直读 `sqlite_master`） |
 | `python scripts/verify_audit_chain.py` 四态 | `0` 有留痕且完整 / `1` 断链（点名 seq）/ `2` 没法校验（缺表等）/ `3` 空表（`--allow-empty` → `0`）；批 1 起 `1` 还包含"整表删空后重写"（`reason=chain_head_not_first`） | `tests/test_audit_chain.py` 的 CLI 用例 + 批 1 实测 |
 
+| **Phase 3 收口（2026-10-21）** | `pytest tests/ -m "not slow"` = **1381 passed / 9 skipped / 8 deselected / 0 failed**（1144.24s，约 19 分钟）、exit 0，N71 哨兵 CLEAN（`data/audit.db` md5 `2bc291a60a9436c7da458c34fe4b7a7b`）；`ruff check app/ tests/ alembic/ scripts/` All checks passed；`mypy app/ --ignore-missing-imports` exit 0（272 个源文件）。轨迹 790 → 1107 → 1299 → 1358 → 1373 → **1381**（相对 Phase 2 收口净增 82 条常驻用例）。逐条判定见 `docs/superpowers/plans/2026-10-20-phase3-landing-readiness.md` 末尾"Phase 3 收口结论" | 控制者实跑；两位终审的处置记录在提交 `77d94de`/`a4d78ba`/`46e7da2`/`b2013f3`/`b5f262b` 与本机台账 |
+
 ---
 
 ## 修复顺序建议

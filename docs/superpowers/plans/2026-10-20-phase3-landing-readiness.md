@@ -708,3 +708,29 @@ docstring 前三条 bullet，没看到 `:106-107` 的 `return "mismatch"`）。�
 6. **脚本口径**：`ruff check scripts/` exit 0 或剩余项逐条有编号；`invalid-syntax` 归零；`target-version` 为 `py312`。
 7. **备份**：`scripts/verify_backup.py` 对现有备份目录输出 PASS；NAS 要么 PASS 要么 BLOCKED。
 8. 新发现的问题一律新增 KNOWN_GAPS 编号，不许用文字盖过去；本阶段不做的事在头部"本计划不做"里列明。**若某条只能 BLOCKED（NAS、真 Chroma、远端 CI、docker），完成定义里就写 BLOCKED，不标 ✅。**
+
+
+---
+
+## Phase 3 收口结论（2026-10-21，控制器；对着上面的"完成定义"逐条判）
+
+**门禁读数**：`pytest tests/ -m "not slow"` = **1381 passed / 9 skipped / 8 deselected / 0 failed（1144.24s）**、exit **0**，N71 哨兵 CLEAN；
+`ruff check app/ tests/ alembic/ scripts/` 全绿；`mypy app/ --ignore-missing-imports` 272 files / exit 0。
+基线轨迹 790 → 1107 → 1299（Phase 2 收口）→ 1358 → 1373 → **1381**；
+相对 Phase 2 收口净增 **82** 条常驻用例。
+
+| # | 完成定义 | 判定 | 证据（都是实跑，不是推理） |
+|---|---|---|---|
+| 1 | 全绿且 ≥1299、新增 ≥15、ruff+mypy 干净 | **PASS** | 上面三行读数；ruff 口径含 `scripts/`（591 条 findings → 0） |
+| 2 | 存量库能起 | **PASS（但 N74/N74(ii) 保持 🔶）** | `alembic upgrade head` 在被 `create_all` 塑形过的库上 exit 0 且**补列**；终审 C-1 之后这条判据才真的测到东西（副本主动降回 12 列，删 `ensure_columns` → 1 failed）；本机 5433 真跑 `prove_migration_paths.py --allow-destructive` = 24/0/0、`prove_pg_readiness.py --allow-destructive` = 22/0/0。**🔶 的原因**：容器版从没跑过（本机无 docker），DEPLOYMENT/KNOWN_GAPS 都明令不许把它写成已验证 |
+| 3 | CI 可本地验证 | **PASS** | `ci_local` 的 10 个 job 键集合 == YAML 的 jobs（契约测试钉住）；部署类 `argv=None` 永不执行；本机今天真结论：`code-quality` 0、`frontend-checks` 0、`security-scan` 1（pip-audit 149 + bandit 2×HIGH 是真红，不许抹）、`repo-hygiene` 0 但念 `PASS(无对象)`、`unit-tests`/`integration-tests` 3（PG service 容器本机没有） |
+| 4 | 提交时门禁真跑 | **PASS** | `core.hooksPath=.githooks`（仓内配置，不动全局）；本阶段**全部提交都不带 `--no-verify`** 过钩子；红的那一半有变异证据（把钩子里的 scoped 值改成 `'*'` → `check_hooks` rc=1 且 `test_check_hooks` 红） |
+| 5 | 前端 0 失败并进门禁 | **PASS** | `npx vitest run` 由 FAIL(16 红) 转到 PASS；`--job frontend-checks` = 3 PASS / 0 FAIL / exit 0（今天实测）。**残留 N91**：`Projects.test.tsx` 的 barrel mock 仍是手写替换，parity 守卫只有一条 |
+| 6 | 脚本进 lint 口径 | **PASS** | `ruff check scripts/` 干净；`target-version` 已 `py312`；`invalid-syntax` 那 21 条是 py311 造成的假错，已归零。**并补了 lint 抓不到的那一类**：import 级围栏（`seed.py` 那种"lint 绿但一 import 就炸"）+ 今天修的探测器盲区 |
+| 7 | 备份可验证 | **PASS，但只到"内容完整性"这一层** | 一条命令校验真档：`audit-2026-10-21` = 7 PASS / 0 FAIL / 1 BLOCKED / exit 3；`audit-2026-10-17` = 6 PASS / 213 FAIL / 1 BLOCKED / exit 1（旧档清单只覆盖 1/214 个文件，N97 如实记着，脚本**没有**为了对上现状去回填清单）。**两条不算完成的边界**：NAS 第三副本 BLOCKED（未挂载）；"持续备份"的节奏仍未建立（N98） |
+| 8 | 新发现一律编号、不许文字盖过 | **PASS** | 本阶段新增 N78–N98 与 R38（KNOWN_GAPS 现至 N98）；两位终审的每一条要么修要么登记，评审自己归错的那处（把坐标归给 OPERATIONS，实为 KNOWN_GAPS N67）也写在提交信息里而不是悄悄改掉 |
+
+**Phase 3 没做完的（如实清单，都不该被读成"已交付"）**：容器版取证（无 docker）、远端 CI 与 push（用户"先不急的 PUSH"，本机无 remote）、
+NAS 第三副本（未挂载）、真 Chroma 与真嵌入模型预算（本机装不上，N64/N77）、多 worker 链吞吐（N76）、
+`pip-audit` 149 条与 `bandit` 2×HIGH（要动版本 pin，归 Phase 4）、N83 的 21 处索引漂移、
+N91 的第二处 mock、以及可维护性那一半（N42/N43/N51c/N52/N55/N58/大文件拆分/N62）。
