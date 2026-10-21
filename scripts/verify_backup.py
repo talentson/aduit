@@ -633,6 +633,15 @@ def main(argv: list[str] | None = None) -> int:
     repo = _repo_dir()
     nas_dir: Path | None = args.nas_dir if args.nas_dir is not None else _default_nas_dir(root, repo)
 
+    nas_shown = nas_dir if nas_dir is not None else "未指定（root 名推不出备份集名，见 nas_third_copy 行）"
+    print(f"# verify_backup（只读校验，绝不打印文件内容） root={root} nas={nas_shown}")
+    if _within(repo, root):
+        print(
+            f"# 警告: --root 落在本仓工作区内（{root} → {root.resolve()}，仓根 {repo}）—— "
+            "备份档应当在工作区之外；--root . / --root <仓根> 验的是工作树，不是备份"
+        )
+    # 上面两行必须**先打**（终审 M5）：`--root .` 要哈希整棵工作树，本机实测 6 分钟以上零输出，
+    # 而最该早点看见的恰是"你指错了目录"这一句。收集之后再念警告，等于把警告埋在无人读的地方。
     checks, expected = _collect(root, nas_dir)
     full, missing, duplicated, extra = _assemble_ledger(checks, expected)
     ledger_ok = not missing and not duplicated and not extra
@@ -653,13 +662,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     full.append(Check(LEDGER_CHECK_NAME, "PASS" if ledger_ok else "FAIL", ledger_detail))
 
-    nas_shown = nas_dir if nas_dir is not None else "未指定（root 名推不出备份集名，见 nas_third_copy 行）"
-    print(f"# verify_backup（只读校验，绝不打印文件内容） root={root} nas={nas_shown}")
-    if _within(repo, root):
-        print(
-            f"# 警告: --root 落在本仓工作区内（{root} → {root.resolve()}，仓根 {repo}）—— "
-            "备份档应当在工作区之外；--root . / --root <仓根> 验的是工作树，不是备份"
-        )
     counts = {"PASS": 0, "FAIL": 0, "BLOCKED": 0}
     for item in full:
         counts[item.status] += 1

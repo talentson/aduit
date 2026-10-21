@@ -642,3 +642,25 @@ def test_expectation_counts_survive_a_shrunk_output(runner, vb, tmp_path: Path, 
     assert "期望 8 项" in ledger, out
     assert "没跑到 2 项" in ledger, out
     assert code == 1, out
+
+
+def test_in_repo_warning_prints_before_any_hashing(
+    vb, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """警告必须**先于收集**打出来（终审 M5）。
+
+    `--root .` / `--root <仓根>` 要哈希整棵工作树，本机实测 6 分钟以上零输出 —— 而最该早点看见的
+    恰是"你指错了目录"那一句。旧写法把它放在 `_collect()` 之后，等于把警告埋在没人读的地方。
+    """
+    seen: dict[str, bool] = {}
+
+    def fake_collect(root: Path, nas_dir: object) -> tuple[list, tuple]:
+        out = capsys.readouterr().out
+        seen["warning_first"] = "警告" in out and "root=" in out
+        return [], ()
+
+    monkeypatch.setattr(vb, "_collect", fake_collect)
+    scripts_dir = Path(str(vb.__file__)).parent  # 一定落在仓内，而且很小
+    code = vb.main(["--root", str(scripts_dir), "--nas-dir", str(tmp_path / "no-nas")])
+    assert seen.get("warning_first") is True, "表头/警告没有在收集之前打出来（M5 回来了）"
+    assert code in (0, 1, 3), code

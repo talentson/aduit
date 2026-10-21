@@ -122,21 +122,28 @@ _FORBIDDEN_ATTR: dict[str, set[str]] = {
     "asyncpg": {"connect", "create_pool"},
     "sqlalchemy": {"create_engine"},
     "urllib": {"urlopen"},
+    "urllib3": {"urlopen"},
     "socket": {"socket", "create_connection"},
     "os": {"system", "spawnl", "spawnv", "execv", "execve"},
+    "sqlite3": {"connect"},
+    "psycopg2": {"connect"},
+    "psycopg": {"connect"},
+    "httpx": {"get", "post", "Client"},
+    "aiohttp": {"get", "post"},
 }
 
 
 def _callee_shape(call: ast.Call) -> str:
     """把 `a.b(...)` 收成 `a.b`，把 `b(...)` 收成 `b`；复杂表达式（下标、调用链）返回属性名。"""
     func = call.func
+    parts: list[str] = []
+    while isinstance(func, ast.Attribute):
+        parts.append(func.attr)
+        func = func.value
     if isinstance(func, ast.Name):
-        return func.id
-    if isinstance(func, ast.Attribute):
-        if isinstance(func.value, ast.Name):
-            return f"{func.value.id}.{func.attr}"
-        return func.attr
-    return ""
+        parts.append(func.id)
+    parts.reverse()
+    return ".".join(parts)
 
 
 def _module_level_calls(tree: ast.Module) -> Iterator[tuple[int, str]]:
@@ -170,8 +177,9 @@ def _module_level_calls(tree: ast.Module) -> Iterator[tuple[int, str]]:
 def _offender(shape: str) -> str | None:
     if "." not in shape:
         return shape if shape in _FORBIDDEN_BARE else None
-    base, attr = shape.split(".", 1)
-    return shape if attr in _FORBIDDEN_ATTR.get(base, set()) else None
+    root, _, rest = shape.partition(".")
+    attr = rest.rsplit(".", 1)[-1]
+    return shape if attr in _FORBIDDEN_ATTR.get(root, set()) else None
 
 
 def test_scripts_have_no_module_level_side_effect() -> None:
@@ -193,3 +201,42 @@ def test_scripts_have_no_module_level_side_effect() -> None:
                 f"import 级判据的前提被破坏 —— 把它从 R34(b) 清单里摘掉并说明谁跑它，"
                 f"或把这段动作挪进函数体内。"
             )
+
+
+def test_the_detector_itself_catches_every_registered_shape() -> None:
+    """判据的判据：登记在 `_FORBIDDEN_ATTR` 里的形状**必须真被抓到**（终审 M3）。
+
+    旧探测器只走一层 Attribute，于是 `urllib.request.urlopen(...)` 被收成裸名 `urlopen`，
+    再拿 `urlopen` 去配根 `urllib` —— 永远配不中，那行登记是死配置（评审探针实测 hits=[]）。
+    一条写着却不抓的判据比没有判据更危险：它让下一个人以为网络动作已经被焊住了。
+    """
+    src = """
+import urllib.request
+ENGINE = create_engine("sqlite:///x.db")
+if True:
+    subprocess.run(["ls"])
+resp = urllib.request.urlopen("http://169.254.169.254/latest/meta-data/")
+try:
+    CONN = sqlite3.connect("data/audit.db")
+except Exception:
+    pass
+"""
+    caught = {shape for _line, shape in _module_level_calls(ast.parse(src)) if _offender(shape)}
+    assert caught == {
+        "create_engine",
+        "subprocess.run",
+        "urllib.request.urlopen",
+        "sqlite3.connect",
+    }, caught
+
+    benign = """
+import sys
+sys.path.insert(0, "x")
+CONST = 1
+
+
+def _f():
+    import urllib.request
+    urllib.request.urlopen("http://example.invalid")
+"""
+    assert [s for _l, s in _module_level_calls(ast.parse(benign)) if _offender(s)] == []
