@@ -1,19 +1,30 @@
-"""HUSH 服务生命周期的常驻判据（计划 Task 1）。
+"""HUSH 服务生命周期的常驻判据（计划 Task 1 + 评审轮 1 的 I-1..I-7 / M-1..M-6）。
 
 这些用例存在的理由不是"模块能 import"，而是三条会被悄悄破坏的边界：
 ① 绝不写 `data/audit.db` 原件；② 起服务用的环境变量集合是**显式白名单**，不是把 .env 继承过来
 （继承 .env 就等于把 WORKERS=2 与轮转口令一起拖进来）；③ 拆场必须真的拆干净——
 残留一个 uvicorn 子进程或一个 scratch 目录，下一轮就会把"端口被占"读成"产品坏了"。
+
+评审轮 1（task--review 那份）用 3 次变异证明这三条里只有①被守住：把白名单过滤改成全量继承、
+把 `wait_ready` 的"提前退出"分支删掉、把 `remove_scratch_dir` 窗口耗尽后的 raise 换成 return ——
+**17 条全绿**。所以下面每条新判据都按"它针对的东西被改坏时这一条必须红"来写，
+并在 task-1-report.md 的"修复轮 1"里贴出每次变异的实际红项。
 """
+
 from __future__ import annotations
 
 import importlib.util
 import os
+import re
+import shutil
 import socket
+import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
+import httpx
 import pytest
 
 REPO = Path(__file__).resolve().parent.parent
@@ -30,6 +41,83 @@ def _load():
 
 
 hush = _load()
+
+# 仅测试用的假口令，不得作为默认值写进任何产品代码（M-6；brief 指定的字面量）。
+FAKE_ADMIN_PASSWORD = "Hush@2026!unit"
+
+# `build_server_env` 显式注入/覆写的键 —— **手抄一份字面量，不从实现里读**。
+# 于是实现新加一个注入键却没来这里登记时，白名单那条判据会红：
+# 白名单的覆盖面必须是被人点名过的，不能是实现加一个、判据跟着默认一个。
+HUSH_INJECTED_ENV_KEYS = frozenset(
+    {
+        "PYTHONIOENCODING",
+        "ENV",
+        "DEBUG",
+        "WORKERS",
+        "HOST",
+        "PORT",
+        "DATABASE_URL",
+        "LLM_PROVIDER",
+        "LLM_AUTO_FALLBACK_TO_MOCK",
+        "EMBEDDING_PROVIDER",
+        "DEFAULT_ADMIN_PASSWORD",
+        "SECRET_KEY",
+        "UPLOAD_DIR",
+        "LOG_DIR",
+        "CHROMA_PERSIST_DIR",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_KEY_0",
+        "GIT_CONFIG_VALUE_0",
+    }
+)
+
+# 可识别的哨兵键（I-1）：父环境里带着它们，产物里出现任何一个就是"继承"而不是"白名单"。
+SENTINEL_KEYS = ("PROVE_DEMO", "HUSH_LEAK_PROBE")
+
+# 整轮守卫的基线：在**本文件被收集的那一刻**取，比会话 fixture 更早一点。
+_DEV_DB_AT_IMPORT = hush.db_family_fingerprint(hush.DEV_DB)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def dev_db_family_untouched_across_the_round():
+    """I-6b：`data/audit.db` 原件与其 `-wal/-shm` 旁路文件的 md5/mtime 在整轮之后必须未变。
+
+    与 `tests/conftest.py` 的 N71 哨兵是双保险，不是重复：那条盯"套件里有用例没隔离就打真库"，
+    口径是 size/mtime/md5 + `-wal`；这一条多算了 `ctime_ns`、`-shm`，以及**原件旁边被拉出来的
+    任何新名字**（`db_family_fingerprint` 按前缀扫，不按固定三个名）。更要紧的是它落在
+    `scripts/hush_server.py` 里 —— Task 2 的执行器不是跑在 pytest 里，它只能调用函数版。
+    """
+    yield
+    drift = hush.fingerprint_drift(_DEV_DB_AT_IMPORT, hush.db_family_fingerprint(hush.DEV_DB))
+    assert drift == [], (
+        f"整轮守卫：{hush.DEV_DB} 的家族在这趟 pytest 会话里被写动了 —— {drift}。"
+        "HUSH 只许读写一次性副本。若漂移项是 mtime/ctime 而 md5 没变，也要当写动作处理："
+        "先查是哪条用例把原件当了靶（副本必须落在 scratch_dir 里，见 make_scratch_db 的 M-4 把关）。"
+    )
+
+
+def _poisoned_base() -> dict[str, str]:
+    """一个**故意投毒**的父环境：真 `os.environ` 的形状 + HUSH 绝不该继承的东西。
+
+    以前这里传 `base=os.environ`，于是用例测的其实是"这台机器的 shell 干净不干净"
+    （评审 I-1：白名单过滤改成全量继承后 17 条全绿）。投毒基环境让同一个改动当场可见。
+    下面的口令/密钥值全是**故意投毒的假值**，只用于断言"不许渗进子进程"（M-6 同一口径）。
+    """
+    base = dict(os.environ)
+    base.update(
+        {
+            "WORKERS": "2",  # .env 今天的真值（SQLite 上 workers>1 直接拒绝启动）
+            "DATABASE_URL": "sqlite+aiosqlite:///./data/audit.db",  # 拿原件当靶
+            "DEFAULT_ADMIN_PASSWORD": "poison-not-a-real-password",
+            "SECRET_KEY": "poison-not-a-real-secret",
+            "ENV": "production",
+            "LLM_PROVIDER": "ollama",
+            "PROVE_MIG_PG_URL": "poison",
+            SENTINEL_KEYS[0]: "1",
+            SENTINEL_KEYS[1]: "1",
+        }
+    )
+    return base
 
 
 def test_dev_db_expected_md5_constant_is_a_real_md5() -> None:
@@ -55,19 +143,86 @@ def test_make_scratch_db_copies_and_never_touches_the_original(tmp_path: Path) -
     assert dev.stat().st_mtime_ns == mtime_before, "原件 mtime 被动过 —— 复制不许写源文件"
 
 
+def test_make_scratch_db_refuses_a_scratch_dir_inside_the_data_dir(tmp_path: Path) -> None:
+    """M-4：副本不许与原件同目录。这里给的是仓库里**真的** `data/`，但只走到抛错为止。"""
+    dev = tmp_path / "data" / "audit.db"
+    dev.parent.mkdir(parents=True, exist_ok=True)
+    dev.write_bytes(b"A" * 1024)
+
+    for scratch in (REPO / "data", REPO / "data" / "hush-nested-scratch"):
+        with pytest.raises(hush.ServerLifecycleError) as exc:
+            hush.make_scratch_db(scratch, source=dev)
+        assert "data" in str(exc.value), str(exc.value)
+
+    assert not (REPO / "data" / "hush-audit.db").exists(), "拒绝归拒绝，不许先把副本建进 data/"
+    assert not (REPO / "data" / "hush-nested-scratch").exists(), "拒绝归拒绝，不许先把目录造出来"
+
+
+def test_make_scratch_db_refuses_to_copy_the_source_onto_itself(tmp_path: Path) -> None:
+    """M-4 的另一半：dest 与 source 解析后同一个文件时必须当场拒绝。
+
+    今天这条路径不是"把原件毁掉"那么简单：它当场就是一个**裸异常逃逸**（与 I-5 同族，台账拿到
+    traceback 而不是 BLOCKED）。变异 F-M4b 实测这台机器上的形状是
+    `PermissionError: [WinError 32] 另一个程序正在使用此文件` —— 崩在 `shutil.copy2` 里的
+    `_winapi.CopyFile2`，压根走不到 `SameFileError`（POSIX 上才是另一种裸异常）。
+    """
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    same = scratch / "hush-audit.db"
+    same.write_bytes(b"B" * 1024)
+    before = same.read_bytes()
+
+    with pytest.raises(hush.ServerLifecycleError) as exc:
+        hush.make_scratch_db(scratch, source=same)
+    assert "同一个文件" in str(exc.value), str(exc.value)
+    assert same.read_bytes() == before, "拒绝之前已经把源文件清空了 —— 这才是这条判据真正要防的形状"
+
+
 def test_spawn_env_is_an_explicit_allowlist(tmp_path: Path) -> None:
-    """起服务的环境变量必须是白名单：不能有 WORKERS=2，必须有 mock/hash/口令。"""
+    """起服务的环境变量必须是白名单：不能有 WORKERS=2，必须有 mock/hash/口令。
+
+    评审轮 1 的改动只有一处：`base` 从 `os.environ` 换成 `_poisoned_base()`，
+    于是这 7 条断言从"这台机器的 shell 干净不干净"变成"投毒值有没有被 HUSH 覆写掉"。
+    """
     env = hush.build_server_env(
-        db_path=tmp_path / "x.db", port=8123, admin_password="Hush@2026!unit", base=os.environ
+        db_path=tmp_path / "x.db", port=8123, admin_password=FAKE_ADMIN_PASSWORD, base=_poisoned_base()
     )
     assert env["WORKERS"] == "1", env.get("WORKERS")
     assert env["ENV"] == "development"
     assert env["LLM_PROVIDER"] == "mock"
     assert env["EMBEDDING_PROVIDER"] == "hash"
-    assert env["DEFAULT_ADMIN_PASSWORD"] == "Hush@2026!unit"
+    assert env["DEFAULT_ADMIN_PASSWORD"] == FAKE_ADMIN_PASSWORD
     assert env["DATABASE_URL"].startswith("sqlite+aiosqlite:///")
     assert "SECRET_KEY" in env
     assert not any(k.startswith("PROVE_") for k in env)  # 别的判据脚本的 env 不许渗进来
+
+
+def test_spawn_env_carries_no_parent_key_outside_the_allowlist(tmp_path: Path) -> None:
+    """I-1 的牙齿：断的是**键集**，不是那几个被强制覆写的值。
+
+    评审变异 A（`hush_server.py` 的过滤行改成 `dict(src)` 全量继承）在旧判据下全绿，理由是
+    被断言的 7 个键全部落在 `env.update` 的强制覆写里 —— "继承 vs 白名单"在数学上区分不了。
+    这一条把三种坏形状都关进红区：
+      * 全量继承 → 基环境里不在白名单上的键（含两个哨兵）渗进来 → 红；
+      * 实现新加注入键却没在 `HUSH_INJECTED_ENV_KEYS` 登记 → 红；
+      * 过滤过头（一个父键都不带）→ 该带的运行时键缺失 → 红（那服务起不来，也是缺陷）。
+    """
+    base = _poisoned_base()
+    env = hush.build_server_env(
+        db_path=tmp_path / "x.db", port=8123, admin_password=FAKE_ADMIN_PASSWORD, base=base
+    )
+    leaked = sorted(set(env) - (set(hush.HUSH_ENV_KEYS) | HUSH_INJECTED_ENV_KEYS))
+    assert leaked == [], f"父环境里不在白名单上的键渗进了子进程：{leaked}"
+    for sentinel in SENTINEL_KEYS:
+        assert sentinel not in env, f"哨兵键 {sentinel} 出现在子进程环境里 = 这是继承不是白名单"
+    assert "PROVE_MIG_PG_URL" not in env, "别的判据脚本的 PG 靶子渗进了子进程"
+    carried = sorted(set(hush.HUSH_ENV_KEYS) & set(base))
+    assert carried and set(carried) <= set(env), f"白名单里的键没带过来（过滤过头）：缺 {set(carried) - set(env)}"
+    # 投毒值一律不许活着（值也断一遍，与键集断言各守一种坏形状）。
+    assert env["DATABASE_URL"] == f"sqlite+aiosqlite:///{(tmp_path / 'x.db').as_posix()}"
+    assert env["SECRET_KEY"] != base["SECRET_KEY"], "SECRET_KEY 用的是父环境投毒的那个值"
+    assert len(env["SECRET_KEY"]) == 44, "SECRET_KEY 不是这里现生成的一次性值（长度不对）"
+    assert env["LLM_AUTO_FALLBACK_TO_MOCK"] == "false"
 
 
 def test_spawn_argv_pins_workers_one_and_module_app() -> None:
@@ -92,11 +247,434 @@ def test_wait_ready_raises_lifecycle_error_not_a_bare_timeout(tmp_path: Path) ->
         handle.proc.wait(timeout=10)
 
 
-def test_shutdown_kills_process_tree_and_removes_scratch(tmp_path: Path) -> None:
+def test_wait_ready_reports_an_early_exit_immediately_with_rc(tmp_path: Path) -> None:
+    """I-2：进程提前退出要**当场**报 rc，不许把预算烧成"没起来"。
+
+    评审变异 B 删掉 `wait_ready` 的早退分支后 17 条全绿，而行为确实退化：
+    实测 0.0s → 10.1s，成因从"提前退出（rc=3）"变成"10s 内 /api/_health_ping 没起来（ConnectTimeout）"
+    —— 把"崩了"报成"慢"，台账会记错 BLOCKED 的理由。默认预算 90s ⇒ 每个起不来的服务都要烧满 90 秒。
+    所以这里两条都要断：文本含 rc=3，**且**耗时远小于 timeout。
+    """
+    proc = subprocess.Popen([sys.executable, "-X", "utf8", "-c", "import sys;sys.exit(3)"])
+    handle = hush.ServerHandle(
+        base_url="http://127.0.0.1:1", port=1, db_path=tmp_path / "x.db", log_path=tmp_path / "x.log", proc=proc
+    )
+    assert handle.proc.wait(timeout=10) == 3, "子进程没按预期退出（rc=3），这条用例的前提没了"
+    started = time.monotonic()
+    with pytest.raises(hush.ServerLifecycleError) as exc:
+        hush.wait_ready(handle, timeout_s=10.0)
+    elapsed = time.monotonic() - started
+    text = str(exc.value)
+    assert "提前退出" in text, text
+    assert "rc=3" in text, f"异常没点名退出码：{text}"
+    assert elapsed < 1.0, f"提前退出却花了 {elapsed:.1f}s（预算 10.0s）—— 说明走的是超时分支，不是 rc 分支"
+
+
+def test_spawn_server_raises_lifecycle_error_naming_the_executable(tmp_path: Path) -> None:
+    """I-5：解释器路径不存在 → 必须是 ServerLifecycleError，且要能说清是谁起不来。
+
+    评审探针实测今天逃逸裸 `FileNotFoundError [WinError 2]`（N89 同族病：该记 BLOCKED 的地方给 traceback）。
+    这条用例走的是真 `Popen`，不是 mock —— 所以它测到的是这台机器上的真实错误类型。
+    """
+    bogus = tmp_path / "not-a-real-python.exe"
+    with pytest.raises(hush.ServerLifecycleError) as exc:
+        hush.spawn_server(
+            db_path=tmp_path / "x.db",
+            port=hush.pick_free_port(),
+            log_path=tmp_path / "server.log",
+            admin_password=FAKE_ADMIN_PASSWORD,
+            python=str(bogus),
+        )
+    text = str(exc.value)
+    assert "子进程起不来" in text, text
+    assert "not-a-real-python.exe" in text, f"异常没点名是哪个可执行文件：{text}"
+
+
+def test_spawn_server_closes_the_log_handle_when_popen_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """M-3：`fh.close()` 以前排在 `Popen` **之后**，Popen 抛错就跳过 → 父进程泄漏日志句柄。"""
+    handed_over: list[object] = []
+
+    def boom(*args, **kwargs):
+        handed_over.append(kwargs.get("stdout"))
+        raise FileNotFoundError(2, "模拟：解释器路径不存在")
+
+    monkeypatch.setattr(hush.subprocess, "Popen", boom)
+    log_path = tmp_path / "server.log"
+    with pytest.raises(hush.ServerLifecycleError):
+        hush.spawn_server(
+            db_path=tmp_path / "x.db", port=8123, log_path=log_path, admin_password=FAKE_ADMIN_PASSWORD
+        )
+    assert handed_over and handed_over[0] is not None, "fake Popen 没拿到日志句柄，这条用例没测到任何东西"
+    assert handed_over[0].closed is True, "Popen 失败后父进程还握着日志句柄 —— 句柄泄漏（M-3）"
+
+
+class _StuckProc:
+    """I-4 的假进程：terminate/kill 都"调用了但没用"，两次 wait 都超时。"""
+
+    pid = 424242
+
+    def __init__(self) -> None:
+        self.terminated = 0
+        self.killed = 0
+
+    def poll(self) -> None:
+        return None
+
+    def terminate(self) -> None:
+        self.terminated += 1
+
+    def kill(self) -> None:
+        self.killed += 1
+
+    def wait(self, timeout: float | None = None) -> int:
+        raise subprocess.TimeoutExpired(cmd="uvicorn", timeout=timeout)
+
+
+class _ZombieProc(_StuckProc):
+    """kill 后 wait 正常返回，但 `poll()` 仍说"还活着"（回收不到的那一种）。"""
+
+    def wait(self, timeout: float | None = None) -> int:
+        return 0
+
+
+def _handle_for(proc: object, tmp_path: Path) -> hush.ServerHandle:
+    return hush.ServerHandle(
+        base_url="http://127.0.0.1:1", port=1, db_path=tmp_path / "x.db", log_path=tmp_path / "x.log", proc=proc
+    )
+
+
+def test_shutdown_converts_a_stuck_process_into_lifecycle_error(tmp_path: Path) -> None:
+    """I-4：`kill()` 之后那第二次 `wait()` 以前不包 → 裸 `subprocess.TimeoutExpired` 冒出去。
+
+    后果不止是类型不对：`hush_server.py` 里"pid=… 没能终止，属残留，必须人工清"那条
+    在运行时**不可达**（评审原话：标着 pragma: no cover 的"防御"，实际是把裸异常交给调用方）。
+    """
+    proc = _StuckProc()
+    handle = _handle_for(proc, tmp_path)
+    with pytest.raises(hush.ServerLifecycleError) as exc:
+        hush.shutdown(handle, grace_s=0.2)
+    assert not isinstance(exc.value, subprocess.TimeoutExpired)
+    text = str(exc.value)
+    assert "424242" in text and "残留" in text, text
+    assert (proc.terminated, proc.killed) == (1, 1), f"terminate/kill 没各走一次：{proc.terminated}/{proc.killed}"
+
+
+def test_shutdown_is_loud_when_the_child_refuses_to_disappear(tmp_path: Path) -> None:
+    """I-4 的第二半：wait 回来了但 `poll()` 仍说活着 → 那条"必须人工清"现在真能走到（不再是死代码）。"""
+    proc = _ZombieProc()
+    handle = _handle_for(proc, tmp_path)
+    with pytest.raises(hush.ServerLifecycleError) as exc:
+        hush.shutdown(handle, grace_s=0.2)
+    assert "没能终止" in str(exc.value), str(exc.value)
+    assert "424242" in str(exc.value), str(exc.value)
+
+
+def test_remove_scratch_dir_deletes_a_normal_directory(tmp_path: Path) -> None:
+    """I-3(a)：正常目录必须被删净（这一句以前没有任何常驻判据调用过 `remove_scratch_dir`）。"""
+    target = tmp_path / "hush-run-1"
+    (target / "nested").mkdir(parents=True)
+    (target / "hush-audit.db").write_bytes(b"A" * 64)
+    (target / "nested" / "server.log").write_text("x", encoding="utf-8")
+    hush.remove_scratch_dir(target, timeout_s=2.0)
+    assert not target.exists(), f"正常目录没删干净：{list(target.rglob('*'))}"
+
+
+def test_remove_scratch_dir_is_loud_when_the_window_runs_out_and_lists_residue(tmp_path: Path) -> None:
+    """I-3(b) + M-5：真删不掉的残留要响亮，并把残留文件名逐个列进异常文本。
+
+    构造方式不是猜的：本轮探针（.superpowers/tmp/hushfix1/probe23）实测 Windows 上
+    只读文件能让 `rmtree(ignore_errors=True)` 无效、目录始终还在；POSIX 上则靠只读子目录
+    达到同样效果。两种一起造，两个平台都有真残留。评审变异 C（把 raise 换成 return）
+    在旧判据下 17 条全绿 —— 那正是 D3 改动保护的那条语义没人守。
+    """
+    target = tmp_path / "hush-stuck"
+    target.mkdir()
+    stuck = target / "readonly.db-wal"
+    stuck.write_bytes(b"locked")
+    inner_dir = target / "nested"
+    inner_dir.mkdir()
+    (inner_dir / "inner.db").write_bytes(b"y" * 8)
+    os.chmod(stuck, stat.S_IREAD)                      # Windows：只读文件删不掉
+    os.chmod(inner_dir, stat.S_IREAD | stat.S_IXUSR)   # POSIX：只读目录里的项删不掉
+    try:
+        with pytest.raises(hush.ServerLifecycleError) as exc:
+            hush.remove_scratch_dir(target, timeout_s=0.5)
+        text = str(exc.value)
+        assert "没删干净" in text, text
+        assert "重试窗口耗尽" in text, text
+        assert str(target) in text, f"异常没带上是哪个目录：{text}"
+        listed = [n for n in ("readonly.db-wal", "nested/inner.db", "inner.db", "nested/") if n in text]
+        assert listed, f"残留必须逐个点名（M-5），实际异常文本：{text}"
+    finally:
+        os.chmod(stuck, stat.S_IREAD | stat.S_IWRITE)
+        os.chmod(inner_dir, stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR)
+        shutil.rmtree(target, ignore_errors=True)
+
+
+def test_remove_scratch_dir_is_loud_when_the_path_was_never_there(tmp_path: Path) -> None:
+    """M-5：路径本来就不存在时今天是静默 `return` —— 传错路径会被记成"拆场成功"。"""
+    ghost = tmp_path / "hush-never-created"
+    assert not ghost.exists()
+    with pytest.raises(hush.ServerLifecycleError) as exc:
+        hush.remove_scratch_dir(ghost, timeout_s=0.5)
+    text = str(exc.value)
+    assert "本来就不存在" in text, text
+    assert "hush-never-created" in text, f"异常没带上是哪个路径：{text}"
+
+
+def test_shutdown_terminates_the_child_it_was_given(tmp_path: Path) -> None:
+    """I-7：用例名改到它**实际断言**的事上（原名里的两半都没断言）。
+
+    原名是 `test_shutdown_kills_process_tree_and_removes_scratch`，而评审第 6 节点：
+      * "kills process tree" 是空的 —— 被测进程是叶子进程，而 `shutdown` 本来也只做单进程
+        terminate→kill，没有树收割；
+      * "removes_scratch" 是空的 —— `ServerHandle` 根本没有 scratch 概念，删除动作在另一个
+        函数里，而那个函数当时没被任何用例调用过；
+      * marker 文件写了却从不读，是死代码。
+    本轮探针 #3 实测"树"这一半**做不到**：给 `shutdown` 一个派了孙进程的父进程，父没了、
+    孙仍在 127.0.0.1:10624 LISTENING。所以按 brief 给的第二个选项如实改名，不留在一个比断言强的名字上。
+    而且探针 #6 把主轮报告"workers 1 时 uvicorn 不另起子进程"这句也推翻了：真服务是两层进程
+    （`.venv/Scripts/python.exe` 这个 uv 重定向器 = `proc.pid` → 真解释器，**监听套接字在孩子手上**）；
+    terminate 重定向器后孩子确实跟着退了（连测两次），但那是 job object 的性质，不是 `shutdown` 的动作。
+    所以树那一半的可观测后果放在
+    `test_server_session_leaves_no_listening_port_and_no_scratch_dir` 里断（端口没人接 = 孩子也没了）。
+    scratch 那一半同上。
+    """
     marker = tmp_path / "child"
     code = f"import time;open(r'{marker}','w').write('x');time.sleep(30)"
     proc = subprocess.Popen([sys.executable, "-c", code])
-    handle = hush.ServerHandle(base_url="http://127.0.0.1:1", port=1, db_path=tmp_path / "x.db",
-                               log_path=tmp_path / "x.log", proc=proc)
+    handle = hush.ServerHandle(
+        base_url="http://127.0.0.1:1", port=1, db_path=tmp_path / "x.db", log_path=tmp_path / "x.log", proc=proc
+    )
+    deadline = time.monotonic() + 10.0
+    while not marker.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert marker.exists() and marker.read_text(encoding="utf-8") == "x", "子进程没跑到写 marker 那一步，前提没了"
     hush.shutdown(handle, grace_s=10.0)
     assert handle.proc.poll() is not None, "子进程还活着就是残留"
+
+
+def test_server_session_leaves_no_listening_port_and_no_scratch_dir(tmp_path: Path) -> None:
+    """I-7 的第二半 + M-2：真起一个 uvicorn，出去之后端口没人听、scratch 没了，
+    而且**用例体自己崩了也必须拆干净**。
+
+    这条是全量拆场判据：`shutdown` + `remove_scratch_dir` 串起来跑一次真服务（评审建议 2(b)），
+    用例名的两半各配一条断言。成本 ≈ 一次真起停（实测 6~7s）。
+    为什么"端口没人接"这条不是凑数：探针 #6 实测真服务的**监听套接字在子进程手上**
+    （uv 的 `.venv/Scripts/python.exe` 重定向器 → 真解释器），所以端口能连上 = 孩子还活着，
+    这一条断的是树的可观测后果，而不是一句口号。
+    """
+    scratch = tmp_path / "hush-real-run"
+
+    class _CallerCrash(RuntimeError):
+        """模拟调用方拿到服务之后崩在中间某一步 —— M-2 要防的就是这个形状。"""
+
+    handle = None
+    started = time.monotonic()
+    with pytest.raises(_CallerCrash) as raised:
+        with hush.server_session(scratch_dir=scratch, admin_password=FAKE_ADMIN_PASSWORD, ready_timeout_s=90.0) as h:
+            handle = h
+            resp = httpx.get(f"{handle.base_url}{hush.READY_PATH}", timeout=5.0)
+            assert resp.status_code == 200, f"with 体内 {handle.base_url} 已经不在服务了：{resp.status_code}"
+            raise _CallerCrash("调用方在 with 体里崩了")
+    assert "调用方在 with 体里崩了" in str(raised.value), (
+        f"拆场异常把调用方原本的成因盖掉了（实际抛 {type(raised.value).__name__}）—— 台账会记错理由"
+    )
+    assert handle is not None
+    assert handle.proc.poll() is not None, "调用方崩了却没 shutdown = 机器上留了一个连副本库的 uvicorn"
+    assert not scratch.exists(), f"scratch 目录还在 = 上一轮没拆干净：{list(scratch.iterdir()) if scratch.exists() else []}"
+    refused = None
+    with socket.socket() as probe:
+        probe.settimeout(3.0)
+        try:
+            probe.connect(("127.0.0.1", handle.port))
+        except OSError as exc:
+            refused = type(exc).__name__
+    assert refused is not None, f"端口 {handle.port} 拆场之后仍有人接（{refused}）"
+    assert time.monotonic() - started < 120.0, "真起停烧了超过 120s，超时口径得重估"
+
+
+def test_server_session_removes_the_scratch_dir_when_the_spawn_fails(tmp_path: Path) -> None:
+    """M-2 的另一半：连 `Popen` 都失败了，scratch 也不许留下（否则下一轮 ls 到一堆目录）。"""
+    scratch = tmp_path / "hush-spawn-fails"
+    with pytest.raises(hush.ServerLifecycleError) as exc:
+        with hush.server_session(
+            scratch_dir=scratch,
+            admin_password=FAKE_ADMIN_PASSWORD,
+            python=str(tmp_path / "not-a-real-python.exe"),
+        ):
+            pytest.fail("spawn 明明失败了，却进到了 with 体里")
+    assert "子进程起不来" in str(exc.value), str(exc.value)
+    assert not scratch.exists(), f"起服务失败后 scratch 没被拆掉：{list(scratch.iterdir())}"
+
+
+def test_readyz_proves_the_database_is_connected_and_it_is_the_scratch_copy(tmp_path: Path) -> None:
+    """M-1：就绪 ≠ 连上副本库。`/api/_health_ping` 的 docstring 明写"不依赖任何外部服务"。
+
+    实测两半（`app/main.py:388` 与 `:459`）：
+      1) `/readyz` 的 `dependencies.database` 必须是 ok，且 detail 里 status == connected；
+      2) "连的是副本"**不能靠读 URL 断言** —— 本轮探针打印过它的 database 字段是
+         `{"name":"database","status":"ok","detail":{"status":"connected"}}`，一个路径都没有
+         （`app/infrastructure/database.py:219` 的 health() 只回状态）。
+         所以这里用**副作用的不对称**来证：服务在的时候副本家族（hush-audit.db 及 -wal/-shm）
+         指纹动了，而原件家族纹丝不动。这比读一个 URL 字符串强 ——
+         把 DATABASE_URL 指到别处，副本就不会被碰，而 `_health_ping` 照样 200。
+    """
+    scratch = tmp_path / "hush-readyz"
+    scratch.mkdir()
+    db = hush.make_scratch_db(scratch)
+    assert db.name == "hush-audit.db"
+    copy_before = hush.db_family_fingerprint(db)
+    orig_before = hush.db_family_fingerprint(hush.DEV_DB)
+    port = hush.pick_free_port()
+    handle = hush.spawn_server(
+        db_path=db, port=port, log_path=scratch / "server.log", admin_password=FAKE_ADMIN_PASSWORD
+    )
+    try:
+        hush.wait_ready(handle, timeout_s=90.0)
+        copy_live = hush.db_family_fingerprint(db)
+        resp = httpx.get(f"{handle.base_url}{hush.DEPENDENCIES_PATH}", timeout=15.0)
+        assert resp.status_code == 200, f"/readyz 回了 {resp.status_code}：{resp.text[:200]}"
+        database = resp.json()["dependencies"]["database"]
+        assert database["status"] == "ok", f"/readyz 的 database 不是 ok：{database}"
+        assert database["detail"]["status"] == "connected", f"库没连上却被当成就绪：{database}"
+        assert hush.fingerprint_drift(copy_before, copy_live), (
+            f"服务跑了一轮而副本家族指纹没动（{db}）—— 它连的不是这份副本，"
+            "而 _health_ping 依然会回 200，所以这条必须断"
+        )
+        assert hush.fingerprint_drift(orig_before, hush.db_family_fingerprint(hush.DEV_DB)) == [], "服务写到了原件上"
+    finally:
+        hush.shutdown(handle, grace_s=20.0)
+        hush.remove_scratch_dir(scratch, timeout_s=15.0)
+
+
+def test_worktree_snapshot_only_sees_tracked_and_untracked_never_gitignored(tmp_path: Path) -> None:
+    """I-6a：这条判据真正的强度 —— 只看 `git status --porcelain`，所以它证明的是
+    "tracked 面无新增/无改动"，**不是**"跑一遍没在仓库里留下写动作"。
+
+    评审 I-6 的现场：App 每次启动都刷新 `data/.startup_report`（被 .gitignore 屏蔽），
+    两次真起停都推进了它的 mtime，而 `git status --short` 全程为空。
+    所以在临时仓库里把三种面各造一个：tracked 改动、未跟踪新文件、gitignored 新文件。
+    前两个必须看见，第三个必须看不见 —— 看不见这件事本身就是这里要登记的事实。
+    """
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", *args], cwd=str(repo), capture_output=True, text=True, encoding="utf-8", timeout=120
+        )
+
+    assert git("init", "-q", "--initial-branch=main").returncode == 0, git("init", "-q", "--initial-branch=main").stderr
+    git("config", "user.email", "hush@example.invalid")
+    git("config", "user.name", "HUSH probe")
+    (repo / ".gitignore").write_text("*.ignored\n", encoding="utf-8")
+    (repo / "tracked.py").write_text("A\n", encoding="utf-8")
+    assert git("add", ".gitignore", "tracked.py").returncode == 0
+    assert git("commit", "-q", "-m", "base").returncode == 0
+    assert hush.worktree_snapshot(repo) == [], "干净仓库不该有任何行"
+
+    (repo / "tracked.py").write_text("B\n", encoding="utf-8")
+    (repo / "new_untracked.py").write_text("C\n", encoding="utf-8")
+    (repo / "runtime.ignored").write_text("D\n", encoding="utf-8")   # gitignored 的运行期写入
+    lines = hush.worktree_snapshot(repo)
+    text = "\n".join(lines)
+    assert "tracked.py" in text, lines
+    assert "new_untracked.py" in text, "未跟踪的新文件必须看得见（否则'写脏'更藏不住）"
+    assert "runtime.ignored" not in text, (
+        "gitignored 的运行期写入不该出现在这里 —— 它正是 I-6 说的'看不见'。"
+        "要判'仓库没被写脏'还得配 db_family_fingerprint，别只拿这条当绿灯。"
+    )
+    assert len(lines) == 2, lines
+
+
+def test_db_family_fingerprint_sees_a_metadata_only_touch(tmp_path: Path) -> None:
+    """I-6b 的牙齿之一：md5 一模一样的写（只动 mtime）也必须被指纹看见 —— md5 单看不够。"""
+    fake = tmp_path / "audit.db"
+    fake.write_bytes(b"A" * 512)
+    before = hush.db_family_fingerprint(fake)
+    st = fake.stat()
+    os.utime(fake, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+    after = hush.db_family_fingerprint(fake)
+    assert hush.file_md5(fake) == before[0][5], "这条用例的前提是 md5 没变"
+    drift = hush.fingerprint_drift(before, after)
+    assert any("mtime_ns" in item for item in drift), f"只动元数据的写没被抓到：{drift}"
+
+
+def test_db_family_fingerprint_sees_new_sidecars_but_not_empty_ones(tmp_path: Path) -> None:
+    """I-6b 的牙齿之二：原件旁边被拉出一个**新名字**也要看得见；而 0 字节的 WAL 旁路不算漂移。
+
+    按名字前缀扫（不是只盯 -wal/-shm 两个固定名）的理由：`audit.db-journal` 这种新旁路
+    同样是"动过原件家族"。0 字节的 -wal/-shm 归一成"不存在"，口径抄 N71 哨兵的实测结论 ——
+    光打开一个 WAL 库就会生成再删掉它们，按存在与否比会造出假红。
+    """
+    fake = tmp_path / "audit.db"
+    fake.write_bytes(b"A" * 512)
+    before = hush.db_family_fingerprint(fake)
+
+    (tmp_path / "audit.db-shm").write_bytes(b"")  # 存在，但 0 字节
+    assert hush.fingerprint_drift(before, hush.db_family_fingerprint(fake)) == [], (
+        "0 字节旁路被当成漂移 —— 那每次真起停都会假红（N71 校准过的口径不许破）"
+    )
+    (tmp_path / "audit.db-shm").unlink()
+
+    (tmp_path / "audit.db-journal").write_bytes(b"Z" * 16)  # 非空的新名字
+    drift = hush.fingerprint_drift(before, hush.db_family_fingerprint(fake))
+    assert any("audit.db-journal" in item for item in drift), f"非空新旁路没被抓到：{drift}"
+
+    settled = hush.db_family_fingerprint(fake)
+    (tmp_path / "audit.db-journal").unlink()
+    gone = hush.fingerprint_drift(settled, hush.db_family_fingerprint(fake))
+    assert any("audit.db-journal" in item for item in gone), f"旁路被删掉同样是写动作，却没报漂移：{gone}"
+
+
+def test_fingerprint_drift_is_empty_only_when_nothing_moved(tmp_path: Path) -> None:
+    """整轮守卫的判定函数本身：不许"永远返回空列表"，也不许把没动的项报成漂移。"""
+    fake = tmp_path / "audit.db"
+    fake.write_bytes(b"A" * 512)
+    same = hush.db_family_fingerprint(fake)
+    assert hush.fingerprint_drift(same, hush.db_family_fingerprint(fake)) == []
+    fake.write_bytes(b"B" * 700)  # 换了内容也换了长度：md5 与 size 两项都该报出来
+    drift = hush.fingerprint_drift(same, hush.db_family_fingerprint(fake))
+    assert any("md5" in item for item in drift), drift
+    assert any("size" in item for item in drift), drift
+    fake.unlink()
+    gone = hush.fingerprint_drift(hush.db_family_fingerprint(fake), hush.db_family_fingerprint(fake))
+    assert gone == [], gone
+
+
+def test_original_db_family_is_anchored_to_the_pinned_md5() -> None:
+    """I-6b 的锚点：原件家族的 md5 必须就是 `DEV_DB_EXPECTED_MD5`。
+    没有开发库的机器/CI 上，指纹必须老实报"不存在"，而不是拿 0 字节冒充真库。
+    """
+    entries = {entry[0]: entry for entry in hush.db_family_fingerprint(hush.DEV_DB)}
+    main = entries[hush.DEV_DB.name]
+    if main[1] is False:
+        assert main == (hush.DEV_DB.name, False, 0, 0, 0, ""), main
+        return
+    assert main[5] == hush.DEV_DB_EXPECTED_MD5, f"原件 md5 与钉住的好值不符：{main[5]}"
+
+
+def test_gitignored_runtime_artifacts_are_declared_where_the_app_writes_them() -> None:
+    """I-6c：不许假装 `data/.startup_report` 没被动过 —— 它是 App 每次启动自己刷新的项，
+    HUSH 不据此判脏，但必须**登记**它。这里钉两件事：
+      * App 的写入路径变了 → 登记表必须同步（从 `app/core/startup.py` 现读，不靠注释）；
+      * 这些项确实被 gitignore 屏蔽，否则它们就该由 `worktree_snapshot` 报出来（那才是真·写脏）。
+    """
+    source = (REPO / "app" / "core" / "startup.py").read_text(encoding="utf-8")
+    match = re.search(r'_STARTUP_REPORT_PATH\s*=\s*Path\("([^"]+)"\)', source)
+    assert match, "app/core/startup.py 里找不到 _STARTUP_REPORT_PATH —— App 的运行期报告落点变了，I-6c 的登记表要同步"
+    rel = match.group(1).lstrip("./")
+    assert rel in hush.GITIGNORED_RUNTIME_ARTIFACTS, (
+        f"App 每次启动都会刷新 {rel}，而 GITIGNORED_RUNTIME_ARTIFACTS 没登记它 —— "
+        "于是下游会把'git status 为空'误读成'跑一遍没写动作'（评审 I-6 的原病）"
+    )
+    check = subprocess.run(
+        ["git", "-c", f"safe.directory={REPO}", "check-ignore", "-v", rel],
+        cwd=str(REPO),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+    )
+    assert check.returncode == 0, f"{rel} 不再被 gitignore 屏蔽了（rc={check.returncode}）：{check.stdout} {check.stderr}"

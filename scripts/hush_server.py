@@ -5,11 +5,36 @@
 复用 —— 出现两套"怎么起服务"就是漂移的开始。
 
 边界（每条都有常驻判据，见 tests/test_hush_server.py）：
-  * 服务只连 `data/audit.db` 的一次性**副本**，原件 md5 必须与运行前一致；
+  * 服务只连 `data/audit.db` 的一次性**副本**，原件家族的 (size, mtime_ns, ctime_ns, md5) 必须与
+    运行前一致 —— 见 `db_family_fingerprint` / `fingerprint_drift`（I-6）。位置这件事由
+    `make_scratch_db` 自己把关（拒绝把副本落进 `data/`、拒绝 dest == source），不再全靠调用方自觉；
   * 环境变量是**白名单**，不是继承 .env：`.env` 今天写着 WORKERS=2，而代码在 SQLite 上拒绝
     workers>1（`app/main.py:300` 实跑抛 RuntimeError），继承过来就必然起不来；
   * 起不来必须抛 ServerLifecycleError（调用方记 BLOCKED），不许裸 TimeoutError 冒到台账装配之前
-    —— 那是 N89 已经修过的同族病（判据脚本不许用崩溃表达"缺东西"）。
+    —— 那是 N89 已经修过的同族病（判据脚本不许用崩溃表达"缺东西"）。`spawn_server` 的 `Popen`
+    与 `shutdown` 的**两处** `wait()` 都在这条口径里被包住（评审轮 1 的 I-4/I-5：今天这两处
+    实测会逃逸裸 `FileNotFoundError` / `subprocess.TimeoutExpired`）；
+  * 拆场必须真的拆干净：`remove_scratch_dir` 对"删不掉"和"路径本来就不存在"都响亮报错，
+    并把残留文件名逐个列进异常文本（M-5）。
+
+如实的边界（不是绿灯，是登记）：
+  * `shutdown` 只收割**直接子进程**（terminate → kill），不做进程树收割。实测（修复轮 1 探针 #3/#4/#6，
+    脚本在 `.superpowers/tmp/hushfix1/`）：
+      - 人工造的"父 → 孙"里，父被 terminate 之后**孙仍在 LISTENING** —— 所以"树"不是 shutdown 能给的保证；
+      - 真起来的 uvicorn(`--workers 1`) **确实有两层进程**：`.venv/Scripts/python.exe`（uv 的重定向器，
+        就是 `handle.proc.pid`）→ 真解释器 `cpython-3.12`，而**监听套接字在孩子手上**（netstat 实测归属）。
+        terminate 重定向器之后真解释器也退了、端口也关了（连测两次都这样）—— 但那是重定向器把孩子
+        放进 job object 的性质，不是 `shutdown` 做的动作。换一种没有 job object 的解释器形状，
+        这里就会留下一个连着副本库的活服务。
+      - 主轮报告"workers 1 时 uvicorn 不另起 worker 子进程"这句已被探针 #6 推翻。
+    所以拆场的判据断的是**可观测后果**（拆场后端口没人接、副本文件被放开所以 scratch 删得掉），
+    不是"树被收割"这件事；哪天要放开 workers，得先补真正的树收割（Task 8 的启动口径要注意）。
+  * `worktree_snapshot` 只看 `git status --porcelain`，因此**看不见 gitignored 的写动作**。
+    App 每次启动都会刷新 `data/.startup_report`（`app/core/startup.py:29`，实测 mtime 推进），
+    而该文件被 `.gitignore` 屏蔽 —— 所以"git status 为空"只等于"tracked 没动"，不等于"没写脏"。
+    运行期由 App 自己刷新、HUSH 不据此判脏的项列在 `GITIGNORED_RUNTIME_ARTIFACTS` 里。
+    现场证据：本轮把 `make_scratch_db` 的 `data/` 把关摘掉做变异时，它真的往 `data/` 写了
+    一个 `hush-audit.db`，而 `git status --short` 全程为空。
 """
 from __future__ import annotations
 
@@ -21,6 +46,7 @@ import socket
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,9 +54,18 @@ import httpx
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEV_DB = REPO_ROOT / "data" / "audit.db"
+DATA_DIR = REPO_ROOT / "data"
 DEV_DB_EXPECTED_MD5 = "2bc291a60a9436c7da458c34fe4b7a7b"   # 2026-10-21 存量库真修后的好值（N71/N74）
 READY_PATH = "/api/_health_ping"                            # 最外层无认证探针（app/main.py:386）
+# M-1：上面那条按 `app/main.py:388` 的 docstring 明写"不依赖任何外部服务"，所以它只证明**进程活着**。
+# 库连没连上、连的是不是副本，要读 /readyz 的 dependencies.database（app/main.py:459）。
+DEPENDENCIES_PATH = "/readyz"
 READY_TIMEOUT_DEFAULT_S = 90.0
+# 运行期由 App 自己刷新、HUSH 不据此判脏的 gitignored 产物（I-6c）。
+# 依据不是"应该不会动"，是实测：修复轮 1 的探针里 `data/.startup_report` 的 mtime
+# 从 1792570356282965600 被推进到 1792571577342341300，而 `git status` 全程为空。
+# 这些项**不许**当"仓库没被写脏"的证据用；`worktree_snapshot` 也看不见它们（gitignored）。
+GITIGNORED_RUNTIME_ARTIFACTS = ("data/.startup_report",)
 GIT_CONFIG_ENV = {
     "GIT_CONFIG_COUNT": "1",
     "GIT_CONFIG_KEY_0": "safe.directory",
@@ -64,6 +99,72 @@ def file_md5(path: Path) -> str:
     return digest.hexdigest()
 
 
+def db_family_fingerprint(db_path: Path) -> tuple[tuple[str, bool, int, int, int, str], ...]:
+    """一个 SQLite 库**家族**的指纹：主文件 + 同目录下所有以它名字开头的旁路文件。
+
+    为什么不是"只 md5 主文件"（I-6 的来由）：
+      * md5 看不见只动元数据的写（`os.utime`、被别的进程打开后落一次 checkpoint 又回滚）；
+      * WAL 模式的写先进 `audit.db-wal`，主文件可以纹丝不动 —— 只盯主文件的 md5 会把一次
+        真实写入读成"什么都没发生"（这个口径与 `tests/conftest.py` 的 N71 哨兵同源）；
+      * "原件旁边被拉出一个新文件"（`audit.db-journal`、`audit.db.hush-probe` 之类）同样是写动作，
+        所以这里按**名字前缀扫**，不是只盯 `-wal/-shm` 两个固定名。
+    口径：旁路文件"不存在"与"存在但 0 字节"归一成同一个形状（都不产生条目）—— 光打开一个 WAL
+    库就会生成再删掉 `-wal/-shm`，按存在与否比会造出假红（N71 修那一版时实测过）。只有非空才算漂移。
+    主文件不参与归一：它的 (exists, size, mtime_ns, ctime_ns, md5) 逐项算，不存在也是一条明确记录。
+    """
+    parent = db_path.parent
+    name = db_path.name
+    candidates = [db_path]
+    if parent.is_dir():
+        candidates.extend(sorted(p for p in parent.iterdir() if p.name != name and p.name.startswith(name)))
+    entries: list[tuple[str, bool, int, int, int, str]] = []
+    seen: set[str] = set()
+    for path in candidates:
+        if path.name in seen:
+            continue
+        seen.add(path.name)
+        sidecar = path.name != name
+        if not path.is_file():
+            if sidecar:
+                continue  # 不存在（或同名目录）与"0 字节"同一个形状
+            entries.append((path.name, False, 0, 0, 0, ""))
+            continue
+        st = path.stat()
+        if sidecar and st.st_size == 0:
+            continue
+        entries.append((path.name, True, st.st_size, st.st_mtime_ns, st.st_ctime_ns, file_md5(path)))
+    return tuple(entries)
+
+
+def fingerprint_drift(
+    before: tuple[tuple[str, bool, int, int, int, str], ...],
+    after: tuple[tuple[str, bool, int, int, int, str], ...],
+) -> list[str]:
+    """两次 `db_family_fingerprint` 的差集，逐项点名（文件名字段:前值:后值）。
+
+    空列表才允许绿。执行器（Task 2）在起跑前后各取一次，把结果写进台账 —— 这句话的强度
+    就是这条函数的强度，所以它自己也有判据（见 tests/test_hush_server.py 的 I-6 那组）。
+    """
+    if before == after:
+        return []
+    before_map = {entry[0]: entry for entry in before}
+    after_map = {entry[0]: entry for entry in after}
+    fields = ("exists", "size", "mtime_ns", "ctime_ns", "md5")
+    drift: list[str] = []
+    for name in sorted(set(before_map) | set(after_map)):
+        b, a = before_map.get(name), after_map.get(name)
+        if b is None:
+            drift.append(f"{name}: 新增（原本不存在）→ {a}")
+            continue
+        if a is None:
+            drift.append(f"{name}: 消失了（原本 {b}）")
+            continue
+        for index, field in enumerate(fields, start=1):
+            if b[index] != a[index]:
+                drift.append(f"{name}.{field}: {b[index]} → {a[index]}")
+    return drift
+
+
 def pick_free_port() -> int:
     """绑 0 让 OS 分配，立刻关闭。有并发竞争的可能，所以调用方起服务失败时要如实报，
     不许把"端口被占"读成"产品坏了"。"""
@@ -73,12 +174,33 @@ def pick_free_port() -> int:
 
 
 def make_scratch_db(scratch_dir: Path, *, source: Path = DEV_DB) -> Path:
-    """复制一份开发库到 scratch_dir，并当场核对原件 md5 没被我们动过。"""
+    """复制一份开发库到 scratch_dir，并当场核对原件 md5 没被我们动过。
+
+    M-4：副本的位置由这里把关，不再"全靠调用方自觉"——
+      * `scratch_dir` 落进 `data/` 一律拒绝：副本与原件同目录时，任何一次路径拼错都可能把
+        `data/audit.db` 当靶（HUSH 的硬约束），而"同目录"本身就是最容易拼错的那一种；
+      * `dest` 与 `source` 解析后同一路径一律拒绝：这一条今天不是"静默成功"，而是**裸异常逃逸**
+        —— 修复轮 1 的变异 F-M4b 实测这台机器上是 `PermissionError: [WinError 32]`
+        （崩在 `shutil.copy2` → `_winapi.CopyFile2`，走不到 `SameFileError`），POSIX 上则是另一种
+        裸异常。台账要的是 `ServerLifecycleError`（记 BLOCKED），不是 traceback。
+    两条都抛 `ServerLifecycleError` 而不是 assert —— 生产路径不许用 `-O` 能关掉的断言来表达"这不能发生"。
+    """
+    resolved_scratch = scratch_dir.resolve()
+    data_dir = DATA_DIR.resolve()
+    if resolved_scratch == data_dir or data_dir in resolved_scratch.parents:
+        raise ServerLifecycleError(
+            f"scratch_dir 不许落在 {data_dir} 里面：{scratch_dir} —— 副本必须与原件分目录，"
+            "否则一次路径误判就把 data/audit.db 原件当靶（HUSH 硬约束）。"
+        )
+    dest = scratch_dir / "hush-audit.db"
+    if dest.resolve() == source.resolve():
+        raise ServerLifecycleError(
+            f"副本路径与原件解析后是同一个文件：{dest} —— 复制自己会先把源文件清掉，绝不许可。"
+        )
     if not source.exists():
         raise ServerLifecycleError(f"{source} 不存在，拿不到真实形状（未验证，不等于通过）")
     before = file_md5(source)
     scratch_dir.mkdir(parents=True, exist_ok=True)
-    dest = scratch_dir / "hush-audit.db"
     shutil.copy2(source, dest)
     for suffix in ("-wal", "-shm"):
         side = Path(str(source) + suffix)
@@ -93,7 +215,12 @@ def make_scratch_db(scratch_dir: Path, *, source: Path = DEV_DB) -> Path:
 def build_server_env(
     *, db_path: Path, port: int, admin_password: str, base: dict[str, str] | None = None
 ) -> dict[str, str]:
-    """**白名单**构造子进程环境（父环境只带 HUSH_ENV_KEYS 里的东西）。"""
+    """**白名单**构造子进程环境（父环境只带 HUSH_ENV_KEYS 里的东西）。
+
+    这一行过滤就是 Global Constraint ② 的全部实现（"不继承 .env"）：把它改成 `dict(src)`
+    全量继承，`WORKERS=2`、轮转口令、`PROVE_*` 会一起进来。评审轮 1 的 I-1 记录的正是
+    "这行改坏后一条判据都不红"，现在 `tests/test_hush_server.py` 用投毒基环境 + 哨兵键钉住它。
+    """
     src = dict(os.environ if base is None else base)
     env: dict[str, str] = {k: v for k, v in src.items() if k in HUSH_ENV_KEYS}
     env.update(
@@ -133,18 +260,83 @@ def spawn_server(
 ) -> ServerHandle:
     log_path.parent.mkdir(parents=True, exist_ok=True)
     env = build_server_env(db_path=db_path, port=port, admin_password=admin_password)
+    argv = build_server_argv(port=port, python=python)
     fh = log_path.open("w", encoding="utf-8", newline="\n")
-    proc = subprocess.Popen(
-        build_server_argv(port=port, python=python),
-        cwd=str(REPO_ROOT), env=env, stdout=fh, stderr=subprocess.STDOUT,
-    )
-    fh.close()  # 句柄已交给子进程；父进程再握着就没法靠关闭来判退出
+    try:
+        proc = subprocess.Popen(
+            argv, cwd=str(REPO_ROOT), env=env, stdout=fh, stderr=subprocess.STDOUT,
+        )
+    except OSError as exc:
+        # I-5：venv 没建 / 解释器路径不对是"这台机器上起不来"最典型的形态（N89 同族病）。
+        # 今天它逃逸裸 FileNotFoundError [WinError 2]，台账拿的是 traceback 而不是 BLOCKED。
+        # 异常文本必须点名是哪个可执行文件 —— "起不来"要能说清是谁起不来。
+        raise ServerLifecycleError(
+            f"子进程起不来：可执行文件 {argv[0]!r} 不可用（cwd={REPO_ROOT}，port={port}）"
+            f" —— {type(exc).__name__}: {exc}"
+        ) from exc
+    finally:
+        fh.close()  # M-3：句柄已交给子进程，父进程这一侧无论成败都要关掉（成功时握着也没法靠关闭判退出）
     return ServerHandle(
         base_url=f"http://127.0.0.1:{port}", port=port, db_path=db_path, log_path=log_path, proc=proc
     )
 
 
+@contextmanager
+def server_session(
+    *,
+    scratch_dir: Path,
+    admin_password: str,
+    ready_timeout_s: float = READY_TIMEOUT_DEFAULT_S,
+    shutdown_grace_s: float = 20.0,
+    python: str | None = None,
+):
+    """M-2：把"起服务 → 等就绪 → 交出去 → 无论成败都拆场"收成一个出口。
+
+    存在的理由：`spawn_server` 成功后，调用方在任何一步崩掉都会留下一个活 uvicorn 加一个
+    scratch 目录，而下游 8 个任务都要各自记得 try/finally —— 那是漂移的温床。这里兜底的形状：
+      * 先把 scratch_dir 建出来，后面任何一步失败都有东西可拆（`remove_scratch_dir` 对
+        "路径本来就不存在"是响亮报错的，不能靠它吞掉"根本没建"）；
+      * `shutdown` 与 `remove_scratch_dir` 各包一次，保证前者的残留不会让后者不被执行；
+      * 拆场自己出问题一定重新抛出，不静默。
+    口令仍由调用方传入（R-H1：HUSH 不轮转、不读取仓库里的口令）。
+    """
+    scratch_dir.mkdir(parents=True, exist_ok=True)
+    handle: ServerHandle | None = None
+    try:
+        db_path = make_scratch_db(scratch_dir)
+        port = pick_free_port()
+        handle = spawn_server(
+            db_path=db_path,
+            port=port,
+            log_path=scratch_dir / "server.log",
+            admin_password=admin_password,
+            python=python,
+        )
+        wait_ready(handle, timeout_s=ready_timeout_s)
+        yield handle
+    finally:
+        leftovers: list[str] = []
+        if handle is not None:
+            try:
+                shutdown(handle, grace_s=shutdown_grace_s)
+            except ServerLifecycleError as exc:
+                leftovers.append(f"shutdown: {exc}")
+        try:
+            remove_scratch_dir(scratch_dir)
+        except ServerLifecycleError as exc:
+            leftovers.append(f"remove_scratch_dir: {exc}")
+        if leftovers:
+            raise ServerLifecycleError("拆场没拆干净 —— " + " ; ".join(leftovers))
+
+
 def wait_ready(handle: ServerHandle, timeout_s: float = READY_TIMEOUT_DEFAULT_S) -> None:
+    """等 `/api/_health_ping` 答 200。注意 M-1：那根探针明写"不依赖任何外部服务"
+    （`app/main.py:388`），所以它只证明**进程活着**；库连没连上要靠 `/readyz`
+    的 dependencies.database（`DEPENDENCIES_PATH`），判据在 tests 里。
+
+    循环里第一件事是 `poll()`：进程已经退出了就该**当场**报"提前退出（rc=…）"，
+    不许继续把预算烧成"90s 内没起来"这种把"崩了"报成"慢"的错误成因（I-2）。
+    """
     deadline = time.monotonic() + timeout_s
     last = ""
     while time.monotonic() < deadline:
@@ -174,20 +366,41 @@ def _tail(path: Path, lines: int = 12) -> str:
 
 
 def shutdown(handle: ServerHandle, grace_s: float = 20.0) -> None:
-    """终止 → 超时 kill。必须留下"进程确实没了"的证据。"""
+    """终止 → 超时 kill。必须留下"进程确实没了"的证据。
+
+    I-4：两处 `wait()` 都要包。以前只包了 terminate 那一次，kill 之后的第二次
+    直接逃逸裸 `subprocess.TimeoutExpired`，结果是旁边那条"pid=… 属残留，必须人工清"
+    的 `ServerLifecycleError` 在运行时**不可达**（评审探针实测：假 proc 的 wait 恒超时
+    → 冒出去的是 TimeoutExpired）。现在两个分支都能被走到，也都不是死代码。
+
+    只收割直接子进程（树收割的边界见模块 docstring）。
+    """
     if handle.proc.poll() is None:
         handle.proc.terminate()
         try:
             handle.proc.wait(timeout=grace_s)
         except subprocess.TimeoutExpired:
             handle.proc.kill()
-            handle.proc.wait(timeout=grace_s)
-    if handle.proc.poll() is None:  # pragma: no cover - 防御
+            try:
+                handle.proc.wait(timeout=grace_s)
+            except subprocess.TimeoutExpired as exc:
+                raise ServerLifecycleError(
+                    f"pid={handle.proc.pid} terminate+kill 之后 {grace_s:.0f}s 内仍不到场，"
+                    f"属残留，必须人工清（{type(exc).__name__}: {exc}）"
+                ) from exc
+    if handle.proc.poll() is None:
         raise ServerLifecycleError(f"pid={handle.proc.pid} 没能终止，属残留，必须人工清")
 
 
 def worktree_snapshot(repo_root: Path = REPO_ROOT) -> list[str]:
-    """`git status --porcelain` 的行列表。执行器跑完再取一次比对，用来证明"跑一遍没把仓库弄脏"。"""
+    """`git status --porcelain` 的行列表 —— **只证明 tracked 面无新增/无改动**（I-6a）。
+
+    它证明不了"跑一遍没在仓库里留下写动作"：gitignored 的写入一律看不见，而 App 每次启动
+    都会刷新 `data/.startup_report`（`app/core/startup.py:29`，实测 mtime 推进）。
+    要那句结论得用 `db_family_fingerprint` + `fingerprint_drift`（原件家族），
+    加上 `GITIGNORED_RUNTIME_ARTIFACTS` 这份"已知会被 App 自己刷新、HUSH 不据此判脏"的登记。
+    前后各取一次比对，差集非空 = tracked 面被写过。
+    """
     proc = subprocess.run(
         ["git", "-c", f"safe.directory={repo_root}", "status", "--porcelain"],
         cwd=str(repo_root), capture_output=True, text=True, encoding="utf-8", timeout=120,
@@ -203,6 +416,15 @@ def make_scratch_dir(run_id: str) -> Path:
     return root
 
 
+def _residue_list(path: Path) -> str:
+    """把删不掉的目录里还剩什么逐个列出来（M-5：取证不必再跑一次 ls）。"""
+    try:
+        names = sorted(p.relative_to(path).as_posix() + ("/" if p.is_dir() else "") for p in path.rglob("*"))
+    except OSError as exc:
+        return f"(列不出来：{type(exc).__name__}: {exc})"
+    return ", ".join(names) if names else "(空目录本身删不掉)"
+
+
 def remove_scratch_dir(path: Path, timeout_s: float = 15.0) -> None:
     """删掉 scratch 目录。
 
@@ -210,14 +432,29 @@ def remove_scratch_dir(path: Path, timeout_s: float = 15.0) -> None:
     `hush-audit.db-wal/-shm` 的句柄，"删一次不算成就报错"会把正常的拆场误判成残留。
     所以这里是有上限的重试窗口。窗口耗尽仍在 → ServerLifecycleError —— 残留必须响亮，
     否则下一轮会把"上一轮没拆干净"读成"产品坏了"。
+
+    M-5 收敛的两处：
+      * 路径本来就不存在 → 响亮报错。传错路径静默 return 的形状，等于把"根本没拆"
+        记成"拆干净了"，与 I-3 担心的"残留被吞"是同一个病的两面。
+        （副作用：本函数不再幂等 —— 同一个 scratch 只许拆一次，`server_session` 已经把它
+        收成一个出口，下游别在 except 和 finally 里各调一遍。）
+      * 窗口耗尽 → 异常文本里逐个列出残留文件名。
     """
+    if not path.exists():
+        raise ServerLifecycleError(
+            f"scratch 目录本来就不存在：{path} —— 是路径传错了，还是已经被拆过一遍？"
+            "这里不许静默返回，否则'没东西可删'会被记成'拆场成功'。"
+        )
     deadline = time.monotonic() + timeout_s
     while True:
         shutil.rmtree(path, ignore_errors=True)
         if not path.exists():
             return
         if time.monotonic() >= deadline:
-            raise ServerLifecycleError(f"scratch 目录没删干净：{path}（{timeout_s:.0f}s 重试窗口耗尽）")
+            raise ServerLifecycleError(
+                f"scratch 目录没删干净：{path}（{timeout_s:.0f}s 重试窗口耗尽）；"
+                f"残留清单 {_residue_list(path)}"
+            )
         time.sleep(0.25)
 
 
