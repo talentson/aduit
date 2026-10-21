@@ -1017,8 +1017,9 @@ cd D:\工作\audit
 
 校验口径按真实备份里那份清单定（实测）：`<sha256><双空格><相对路径><可选 " (括注)">`、
 CRLF；同时接受 GNU 二进制模式 `<hash> *<path>`。逐行判据与用例一一对应，
-见 `tests/test_verify_backup.py`（25 条，全 `tmp_path`，不碰仓库状态/网络/`data/audit.db`；
-Phase 3 Task 6 修复轮 1 从 10 条涨到 25 条，涨的就是"变异必须真红"与"判定补严"那批）。
+见 `tests/test_verify_backup.py`（**26 条**，全 `tmp_path`，不碰仓库状态/网络/`data/audit.db`；
+Phase 3 Task 6 修复轮 1 从 10 条涨到 25 条，复审 R39 再加第 26 条 `note_ambiguity` ——
+涨的全是"变异必须真红"与"判定补严"那批）。
 
 ### 11.2 PASS / FAIL / BLOCKED 在这里各是什么意思
 

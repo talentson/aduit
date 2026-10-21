@@ -43,7 +43,7 @@ R1–R37 在 `git log` 里以 `Phase 3 Task N` / `R##` 标注的提交上（`git
 | `frontend-checks` 只有 `npx eslint src --ext ts,tsx`(:121) 与 `npx tsc --noEmit`(:124)——**vitest 根本没进 CI**；所以"把 vitest 纳入门禁"是新增步骤，不是复刻 | `main-ci.yml:99-124` |
 | 表数门禁在 `main-ci.yml:319`（`test "$n" -ge 13`，`n` 用 `information_schema` 且排除 `alembic_version`） | 直接读 |
 | `unit-tests` 的 `.env.test` 写的是 `DATABASE_URL=postgresql://test_user:...`(:185)，而 `integration-tests:287` 与 schema gate 的 env(:305) 用 `postgresql+asyncpg://`；`:301-302` 的注释自称"已修正"，但只改了它自己那段。**要么这一行是漏网的、要么 `.env.test` 从来没人加载**——谁在读 `.env.test` 未定，交给 Task 2 Step 0 实测 | `main-ci.yml:185` vs `:287,:305` |
-| `pyproject.toml:140` `target-version = "py311"`（项目要求 3.12）；`[tool.ruff.lint.per-file-ignores]` 里 `"scripts/*" = ["E402", "F401"]` 已经生效；`:130` 的 `exclude` 属于 `[tool.setuptools.packages.find]`，与 lint 无关 | `sed -n '130,170p' pyproject.toml` |
+| `pyproject.toml:140` `target-version = "py311"`（项目要求 3.12）；**坐标会漂**：Task 5 改完之后今天在同一份文件里读到的是 `pyproject.toml:143 target-version = "py312"`（终审 M6 实测），本格保留的是**改动前**的快照坐标。同一行还记着 `[tool.ruff.lint.per-file-ignores]` 里 `"scripts/*" = ["E402", "F401"]` 已经生效；`:130` 的 `exclude` 属于 `[tool.setuptools.packages.find]`，与 lint 无关 | `sed -n '130,170p' pyproject.toml` |
 | `ruff check scripts/ --statistics` = **591**：261 W293 / 77 I001 / 33 F541 / **29 F821** / 24 UP035 / 24 B007 / **21 invalid-syntax** / 18 W292 | Phase 2 收口轮实测 |
 | 前端 `npx vitest run` = **16 failed / 55 passed / 1 skipped**，16 条全在 `KnowledgeGraph.test.tsx`，报 `TypeError: knowledgeGraphAPI.getRelationTypes is not a function` | Phase 2 收口轮实测 |
 | 成因已定位到行：真实方法在 `frontend/src/api/knowledge.ts:270`，组件在 `KnowledgeGraph.tsx:98` 调它；测试 `:23-34` 的 `vi.hoisted` mock 只给了 `getGraph`/`search`，而 `vi.mock('../../../api', ...)` **把整个 barrel 换成只含这两个方法的对象**（barrel 在 `frontend/src/api/index.ts:7` 导出 `knowledgeAPI, knowledgeGraphAPI`）——所以漏的不止一个方法 | 读该测试 1-60 行 |
@@ -664,7 +664,7 @@ docstring 前三条 bullet，没看到 `:106-107` 的 `return "mismatch"`）。�
 **为什么**：门禁口径 `ruff check app/ tests/ alembic/` 把 `scripts/` 关在外面，那里堆了 591 条；其中 **29 条 F821（未定义名）**是"真跑了才崩"的形状（Phase 2 就有一条 `WRITE_HOLD_SECONDS` 未定义把新检查全带走），另有 **21 条 invalid-syntax 是配置造成的假错**——`pyproject.toml:140` 还写着 `target-version = "py311"`，而 f-string 里的反斜杠在 3.12 合法。
 
 **Files:**
-- Modify: `pyproject.toml:140`
+- Modify: `pyproject.toml:140`（写计划时的坐标；Task 5 已改完，今天同一项在 `pyproject.toml:143`，值为 `py312`）
 - Modify: `scripts/**`（清账）
 - Modify: `scripts/ci_local.py`（Task 2 已建的 step）、`.pre-commit-config.yaml`（若 ruff hook 的 `files:` 需要跟着口径走）
 - Modify: `docs/OPERATIONS.md`、`docs/KNOWN_GAPS.md`
@@ -701,7 +701,7 @@ docstring 前三条 bullet，没看到 `:106-107` 的 `return "mismatch"`）。�
 ## 完成定义（整个 Phase 3）
 
 1. `pytest tests/ -m "not slow"` 全绿且 ≥1299；新增用例 ≥15；`ruff check app/ tests/ alembic/ scripts/` 与 `mypy app/ --ignore-missing-imports` 干净。
-2. **存量库能起**：`tests/test_migration_idempotent_replay.py` 常驻绿（有改前红的证据），`scripts/prove_migration_paths.py` 全新库/存量库全 PASS、PG 组按实测 PASS 或 BLOCKED；`docs/DEPLOYMENT.md` 没有"照做建不出表"的步骤（N74/N74(ii) ✅）。
+2. **存量库能起**：`tests/test_migration_idempotent_replay.py` 常驻绿（有改前红的证据），`scripts/prove_migration_paths.py` 全新库/存量库全 PASS、PG 组按实测 PASS 或 BLOCKED；`docs/DEPLOYMENT.md` 没有"照做建不出表"的步骤。**这一条原来的收尾写成"（N74/N74(ii) ✅）"是过度声称，已按 R39/终审 I2 更正为：N74 = 🔶（PG 半 ✅：2026-10-21 本机真跑 `PASS=24 FAIL=0 BLOCKED=0`；容器半 BLOCKED：本机无 docker），N74(ii) = 🔶 同因。** 另按终审 C-1（Critical）补一句实话：R21 真修之后"拷一份开发库再 upgrade head"会跑 **0 条修订**，那条 R8 判据当时已经空过（删掉 `ensure_columns` 全绿），现在副本会主动降回 N74 形状并硬断言 Running 行数 == 4，变异复测 1 failed。
 3. **CI 可本地验证**：`scripts/ci_local.py` 的 STEPS 键集合 == `main-ci.yml` 的 jobs 集合（`tests/test_ci_local_contract.py` 钉住），且部署类 job 在本地永不执行；`code-quality`/`repo-hygiene`/`security-scan`/`frontend-checks`/`unit-tests` 至少各有一次真结论入档；docker/远端相关一律 BLOCKED 挂着并写明缺什么。
 4. **提交时门禁真跑**：一次不带 `--no-verify` 的成功提交 + 一次"被钩子拦下"的红（N18 ✅ 且**成因按实测更正**）。
 5. **前端**：`npx vitest run` 0 失败，`ci_local --job frontend-checks` 在变异时 exit 1（证据在册）；N67 的类型/文档 ✅。
