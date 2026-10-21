@@ -45,6 +45,8 @@ SCRIPTS_DIR = REPO_ROOT / "scripts"
 #   check_hooks.py           —— 提交门禁"静默不在"的唯一探测器（N18/N88，运维 attests GATE ACTIVE）
 #   verify_audit_chain.py    —— 审计链校验脚本（docs 记录的取证入口）
 #   verify_backup.py         —— 备份可验证性的唯一判据（Phase 3 Task 6 / N22，OPERATIONS §11 记录的运维入口）
+#   hush_server.py           —— HUSH 服务生命周期（计划 Task 1）：被 scripts/run_human_journey.py 与
+#                              frontend/e2e/global-setup.ts 同一份复用，模块层只有常量与函数定义
 IN_SERVICE_SCRIPTS = [
     "ci_local.py",
     "prove_migration_paths.py",
@@ -52,6 +54,7 @@ IN_SERVICE_SCRIPTS = [
     "check_hooks.py",
     "verify_audit_chain.py",
     "verify_backup.py",
+    "hush_server.py",
 ]
 
 # R35-4：清单本身不许静默缩水。以前"少一项"不会让任何测试变红 ——
