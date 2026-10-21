@@ -468,6 +468,30 @@ def test_case_differing_name_does_not_fabricate_an_unlisted_row(runner, vb, tmp_
         assert code == 0, out
 
 
+def test_note_ambiguity_is_named_and_ledger_stays_consistent(runner, vb, tmp_path: Path) -> None:
+    """复审 M-2 的回归钉：磁盘上同时有 `a.txt` 与 `a.txt (post-scrub)` 时，
+    实发侧与期望侧必须用**同一个**覆盖定义，且那份没被哈希过的字节必须**点名判 FAIL**（不是被当成已覆盖）。
+
+    修之前这里是两头谎：台账报一次根本不存在的"未登记 1 项"（因为期望侧按清单输入算覆盖、
+    实发侧按"实际哈希到了哪个文件"算），而那多出来的一份字节反倒悄悄过了未列检查。
+    """
+    root = tmp_path / "backup"
+    root.mkdir(parents=True)
+    payload = b"alpha"
+    (root / "a.txt").write_bytes(payload)
+    (root / "a.txt (post-scrub)").write_bytes(b"these-bytes-were-never-hashed")
+    (root / "SHA256SUMS.txt").write_text(f"{_sha(payload)}  a.txt (post-scrub)\n", encoding="utf-8")
+
+    code, out = runner(root, tmp_path / "nas-missing")
+    _named_line(out, "PASS", "sha256:a.txt")  # 校验的是主名那份，逐字节一致
+    line = _named_line(out, "FAIL", f"{vb.NOTE_AMBIGUITY_PREFIX}a.txt")
+    assert "一份字节都没验过" in line, line
+    _named_line(out, "PASS", vb.LEDGER_CHECK_NAME)  # 期望==实发：不再谎报"未登记"
+    assert "未登记" not in out, out
+    assert [ln for ln in out.splitlines() if ln.startswith("FAIL    unlisted:")] == [], out
+    assert code == 1, out
+
+
 def test_within_is_a_pure_path_containment_check(vb, tmp_path: Path) -> None:
     """链接越界的判据先做成可单测的小函数：resolve 后仍在 base 之内才算在内。"""
     base = tmp_path / "backup"
@@ -580,8 +604,8 @@ def test_dropped_row_must_be_named_by_synthesized_blocked(runner, vb, tmp_path: 
     real = vb._check_entries
 
     def drop_one(r: Path, entries):  # 只少产出这一行，其余照旧
-        rows, covered = real(r, entries)
-        return [c for c in rows if c.name != "sha256:sub/b.bin"], covered
+        rows = real(r, entries)
+        return [c for c in rows if c.name != "sha256:sub/b.bin"]
 
     monkeypatch.setattr(vb, "_check_entries", drop_one)
 
@@ -607,8 +631,8 @@ def test_expectation_counts_survive_a_shrunk_output(runner, vb, tmp_path: Path, 
     real = vb._check_entries
 
     def keep_first_only(r: Path, entries):
-        rows, covered = real(r, entries)
-        return rows[:1], covered  # 覆盖集照旧（磁盘上三个文件都还在），只少产出两行
+        rows = real(r, entries)
+        return rows[:1]  # 只少产出两行（覆盖集由清单输入派生，与这里无关，所以不受影响）
 
     monkeypatch.setattr(vb, "_check_entries", keep_first_only)
 

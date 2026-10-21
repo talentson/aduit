@@ -4,7 +4,9 @@
 > 那些都是**本机会话的 git-ignored 取证目录**（`.superpowers/sdd/.gitignore` 内容为 `*`），
 > fresh clone / 别的机器上**不存在**，`docs/` 里也没有对应副本。引用它们只为了记下证据的出处，
 > **凡是有可复现命令的，命令已经写在同一句/同一节里** —— 照着命令跑就能在这台机器之外复核，
-> 不需要那份文件。本文共 3 处这样的引用（§10.5 两处、§11.3 一处），本条说明覆盖全部三处，
+> 不需要那份文件。本文共 **3 处**这样的引用（**行 818 / §10.5 一处、行 949 / §10.6 一处、
+> 行 1011 / §11.3 一处**；本节上方这几行是本条说明自身，不算引用。R39 更正：上一版把它们
+> 写成"§10.5 两处、§11.3 一处"，其中一处其实在 §10.6），本条说明覆盖全部三处，
 > 没有逐处重写；其中 §11.3 那一处已按 R37 另在同一句里补上"本机路径，未入库"与复现命令。
 
 ## 1. 启动与停止
@@ -152,8 +154,12 @@ python -c "import secrets; print(secrets.token_urlsafe(43))"
   - 退出码 `3` = 表是空的。**没有轨迹不等于合规**；确认是全新部署才用 `--allow-empty`
   - 全部行 HMAC 失败而链号连续时，输出提示"可能是密钥轮换"（`reason=suspected_key_change`），
     但这只是推断：逐行改写全部内容也会是这个形状（KNOWN_GAPS.md N49）
-  - 与 `scripts/prove_pg_readiness.py` 的退出码**不是同一套**（那个没有 2，连不上 PG 走 1），
-    两张表并排写在 8.4，别记串。
+  - 与 `scripts/prove_pg_readiness.py` 的**结论态**不是同一套（那份的结论是 `0/1/3/4`，
+    "连不上 PG"走 `1` 而不是 `2`），两张表并排写在 8.4，别记串。
+    **但两边的 `2` 都会因用法错误出现**（2026-10-21 实测五个脚本 `--bogus-flag` 一律 exit 2，
+    argparse 自己退的）。本脚本尤其要当心：它的 `2` **一码两用** —— 既是结论态"验不了"，
+    又是 argparse 的用法错误，`verify_audit_chain.py --bogus-flag` 实测就退 2。
+    读到 2 先看输出行，别直接归因成"连不上库"。
 - ⚠️ 本段过去写作"自动哈希链校验(R116 已验证)"：那条指的是 `app/security/audit.py`
   里的实现，而它的 `AuditLogger.default()` 用 `secret=""`、`verify_hash_chain`
   在全仓 0 调用点 —— 等于从未生效（KNOWN_GAPS.md N45）。上面这条才是现在真的在跑的路径。
@@ -330,14 +336,15 @@ export PROVE_PG_DATABASE_URL="postgresql+asyncpg://audit_test:$(tr -d '\r\n' < "
 ```
 
 退出码：`0` 全 PASS / `1` 有 FAIL / `3` 有 BLOCKED（**不是绿灯**）/ `4` 没有目标库或不是 PG。
-**本脚本没有 2 这一态**："连不上 PG"走 FAIL=1（实测：端口写成没人听的 5439 → `pg_reachable` FAIL、
+**`2` 不是本脚本的结论态**（2026-10-21 更正措辞，原话"本脚本没有 2 这一态"说过头了：它是
+argparse 的用法错误态，`--bogus-flag` 实测就退 2）："连不上 PG"走 FAIL=1（实测：端口写成没人听的 5439 → `pg_reachable` FAIL、
 exit 1，见下面那段），**不是**静默跳过。别和 `scripts/verify_audit_chain.py` 的口径混读，
 那个脚本的 `2` 是 `EXIT_CANNOT_VERIFY`（连不上库 / 表不存在），两边的数字不是同一套：
 
 | 命令 | 0 | 1 | 2 | 3 | 4 |
 |------|---|---|---|---|---|
-| `scripts/prove_pg_readiness.py` | 全 PASS | 有 FAIL（含连不上 PG） | ——（没有这一态） | 有 BLOCKED、无 FAIL | 没给库地址 / 给的不是 PG |
-| `scripts/verify_audit_chain.py` | 链完整 | 链断/被改（点名 seq） | 验不了（连不上、表不存在） | 表是空的，无轨迹可验 | ——（没有这一态） |
+| `scripts/prove_pg_readiness.py` | 全 PASS | 有 FAIL（含连不上 PG） | 用法错误（argparse，**非结论态**） | 有 BLOCKED、无 FAIL | 没给库地址 / 给的不是 PG |
+| `scripts/verify_audit_chain.py` | 链完整 | 链断/被改（点名 seq） | 验不了（连不上、表不存在）**与用法错误同码** | 表是空的，无轨迹可验 | ——（没有这一态） |
 
 Task 6A 交出去时注定是 `3`：F 组（链的空洞与并发）归 6B。读法上有一处取样口径要知道：
 每条 alembic 项的 detail 只取合并输出的**最后一行**（脚本里的 `_tail(proc, 1)`），

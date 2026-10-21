@@ -81,6 +81,7 @@ SAMPLE_MAX_CHARS = 80
 LEDGER_CHECK_NAME = "check_ledger_complete(项数不许变少)"
 MANIFEST_EMPTY_CHECK_NAME = "manifest_empty"
 OUTSIDE_CHECK_PREFIX = "outside_root:"
+NOTE_AMBIGUITY_PREFIX = "note_ambiguity:"
 PRE_CHECKS = ("root_dir_exists", "manifest_present", "manifest_parse", MANIFEST_EMPTY_CHECK_NAME)
 NAS_CHECK_NAME = "nas_third_copy"
 
@@ -225,10 +226,15 @@ def _sample_line(line: str) -> str:
     return f"{ascii(head)}" + ("…" if len(line) > SAMPLE_MAX_CHARS else "")
 
 
-def _check_entries(root: Path, entries: list[ManifestEntry]) -> tuple[list[Check], set[str]]:
-    """逐条对清单条目重算哈希。返回 (行列表, 已被清单覆盖的相对路径集合)。"""
+def _check_entries(root: Path, entries: list[ManifestEntry]) -> list[Check]:
+    """逐条对清单条目重算哈希。
+
+    "清单覆盖了哪些相对路径"**不在这里算**：它只由清单输入决定（`_entries_covered_rels`），
+    由调用方同时喂给期望侧与实发侧。这里曾返回过一个"实际匹配到磁盘文件才算覆盖"的集合，
+    与期望侧的输入派生定义不同，于是磁盘上同时躺着一个 `x` 和一个 `x (note)` 时，实发侧多产出
+    一行 `unlisted:x (note)` 而期望侧没有这个名字 —— 台账自检就谎报一次"未登记 1 项"（复审 M-2）。
+    """
     checks: list[Check] = []
-    covered: set[str] = set()
     counts: dict[str, int] = {}
     for entry in entries:
         rel = _safe_rel(entry.path)
@@ -239,18 +245,15 @@ def _check_entries(root: Path, entries: list[ManifestEntry]) -> tuple[list[Check
             )
             continue
         target = root / rel
-        covered_rel = rel
         if not target.is_file() and entry.note:
             fallback = root / f"{rel} ({entry.note})"
             if fallback.is_file():
                 target = fallback
-                covered_rel = f"{rel} ({entry.note})"
         if not target.is_file():
             checks.append(
                 Check(name, "FAIL", f"清单有此条目、磁盘上没有对应文件：{rel} —— 清单比实物乐观，按未备份对待")
             )
             continue
-        covered.add(covered_rel)
         if not _within(root, target):
             checks.append(
                 Check(
@@ -277,7 +280,7 @@ def _check_entries(root: Path, entries: list[ManifestEntry]) -> tuple[list[Check
             checks.append(
                 Check(name, "FAIL", f"{rel} 内容不符：期望 {entry.digest}，实算 {actual} —— 哪怕只差一个字节也是这条")
             )
-    return checks, covered
+    return checks
 
 
 def _walk_rel_files(root: Path) -> list[str]:
@@ -322,6 +325,9 @@ def _expected_names(root: Path, entries: list[ManifestEntry]) -> tuple[str, ...]
         for kind, rel in _walk_classified(root, _entries_covered_rels(entries)):
             base = f"{OUTSIDE_CHECK_PREFIX}{rel}" if kind == "outside" else f"unlisted:{rel}"
             expected.append(_unique_name(base, counts))
+        counts = {}
+        for rel, _note in _note_ambiguities(root, entries):
+            expected.append(_unique_name(f"{NOTE_AMBIGUITY_PREFIX}{rel}", counts))
     expected.append(NAS_CHECK_NAME)
     return tuple(expected)
 
@@ -347,6 +353,43 @@ def _check_unlisted(root: Path, covered: set[str]) -> list[Check]:
                 "FAIL",
                 f"{rel} 在磁盘但不在清单 —— 内容未经任何校验（清单覆盖 {len(covered)} 项，"
                 "不含这一项 —— 备份只备了一半的形状）",
+            )
+        )
+    return checks
+
+
+def _note_ambiguities(root: Path, entries: list[ManifestEntry]) -> list[tuple[str, str]]:
+    """带括注的清单条目里，`x` 与 `x (note)` **在磁盘上同时存在**的那些 `(相对路径, 括注)`（排序去重）。
+
+    期望侧与实发侧**共用这一个函数**：上一轮实发侧用"实际哈希到了哪个文件"、期望侧用"清单声明了
+    哪些名字"，两套定义让磁盘上多出一个括注名时报出一次假的"未登记 1 项"（复审 M-2）。
+    统一成输入派生之后，多出来的那份字节也不再被当成"已覆盖"，而是显式判 FAIL（下面那条）。
+    """
+    if not root.is_dir():
+        return []
+    found: set[tuple[str, str]] = set()
+    for entry in entries:
+        if not entry.note:
+            continue
+        rel = _safe_rel(entry.path)
+        if rel is None:
+            continue
+        if (root / rel).is_file() and (root / f"{rel} ({entry.note})").is_file():
+            found.add((rel, entry.note))
+    return sorted(found)
+
+
+def _check_note_ambiguity(root: Path, entries: list[ManifestEntry]) -> list[Check]:
+    """括注名撞车必须点名：两份字节里只有一份真被哈希校验过，另一份一字节都没验。"""
+    checks: list[Check] = []
+    counts: dict[str, int] = {}
+    for rel, note in _note_ambiguities(root, entries):
+        checks.append(
+            Check(
+                _unique_name(f"{NOTE_AMBIGUITY_PREFIX}{rel}", counts),
+                "FAIL",
+                f"{rel} 与 `{rel} ({note})` 在磁盘上同时存在 —— 校验走的是前者，"
+                "后者一份字节都没验过（清单的括注名与实际文件撞名，两份都在就有一份是悬空的），按未备份对待",
             )
         )
     return checks
@@ -500,9 +543,10 @@ def _collect(root: Path, nas_dir: Path | None) -> tuple[list[Check], tuple[str, 
     # 期望集合在这里才算得出：它只依赖 entries（清单输入）+ 磁盘遍历，与下面产出哪些行无关。
     expected = _expected_names(root, entries)
 
-    entry_checks, covered = _check_entries(root, entries)
+    entry_checks = _check_entries(root, entries)
     checks.extend(entry_checks)
-    checks.extend(_check_unlisted(root, covered))
+    checks.extend(_check_unlisted(root, _entries_covered_rels(entries)))
+    checks.extend(_check_note_ambiguity(root, entries))
     checks.append(_check_nas(nas_dir, entries, manifest_read_ok, root))
     return checks, expected
 

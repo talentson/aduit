@@ -336,7 +336,7 @@ certutil -hashfile data/audit.db MD5    # 必须仍是 2bc291a60a9436c7da458c34f
   - `STEPS: dict[str, list[Step]]`，**键集合必须等于 `main-ci.yml` 的 jobs 键集合**（10 个真实名字，见事实表）
   - `@dataclass Step(name: str, argv: tuple[str, ...] | None, blocking: bool, requires: str = "")`；`argv is None` = 本机不可镜像（BLOCKED，附 `requires` 说明缺什么）
   - `run_job(name: str) -> list[tuple[Step, str]]`（返回每条 step 的 `PASS/FAIL/BLOCKED`）
-  - CLI：`--job <name>`、`--list`、`--json`（`--list --json` 输出 `{"jobs": [...], "steps": {...}}`）、退出码 `0`（无 FAIL）/ `1`（有 FAIL）；有 BLOCKED 且无 FAIL 时退出码 `3`（与 `prove_pg_readiness.py` 同口径）
+  - CLI：`--job <name>`、`--list`、`--json`（`--list --json` 输出 `{"jobs": [...], "steps": {...}}`）、退出码 `0`（无 FAIL）/ `1`（有 FAIL）；有 BLOCKED 且无 FAIL 时退出码 `3`（**只在结论三态 `0/1/3` 上**与 `prove_pg_readiness.py` 同口径 —— R39 按实测限定：那份额外有结论态 `4`，本脚本没有；而 `2 = 用法错误` 两边都会退，实测 `--bogus-flag` 一律 2。权威表在 `docs/OPERATIONS.md` §9.2 与 §11.2）
 
 - [ ] **Step 0: 两个未决事实先量掉（不量就别写代码）**
 
