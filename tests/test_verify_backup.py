@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import os
 import sys
 from pathlib import Path
 
@@ -101,6 +102,19 @@ def _mirror(root: Path, dst: Path, names: list[str]) -> None:
         out = dst / name
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(src.read_bytes())
+
+
+def _make_dir_link(new: Path, target: Path) -> None:
+    """造一个**真**的目录链接：Windows 用 junction（`_winapi.CreateJunction` 不需要管理员/开发者模式），
+    POSIX 用 symlink。两条路都是真 reparse point，不是手工模拟 —— 链接越界那条判据不许用
+    `pytest.skip` 兜底，所以这里按平台选"这台机器建得出来的那种真链接"。
+    """
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(new))
+    else:
+        os.symlink(str(target), str(new), target_is_directory=True)
 
 
 def _named_line(out: str, status: str, name: str) -> str:
@@ -337,6 +351,179 @@ def test_unparseable_manifest_line_is_fail(runner, tmp_path: Path) -> None:
     _named_line(out, "FAIL", "manifest_parse")
 
 
+def test_zero_line_manifest_fails_on_a_named_row(runner, tmp_path: Path) -> None:
+    """空清单（0 行）不许被读成"没问题"：具名 FAIL 行 `manifest_empty` 必须在场。
+
+    先认一条实测前提：空清单**今天不是整体绿灯** —— 只含 0 字节清单的档原先是
+    `PASS=4 FAIL=0 BLOCKED=1 / exit 3`，带一个未列文件时是 `PASS=4 FAIL=1 BLOCKED=1 / exit 1`。
+    真问题是 root 侧 `manifest_parse` 对 0 行报 PASS（那句话本身没错：0 行确实"全部可解析"），
+    而没有任何一行说明"这份清单一个文件都没覆盖"。所以判据打在这条**具名行**上，
+    顺便把两个档的小计与 exit 码钉死（exit 3 → exit 1）。
+    """
+    root = tmp_path / "backup"
+    root.mkdir(parents=True)
+    (root / "SHA256SUMS.txt").write_text("", encoding="utf-8")
+
+    code, out = runner(root, tmp_path / "nas-missing")
+    line = _named_line(out, "FAIL", "manifest_empty")
+    assert "零覆盖" in line and "条目数 0" in line, out
+    assert "清单可解析，但里面 0 行" in line, out
+    _named_line(out, "PASS", "manifest_parse")  # 那句话仍然真：不是把解析判红，是补零覆盖这一行
+    assert "小计: PASS=4 FAIL=1 BLOCKED=1" in out, out
+    assert code == 1, out  # 原先这一档是 exit 3（BLOCKED），现在 FAIL 抢在前
+
+    # 同一个空清单、磁盘上多一个未列文件：两条 FAIL 各自点名，小计如实变
+    (root / "payload.bin").write_bytes(b"not covered by anything")
+    code, out = runner(root, tmp_path / "nas-missing")
+    _named_line(out, "FAIL", "manifest_empty")
+    _named_line(out, "FAIL", "unlisted:payload.bin")
+    assert "小计: PASS=4 FAIL=2 BLOCKED=1" in out, out
+    assert code == 1, out
+
+
+def test_nonzero_manifest_passes_the_empty_check(runner, tmp_path: Path) -> None:
+    """判据不是永红：清单真覆盖了条目时，`manifest_empty` 那一行必须 PASS。"""
+    root = tmp_path / "backup"
+    _make_backup(root, {"a.txt": b"alpha"})
+    nas = tmp_path / "nas-copy"
+    _mirror(root, nas, ["a.txt"])
+
+    code, out = runner(root, nas)
+    assert code == 0, out
+    _named_line(out, "PASS", "manifest_empty")
+
+
+def test_covered_comparison_uses_normcase(vb) -> None:
+    """大小写这条判据做成"纯路径比较可测"的函数（不是靠真文件系统的脾气）。
+
+    Windows（本平台）`os.path.normcase` 折叠大小写 → 清单写 `sub/b.bin`、磁盘 `Sub/B.BIN`
+    是同一个文件，不许冒出一条假 `unlisted`；POSIX 上 normcase 是恒等映射 → 大小写不同
+    确实是两个文件，同一条判据在两边都不撒谎。这里按平台取 `folds` 真值断言，
+    **没有用 pytest.skip 兜底**。
+    """
+    folds = os.path.normcase("A") == "a"
+    assert vb._is_covered("Sub/B.BIN", {"sub/b.bin"}) is folds
+    assert vb._is_covered("sub/b.bin", {"sub/b.bin"}) is True
+    assert vb._is_covered("SUB/B.BIN", {"sub/b.bin"}) is folds
+    assert vb._is_covered("other.txt", {"sub/b.bin"}) is False
+
+
+def test_case_differing_name_does_not_fabricate_an_unlisted_row(runner, vb, tmp_path: Path) -> None:
+    """端到端那一半：清单写 `a.txt`、磁盘上是 `A.TXT` —— 台账两边算得必须一致，
+    而且**展示仍用原名**（绝不印 normcase 后的小写）。"""
+    root = tmp_path / "backup"
+    root.mkdir(parents=True)
+    payload = b"alpha"
+    (root / "A.TXT").write_bytes(payload)
+    (root / "SHA256SUMS.txt").write_text(f"{_sha(payload)}  a.txt\n", encoding="utf-8")
+    nas = tmp_path / "nas-copy"
+    nas.mkdir()
+    (nas / "A.TXT").write_bytes(payload)
+
+    code, out = runner(root, nas)
+    _named_line(out, "PASS", vb.LEDGER_CHECK_NAME)  # 产出 == 期望：两处用的是同一套 normcase 比较
+    unlisted = [ln for ln in out.splitlines() if ln.startswith("FAIL    unlisted:")]
+    for ln in unlisted:
+        assert "A.TXT" in ln, ln  # 真有的未列行也只印原名
+    if os.path.normcase("A") == "a":  # 本机（Windows）：这就是同一个文件，一条都不许多
+        assert not unlisted, out
+        assert code == 0, out
+
+
+def test_within_is_a_pure_path_containment_check(vb, tmp_path: Path) -> None:
+    """链接越界的判据先做成可单测的小函数：resolve 后仍在 base 之内才算在内。"""
+    base = tmp_path / "backup"
+    assert vb._within(base, base) is True
+    assert vb._within(base, base / "a.txt") is True
+    assert vb._within(base, base / "sub" / "b.bin") is True
+    assert vb._within(base, tmp_path / "outside" / "secret.txt") is False
+    assert vb._within(base, tmp_path.parent) is False
+
+
+def test_directory_link_escaping_root_is_named_and_not_hashed(runner, vb, tmp_path: Path) -> None:
+    """真链接集成测：备份目录里放一个指向外部的目录链接 → 具名 FAIL 点名原路径与解析后路径。
+
+    评审实测的形状是"目录 junction 会被穿读"：`rglob` 走进链接、脚本就去哈希仓外的字节。
+    现在既不静默跳过，也不去哈希 —— 出一条 `outside_root:<相对路径>` FAIL。
+    """
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "not-in-backup.txt").write_bytes(b"outside payload")
+    root = tmp_path / "backup"
+    root.mkdir()
+    _make_backup(root, {"a.txt": b"alpha"})
+    _make_dir_link(root / "escape", outside)
+    nas = tmp_path / "nas-copy"
+    _mirror(root, nas, ["a.txt"])
+
+    code, out = runner(root, nas)
+    assert code == 1, out
+    line = _named_line(out, "FAIL", "outside_root:escape/not-in-backup.txt")
+    assert "落在 root 之外" in line, out
+    shown = os.path.normcase(str((root / "escape" / "not-in-backup.txt").resolve()))
+    assert shown in os.path.normcase(line), line  # 解析后的真路径被点名
+    assert "unlisted:escape/" not in out, out  # 不许被读成"只是个未列文件"
+    _named_line(out, "PASS", vb.LEDGER_CHECK_NAME)  # 期望集合也走同一套包含性判定
+
+
+def test_listed_entry_behind_a_link_is_not_hashed_outside_root(runner, tmp_path: Path) -> None:
+    """清单点名的条目如果落在链接里（root 之外）：这一行 FAIL 并点名，绝不哈希仓外字节。"""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    payload = b"outside payload"
+    (outside / "listed.bin").write_bytes(payload)
+    root = tmp_path / "backup"
+    root.mkdir()
+    (root / "SHA256SUMS.txt").write_text(f"{_sha(payload)}  link/listed.bin\n", encoding="utf-8")
+    _make_dir_link(root / "link", outside)
+
+    code, out = runner(root, tmp_path / "nas-missing")
+    line = _named_line(out, "FAIL", "sha256:link/listed.bin")
+    assert "落在 root 之外" in line and "link/listed.bin" in line, out
+    assert code == 1, out
+
+
+def test_root_inside_the_repo_prints_a_warning(runner, tmp_path: Path) -> None:
+    """`--root` 落在本仓工作区内 → 打一行警告（备份档应当在工作区之外）。"""
+    code, out = runner(REPO / "scripts")
+    warns = [ln for ln in out.splitlines() if ln.startswith("# 警告")]
+    assert len(warns) == 1, out
+    assert "工作区之外" in warns[0] and "--root ." in warns[0], warns[0]
+    assert "验的是工作树" in warns[0], warns[0]
+    assert code == 1, out  # 警告不改结论位：这里本来就该红（scripts/ 里没有清单）
+
+    root = tmp_path / "backup"
+    _make_backup(root, {"a.txt": b"alpha"})
+    _, out = runner(root, tmp_path / "nas-copy")
+    assert not any(ln.startswith("# 警告") for ln in out.splitlines()), out
+
+
+def test_default_nas_dir_degenerates_instead_of_guessing(vb, tmp_path: Path, monkeypatch) -> None:
+    """`--nas-dir` 缺省推定：推不出备份集名就返回 None（判 BLOCKED），别编一个 `Z:/`。"""
+    repo = vb._repo_dir()
+    assert vb._default_nas_dir(Path("."), repo) is None  # root.name 为空
+    assert vb._default_nas_dir(repo, repo) is None  # root 就是仓库根
+    monkeypatch.chdir(tmp_path)
+    assert vb._default_nas_dir(Path.cwd(), repo) is None  # root 就是当前目录
+    assert vb._default_nas_dir(tmp_path / "audit-2026-10-21", repo) == Path("Z:/audit-2026-10-21")
+
+
+def test_degenerate_nas_default_is_blocked_and_names_the_prerequisite(runner, tmp_path: Path, monkeypatch) -> None:
+    """端到端那一半：`--root .` 时不产出看似合理的第三副本目录名，而是 BLOCKED 说清必须显式传。"""
+    root = tmp_path / "backup"
+    _make_backup(root, {"a.txt": b"alpha"})
+    monkeypatch.chdir(root)
+
+    code, out = runner(Path("."))
+    line = _named_line(out, "BLOCKED", "nas_third_copy")
+    assert "无从推定" in line and "--nas-dir" in line, out
+    assert "显式传" in line, out
+    assert "nas=未指定" in out, out  # 表头也不替它编一个目录名
+    assert "Z:/backup" not in out, out  # 退化出来的那个"看似合理"的目录名绝不出现
+    # 这一档 root 侧全绿、只缺第三副本 → 结论位是 BLOCKED（3），不是 FAIL 也不是绿灯
+    assert code == 3, out
+
+
 def test_dropped_row_must_be_named_by_synthesized_blocked(runner, vb, tmp_path: Path, monkeypatch) -> None:
     """常驻负例（WI2）：**声明之后、产出之前**删掉一个应存在的名字，必须被合成行点名。
 
@@ -366,7 +553,7 @@ def test_dropped_row_must_be_named_by_synthesized_blocked(runner, vb, tmp_path: 
     assert "本轮没跑到" in line, out
     # 2) 台账自检自己必须红，并把"期望/没跑到"两个数写出来
     ledger = _named_line(out, "FAIL", vb.LEDGER_CHECK_NAME)
-    assert "期望 6 项" in ledger, out  # 静态 3 + 清单条目 2 + 未列 0 + 第三副本 1
+    assert "期望 7 项" in ledger, out  # 静态 4 + 清单条目 2 + 未列 0 + 第三副本 1
     assert "没跑到 1 项" in ledger and "sha256:sub/b.bin" in ledger, out
     assert "从输入派生" in ledger, out
     # 3) 结论不许是绿灯：少产出一行本身就是 FAIL
@@ -389,7 +576,7 @@ def test_expectation_counts_survive_a_shrunk_output(runner, vb, tmp_path: Path, 
 
     code, out = runner(root)
     ledger = _named_line(out, "FAIL", vb.LEDGER_CHECK_NAME)
-    # 期望仍是 3(静态) + 3(清单条目) + 0(未列) + 1(第三副本) = 7，绝不因只产出 1 行而报"声明 3 项"
-    assert "期望 7 项" in ledger, out
+    # 期望仍是 4(静态) + 3(清单条目) + 0(未列) + 1(第三副本) = 8，绝不因只产出 1 行而报"期望 4 项"
+    assert "期望 8 项" in ledger, out
     assert "没跑到 2 项" in ledger, out
     assert code == 1, out
