@@ -388,6 +388,39 @@ def _group_sqlite_fresh(scratch: Path) -> list[Check]:
 
 
 # ── X 组：本仓开发库的形状（N74 本尊；判的是 data/audit.db 的副本，不是运维的库）──
+N74_REPAIR_COLUMNS = ("reviewed_by", "reviewed_at")
+
+
+def _descend_to_n74_shape(db: Path, url: str) -> tuple[list[str], int]:
+    """把 X 组的副本降回 R21 真修**之前**的形状：表在、缺那两列、版本号落在尾部之前。
+
+    为什么必须降（终审 C-1 同族的另一半）：2026-10-21 把开发库真修之后，"拷一份再 upgrade head"
+    跑的是 **0 条修订**，R8 的补列路一次也走不到 —— 那种副本上删掉 `ensure_columns` 调用，
+    X 组照样全 PASS。降不动就报问题文案，由调用方判 FAIL，**绝不许悄悄退回"跑 0 条"继续念绿**。
+    """
+    problems: list[str] = []
+    con = sqlite3.connect(db)
+    try:
+        tables = {r[0] for r in con.execute("select name from sqlite_master where type='table'")}
+        if "audit_findings" not in tables:
+            return (["副本里没有 audit_findings，不是 N74 的形状（补列路无从被验）"], 0)
+        present = {r[1] for r in con.execute('PRAGMA table_info("audit_findings")')}
+        for col in N74_REPAIR_COLUMNS:
+            if col in present:
+                con.execute(f"ALTER TABLE audit_findings DROP COLUMN {col}")
+        con.commit()
+        after = {r[1] for r in con.execute('PRAGMA table_info("audit_findings")')}
+    finally:
+        con.close()
+    still = [c for c in N74_REPAIR_COLUMNS if c in after]
+    if still:
+        problems.append(f"drop 之后 audit_findings 仍有 {still}：补列路不会被走到")
+    stamp = _run_alembic(url, ("stamp", "--purge", PRE_TRAILING))
+    if stamp.returncode != 0:
+        problems.append(f"stamp 回 {PRE_TRAILING} 失败：exit {stamp.returncode}，{_tail(stamp)}")
+    return (problems, 0 if problems else len(N74_REPAIR_COLUMNS))
+
+
 def _group_sqlite_devshape(scratch: Path, obs: dict[str, str]) -> list[Check]:
     names = (
         "sqlite_devshape:upgrade_head#1(N74)",
@@ -411,8 +444,27 @@ def _group_sqlite_devshape(scratch: Path, obs: dict[str, str]) -> list[Check]:
         f"data/audit.db 的副本 → {db.as_posix()}；原件 md5 见 obs['data/audit.db md5']，本脚本全程只读原件"
     )
     out: list[Check] = []
+    descend_problems, dropped_cols = _descend_to_n74_shape(db, url)
+    obs["X 组副本降级(N74 形状)"] = (
+        f"drop 掉 {dropped_cols} 列并 stamp 回 {PRE_TRAILING}"
+        if not descend_problems
+        else "降级不成：" + "；".join(descend_problems)
+    )
     first = _run_alembic(url, ("upgrade", "head"))
-    out.append(_exit_check(names[0], url, ("upgrade", "head"), first))
+    ran_first = _running_count(first, "upgrade")
+    check_first = _exit_check(names[0], url, ("upgrade", "head"), first)
+    if check_first.status == "PASS" and (descend_problems or ran_first == 0):
+        cause = "；".join(descend_problems) if descend_problems else (
+            "upgrade head 跑 0 条修订 —— 副本没停在尾部之前，R8 的补列路一次也没被走到（判据空过）"
+        )
+        check_first = Check(
+            names[0],
+            "FAIL",
+            f"exit 0 但**没验到东西**：{cause}",
+            _alembic_cmd(url, ("upgrade", "head")),
+            ["这条判据的存在理由就是补列路（R8）：测不到它就必须红，不能念绿。"],
+        )
+    out.append(check_first)
     obs["副本 upgrade head#1 跑过的修订"] = (
         f"Running upgrade {_running_count(first, 'upgrade')} 条（stdout+stderr 合数，只数 stdout 会得 0）"
     )

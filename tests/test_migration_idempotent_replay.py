@@ -75,11 +75,60 @@ def _alembic(db: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 @pytest.fixture
 def shaped_copy(tmp_path: Path) -> Path:
+    """N74 本尊的形状：**表已在库里、但缺尾部修订要加的那两列、且版本号落在尾部之前**。
+
+    为什么必须主动把副本降级（终审 C-1，Critical）：2026-10-21 的存量库真修（R21）让
+    `data/audit.db` 已经是 14 列且 stamp 在 head，于是"拷一份再 `upgrade head`"变成**跑 0 条修订** ——
+    评审实测把 `ensure_columns(...)` 整行删掉，本文件 6 条用例**一条都不红**。
+    一条测不到的判据不是判据，它只是给坏库发的健康证明（R8 当初就是为了治这个）。
+    """
     if not DEV_DB.exists():
         pytest.skip("本机没有 data/audit.db，拿不到 N74 说的真实形状（未验证，不等于通过）")
     dest = tmp_path / "replay.db"
     shutil.copy2(DEV_DB, dest)
+    _descend_to_n74_shape(dest)
     return dest
+
+
+# R8 的补列路要补的就是这两列（`2026_10_18_audit_trust_tables` 就地改写加的那两列，均 nullable、无索引）
+N74_REPAIR_COLUMNS = ("reviewed_by", "reviewed_at")
+
+
+def _table_columns(db: Path, table: str) -> set[str]:
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        return {r[1] for r in con.execute(f'PRAGMA table_info("{table}")')}
+    finally:
+        con.close()
+
+
+def _descend_to_n74_shape(db: Path) -> None:
+    """把副本降回真修**之前**的形状，并硬核对降成功 —— 降不动就当场红，不许悄悄退回"跑 0 条"。"""
+    if "audit_findings" not in {
+        r[0]
+        for r in sqlite3.connect(f"file:{db}?mode=ro", uri=True).execute(
+            "select name from sqlite_master where type='table'"
+        )
+    }:
+        raise AssertionError(
+            f"{db} 里没有 audit_findings：那不是 N74 说的'被 create_all 塑形过的存量库'，"
+            "补列路无从被验。请确认 data/audit.db 的形状（本判据不许用 skip 兜底）。"
+        )
+    present = _table_columns(db, "audit_findings")
+    for col in N74_REPAIR_COLUMNS:
+        if col in present:
+            con = sqlite3.connect(db)
+            try:
+                con.execute(f"ALTER TABLE audit_findings DROP COLUMN {col}")
+                con.commit()
+            finally:
+                con.close()
+    after = _table_columns(db, "audit_findings")
+    still_there = [c for c in N74_REPAIR_COLUMNS if c in after]
+    assert not still_there, f"降级失败：audit_findings 仍有 {still_there}，补列路不会被走到"
+    stamp = _alembic(db, "stamp", "--purge", PRE_TRAILING)
+    assert stamp.returncode == 0, (stamp.stdout + stamp.stderr)[-1500:]
+    assert _versions(db) == [PRE_TRAILING], f"stamp 之后版本号不对：{_versions(db)}"
 
 
 def _versions(db: Path) -> list[str]:
@@ -91,9 +140,14 @@ def _versions(db: Path) -> list[str]:
 
 
 def _revision_columns(revision: str) -> list[str]:
-    """该修订自己声明的全部列（`sa.Column("名字"` 逐字取自版本文件，与 create_table 同源）。"""
+    """该修订自己声明的全部列（`sa.Column(<引号>名字<引号>` 逐字取自版本文件，与 create_table 同源）。
+
+    引号两种都认（终审 M-3）：只认双引号时，将来有人写成 `sa.Column("id", ...)` 之外的单引号形式
+    会让这份清单**静默变少**，判据跟着变松而不报 —— 脚本侧那份是从版本文件 import `_table_columns()`，
+    两边口径必须一样硬。
+    """
     src = (VERSIONS_DIR / f"{revision}.py").read_text(encoding="utf-8")
-    names = re.findall(r'sa\.Column\(\s*"([A-Za-z_][A-Za-z0-9_]*)"', src)
+    names = re.findall(r"""sa\.Column\(\s*["']([A-Za-z_][A-Za-z0-9_]*)["']""", src)
     seen: list[str] = []
     for name in names:
         if name not in seen:
@@ -129,6 +183,16 @@ def test_shaped_replay_leaves_every_column_the_revisions_declare(shaped_copy: Pa
     """
     up = _alembic(shaped_copy, "upgrade", "head")
     assert up.returncode == 0, (up.stdout + up.stderr)[-1500:]
+    ran = _running_lines(up, "upgrade")
+    assert ran == len(TRAILING), (
+        f"upgrade head 只跑了 {ran} 条修订，期望 {len(TRAILING)} 条 —— 副本不是 repair-pending 形状，"
+        "这条判据会像终审 C-1 抓到的那样空过（删掉 ensure_columns 也测不出来）"
+    )
+    assert [c for c in N74_REPAIR_COLUMNS if c not in _table_columns(shaped_copy, "audit_findings")] == [], (
+        "重放之后 audit_findings 仍缺 "
+        f"{[c for c in N74_REPAIR_COLUMNS if c not in _table_columns(shaped_copy, 'audit_findings')]} —— "
+        "守卫只跳过建表、没补列（R8 的病回来了）"
+    )
 
     problems: list[str] = []
     con = sqlite3.connect(f"file:{shaped_copy}?mode=ro", uri=True)
@@ -228,6 +292,57 @@ def test_downgrade_guards_run_on_a_stamped_empty_db(tmp_path: Path) -> None:
         con.close()
     leftover = [t for _rev, t in TRAILING if t in tables]
     assert not leftover, f"库里本来没有这些表，降级却报建过/留下：{leftover}"
+
+
+def _load_prove_module():
+    """按文件路径加载 `scripts/prove_migration_paths.py`（scripts/ 不是包）。
+
+    和 `test_scripts_importable.py` 一个姿势：先把模块登记进 `sys.modules` 再 exec，
+    否则 `@dataclass` 的字符串注解解析不开，抛的是与判据无关的 AttributeError。
+    """
+    import importlib.util
+
+    path = REPO / "scripts" / "prove_migration_paths.py"
+    spec = importlib.util.spec_from_file_location("_pmp_under_test", str(path))
+    assert spec is not None and spec.loader is not None, f"加载不到 {path}"
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["_pmp_under_test"] = mod
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.modules.pop("_pmp_under_test", None)
+    return mod
+
+
+def test_x_group_descent_really_produces_a_repair_pending_db(tmp_path: Path) -> None:
+    """X 组那份降级必须真造出"表在、缺两列、版本号落在尾部之前"的形状（终审 C-1 的脚本半）。
+
+    整跑 X 组要起好几条 alembic 子进程，这里用一张最小库直接判 `_descend_to_n74_shape` 的两支：
+    列在 → 掉光并 stamp 到 PRE_TRAILING；表根本不在（不是 N74 的形状）→ **报问题**而不是返回空列表，
+    因为调用方是靠"问题列表为空"来决定要不要念绿的。
+    """
+    mod = _load_prove_module()
+    db = tmp_path / "minimal.db"
+    con = sqlite3.connect(db)
+    con.execute(
+        "create table audit_findings (id varchar(36) primary key, "
+        "reviewed_by varchar(64), reviewed_at datetime)"
+    )
+    con.commit()
+    con.close()
+
+    problems, dropped = mod._descend_to_n74_shape(db, f"sqlite+aiosqlite:///{db.as_posix()}")
+    assert problems == [], problems
+    assert dropped == 2, f"应该掉两列，实报 {dropped}"
+    cols = {r[1] for r in sqlite3.connect(db).execute('PRAGMA table_info("audit_findings")')}
+    assert "reviewed_by" not in cols and "reviewed_at" not in cols, cols
+    assert _versions(db) == [PRE_TRAILING], f"stamp 之后版本号不对：{_versions(db)}"
+
+    other = tmp_path / "no_table.db"
+    sqlite3.connect(other).close()
+    problems2, dropped2 = mod._descend_to_n74_shape(other, f"sqlite+aiosqlite:///{other.as_posix()}")
+    assert problems2 and "audit_findings" in problems2[0], problems2
+    assert dropped2 == 0
 
 
 def test_missing_psql_is_blocked_not_a_traceback(monkeypatch: pytest.MonkeyPatch) -> None:
