@@ -33,7 +33,11 @@ run 步骤现在只是一行 `python -X utf8 scripts/ci_local.py --job <name>`�
     它们照样逐条打印、照样进 `小计`，两边的步骤数仍然可核对；只是不再决定颜色。
     刻意**没有**做 `--checks-only` 这类开关：那会造出两种方言（R15 已裁）。
 
-非阻断步骤（`blocking=False`）镜像的是 YAML 的 `continue-on-error: true`（`main-ci.yml:78`）：
+非阻断步骤（`blocking=False`）今天只有**一条**，且它不是从 YAML 的 `continue-on-error` 镜像来的
+（那条的来历是 82ffccb 的 YAML 原 :78；步骤折叠之后 YAML 今天只有 codecov 上传与 Slack 通知两处
+`continue-on-error: true`，两者都登记成 `provision`，不在这条的行列里）。它是本机额外的一条前瞻，
+理由写在 Step 的 `non_blocking_reason` 里，并由 `_validate_registry()` 与
+`EXPECTED_NON_BLOCKING` 焊住（终审 I-1）。
 失败照样打印 `FAIL(非阻断)` 并进小计，但**不改变退出码** —— GitHub Actions 对
 continue-on-error 步骤就是这么判的，把它算成红灯等于凭空加一道门禁。
 
@@ -460,6 +464,11 @@ class Step:
     # False —— 它们的 FAIL/BLOCKED 才决定颜色。这不是"只判可执行步骤"的开关：种类登记在数据里，
     # 只有一种运行方式、一套判定口径。
     provision: bool = False
+    # 终审 I-1：`blocking=False` 是**第二个**能把 FAIL 从退出码里抹掉的旋钮（第一个是 provision，
+    # 它已经被 R21 的 import 期不变量焊住）。所以每一个"非阻断"都必须在这里留下**可核对的理由**，
+    # 并由 `_validate_registry()` 判三件事：非阻断⇒理由非空、阻断⇒理由必须为空（不许留孤儿说明）、
+    # 非阻断集合==`EXPECTED_NON_BLOCKING`（有人新加一条 blocking=False 就是 import 期炸，逼出场）。
+    non_blocking_reason: str = ""
 
 
 Verdict = tuple[str, str]
@@ -650,10 +659,14 @@ STEPS: dict[str, list[Step]] = {
         Step(
             # 范围 app/ tests/ alembic/ scripts/：Task 5 把 scripts/ 纳入 lint 口径（591→0，
             # 其中 21 条 invalid-syntax 是 target-version=py311 造成的假错）。
-            # 行号出处更新（Task 2 后 YAML 已不含内联命令）：调用行 main-ci.yml:98，
-            # 步骤清单注释 main-ci.yml:91-97（旧口径那行已由 Phase 3 Task 3 修复轮 2 更正成
-            # app/ tests/ alembic/ scripts/，N94 —— 注释只是指针，事实源仍是这里）。
-            "Run ruff (linting) (:98)",
+            # 行号出处（终审 M-1 更正）：步骤名里的 (:54) 是 **82ffccb 的 YAML 原行号**
+            # （`- name: Run ruff (linting)` 在原 :54，命令体在原 :54-59）；原先写的 (:98) 指错了，
+            # :98 今天确实是调用行、但那是 YAML 现号，与步骤名的口径（Global Constraints 第 71 条：
+            # 步骤名记的是**原** YAML 行号）混用了。两处口径分开写：
+            #   步骤名 = 原行号 (:54)；下面这条注释 = 今天的调用行 main-ci.yml:97-98，
+            #   步骤清单注释 main-ci.yml:91-97（旧口径那行已由 Phase 3 Task 3 修复轮 2 更正成
+            #   app/ tests/ alembic/ scripts/，N94 —— 注释只是指针，事实源仍是这里）。
+            "Run ruff (linting) (:54)",
             _module_argv("ruff", "check", "app/", "tests/", "alembic/", "scripts/", "--output-format=github"),
             True,
             "ruff 未安装（本机 .venv 里有 0.17.1；没有就是环境不对）",
@@ -668,16 +681,23 @@ STEPS: dict[str, list[Step]] = {
             "mypy 未安装",
         ),
         Step(
-            # 来自 main-ci.yml:80。YAML :78 是 `continue-on-error: true` → 镜像里 blocking=False：
-            # 失败照报，但不改变退出码（凭空把它算成红灯 = 加一道 YAML 里没有的门禁）。
+            # 出处是 82ffccb 的 YAML 原 :80（命令在原 :77-78 那段里，:78 挂着 continue-on-error）。
+            # **今天 YAML 里已经没有这条步骤了**（步骤折叠进本脚本，只剩 :91-97 那段注释还提它），
+            # 所以这句不再声称"镜像 YAML 的非阻断步骤"——终审 I-1 抓的就是这个：
+            # 它是本机额外的一条前瞻，非阻断的理由是"全量重排会一次暴露 6 万行历史差异，
+            # 要先建 baseline 再逐步收紧"，与 R17 的 `PASS(无对象)` 同一族（前瞻可以跑，但不许冒充门禁）。
             # 这条暂缓的历史抄自原 YAML :70-77（步骤折叠后那段说明只能活在这里）：
             # 这里原先是 `black --check app/ || true` + `isort --check-only app/ || true` ——
             # 既用了项目并不采用的 black，又被 `|| true` 吞掉，"格式化检查"从未对任何一行生效；
-            # 现统一到 ruff，但全量重排会一次暴露 6 万行历史差异，先建 baseline 再逐步收紧。
-            "Check code formatting (ruff) (:80)",
+            # 现统一到 ruff，但 baseline 未建，所以 blocking=False + 理由非空（由 _validate_registry 判）。
+            "Check code formatting (ruff) (:78)",
             _module_argv("ruff", "format", "--check", "app/", "tests/", "scripts/"),
             False,
             "ruff 未安装",
+            non_blocking_reason=(
+                "格式化 baseline 未建立（重排会一次暴露 6 万行历史差异）；YAML 今天没有这条步骤，"
+                "它是本机前瞻，红也要报但不该凭空变成一道 YAML 里没有的门禁"
+            ),
         ),
         Step(
             # 来自 main-ci.yml:88（`python scripts/check_type_debt.py --md | tee type-annotation-debt.md`）。
@@ -1002,7 +1022,7 @@ STEPS: dict[str, list[Step]] = {
 }
 
 # ── 登记表（键必须与上面 STEPS 里的 name 逐字一致）──
-_FORMAT_STEP = "Check code formatting (ruff) (:80)"
+_FORMAT_STEP = "Check code formatting (ruff) (:78)"
 _DEBT_STEP = "Report type-annotation debt (:88)"
 _UNIT_PYTEST = "Run unit tests: pytest --cov (:208-218)"
 _GATE_STEP = "Alembic schema gate (fresh PostgreSQL) (:303-319)"
@@ -1050,6 +1070,16 @@ _VERIFIERS[("integration-tests", _PROVE_STEP)] = _verify_three_state
 _PRECONDITIONS[("integration-tests", _PROVE_STEP)] = (_missing_file(PROVE_MIGRATION_PATHS),)
 
 
+# 今天**唯一**被允许的非阻断检查步骤（终审 I-1 钉住的集合）。
+# `ruff format --check` 的来历见它自己那条 Step 的注释：82ffccb 的 YAML 原 :78 确实写着
+# `continue-on-error: true`，而步骤折叠之后 YAML 里已经没有这条步骤了 —— 所以它现在**不是**
+# "镜像 YAML 的非阻断步骤"，而是本机额外的一条前瞻（全量重排会一次暴露 6 万行历史差异）。
+# 把集合写死在这里，是为了让"再加一条 blocking=False"必须同时改这里并给出理由，不能静默加面。
+EXPECTED_NON_BLOCKING: frozenset[tuple[str, str]] = frozenset(
+    {("code-quality", "Check code formatting (ruff) (:78)")}
+)
+
+
 def _validate_registry() -> None:
     """登记表的自证（R21）：`provision ⇒ argv is None`。
 
@@ -1069,6 +1099,39 @@ def _validate_registry() -> None:
         raise RuntimeError(
             "登记表违反 R21 不变量 provision ⇒ argv is None（环境准备类在本机不可执行，"
             f"因此不该有命令）：{bad}。把它们标成 provision 等于让未验证冒充通过。"
+        )
+    # 终审 I-1：非阻断那一侧同罪同罚。
+    non_blocking = {
+        (job, step.name) for job, steps in STEPS.items() for step in steps if not step.blocking
+    }
+    no_reason = [
+        f"{job}/{step.name}"
+        for job, steps in STEPS.items()
+        for step in steps
+        if not step.blocking and not step.non_blocking_reason.strip()
+    ]
+    orphan_reason = [
+        f"{job}/{step.name}"
+        for job, steps in STEPS.items()
+        for step in steps
+        if step.blocking and step.non_blocking_reason.strip()
+    ]
+    if no_reason:
+        raise RuntimeError(
+            f"blocking=False 却不写理由，等于无痕地把 FAIL 从退出码里摘掉：{no_reason}。"
+            "要么阻断，要么在 Step 里写清它为什么不阻断（并加进 EXPECTED_NON_BLOCKING）。"
+        )
+    if orphan_reason:
+        raise RuntimeError(
+            f"阻断步骤却带着『非阻断理由』，说明登记表与文案已经分叉：{orphan_reason}"
+        )
+    if non_blocking != EXPECTED_NON_BLOCKING:
+        raise RuntimeError(
+            "非阻断步骤的集合被改动了。新增："
+            f"{sorted(non_blocking - EXPECTED_NON_BLOCKING)}；消失：{sorted(EXPECTED_NON_BLOCKING - non_blocking)}。"
+            "YAML 今天只有 codecov 上传与 Slack 通知两条 continue-on-error（都登记成 provision，"
+            "不在这份集合里）；要新增一条非阻断检查，必须同时改 EXPECTED_NON_BLOCKING 并给理由 —— "
+            "tests/test_ci_local_contract.py 会拿 YAML 的 continue-on-error 出现处来对这张表。"
         )
 
 
@@ -1263,7 +1326,8 @@ def _conclusion(name: str, results: list[tuple[Step, str]]) -> str:
         )
     if soft:
         return (
-            f"结论: 阻断项全部 PASS，另有 {soft} 条非阻断 FAIL（YAML continue-on-error 的暂缓，见口径行）。"
+            f"结论: 阻断项全部 PASS，另有 {soft} 条非阻断 FAIL（每条的理由登记在 Step 里，"
+            "由 _validate_registry 与 EXPECTED_NON_BLOCKING 焊住；今天 YAML 已无对应步骤，见口径行）。"
             + (f"{prov_blocked} 条环境准备类镜像 BLOCKED，不参与退出码。" if prov_blocked else "")
             + f"退出码 {EXIT_ALL_PASS}。"
         )

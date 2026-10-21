@@ -339,3 +339,105 @@ def test_provision_steps_can_never_carry_a_command(ci_local) -> None:  # type: i
             pytest.fail("把一条带命令的检查标成 provision 后自证没有报错 —— R15 的焊点失效")
     finally:
         victim.provision = original
+
+
+# ── 终审 I-1：`blocking=False` 那一侧的焊点（与 provision 同罪同罚）────────────────
+
+
+def _yaml_continue_on_error_step_names() -> list[str]:
+    """今天 YAML 里挂着 `continue-on-error: true` 的步骤名（逐行扫，不用跨行正则猜）。"""
+    names: list[str] = []
+    current = ""
+    for line in _workflow_text().splitlines():
+        stripped = line.strip()
+        if stripped.startswith("- name:"):
+            current = stripped[len("- name:"):].strip()
+        elif stripped == "continue-on-error: true" and current:
+            names.append(current)
+    return names
+
+
+def test_non_blocking_steps_are_allowlisted_and_reasoned(ci_local) -> None:  # type: ignore[no-untyped-def]
+    """每条非阻断都必须：在 `EXPECTED_NON_BLOCKING` 里、带非空理由；每条阻断都不许带理由。
+
+    终审 I-1 的病形：`blocking=False` 是第二个能把 FAIL 从退出码里无痕抹掉的旋钮，而它当时
+    既没有 provision 那样的 import 期不变量，也没有和 YAML `continue-on-error` 对齐的契约测试。
+    """
+    non_blocking = {(job, step.name) for job, steps in ci_local.STEPS.items() for step in steps if not step.blocking}
+    assert non_blocking == set(ci_local.EXPECTED_NON_BLOCKING), (
+        f"非阻断集合与声明的清单不一致：实得 {sorted(non_blocking)}"
+    )
+    for job, steps in ci_local.STEPS.items():
+        for step in steps:
+            if not step.blocking:
+                assert step.non_blocking_reason.strip(), f"{job}/{step.name} 非阻断却不写理由"
+            else:
+                assert not step.non_blocking_reason.strip(), f"{job}/{step.name} 阻断却带着非阻断理由（文案分叉）"
+
+
+def test_yaml_continue_on_error_set_is_named_not_mirrored_blindly(ci_local) -> None:  # type: ignore[no-untyped-def]
+    """YAML 今天的两处 `continue-on-error` 必须各自有名有姓，且不许被读成"ci_local 的非阻断来自它们"。
+
+    实测（2026-10-21）：YAML 只有 codecov 上传与 Slack 通知两处 continue-on-error。
+      * Codecov 那条在 ci_local 里登记成 `provision=True, argv=None` → BLOCKED 不影响退出码（同 CI 的软失败）。
+      * Slack 通知登记成 `provision=False, argv=None` 的**检查类** → 本机永远 BLOCKED，该 job 因此是 3，
+        比 CI 的软失败**更严**。这条分歧是刻意的（把部署类念成 0 比念成 3 糟得多），但必须被写出来、
+        被这条测试盯着，不许悄悄漂成"两边一样"。
+    """
+    yaml_soft = _yaml_continue_on_error_step_names()
+    assert len(yaml_soft) == 2, f"YAML 的 continue-on-error 数量变了（{yaml_soft}）：本判据的前提要重新核"
+    codecov = next(
+        step
+        for steps in ci_local.STEPS.values()
+        for step in steps
+        if "Codecov" in step.name
+    )
+    assert codecov.provision and codecov.argv is None, codecov
+    notify = next(
+        step
+        for steps in ci_local.STEPS.values()
+        for step in steps
+        if "Notify deployment" in step.name
+    )
+    assert not notify.provision and notify.argv is None and notify.blocking, notify
+    # 唯一那条非阻断检查**不是**这两处之一（它的前身是 82ffccb 的 YAML 原 :78，今天已无此步骤）
+    format_step = ci_local._FORMAT_STEP.split(" (")[0]
+    assert format_step not in yaml_soft, (
+        f"ci_local 的非阻断检查 {format_step} 竟然出现在今天的 YAML continue-on-error 清单里：{yaml_soft}"
+    )
+
+
+def test_registry_rejects_an_unreasoned_non_blocking_step(ci_local) -> None:  # type: ignore[no-untyped-def]
+    """可红性：把一条带命令的检查改成 blocking=False 且不写理由，自证必须点名炸。"""
+    victim = next(step for step in ci_local.STEPS["code-quality"] if step.argv is not None)
+    original = (victim.blocking, victim.non_blocking_reason)
+    try:
+        victim.blocking = False
+        victim.non_blocking_reason = ""
+        try:
+            ci_local._validate_registry()
+        except RuntimeError as exc:
+            assert victim.name in str(exc), f"报错没点名被改的那条：{exc}"
+        else:
+            pytest.fail("非阻断不写理由竟然过得了自证 —— I-1 的焊点失效")
+    finally:
+        victim.blocking, victim.non_blocking_reason = original
+        ci_local._validate_registry()  # 还原必须能回到干净状态，否则本文件后面的用例会带着脏登记表跑
+
+
+def test_registry_rejects_an_unlisted_non_blocking_step(ci_local) -> None:  # type: ignore[no-untyped-def]
+    """可红性（另一半）：写了理由但没进 `EXPECTED_NON_BLOCKING`，一样必须炸 —— 加面要过两道。"""
+    victim = next(step for step in ci_local.STEPS["code-quality"] if step.argv is not None)
+    original = (victim.blocking, victim.non_blocking_reason)
+    try:
+        victim.blocking = False
+        victim.non_blocking_reason = "临时想让它不阻断"
+        try:
+            ci_local._validate_registry()
+        except RuntimeError as exc:
+            assert "非阻断步骤的集合被改动" in str(exc), f"报的不是集合分歧：{exc}"
+        else:
+            pytest.fail("新增非阻断却没改 EXPECTED_NON_BLOCKING 却过了自证")
+    finally:
+        victim.blocking, victim.non_blocking_reason = original
+        ci_local._validate_registry()

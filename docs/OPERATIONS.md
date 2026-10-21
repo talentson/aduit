@@ -540,7 +540,7 @@ docker）。这一节回答的是"CI 会跑什么、在这台机器上跑出来�
 
 | 码 | 含义 | 注意 |
 |---|---|---|
-| 0 | 没有阻断性 FAIL，且**检查类**步骤一条 BLOCKED 都没有 | `blocking=False` 的步骤失败也返回 0（镜像 YAML 的 `continue-on-error`），输出里写 `FAIL(非阻断)` 并进小计；`PASS(无对象)` 也算 0，但结论行会点名它不是验证通过 |
+| 0 | 没有阻断性 FAIL，且**检查类**步骤一条 BLOCKED 都没有 | `blocking=False` 的步骤失败也返回 0，输出里写 `FAIL(非阻断)` 并进小计；**但它今天不是"镜像 YAML 的 continue-on-error"**（终审 I-1：YAML 现存的 `continue-on-error` 只有 codecov 上传与 Slack 通知两处，都登记成 `provision`；这条非阻断的前身是 82ffccb 的 YAML 原 :78，步骤折叠后 YAML 已无此步骤）。每条非阻断必须带 `non_blocking_reason` 且在 `EXPECTED_NON_BLOCKING` 里，由 `_validate_registry()` 在 import 期判（同 R21 对 provision 的焊法）。`PASS(无对象)` 也算 0，但结论行会点名它不是验证通过 |
 | 1 | 至少一条**阻断性** FAIL | 这就是 CI 会红的地方 |
 | 3 | 没有 FAIL，但有 BLOCKED 的**检查类**步骤 | **不是绿灯**：缺什么已逐条写在输出里 |
 | 2 | 用法错误（job 名不在清单里 / `--base` 用在了别的 job 上） | |
@@ -557,12 +557,12 @@ docker）。这一节回答的是"CI 会跑什么、在这台机器上跑出来�
 （现在只有 `repo-hygiene` 的空索引会打到它）。它不是 FAIL、也不是 BLOCKED，所以不改退出码，
 但它绝不进"全部 PASS"那句话里 —— 见 9.3 与 N85。
 
-### 9.3 本机今天的实测结论（2026-10-20）
+### 9.3 本机今天的实测结论（2026-10-20 建表；2026-10-21 逐行重核，改了两行）
 
 | job | 本机结论 | 原因 |
 |---|---|---|
-| `code-quality` | ruff / mypy / check_type_debt 三条检查 PASS；`ruff format --check` 非阻断 FAIL（403/413 文件待重排）；install 镜像 BLOCKED 但它是 provision → **exit 0**（上一轮这里是 3，见 N82 的裁定） | 格式化基线未建立；退出码口径见 9.2 |
-| `frontend-checks` | eslint PASS（0 errors / 259 warnings）、tsc PASS、`npx vitest run` **FAIL** → **exit 1** | vitest 是 Phase 3 Task 2 **新增**的检查，红归 Task 4 |
+| `code-quality` | ruff / mypy / check_type_debt 三条检查 PASS；`ruff format --check` 非阻断 FAIL（**2026-10-21 实测 404 files would be reformatted / 13 already formatted**，是个会动的量，别看成本机常量）；install 镜像 BLOCKED 但它是 provision → **exit 0**（上一轮这里是 3，见 N82 的裁定） | 格式化基线未建立；退出码口径见 9.2 |
+| `frontend-checks` | eslint PASS（0 errors / 259 warnings）、tsc PASS、`npx vitest run` **PASS** → **exit 0**（2026-10-21 实跑：`小计: PASS=3 FAIL=0 BLOCKED=1`，那 1 条 BLOCKED 是 provision 的 npm ci 镜像，不参与退出码；vitest 用时 76.4s） | **上一行写的是错的并已更正**：这里原记 "`npx vitest run` **FAIL** → exit 1，红归 Task 4"，那是 Task 2 当时的快照；Task 4 已把 16 条红清零并把 vitest 纳入门禁。**条数不在这儿引**（Task 4 收口时实测 73 passed / 1 skipped，今天这次只核到退出码与三步状态，条数会变） |
 | `security-scan` | pip-audit **FAIL**（`Found 149 known vulnerabilities in 8 packages`）、bandit **FAIL**（2 处 HIGH B324）、safety BLOCKED（没装，检查类）→ **exit 1** | N79 / N81；install 镜像那条是 provision，不影响这里的 1 |
 | `unit-tests` | 4 条里 pytest 是**检查类**且 BLOCKED（另 3 条 apt-get/pip/codecov 是 provision）→ **exit 3**，pytest 一条都没跑 | 它的 PostgreSQL 是 `localhost:5432` 的 service 容器，本机没有（R4 / N80）。R15 之后它**仍然**是 3：BLOCKED 的是检查本身 |
 | `integration-tests` | schema gate / 两条 pytest = 检查类 BLOCKED；起服务 = provision BLOCKED；`prove_migration_paths.py` 实跑后按子脚本的三态映射成 BLOCKED → **exit 3** | 同上；PG 停着。那条 step 现在拿到 ci_local 导出的 `PROVE_MIG_*` 环境契约（R16），本机仍如实 BLOCKED（T/P 两组要目标库与破坏性动作） |
