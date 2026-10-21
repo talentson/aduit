@@ -26,6 +26,15 @@
 - 每次 `git commit` 过活钩子，**禁止 `--no-verify`**；消息用 `git commit -F <文件>`（UTF-8/LF，不放反引号）；git 命令带 `-c safe.directory='D:/工作/audit'`；`git add` 按文件名。
 - **工作树有未提交改动时禁止 `git checkout --` / `restore`**；变异验证一律"复制出来→改→跑→写回→md5 核对"。
 - 基线：`pytest tests/ -m "not slow"` 今天 **1381 passed / 9 skipped / 8 deselected / 0 failed**，本计划只许增加。
+- **Task 1 修复轮回写的三条下游约束（R-H6..R-H8，实施者实测得出，不是推测）**：
+  - R-H6 `hush_server.remove_scratch_dir` **不再幂等**（M-5 换来的响亮失败）：下游只准调一次，
+    禁止"except 里调一遍、finally 里再调一遍"。
+  - R-H7 真服务在 Windows 上是**两层进程**（`.venv` 的 python → uv 重定向器 → 真解释器），
+    监听套接字在**孩子**手上；今天能拆干净靠 job object，**不是 `shutdown()` 的保证**。
+    所以 Task 7 的 globalTeardown 与 Task 8 放开任何多进程形态之前，必须先补**进程树收割**并配判据
+    （评审实测：父被 terminate 后孙仍 LISTENING）。
+  - R-H8 整轮守卫按**前缀**扫 `data/` 旁路，会把 `data/audit.db.backup_before_cleanup` 一起圈进"不许变"。
+    有意重生成那个备份的人会遇到红 —— 要么改口径，要么改名，不许靠放宽守卫解决。
 
 ---
 
