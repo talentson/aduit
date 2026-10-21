@@ -415,12 +415,15 @@ cd "$PGHOME" && export PGPASSWORD="$(tr -d '\r\n' < pgpass)"
 
 ```bash
 cd <仓库根> && md5sum data/audit.db
-# 期望（N71 第二笔击穿后的好值，2026-10-20 13:00:45 起）：34f932625de00348c203cf15c5c78369
+# 期望（2026-10-21 存量库真修后的好值）：2bc291a60a9436c7da458c34fe4b7a7b
 ```
 
-旧值 `25e0e101406d7990b02df2c1ca9f88bd`（第一次击穿前）与 `77b52d1ab956dcaec4e54e3b452918e2`
-（第二次击穿前，形状是"缺 `audit_seq_counter`"）都已作废，别再挂着当绿灯。
-值变了就说明有人把迁移或测试指到了开发库上（N71 记的正是这两次破口）。
+旧值 `25e0e101406d7990b02df2c1ca9f88bd`（第一次击穿前）、`77b52d1ab956dcaec4e54e3b452918e2`
+（第二次击穿前，形状是"缺 `audit_seq_counter`"）与 `34f932625de00348c203cf15c5c78369`
+（2026-10-20 起的好形状，缺 `audit_findings.reviewed_by`/`reviewed_at` 两列）都已作废，别再挂着当绿灯。
+前两次是**破口**（N71 记的两次击穿），第三次换值是 2026-10-21 的**有意真修**：在备份之后对开发库跑
+`alembic upgrade head`，由 Task 1 的补列路把 12 列补成 14 列（证据见 `docs/KNOWN_GAPS.md` N74）。
+除此之外值变了就说明有人把迁移或测试指到了开发库上。
 
 **这条判据今天不再靠人肉**：`tests/conftest.py` 里的 session autouse 哨兵 `guard_dev_database`
 会在每次跑套件时于会话首尾各取一次 `(size, mtime_ns, md5, -wal)` 指纹并比对，

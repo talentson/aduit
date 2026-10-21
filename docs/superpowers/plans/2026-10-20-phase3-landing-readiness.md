@@ -21,7 +21,7 @@
 | 事实 | 证据 |
 |---|---|
 | `docker-entrypoint.sh:14` 就是裸 `alembic upgrade head`，失败即启动失败（设计正确）；但**被 `create_all` 塑形过的库跑不动它** | N74：`data/audit.db` 字节副本上 `sqlite3.OperationalError: table audit_findings already exists`、exit 1 |
-| 开发库形状：`alembic_version` = `2026_06_23_knowledge_title_idx`，库里**已有** `audit_findings`/`audit_events`/`audit_seq_counter`/`bid_review_artifacts`（18 张表含 `alembic_version`） | `sqlite3 data/audit.db` 实测（只读 URI），md5 `34f932625de00348c203cf15c5c78369` |
+| 开发库形状：`alembic_version` = `2026_06_23_knowledge_title_idx`，库里**已有** `audit_findings`/`audit_events`/`audit_seq_counter`/`bid_review_artifacts`（18 张表含 `alembic_version`）（**2026-10-21 真修后的现值**：`alembic_version` 已推进到 `2026_10_20_audit_seq_allocation`、`audit_findings` 14 列、表数仍 18；右格 md5 是真修后的当前好值，不是本格左侧那句 2026-10-20 快照的 md5） | `sqlite3 data/audit.db` 实测（只读 URI），md5 `2bc291a60a9436c7da458c34fe4b7a7b` |
 | 尾部 4 个迁移的 `upgrade()` 全是裸 `op.create_table` + `op.create_index`，**零守卫** | `2026_10_18_audit_trust_tables.py:47,67-72`、`2026_10_18_audit_events_chain.py:47,67-69`、`2026_10_20_bid_review_artifacts.py:41,55,58`、`2026_10_20_audit_seq_allocation.py:60,72,83,91` |
 | **幂等守卫的先例在 `2026_06_08_r171_postgres_perf.py`，但函数名不是 `has_index`**：那里是 `_table_columns`(:31)、`_has_columns`(:39)、`_existing_indexes`(:44)，都用 `sa.inspect(bind)`；PG 专属 DDL 用 `IF NOT EXISTS` 文本 | 直接读该文件 |
 | `alembic/env.py:9` 把 `alembic/` 目录插进 `sys.path`，`:13` 因此能 `from migration_only import include_object`。版本文件由同一进程加载，所以**理论上**可 `from <模块> import` —— 本仓**没有任何版本文件 import 过本地模块**（grep 为空），这条路必须实测验证而不是假设 | `alembic/env.py:1-14` |
@@ -56,7 +56,7 @@
 - 消息一律 `git commit -F <文件>`；绝不在 `bash -c` 字符串里放反引号（会被命令替换吃掉文本）。
 - git 命令一律带 `-c safe.directory='D:/工作/audit'`（或用上面的 env 写法）。
 - 按文件名逐个 `git add`，绝不 `git add -A` / `git add .`。
-- **绝不把 `data/audit.db` 当迁移/测试目标**：要动存量库形状，一律先 `cp` 成一次性副本；收尾核对 md5 仍是 `34f932625de00348c203cf15c5c78369`。
+- **绝不把 `data/audit.db` 当迁移/测试目标**：要动存量库形状，一律先 `cp` 成一次性副本；收尾核对 md5 仍是 `2bc291a60a9436c7da458c34fe4b7a7b`。
 - PG 只在一次性库里用（`createdb` 自建、用完 `dropdb`），连接串前缀必须 `postgresql+asyncpg://`；口令只经 `PGPASSWORD="$(tr -d '\r\n' < /c/Users/admin/backups/pg17/pgpass)"` 注入，**绝不进命令行参数、日志、报告或任何落档文件**。`pg_ctl` 的 stdout 不许接管道；`psql`/`createdb`/`dropdb` 一律 `-w` 且 `< /dev/null`。
 - 禁止 `except Exception: pass`；鉴权只走 `require_action(Resource.X, Action.Y)`。
 - **不许用推理代替实测**：每条 ✅ 必须给命令与真实输出；跑不了的写 BLOCKED + 缺什么。本阶段的判据形状是"红也要有红的证据"——一个从未变红的门禁不算门禁（变异证据要贴）。
@@ -305,7 +305,7 @@ Windows 陷阱：路径要写绝对盘符（`/tmp/x.sqlite` 会按当前盘解�
 .venv/Scripts/python.exe -m pytest tests/test_migration_idempotent_replay.py tests/test_database_init_mode.py tests/test_migration_only_guard.py -q -p no:cacheprovider
 .venv/Scripts/python.exe -m ruff check app/ tests/ alembic/
 .venv/Scripts/python.exe -m mypy app/ --ignore-missing-imports
-certutil -hashfile data/audit.db MD5    # 必须仍是 34f932625de00348c203cf15c5c78369
+certutil -hashfile data/audit.db MD5    # 必须仍是 2bc291a60a9436c7da458c34fe4b7a7b
 ```
 `docs/KNOWN_GAPS.md`：N74 与 N74(ii) 改 ✅（附 `scripts/prove_migration_paths.py` 的真实数字）；Step 3 走了退路的话，为"版本文件 import 机制"新增一条编号。
 提交：`fix(alembic): 尾部迁移幂等，被 create_all 塑形过的库也能 upgrade head（Phase 3 Task 1 / N74）`
