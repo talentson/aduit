@@ -47,6 +47,9 @@ SCRIPTS_DIR = REPO_ROOT / "scripts"
 #   verify_backup.py         —— 备份可验证性的唯一判据（Phase 3 Task 6 / N22，OPERATIONS §11 记录的运维入口）
 #   hush_server.py           —— HUSH 服务生命周期（计划 Task 1）：被 scripts/run_human_journey.py 与
 #                              frontend/e2e/global-setup.ts 同一份复用，模块层只有常量与函数定义
+#   run_human_journey.py     —— HUSH 旅程执行器（计划 Task 2）：被 `python -X utf8 scripts/…` 与
+#                              Playwright globalSetup（--serve-only）跑；模块层同样只有
+#                              sys.path.insert + 常量 + Check 定义，起服务/发 HTTP 全在函数体内
 IN_SERVICE_SCRIPTS = [
     "ci_local.py",
     "prove_migration_paths.py",
@@ -55,6 +58,7 @@ IN_SERVICE_SCRIPTS = [
     "verify_audit_chain.py",
     "verify_backup.py",
     "hush_server.py",
+    "run_human_journey.py",
 ]
 
 # R35-4：清单本身不许静默缩水。以前"少一项"不会让任何测试变红 ——
