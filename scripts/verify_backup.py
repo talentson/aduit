@@ -21,9 +21,10 @@
     * 清单里有、磁盘上没有 → FAIL；逐字节不符 → FAIL 并点名文件；
     * NAS 第三副本目录不存在 → **BLOCKED 并写明缺什么**（挂载命令只写占位形式，
       口令绝不进输出、绝不进仓库）；可达则对清单逐项重算哈希，缺文件/不符 → FAIL；
-    * 台账自检：声明过的行必须逐条出现在输出里，某项从账上消失 = FAIL/BLOCKED 行，
-      绝不静默 —— 沿用 `scripts/prove_pg_readiness.py` 的 check_ledger_complete 模式
-      （只借形状，不 import、不改那个文件）。
+    * 台账自检：**期望**的名字集合从输入派生（静态项 + 清单条目 + 磁盘未列文件 + 第三副本），
+      不是从已生成的行回填 —— 回填版里"少产出一行"会连期望一起变小，"项数不许变少"就成空话。
+      某一项从账上消失 = 合成 BLOCKED 行 + 自检行 FAIL，绝不静默 —— 沿用
+      `scripts/prove_pg_readiness.py` 的 check_ledger_complete 模式（只借形状，不 import、不改那个文件）。
 
 安全边界：本脚本**只读**。绝不写目标目录、绝不打印任何文件内容（`pre-scrub-dotenv`、
 `pre-scrub-secret_key` 这类文件只按哈希校验、按名字出现）。哈希流式分块（4 MiB），
@@ -196,14 +197,59 @@ def _check_entries(root: Path, entries: list[ManifestEntry]) -> tuple[list[Check
     return checks, covered
 
 
+def _walk_rel_files(root: Path) -> list[str]:
+    """root 下全部文件的相对路径（posix 分隔、排序）。
+
+    未列文件判定与台账期望值**各走一次、不共享结果**：一共享就等于把"已产出"重新灌回"期望"，
+    那条"项数不许变少"当场失效（这正是修复轮 1 要治的病）。
+    """
+    return [p.relative_to(root).as_posix() for p in sorted(root.rglob("*")) if p.is_file()]
+
+
+def _entries_covered_rels(entries: list[ManifestEntry]) -> set[str]:
+    """清单侧"应当覆盖磁盘上哪些相对路径"，纯由输入派生（含 note 回退的全名候选）。"""
+    covered: set[str] = set()
+    for entry in entries:
+        rel = _safe_rel(entry.path)
+        if rel is None:
+            continue
+        covered.add(rel)
+        if entry.note:
+            covered.add(f"{rel} ({entry.note})")
+    return covered
+
+
+def _expected_names(root: Path, entries: list[ManifestEntry]) -> tuple[str, ...]:
+    """台账的**期望**名字集合：静态项 + 清单条目项 + 磁盘未列项 + 第三副本项，全部从输入派生。
+
+    为什么不从已生成的行回填：回填版里"少产出一行"会连期望一起变小，于是"项数不许变少"这句话
+    在这份脚本里比在 `ci_local.py` / `prove_migration_paths.py` 里弱 —— 实测只含一个未列文件的档
+    报 `声明 5 项`、只含 0 字节清单的档报 `声明 4 项`，两次都刚好等于"产出行数 − 自检行自身"；
+    **数字自洽本身就是问题的证据**，能证它的只有 `tests/test_verify_backup.py` 里那两条"声明之后、
+    产出之前删名字"的常驻负例。
+    不抽共享 `_ledger.py`（评审同判）：`scripts/` 不是包、`tests/test_scripts_importable.py` 按文件
+    路径加载，抽公共模块要塞 `sys.path` 垫片反而破坏那条契约 —— 所以这里是第三份拷贝，但修它的派生方式。
+    """
+    expected: list[str] = list(PRE_CHECKS)
+    counts: dict[str, int] = {}
+    for entry in entries:
+        expected.append(_unique_name(f"sha256:{entry.path}", counts))
+    if root.is_dir():
+        covered = _entries_covered_rels(entries)
+        counts = {}
+        for rel in _walk_rel_files(root):
+            if rel == MANIFEST_NAME or rel in covered:
+                continue
+            expected.append(_unique_name(f"unlisted:{rel}", counts))
+    expected.append(NAS_CHECK_NAME)
+    return tuple(expected)
+
+
 def _check_unlisted(root: Path, covered: set[str]) -> list[Check]:
     """磁盘上有、清单里没有的文件逐个 FAIL —— 防"备份只备了一半"。"""
     checks: list[Check] = []
     counts: dict[str, int] = {}
-    for path in sorted(root.rglob("*")):
-        if not path.is_file():
-            continue
-        rel = path.relative_to(root).as_posix()
+    for rel in _walk_rel_files(root):
         if rel == MANIFEST_NAME or rel in covered:
             continue
         name = _unique_name(f"unlisted:{rel}", counts)
@@ -280,17 +326,16 @@ def _check_nas(nas_dir: Path, entries: list[ManifestEntry], manifest_usable: boo
 
 
 def _collect(root: Path, nas_dir: Path) -> tuple[list[Check], tuple[str, ...]]:
-    """跑全部校验，同时登记声明名（供台账自检核对，模式来自 prove_pg_readiness）。"""
-    declared: list[str] = list(PRE_CHECKS)
+    """跑全部校验，并返回**从输入派生**的期望名字集合（供台账自证核对）。"""
     checks: list[Check] = []
+    entries: list[ManifestEntry] = []
 
     if not root.is_dir():
         checks.append(Check("root_dir_exists", "FAIL", f"--root 不是可读目录：{root}"))
         checks.append(Check("manifest_present", "FAIL", f"root 都不存在，谈不上 {MANIFEST_NAME}"))
         checks.append(Check("manifest_parse", "FAIL", "清单无从解析（root 不存在）"))
-        declared.append(NAS_CHECK_NAME)
         checks.append(_check_nas(nas_dir, [], False, root))
-        return checks, tuple(declared)
+        return checks, _expected_names(root, entries)
     checks.append(Check("root_dir_exists", "PASS", f"{root}"))
 
     manifest_path = root / MANIFEST_NAME
@@ -309,7 +354,6 @@ def _collect(root: Path, nas_dir: Path) -> tuple[list[Check], tuple[str, ...]]:
                   f"{MANIFEST_NAME} 不存在 —— 缺清单判 FAIL 而不是跳过：验不了的备份不是备过的备份")
         )
 
-    entries: list[ManifestEntry] = []
     if manifest_read_ok:
         bad = unparsed_lines(raw_text)
         entries = parse_manifest(raw_text)
@@ -323,27 +367,25 @@ def _collect(root: Path, nas_dir: Path) -> tuple[list[Check], tuple[str, ...]]:
     else:
         checks.append(Check("manifest_parse", "FAIL", "清单缺失或读不了，无从解析"))
 
+    # 期望集合在这里才算得出：它只依赖 entries（清单输入）+ 磁盘遍历，与下面产出哪些行无关。
+    expected = _expected_names(root, entries)
+
     entry_checks, covered = _check_entries(root, entries)
-    declared.extend(c.name for c in entry_checks)
     checks.extend(entry_checks)
-
-    unlisted_checks = _check_unlisted(root, covered)
-    declared.extend(c.name for c in unlisted_checks)
-    checks.extend(unlisted_checks)
-
-    declared.append(NAS_CHECK_NAME)
+    checks.extend(_check_unlisted(root, covered))
     checks.append(_check_nas(nas_dir, entries, manifest_read_ok, root))
-    return checks, tuple(declared)
+    return checks, expected
 
 
 def _assemble_ledger(
-    checks: list[Check], declared: tuple[str, ...]
+    checks: list[Check], expected: tuple[str, ...]
 ) -> tuple[list[Check], list[str], list[str], list[str]]:
-    """声明==实发的核对：没跑到的显式补 BLOCKED 行，重复/未登记留在输出里判红。
+    """期望==实发的核对：没跑到的显式补 BLOCKED 行，重复/未登记留在输出里判红。
 
-    沿用 prove_pg_readiness 的 check_ledger_complete 模式（只借形状不 import）：
-    某一项若从账上**消失**，小计会跟着变少 —— 那正是"静默不在"的形状，必须成为
-    一条 FAIL/BLOCKED 行，绝不许用沉默代替。
+    沿用 prove_pg_readiness 的 check_ledger_complete 模式（只借形状不 import），但期望集合
+    由调用方**从输入派生**（见 `_expected_names`），不从已生成的行回填 —— 否则"少产出一行"
+    会连期望一起变小，这句话就空的。某一项从账上**消失**必须成为一条 BLOCKED 行 +
+    自检行 FAIL，绝不许用沉默代替。
     """
     first: dict[str, Check] = {}
     repeated: list[Check] = []
@@ -352,8 +394,8 @@ def _assemble_ledger(
             repeated.append(item)
         else:
             first[item.name] = item
-    missing = [n for n in declared if n != LEDGER_CHECK_NAME and n not in first]
-    extra = sorted(n for n in first if n not in declared)
+    missing = [n for n in expected if n != LEDGER_CHECK_NAME and n not in first]
+    extra = sorted(n for n in first if n not in expected)
     for name in missing:
         first[name] = Check(
             name,
@@ -361,7 +403,7 @@ def _assemble_ledger(
             "本轮没跑到：所在检查组在它之前就被打断（这种项以前会直接从清单上消失、"
             f"小计跟着变少）。现在显式铺成 BLOCKED，真因见同组 FAIL 项与 {LEDGER_CHECK_NAME}。",
         )
-    ordered = [first[n] for n in declared if n != LEDGER_CHECK_NAME and n in first]
+    ordered = [first[n] for n in expected if n != LEDGER_CHECK_NAME and n in first]
     return (
         ordered + [first[n] for n in extra] + repeated,
         missing,
@@ -394,13 +436,22 @@ def main(argv: list[str] | None = None) -> int:
     root: Path = args.root
     nas_dir: Path = args.nas_dir if args.nas_dir is not None else Path(f"Z:/{root.name}")
 
-    checks, declared = _collect(root, nas_dir)
-    full, missing, duplicated, extra = _assemble_ledger(checks, declared)
+    checks, expected = _collect(root, nas_dir)
+    full, missing, duplicated, extra = _assemble_ledger(checks, expected)
     ledger_ok = not missing and not duplicated and not extra
+    # 期望值的四个组成也来自输入派生的那份集合，逐组说清楚，别只报一个自洽的总数
+    n_static = sum(1 for n in expected if n in PRE_CHECKS)
+    n_entries = sum(1 for n in expected if n.startswith("sha256:"))
+    n_unlisted = sum(1 for n in expected if n.startswith("unlisted:"))
+    n_nas = sum(1 for n in expected if n == NAS_CHECK_NAME)
+    derivation = (
+        f"期望 {len(expected)} 项（静态 {n_static} + 清单条目 {n_entries} + 磁盘未列 {n_unlisted} "
+        f"+ 第三副本 {n_nas}，全部从输入派生，不含本行自检自身）；实发 {len(checks)} 项"
+    )
     ledger_detail = (
-        f"声明 {len(declared)} 项（静态 {len(PRE_CHECKS)} + 动态登记，不含本行自检自身），逐条出现且各出现一次。"
+        f"{derivation}，逐条出现且各出现一次。"
         if ledger_ok
-        else f"声明 {len(declared)} 项：没跑到 {len(missing)} 项 {missing or ''}；"
+        else f"{derivation}：没跑到 {len(missing)} 项 {missing or ''}；"
         f"重复 {len(duplicated)} 项 {duplicated or ''}；未登记 {len(extra)} 项 {extra or ''}"
     )
     full.append(Check(LEDGER_CHECK_NAME, "PASS" if ledger_ok else "FAIL", ledger_detail))

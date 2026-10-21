@@ -25,7 +25,10 @@
     (11) **清单本身是唯一差异**：三副本对齐、内容一致之后只删 `SHA256SUMS.txt` ——
          这一行必须是 FAIL 且结论 exit 1。这条专治"把 manifest_present 的 FAIL 翻成 BLOCKED
          照样全绿"：未列文件那几行本来就各自带 FAIL，所以只断 exit 码、或只断
-         `"FAIL" in out`，都证不到 `manifest_present` 这一行自己的等级。
+         `"FAIL" in out`，都证不到 `manifest_present` 这一行自己的等级；
+    (12) **台账的期望值必须从输入派生**（WI2 的常驻负例两条）：在"声明之后、产出之前"删掉
+         一个应存在的名字，合成 BLOCKED 行必须点名它、台账自检行必须红、期望项数不许跟着
+         产出缩水。期望值若从已生成的行回填，"项数不许变少"这句话就是空的。
 
 断言口径（修复轮 1 统一收紧）：凡"某一项该是什么等级"的说法，都走 `_named_line()` 取
 **等级 + 检查名**的整行，并要求它**恰好出现一次**；不再用裸 `"FAIL" in out` —— 那种断言
@@ -332,3 +335,61 @@ def test_unparseable_manifest_line_is_fail(runner, tmp_path: Path) -> None:
     code, out = runner(root)
     assert code == 1, out
     _named_line(out, "FAIL", "manifest_parse")
+
+
+def test_dropped_row_must_be_named_by_synthesized_blocked(runner, vb, tmp_path: Path, monkeypatch) -> None:
+    """常驻负例（WI2）：**声明之后、产出之前**删掉一个应存在的名字，必须被合成行点名。
+
+    构造：清单里那一行还在、磁盘上那个文件也还在，只把 `_check_entries` 换成"少产出
+    `sha256:sub/b.bin` 这一行"的假实现。期望集若仍从**已生成的行**回填，这一删就自洽得看不出来
+    —— 上一轮实测的正是这个病：只含一个未列文件的档报 `声明 5 项`、只含 0 字节清单的档报
+    `声明 4 项`，两次都刚好等于"实际产出行数 − 自检行自身"。**数字自洽本身就是问题的证据**，
+    所以能证它的只有这条"删名字"的负例（光比数字证不出来）。
+    """
+    root = tmp_path / "backup"
+    files = {"a.txt": b"alpha", "sub/b.bin": b"beta"}
+    _make_backup(root, files)
+    nas = tmp_path / "nas-copy"
+    _mirror(root, nas, list(files))
+
+    real = vb._check_entries
+
+    def drop_one(r: Path, entries):  # 只少产出这一行，其余照旧
+        rows, covered = real(r, entries)
+        return [c for c in rows if c.name != "sha256:sub/b.bin"], covered
+
+    monkeypatch.setattr(vb, "_check_entries", drop_one)
+
+    code, out = runner(root, nas)
+    # 1) 被删的那个名字必须由合成的 BLOCKED 行点名，绝不静默失踪
+    line = _named_line(out, "BLOCKED", "sha256:sub/b.bin")
+    assert "本轮没跑到" in line, out
+    # 2) 台账自检自己必须红，并把"期望/没跑到"两个数写出来
+    ledger = _named_line(out, "FAIL", vb.LEDGER_CHECK_NAME)
+    assert "期望 6 项" in ledger, out  # 静态 3 + 清单条目 2 + 未列 0 + 第三副本 1
+    assert "没跑到 1 项" in ledger and "sha256:sub/b.bin" in ledger, out
+    assert "从输入派生" in ledger, out
+    # 3) 结论不许是绿灯：少产出一行本身就是 FAIL
+    assert code == 1, out
+
+
+def test_expectation_counts_survive_a_shrunk_output(runner, vb, tmp_path: Path, monkeypatch) -> None:
+    """常驻负例的第二半：期望值不跟着产出缩水（少产出一行时"项数不许变少"仍然成立）。"""
+    root = tmp_path / "backup"
+    files = {"a.txt": b"alpha", "b.txt": b"bravo", "c.txt": b"charlie"}
+    _make_backup(root, files)
+
+    real = vb._check_entries
+
+    def keep_first_only(r: Path, entries):
+        rows, covered = real(r, entries)
+        return rows[:1], covered  # 覆盖集照旧（磁盘上三个文件都还在），只少产出两行
+
+    monkeypatch.setattr(vb, "_check_entries", keep_first_only)
+
+    code, out = runner(root)
+    ledger = _named_line(out, "FAIL", vb.LEDGER_CHECK_NAME)
+    # 期望仍是 3(静态) + 3(清单条目) + 0(未列) + 1(第三副本) = 7，绝不因只产出 1 行而报"声明 3 项"
+    assert "期望 7 项" in ledger, out
+    assert "没跑到 2 项" in ledger, out
+    assert code == 1, out
