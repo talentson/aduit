@@ -1035,11 +1035,15 @@ _FRONTEND_STEPS = ("Run ESLint (:121)", "Run TypeScript type check (:124)",
                    "Run frontend unit tests: npx vitest run (本计划新增，非 YAML 原有)")
 
 _NOTES[("code-quality", _FORMAT_STEP)] = (
-    "blocking=False：main-ci.yml:78 是 continue-on-error: true。YAML :80 的原话 —— "
+    "blocking=False：出处是 82ffccb 的 YAML **原** :78（那时挂着 continue-on-error: true），"
+    "命令在原 :80。原话 —— "
     "“ruff format 基线未建立(暂不阻断;实测 app/ 有 254/262 个文件需重排)”。"
-    "那组数字已过期：Phase 3 Task 2 本机实测 `ruff format --check app/ tests/ scripts/` "
-    "= 403 files would be reformatted, 10 files already formatted（exit 1）。"
-    "它什么时候收紧成阻断门禁不在 Phase 3 的计划里，先按 YAML 现状如实挂着。"
+    "**今天的 YAML 已经没有这条步骤了**（终审 I-1 实测：现存 continue-on-error 只有 codecov 上传与 "
+    "Slack 通知两处，都登记成 provision），所以这一条是本机额外的前瞻，理由写在 Step 的 "
+    "non_blocking_reason 里并由 EXPECTED_NON_BLOCKING 焊住。"
+    "那组数字也已过期：2026-10-21 本机实测 `ruff format --check app/ tests/ scripts/` "
+    "= 404 files would be reformatted, 13 files already formatted（exit 1）；会动，别当常量。"
+    "它什么时候收紧成阻断门禁不在 Phase 3 的计划里，先按现状如实挂着。"
 )
 _ARTIFACTS[("code-quality", _DEBT_STEP)] = "type-annotation-debt.md"
 
