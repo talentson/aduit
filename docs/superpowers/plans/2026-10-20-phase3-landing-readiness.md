@@ -14,6 +14,13 @@
 
 **编号说明（避免误读）：** Phase 2 那份计划把后续阶段叫"Phase 3 · 可维护性 / Phase 4 · 工程与交付"。**本文件是它的"Phase 4"里不需要远端就能完成的那部分**，只是沿用了会话里连续的阶段编号叫 Phase 3。可维护性那一半仍然没做，见下一段。
 
+**任务状态（2026-10-21 回补，控制器）**：Task 1 ✅ / Task 2 ✅ / Task 3 ✅（`--no-verify` 时代由此结束）/
+Task 4 ✅ / Task 5 ✅ / Task 6 = 实现 + 修复轮 1 已入库，**复审待做**。逐任务的评审结论、修复轮与裁定
+R1–R37 在 `git log` 里以 `Phase 3 Task N` / `R##` 标注的提交上（`git log --oneline ea6fbde..HEAD`）。
+**下面各任务的 `- [ ]` 步骤框刻意不回勾**：多条步骤在裁定过程中改了做法（例如 Task 1 Step 3 的
+"共享守卫模块"因 N78 退成四份内联、Task 2 的方向被 R1 反转成 YAML→ci_local），勾成 `[x]` 会把
+"按原步骤做的"这层假象盖上去；进度以本块与 `git log` 为准。
+
 **本计划不做（留给下一份计划，均已编号）：** N42 拆 `project_id`/`run_id`、N51c 的 reviewer 授予与数据归属隔离、N52/N55 的"报告正文引用 `audit_findings`"、N43 硬删无痕、N58 的 `/readyz` 预算、`data_collector.py`/`bid_collusion.py` 大文件拆分、N62 的 `Settings` 口令生成副作用、N76 多 worker 吞吐测量、N77 真 Chroma/真模型预算校准。
 
 ## 已实测的事实（2026-10-20 本机逐条复核，直接用，不要重新发明）
