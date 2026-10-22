@@ -525,6 +525,11 @@ class _FakeApp:
             return self._ok({"items": []})
         if shape == "empty_with_total":
             return self._ok({"items": [], "total": 0, "page": 1, "page_size": 50})
+        if shape == "object_no_items":
+            # F-30 那一族的真形状：巡检按"段数最少 → 字典序"在这一域里挑中的是一条**对象**端点
+            # （真跑里 `/api/v1/health/`、`/api/v1/dashboard/summary` 就是这个形状）——
+            # 200、dict、信封都对，但 dict 里压根没有 items 这个键。
+            return self._ok({"service": "hush-audit", "status": "ok", "timestamp": "2026-10-22T00:00:00Z"})
         if shape == "html_page":
             return httpx.Response(200, text="<!DOCTYPE html><html><body>Server Error</body></html>",
                                   headers={"content-type": "text/html; charset=utf-8"})
@@ -4230,3 +4235,88 @@ def test_no_defect_lead_names_a_path_the_live_openapi_actually_has() -> None:
     facts = [n for n in notes if "没有 GET" in n and jh.BREADTH_UI_LEAD_MARK not in n]
     assert leads, "活的表上一条真缺失都指不出来 —— 判词面被删空了，这条判据就没牙了"
     assert facts, "『路径在、但没有 GET』那一族又被并进线索、或者被整条丢了"
+
+
+# ── 本轮修复 F2（Important 2）：小计行要报覆盖率与同因族，不许只报 plan 侧行数 ──
+
+
+def _breadth_clicking_rows(plan: list[tuple[str, list[tuple[str, str]]]]) -> list[str]:
+    """本用例**自己数**的"这一行会发一个 GET"：`:read` 有候选的行 + `:ui_source` 有可点命中的行。
+
+    口径写在测试这一侧（不调生产里的 `_breadth_http_status`），否则"用被测函数验被测函数"
+    会让这条判据退化成装饰 —— 覆盖率那几个数必须由输入的已知混合算出来。
+    """
+    out = []
+    for name, requests in plan:
+        if not requests or requests[0][0] != "GET":
+            continue
+        if name.endswith(jh.BREADTH_SEP + jh.BREADTH_SUFFIX_READ) \
+                or name.endswith(jh.BREADTH_SEP + jh.BREADTH_SUFFIX_UI):
+            out.append(name)
+    return out
+
+
+@pytest.mark.parametrize(
+    ("list_shape", "reading", "throttled"),
+    (("items_total", "all", 0), ("throttled_429", 0, "all")),
+    ids=("GET 全答 200", "GET 全被限流闸挡下"),
+)
+def test_breadth_summary_reports_coverage_not_only_plan_row_counts(
+    list_shape: str, reading: object, throttled: object
+) -> None:
+    """复审 Important 2：`breadth_summary` 过去只印 plan 侧的 per-suffix 行数，于是读者从
+    `ui_source=19` 得出"第三查有 19 行"，而本轮真跑的读数是 19 行里**只有 7 行拿到 HTTP 200**
+    （9 行拿 429 却按 §6.3 的唯一判据计入 PASS=42，3 行 BLOCKED）；23 行 read FAIL 里
+    16 行同因限流、6 行同因选点。**档位**因此既不能读成"42 件事验证过"也不能读成"30 个产品缺陷"，
+    而旧小计行没有一句话说明这一点。这条判据把那几个数钉在**注入出来的已知混合**上：
+    两头（全 200 / 全 429）各钉一次，只断一头就是装饰；档位本身一个都不动。"""
+    routes = _breadth_routes()
+    ui_paths = ("/api/v1/projects/", "/api/v1/state/current")
+    plan = jh.breadth_plan(routes, ui_routes=ui_paths)
+    clicking = _breadth_clicking_rows(plan)
+    ui_clicking = [n for n in clicking if n.endswith(jh.BREADTH_SEP + jh.BREADTH_SUFFIX_UI)]
+    want_reading = len(clicking) if reading == "all" else int(str(reading))
+    want_throttled = len(clicking) if throttled == "all" else int(str(throttled))
+    want_ui = len(ui_clicking) if reading == "all" else 0
+    assert clicking and ui_clicking, (clicking, ui_clicking)
+
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    rows = jh.run_breadth(_client(_FakeApp(openapi_routes=routes, list_shape=list_shape)), plan=plan)
+    blob = _blob(rows[-1])
+    assert rows[-1].name == jh.BREADTH_SUMMARY
+    assert f"真拿到产品读数(2xx)={want_reading} 行" in blob, (list_shape, blob)
+    assert f"被每 IP 限流闸决定(429)={want_throttled} 行" in blob, (list_shape, blob)
+    assert f"第三查看到真实数据={want_ui} 行" in blob, (list_shape, blob)
+    # 四档相加 = 行数（这一串必须互相排他，否则"覆盖率"又是一个可以被拼出来的数）
+    assert f"四档相加={len(rows) - 1} 行" in blob, blob
+    # 覆盖率这一句必须与档位分开说：PASS 的个数不等于验证过的件事数
+    assert "档位" in blob and "不是覆盖率" in blob, blob
+
+
+def test_breadth_summary_counts_the_selection_family_and_the_row_carries_it() -> None:
+    """同因族之二：6 行 read FAIL 是 **HUSH 自己的选点口径**（`_free_routes` 段数最少→字典序）
+    挑到了对象端点造成的（登记 F-30），旧台账把这 6 行与 16 行限流一起摊进"FAIL=30"里，
+    读者只能读成"30 个产品缺陷"。这一条三面都钉：
+      * 行自己：`detail`（不是只有 hint）里要点名 `巡检选点规则` 与那个登记号 —— 机读台账才读得到；
+      * 小计行：`由巡检选点规则造成=N 行` 的 N 必须等于本用例按 plan 自己数出来的会发 GET 的行数；
+      * 排他面：GET 回的是正常列表（items+total）时，那一族一行都不许有 —— 否则这句又变成套话。
+    """
+    routes = _breadth_routes()
+    plan = jh.breadth_plan(routes, ui_routes=("/api/v1/projects/",))
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    rows = jh.run_breadth(_client(_FakeApp(openapi_routes=routes, list_shape="object_no_items")), plan=plan)
+    want = [n for n in _breadth_clicking_rows(plan) if n.endswith(jh.BREADTH_SEP + jh.BREADTH_SUFFIX_READ)]
+    blob = _blob(rows[-1])
+    assert f"由{jh.BREADTH_SELECTION_MARK}造成={len(want)} 行" in blob, (want, blob)
+    named = [row for row in rows
+             if row.name != jh.BREADTH_SUMMARY and jh.BREADTH_SELECTION_MARK in row.detail]
+    assert sorted(row.name for row in named) == sorted(want), [row.name for row in named]
+    for row in named:
+        assert "F-30" in row.detail and row.status == jh.CHECK_FAIL, _blob(row)
+
+    ok_rows = jh.run_breadth(_client(_FakeApp(openapi_routes=routes, list_shape="items_total")), plan=plan)
+    ok_blob = _blob(ok_rows[-1])
+    assert f"由{jh.BREADTH_SELECTION_MARK}造成=0 行" in ok_blob, ok_blob
+    assert not [r for r in ok_rows if r.name != jh.BREADTH_SUMMARY
+                and jh.BREADTH_SELECTION_MARK in r.detail], \
+        [r.name for r in ok_rows if jh.BREADTH_SELECTION_MARK in r.detail]

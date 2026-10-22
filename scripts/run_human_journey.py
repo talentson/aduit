@@ -2132,6 +2132,13 @@ BREADTH_GAP_METHOD = "GAP"
 #: 这句字面同时是 `_breadth_row` 与 `breadth_summary` 数"同因族"的**唯一**分类依据 ——
 #: 想加第五种成因就必须在 `_breadth_ui_requests` 里决定它带不带这句字面，别无他途。
 BREADTH_UI_LEAD_MARK = "缺陷线索（不许静默丢弃）"
+#: 巡检选点口径造成那一族的**唯一字面**（本轮 Important 2）。这一族的形状是：`_free_routes`
+#: 按"段数最少 → 字典序"在一个域里挑第一条无路径参数的 GET，挑到的可能本来就不是列表端点
+#: （真跑里 6 行就是这个形状：`/api/v1/auth/me`、`/api/v1/health/`、`/api/v1/dashboard/summary`、
+#: `/api/v1/aggregate/dashboard`、`/api/v1/analysis/skills` 等对象端点）。
+#: 这一行红的是**HUSH 的选点口径**，不是产品坏了 —— 登记 F-30（R-H39：本轮不修，只把归因写进行）。
+#: 这颗钉子同时是 `breadth_summary` 数"同因族"的分类依据，别在别处另写一个字面。
+BREADTH_SELECTION_MARK = "巡检选点规则"
 #: 三查的后缀表 —— 有消费者（`breadth_plan` 产它、`_breadth_summary` 数它、判据按它现算）。
 BREADTH_SUFFIXES: tuple[str, ...] = (BREADTH_SUFFIX_READ, BREADTH_SUFFIX_UNAUTH_WRITE, BREADTH_SUFFIX_UI,
                                      BREADTH_SUFFIX_NO_UI, BREADTH_SUFFIX_SKIPPED)
@@ -2340,6 +2347,24 @@ def _breadth_domain(row_name: str) -> str:
 def _breadth_suffix(row_name: str) -> str:
     parts = row_name.split(BREADTH_SEP)
     return parts[-1] if len(parts) >= 3 else ""
+
+
+_BREADTH_HTTP_RE = re.compile(r"HTTP (\d{3})")
+
+
+def _breadth_http_status(row: Check) -> int | None:
+    """这一行判词里那个**真状态码**；一行请求都没发的行返回 None。
+
+    存在理由（本轮 Important 2）：档位读不出覆盖率 —— 同一个每 IP 限流闸在查1 把行推成 FAIL、
+    在查3 推成 PASS、在查2 推成 BLOCKED，于是 `PASS=42` 既不能读成"42 件事验证过"、
+    `FAIL=30` 也不能读成"30 个产品缺陷"。覆盖率只能按"产品答没答话"数，而三查的每一行
+    点击后都把状态码原样印进判词（那是 `test_breadth_ui_source_judges_only_not_500` 与
+    `test_breadth_read_*` 那一族各支钉住的既有约定，不是这里新造的口径），所以这里只把它取回来。
+    判词里没有 HTTP 的行 = 根本没点（没有候选 / 无 UI 入口 / 预算耗尽 / 传输失败），
+    它们**不**算"拿到产品读数"。
+    """
+    match = _BREADTH_HTTP_RE.search(row.detail)
+    return int(match.group(1)) if match else None
 
 
 def _free_routes(items: list[tuple[str, str]], methods: tuple[str, ...]) -> list[tuple[str, str]]:
@@ -2594,7 +2619,15 @@ def breadth_read(client: hush_client.JourneyClient, path: str) -> Check:
     try:
         rows = _rows_of(data, f"GET {path} 的 {BREADTH_SUFFIX_READ}")
     except hush_client.EnvelopeError as exc:
-        return Check(name, CHECK_FAIL, f"§6.1 第一条不成立（列表字段解析不出来）：{exc}")
+        # 归因写进**判词**（不是只写在 hint）：这一族的红说的是巡检挑到了非列表端点，
+        # 而 `--json` 的读者过去只看得见"§6.1 第一条不成立"，把它读成一个产品缺陷（本轮 Important 2/3）。
+        return Check(name, CHECK_FAIL,
+                     f"GET {path} → HTTP {status}：§6.1 第一条不成立（列表字段解析不出来）：{exc} —— "
+                     f"这一行由{BREADTH_SELECTION_MARK}造成："
+                     f"`_free_routes` 在这一域里按『段数最少 → 字典序』挑第一条无路径参数的 GET，"
+                     f"挑到的这个端点本来就不是列表端点（登记 F-30；红的是巡检的选点口径，不是这个端点坏了）",
+                     hints=[f"这一行是 {BREADTH_SELECTION_MARK} 那一族，不是这个域的读端点坏了 —— "
+                            f"`breadth_summary` 按这句数同因族行数"])
     total = _total_of(data)
     if total is None and not _has_pagination_envelope(data):
         return Check(name, CHECK_FAIL,
@@ -2674,6 +2707,13 @@ def _breadth_summary(rows: list[Check], started: float,
     "≈/约"在本任务的台账与报告里一处都不许出现 —— R-H24）。三查各几行也一起印：
     第三查有没有对象，读这一行就该看得见（R-H15："一张永远为空的 ui_source 表会让第三查整段变成装饰"）。
 
+    **本轮 Important 2 补的第二串数**：per-suffix 是 plan 侧行数，不是"真点到产品的行数"，
+    旧文案让读者从 `ui_source=19` 得出"第三查有 19 行"，而真跑里只有 7 行拿到 HTTP 200。
+    所以这一行现在还印：真拿到产品读数(2xx) / 被每 IP 限流闸决定(429) / 由巡检选点规则造成 /
+    一行请求都没发 / 第三查真正看到数据的那几行，并明写"PASS/FAIL 是档位不是覆盖率"。
+    这几句话**只加文案与统计，不动任何档位**（复审点名的两条禁路：不把 429 从 FAIL 改判 BLOCKED、
+    不给 `breadth_ui_source` 在 §6.3 那条"不 500"之外加档）。
+
     **R-H18.2 那颗第一钉子**（本任务最容易说谎的地方）：期望集来自"openapi 读回什么"，
     所以一次 500 / 一次限流 / 一次空返回都会把期望集**缩小**，台账于是"期望 = 实发"双双绿。
     路由读回 0 条、或派生行数低于地板值时，这一行必须是 **FAIL**，判词原文带上两个实测数。
@@ -2697,12 +2737,34 @@ def _breadth_summary(rows: list[Check], started: float,
     else:
         status = CHECK_PASS
     budget = TIMEBOX.get("breadth")
+    # 覆盖率与同因族（本轮 Important 2）：per-suffix 是 **plan 侧**的行数，读者会把它当成
+    # "真点到产品的行数"—— 真跑的读数是 ui_source 19 行里只有 7 行拿到 HTTP 200，
+    # read 23 行 FAIL 里 16 行同因限流、6 行同因选点。下面这几个数全部现算（R-H24：不写约/≈）。
+    statuses = [_breadth_http_status(row) for row in rows]
+    reading = sum(1 for code in statuses if code is not None and 200 <= code < 300)
+    throttled = sum(1 for code in statuses if code == 429)
+    never_clicked = sum(1 for code in statuses if code is None)
+    other_status = len(rows) - reading - throttled - never_clicked
+    selection = sum(1 for row in rows if BREADTH_SELECTION_MARK in row.detail)
+    ui_rows = [row for row in rows if _breadth_suffix(row.name) == BREADTH_SUFFIX_UI]
+    ui_saw_data = sum(1 for row in ui_rows
+                      if (_code := _breadth_http_status(row)) is not None and 200 <= _code < 300)
     return Check(BREADTH_SUMMARY, status,
                  f"{len(plan)} 行 / {len(domains)} 个域：PASS={counts[CHECK_PASS]} "
                  f"FAIL={counts[CHECK_FAIL]} BLOCKED={counts[CHECK_BLOCKED]}；按查次数 = "
                  + " ".join(f"{suffix}={per_suffix[suffix]}" for suffix in BREADTH_SUFFIXES)
+                 + f"；覆盖率（上面那些是 plan 侧行数，不是真点到产品的行数；这一串按产品答没答话分档，"
+                   f"四档相加={len(rows)} 行）：真拿到产品读数(2xx)={reading} 行、"
+                   f"被每 IP 限流闸决定(429)={throttled} 行、其它状态码={other_status} 行、"
+                   f"一行请求都没发={never_clicked} 行；"
+                   f"第三查看到真实数据={ui_saw_data} 行（:ui_source 共 {len(ui_rows)} 行）；"
+                   f"同因族（按成因数，与上面那一串重叠）：由{BREADTH_SELECTION_MARK}造成={selection} 行"
                  + f"；用时 {time.monotonic() - started:.1f}s"
                  + (f"（预算 {budget / 60:.0f} 分钟）" if budget else "（本轮没有按时间判红的预算）")
+                 + f" —— 上面 PASS/FAIL/BLOCKED 是**档位**，不是覆盖率：同一个限流闸在查1 推 FAIL、"
+                    f"查3 推 PASS、查2 推 BLOCKED，所以 PASS={counts[CHECK_PASS]} 读不成"
+                    f"『{counts[CHECK_PASS]} 件事验证过』，FAIL={counts[CHECK_FAIL]} 也读不成"
+                    f"『{counts[CHECK_FAIL]} 个产品缺陷』（同因族见上面那一串数）"
                  + (f" —— **地板判定 FAIL**：openapi 读回来 {routes_count} 条路由 / "
                     f"派生 {len(plan)} 行，地板值是 {BREADTH_MIN_PLAN_ROWS} 行"
                     if below_floor else ""))
