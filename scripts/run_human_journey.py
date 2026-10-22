@@ -2166,11 +2166,50 @@ def _breadth_row(client: object, name: str, requests: list[tuple[str, str]]) -> 
     return breadth_unauth(client, method, path)   # type: ignore[arg-type]
 
 
-def breadth_read(client: hush_client.JourneyClient, path: str) -> Check:
-    """查1（spec §6.1）—— **WI-1 的骨架**：域名/行名/传输族/成功信封可解。
+_HTML_PAGE_RE = re.compile(r"<!doctype html|<html[\s>]", re.IGNORECASE)
+_BARE_STACK_RE = re.compile(r"Traceback \(most recent call last\)|File \"[^\"]+\.py\", line \d+")
 
-    §6.1 的三条完整判据（列表字段与总数、"空 vs 依赖不可用"可区分、不许裸堆栈或 HTML）
-    与它的判据在 WI-2 落地；这一版先保证"每行都有名有姓、炸了也只折成本行"。
+
+def _looks_like_html(text: str) -> bool:
+    return bool(_HTML_PAGE_RE.search(text[:2000]))
+
+
+def _looks_like_bare_stack(text: str) -> bool:
+    return bool(_BARE_STACK_RE.search(text[:2000]))
+
+
+def _total_of(data: dict) -> int | None:
+    """分页信封里的**总数**：`total` / `count` / `total_count`，或 `meta` 里那一个。拿不到就返回 None
+    （返回 0 会把"没有总数"读成"总数是 0"，那是 §6.1 第二条最想说谎的一种读法）。"""
+    for key in ("total", "count", "total_count"):
+        value = data.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+    meta = data.get("meta")
+    if isinstance(meta, dict):
+        for key in ("total", "count", "total_count"):
+            value = meta.get(key)
+            if isinstance(value, int) and not isinstance(value, bool):
+                return value
+    return None
+
+
+def _has_pagination_envelope(data: dict) -> bool:
+    """§6.1 第一条的"或明确的分页信封"那一半：`page` + `page_size` 在场（有些端点只给这两个）。"""
+    return all(key in data for key in ("page", "page_size"))
+
+
+def breadth_read(client: hush_client.JourneyClient, path: str) -> Check:
+    """查1（spec §6.1）：PASS **只允许由那三条合起来给** —— 一条不加、一条不减。
+
+      1. 能解析出列表字段与总数（或明确的分页信封）；
+      2. **空结果与"依赖不可用"必须可区分**（向量类要落到 503 `unavailable` 信封或 `index_state`，
+         不许静默 `[]` 冒充正常 —— N15/N64 那族病）；
+      3. 响应体里不许出现裸堆栈或 HTML 错误页。
+
+    三条之外的两档不是"§6.1 的判据"而是台账的口径：没 token = **BLOCKED**（前置缺失，拿 401 去
+    冒充 2xx 就是谎），503/依赖不可用 = **BLOCKED**（spec §7 明写外部依赖不可用一律 BLOCKED，
+    而它把不可用**说出来了**恰恰是第二条要的形状，不许顺手判成产品缺陷）。
     """
     name = _breadth_name(_domain_of(path), BREADTH_SUFFIX_READ)
     token = str(_RUNTIME.get("admin_token") or "")
@@ -2184,50 +2223,120 @@ def breadth_read(client: hush_client.JourneyClient, path: str) -> Check:
         resp.read()
     except Exception as exc:  # noqa: BLE001 - 传输族的分档只在 _http_outcome 一处（评审 I-4）
         return _http_outcome(name, exc)
-    if not 200 <= resp.status_code < 300:
+    status, text = resp.status_code, resp.text
+    # 第三条先判，而且**与状态码无关**：200 的 HTML 错误页同样违反它
+    if _looks_like_html(text):
         return Check(name, CHECK_FAIL,
-                     f"GET {path} 带合法 token 却拿 HTTP {resp.status_code}（§6.1 要 2xx）："
-                     f"{resp.text[:160]}")
+                     f"GET {path} 的响应体是 HTML 错误页（§6.1 第三条：不许裸堆栈或 HTML）：{text[:160]}")
+    if _looks_like_bare_stack(text):
+        return Check(name, CHECK_FAIL,
+                     f"GET {path} 的响应体里有裸堆栈（§6.1 第三条）：{text[:160]}")
+    if status == 503:
+        # 产品侧"依赖不可用"的唯一出口是 `errors.unavailable()`（实测 j3b 的 F-26 就是它给的 503），
+        # 所以这里按状态码认，不去正文里嗅 "unavailable" 这个词 —— 那会把一个合法的 200 读成 BLOCKED。
+        return Check(name, CHECK_BLOCKED,
+                     f"GET {path} → HTTP {status}：这一域的依赖**用真状态码说自己不可用**"
+                     f"（{text[:140]}）—— 按 spec §7 记 BLOCKED，不判产品缺陷；"
+                     f"它恰恰是 §6.1 第二条要的『可区分』那一半",
+                     hints=["缺的是外部依赖（chromadb/真模型/Redis/PG），本机装不上 —— 见 spec §11 与 N64"])
+    if not 200 <= status < 300:
+        if status >= 500:
+            return Check(name, CHECK_FAIL,
+                         f"GET {path} 带合法 token 却拿到 HTTP {status}：服务端把一次正常读打成 5xx"
+                         f"（spec §8 的 P 类「点就 500」）：{text[:160]}")
+        verdict, _tier, detail, hints = _rejection_verdict(resp, tag=f"GET {path}：")
+        return Check(name, CHECK_FAIL,
+                     f"GET {path} 带合法 token 却拿 HTTP {status}（§6.1 要 2xx）。"
+                     f"它的拒绝形状：{detail or '可读拒绝'}", hints=hints)
+    try:
+        resp.json()
+    except ValueError:
+        # 2xx 但响应体压根不是 JSON：这是"读不成"，不是"拒绝被包成接受"那一族 ——
+        # 共用表在 200 上只会说"静默接受"（它的主语是**坏输入的拒绝**），拿来判读查会把成因说错。
+        return Check(name, CHECK_FAIL,
+                     f"GET {path} → HTTP {status} 但响应体不是 JSON，信封解析不出来"
+                     f"（§6.1 第一条：要能解析出列表字段与总数）：{text[:160]}")
     try:
         data = client.unwrap(resp)
     except Exception as exc:  # noqa: BLE001
+        # 2xx 而信封 code!=0 是"拒绝被包成接受"那一族（共用表说的同一件事），
+        # 不是"读不回来"：判词必须由那张表给，别在这里另写一张。
+        verdict, tier, detail, hints = _rejection_verdict(resp, tag=f"GET {path}：")
+        if tier in ("wrapped", "accepted"):
+            return Check(name, verdict, detail, hints=hints)
         return _http_outcome(name, exc)
+    try:
+        rows = _rows_of(data, f"GET {path} 的 {BREADTH_SUFFIX_READ}")
+    except hush_client.EnvelopeError as exc:
+        return Check(name, CHECK_FAIL, f"§6.1 第一条不成立（列表字段解析不出来）：{exc}")
+    total = _total_of(data)
+    if total is None and not _has_pagination_envelope(data):
+        return Check(name, CHECK_FAIL,
+                     f"GET {path} 的 items 有 {len(rows)} 行，但信封里既没有总数键"
+                     f"（total/count/total_count 或 meta 里的那一个）也没有分页信封（page+page_size）"
+                     f" —— §6.1 第一条要的是「列表字段与总数」；第二条要的『空与依赖不可用可区分』"
+                     f"在这种响应上也就无从判（拿到的键：{sorted(data)[:8]}）")
+    if not rows and total == 0:
+        return Check(name, CHECK_PASS,
+                     f"GET {path} → HTTP {status}：items 空而 total=0 —— 这是「确实是空」，"
+                     f"不是「依赖不可用被静默成 []」（§6.1 第二条）")
+    if not rows:
+        return Check(name, CHECK_FAIL,
+                     f"GET {path} → HTTP {status}：items 是空列表而信封说 total={total} —— "
+                     f"空与不可用的区分在这里自相矛盾（§6.1 第二条）")
     return Check(name, CHECK_PASS,
-                 f"GET {path} → HTTP {resp.status_code}，成功信封可判读（data={hush_client.shape_of(data)}）")
+                 f"GET {path} → HTTP {status}，§6.1 三条齐：items {len(rows)} 行 / total={total}"
+                 f"{' / 分页信封在场' if total is None else ''}，响应体无 HTML、无裸堆栈")
 
 
 def breadth_unauth(client: hush_client.JourneyClient, method: str, path: str) -> Check:
-    """查2（spec §6.2）—— **WI-1 的骨架**：2xx = FAIL（无鉴权却能写）。
+    """查2（spec §6.2）：该域的写端点**不带**鉴权 → 必须 401/403；返回 2xx 即 FAIL。
 
-    WI-2 会把它换到 `JourneyClient.probe_unauth()`（R-H21：今天还没有这个方法，
-    "无鉴权"这句现在是自称），并加上"抓**真发出去的请求头**断 `Authorization` 不在里面"的判据。
+    发出口只有一个：`JourneyClient.probe_unauth()`（R-H21）。它的签名里**没有 token 参数**，
+    而判据抓的是真发出去的请求头（`test_breadth_unauth_uses_the_probe_not_a_tokened_call`）——
+    带着 token 去测"没鉴权会怎样"是自欺，j9 的 no-token 那一支立的也是这条线。
+
+    四档判词（各支单独可摘、单独会红）：
+      * 2xx → **FAIL**：这一域的写端点是开着的（§6.2 的红线；真跑里如果成立，按 §8 的规矩
+        编号登记 + 留复现命令，不许在源码里预先占号 —— 号段卫生判据真咬过一次，见 task-6 报告）；
+      * 401/403 → 再过一遍共用表 `_rejection_verdict`：**档位对不等于说得清**，
+        HTML/裸堆栈/空 message/回显内部路径 一律 FAIL；
+      * 5xx → FAIL（一次未授权的写被打成服务不可用，P 类）；
+      * 其余 4xx（422/404/405…）→ **BLOCKED**：它既没被鉴权拦下、也没写成，
+        这一查没有可判的形状。把 422 读成"鉴权没问题"就是本项目抓过四次的重叠栅栏空真。
     """
     name = _breadth_name(_domain_of(path), BREADTH_SUFFIX_UNAUTH_WRITE)
+    tag = f"{method} {path}"
     try:
-        if method == "PUT":
-            resp = client.put(path, json_body={})
-        elif method == "DELETE":
-            resp = client.delete(path)
-        else:                       # POST / PATCH：PATCH 走 post 的形状由 WI-2 的 probe_unauth 统一
-            resp = client.post(path, json_body={})
-        resp.read()
+        status, text = client.probe_unauth(method, path)
     except Exception as exc:  # noqa: BLE001
         return _http_outcome(name, exc)
-    if 200 <= resp.status_code < 300:
+    # 共用表的入参形状是 httpx.Response，而 R-H21 把 probe 的签名钉成 (int, str) ——
+    # 这里按那两条文本原样组一个响应，不改一个字（判定表因此还是**唯一那一张**）。
+    resp = httpx.Response(status, text=text)
+    if 200 <= status < 300:
+        _verdict, _tier, detail, hints = _rejection_verdict(resp, tag=f"{tag}：")
         return Check(name, CHECK_FAIL,
-                     f"{method} {path} **不带**鉴权却返回 HTTP {resp.status_code} —— "
-                     f"§6.2 要 401/403：这个域的写端点是开着的：{resp.text[:160]}")
-    if resp.status_code in (401, 403):
-        verdict, tier, detail, hints = _rejection_verdict(resp, tag=f"{method} {path}：")
+                     f"{tag} **不带**鉴权却返回 HTTP {status} —— §6.2 要 401/403，这一域的写端点是开着的"
+                     f"（{detail}）",
+                     hints=["不带凭据就能写 = 谁都能往这个域里塞东西；这一行是产品缺陷，不是巡检工具的噪音",
+                            *hints])
+    if status >= 500:
+        return Check(name, CHECK_FAIL,
+                     f"{tag} 不带鉴权拿到 HTTP {status}：服务端把一次未授权的写打成了 5xx"
+                     f"（spec §8 的 P 类）：{text[:160]}")
+    if status in (401, 403):
+        verdict, tier, detail, hints = _rejection_verdict(resp, tag=f"{tag}：")
         if tier != "ok":
-            return Check(name, CHECK_FAIL, detail, hints=hints)
+            return Check(name, verdict, detail, hints=hints)
         return Check(name, CHECK_PASS,
-                     f"{method} {path} 不带鉴权被可读拒绝：HTTP {resp.status_code}"
-                     f"（§6.2 要的正是这一档）")
+                     f"{tag} 不带鉴权被可读拒绝：HTTP {status} —— §6.2 要的正是这一档")
+    _verdict, tier, detail, hints = _rejection_verdict(resp, tag=f"{tag}：")
+    if tier not in ("ok",):
+        return Check(name, CHECK_FAIL, detail, hints=hints)
     return Check(name, CHECK_BLOCKED,
-                 f"{method} {path} 不带鉴权拿到 HTTP {resp.status_code}：既不是 401/403（被鉴权拦下），"
-                 f"也不是 2xx（真的写进去了）—— 这一查没有可判的形状，不判产品"
-                 f"（把 422/404 读成'鉴权没问题'就是本项目抓过的那类重叠栅栏）")
+                 f"{tag} 不带鉴权拿到 HTTP {status}：既不是 401/403（被鉴权拦下），也不是 2xx（真写进去了）"
+                 f" —— 这一查没有可判的形状，不判产品（被别的栅栏拦下不等于鉴权没问题）")
 
 
 def _breadth_summary(rows: list[Check], started: float,

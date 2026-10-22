@@ -135,6 +135,28 @@ class JourneyClient:
     def delete(self, path: str, *, token: str | None = None) -> httpx.Response:
         return self._request("DELETE", path, token=token)
 
+    def probe_unauth(self, method: str, path: str) -> tuple[int, str]:
+        """巡检查2 唯一的发出口（R-H21）：**不带任何凭据**打一次写请求，返回 `(状态码, 响应文本)`。
+
+        "无鉴权"这句话以前只写在 docstring 里 —— 这个方法当时还不存在，剧本要么用 `post(path)`
+        （默认也没 token，但没人证明过这一点），要么干脆自称测过。现在判据抓**真发出去的请求头**
+        断 `Authorization` 不在里面（`test_probe_unauth_sends_one_real_request_and_carries_no_authorization`），
+        与 j9 的 `no-token` 那一支同一条线：**带着 token 去测"没鉴权会怎样"是自欺**。
+
+        两条形状上的规矩：
+          * `token` 参数**根本没有** —— 这个出口设计上就无法携带凭据，不靠调用方记得不传；
+          * 带一个 `{}` 的 JSON body（非 GET/HEAD）：否则 422 是"没给 body"造成的，
+            与"没鉴权"混在一起就成了本项目抓过四次的重叠栅栏空真。
+        返回 `(status, text)` 而不是 `httpx.Response`（R-H21 钉死的签名），传输族照 `_request`
+        抛 `TransportError`/`TimeoutExceeded`，由剧本侧的 `_http_outcome` 翻译。
+        """
+        kw: dict[str, Any] = {}
+        if method.upper() not in {"GET", "HEAD", "DELETE"}:
+            kw["json"] = {}
+        resp = self._request(method.upper(), path, token=None, **kw)
+        resp.read()
+        return resp.status_code, resp.text[:2000]
+
     def login(self, username: str, password: str) -> str:
         """返回 access token。失败一律抛 AssertionError 的子类，且**异常文本绝不含口令**。"""
         resp = self.post("/api/v1/auth/login", json_body={"username": username, "password": password})

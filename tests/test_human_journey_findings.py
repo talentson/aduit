@@ -386,7 +386,8 @@ class _FakeApp:
             # 给了 [(METHOD, path)] 就按它声明（巡检的用表因此仍是被测系统自己端出来的）。
             "openapi_routes": None,
             "unauth_write_status": 401,            # 200 = F-8 那一族（无鉴权却能写）；403/401 = 正常
-            "unauth_write_shape": "ideal",         # ideal=可读拒绝；measured 坏形状由 _shape_response 复现
+            "unauth_write_shape": "ideal",         # ideal=可读拒绝；坏形状由 _shape_response 复现（状态仍按上面那个）
+            "list_shape": "default",               # 查1 的列表端点形状（default = 走本文件既有的那些分支）
         }
         self.shapes.update(shapes)
         self.requests: list[httpx.Request] = []
@@ -509,6 +510,35 @@ class _FakeApp:
         return httpx.Response(400, json={"code": 400, "message": "不支持的文件类型: .exe (允许: .pdf, .txt)",
                                          "data": None})
 
+    def _list_response(self, shape: str) -> httpx.Response:
+        """查1 的列表端点形状（spec §6.1 三条各有一种"缺一条"的形状复现它）。"""
+        if shape == "items_total":
+            return self._ok({"items": [{"id": self.PID, "name": "hush"}], "total": 1,
+                             "page": 1, "page_size": 50, "total_pages": 1})
+        if shape == "no_total":
+            return self._ok({"items": [{"id": self.PID, "name": "hush"}]})
+        if shape == "empty_without_total":
+            return self._ok({"items": []})
+        if shape == "empty_with_total":
+            return self._ok({"items": [], "total": 0, "page": 1, "page_size": 50})
+        if shape == "html_page":
+            return httpx.Response(200, text="<!DOCTYPE html><html><body>Server Error</body></html>",
+                                  headers={"content-type": "text/html; charset=utf-8"})
+        if shape == "bare_stack":
+            return httpx.Response(200, text="Traceback (most recent call last):\n  File app/api/x.py, line 9\n",
+                                  headers={"content-type": "text/plain; charset=utf-8"})
+        if shape == "server_500":
+            return httpx.Response(500, json={"code": 500, "message": "Internal Server Error", "data": None})
+        if shape == "unavailable_503":
+            return httpx.Response(503, json={"code": "service_unavailable",
+                                             "message": "向量检索暂不可用，请稍后重试",
+                                             "data": {"service": "chroma"}})
+        if shape == "wrapped_reject":
+            return self._shape_response("wrapped", status=200, message="存在未复核的高危结论")
+        if shape == "not_json_200":
+            return httpx.Response(200, text="OK", headers={"content-type": "text/plain; charset=utf-8"})
+        raise AssertionError(f"_list_response 不认识这个形状：{shape}")
+
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         path, method = request.url.path, request.method
@@ -530,14 +560,20 @@ class _FakeApp:
             # 巡检查2 的形状：**不带**鉴权的写。auth/login 与 auth/register 本来就允许匿名，排除掉。
             status = int(str(self.shapes["unauth_write_status"]))
             if self.shapes["unauth_write_shape"] != "ideal":
-                return self._shape_response(str(self.shapes["unauth_write_shape"]),
-                                            status=status, message="Missing or invalid authorization header")
+                # 坏形状换的是 body 的形状，**状态码仍然是注入的那一个** ——
+                # 否则"401 但回 HTML"会被 `_shape_response` 写成 400，判据就在验假东西。
+                shaped = self._shape_response(str(self.shapes["unauth_write_shape"]),
+                                             status=status, message="Missing or invalid authorization header")
+                return httpx.Response(status, text=shaped.text, headers=dict(shaped.headers))
             if 200 <= status < 300:
                 # F-8 那一族：无鉴权却写成 —— 给一个真 2xx + 成功信封
                 return self._ok({"id": self.PID, "written_by": "anonymous"})
             return httpx.Response(status, json={"code": status,
                                                 "message": "Missing or invalid authorization header",
                                                 "data": None})
+        list_shape = str(self.shapes["list_shape"])
+        if method == "GET" and list_shape != "default":
+            return self._list_response(list_shape)
         error_case = self._error_case(request)
         if error_case is not None:
             self.error_requests.append(error_case)
@@ -3393,3 +3429,152 @@ def test_run_breadth_is_blocked_and_sends_nothing_without_the_token() -> None:
     read = by_name["breadth:/api/v1/projects:read"]
     assert read.status == jh.CHECK_BLOCKED, _blob(read)
     assert "token" in _blob(read), _blob(read)
+
+# ── 查1（spec §6.1 三条）与查2（spec §6.2 无鉴权写）──
+
+
+def _breadth_client(**shapes: object) -> tuple[object, _FakeApp]:
+    """带 token 的准备状态 + 一张 openapi 用表 + 调用方要的形状开关。"""
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    app = _FakeApp(openapi_routes=_breadth_routes(), **shapes)
+    return _client(app), app
+
+
+def test_breadth_read_passes_on_all_three_spec_clauses() -> None:
+    """§6.1 三条**同时**成立才是 PASS：2xx、能解析出列表字段与总数、响应体里没有裸堆栈或 HTML。"""
+    client, _app = _breadth_client(list_shape="items_total")
+    row = jh.breadth_read(client, "/api/v1/projects/")
+    assert row.status == jh.CHECK_PASS, _blob(row)
+    assert "items" in _blob(row) and "total" in _blob(row), _blob(row)
+
+
+def test_breadth_read_without_a_total_field_is_fail() -> None:
+    """§6.1 第一条的**后半句**（"与总数"）：有 items 没 total 就是 FAIL。
+    两面各一条才不算空真 —— 只断"红"抓不到"实现根本没看 items"。"""
+    client, _app = _breadth_client(list_shape="no_total")
+    row = jh.breadth_read(client, "/api/v1/projects/")
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, blob
+    assert "总数" in blob, blob
+    assert "items" in blob, blob          # 列表字段是有的，红的是总数那一半
+
+
+def test_breadth_read_empty_list_needs_a_distinguishing_marker() -> None:
+    """§6.1 第二条："空结果"与"依赖不可用"必须**可区分**（N15/N64 那族病，不许静默 [] 冒充正常）。
+    两个方向都断：`items=[]` 而**没有** total = 分不开 = FAIL；`items=[]` 且 `total=0` = 可区分 = PASS。"""
+    client, _app = _breadth_client(list_shape="empty_without_total")
+    row = jh.breadth_read(client, "/api/v1/projects/")
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, blob
+    assert "空" in blob and "区分" in blob, blob
+
+    client, _app = _breadth_client(list_shape="empty_with_total")
+    ok = jh.breadth_read(client, "/api/v1/projects/")
+    assert ok.status == jh.CHECK_PASS, _blob(ok)
+    assert "total=0" in _blob(ok), _blob(ok)
+
+
+@pytest.mark.parametrize(
+    ("list_shape", "own_words", "absent_words"),
+    (
+        ("html_page", ("HTML",), ("不可用", "总数")),
+        ("bare_stack", ("堆栈",), ("HTML", "总数")),
+        ("server_500", ("500",), ("HTML", "不可用")),
+        ("unavailable_503", ("503", "不可用"), ("HTML", "500")),
+        ("wrapped_reject", ("包成接受",), ("HTML", "不可用")),
+        ("not_json_200", ("不是 JSON",), ("HTML", "不可用")),
+    ),
+    ids=("HTML 错误页", "裸堆栈", "500", "503 依赖不可用", "拒绝包成接受", "2xx 但不是 JSON"),
+)
+def test_breadth_read_each_bad_shape_reddens_only_its_own_branch(
+    list_shape: str, own_words: tuple[str, ...], absent_words: tuple[str, ...]
+) -> None:
+    """§6.1 第三条与档位口径：每种坏形状**各说各的判词**，其余档位的判词必须不出现
+    （本项目已经吃过"两支重叠栅栏里随便哪一支满足 = 空真"的教训三次）。
+    `unavailable_503` 是唯一不是 FAIL 的一支 —— spec §7 明写外部依赖不可用一律 **BLOCKED**。"""
+    client, _app = _breadth_client(list_shape=list_shape)
+    row = jh.breadth_read(client, "/api/v1/projects/")
+    blob = _blob(row)
+    expected = jh.CHECK_BLOCKED if list_shape == "unavailable_503" else jh.CHECK_FAIL
+    assert row.status == expected, (list_shape, blob)
+    for word in own_words:
+        assert word in blob, (list_shape, word, blob)
+    for word in absent_words:
+        assert word not in blob, (list_shape, word, blob)
+
+
+def test_breadth_unauth_write_returning_2xx_is_a_fail() -> None:
+    """§6.2 的唯一硬红线：写端点**不带**鉴权却返回 2xx = FAIL（这一族就是 F-8 的形状）。
+    判据不许只断返回码 —— 它断的是这一行红、且判词说的是"没鉴权却能写"。"""
+
+    class Fake:
+        def probe_unauth(self, method, path):
+            return 200, '{"code": 0, "message": "success", "data": {"id": "x"}}'
+
+    check = jh.breadth_unauth(Fake(), "POST", "/api/v1/findings")
+    assert check.status == jh.CHECK_FAIL, _blob(check)
+    assert "不带" in _blob(check) and "鉴权" in _blob(check), _blob(check)
+
+
+def test_probe_unauth_sends_one_real_request_and_carries_no_authorization(
+) -> None:
+    """R-H21：判据必须抓**真发出去的请求头**。`JourneyClient.probe_unauth` 存在但"不带 token"这句
+    如果只在 docstring 里，带着 token 去测"没鉴权会怎样"就是自欺（与 j9 的 no-token 同一条线）。
+    这里用 `_FakeApp` 的 MockTransport 抓住真请求：恰好一次、方法/路径是喂进去的那条、
+    **`Authorization` 不在头里**，而且带了一个最小 body（否则 422 是"没给 body"不是"没鉴权"）。"""
+    client, app = _breadth_client()
+    status, text = client.probe_unauth("POST", "/api/v1/projects/")
+    assert status == 401, status
+    assert isinstance(text, str) and text, text
+    assert len(app.requests) == 1, [f"{r.method} {r.url.path}" for r in app.requests]
+    sent = app.requests[0]
+    assert "Authorization" not in sent.headers, sorted(sent.headers)
+    assert (sent.method, sent.url.path) == ("POST", "/api/v1/projects/")
+    assert json.loads(sent.content or b"null") == {}, sent.content
+
+
+def test_breadth_unauth_uses_the_probe_not_a_tokened_call() -> None:
+    """接线面：`breadth_unauth` 走的是 `probe_unauth`，所以它发出的那个请求**真的**没有鉴权头。
+    （上一条测客户端，这一条测剧本 —— 剧本换成 `client.post(path, token=…)` 时这条必须红。）"""
+    client, app = _breadth_client(unauth_write_status=401)
+    row = jh.breadth_unauth(client, "POST", "/api/v1/projects/")
+    assert row.status == jh.CHECK_PASS, _blob(row)
+    anonymous = [r for r in app.requests if "Authorization" not in r.headers]
+    assert len(anonymous) == 1, [f"{r.method} {r.url.path} headers={sorted(r.headers)}" for r in app.requests]
+    assert (anonymous[0].method, anonymous[0].url.path) == ("POST", "/api/v1/projects/")
+
+
+@pytest.mark.parametrize(
+    ("status", "expect", "own_words", "absent_words"),
+    (
+        (403, jh.CHECK_PASS, ("403",), ("拿到 403", "开着的")),
+        (200, jh.CHECK_FAIL, ("不带", "200"), ("既不是 401/403",)),
+        (422, jh.CHECK_BLOCKED, ("既不是 401/403",), ("§6.2 要的正是这一档",)),
+        (404, jh.CHECK_BLOCKED, ("既不是 401/403",), ("§6.2 要的正是这一档",)),
+        (500, jh.CHECK_FAIL, ("500",), ("401/403",)),
+    ),
+    ids=("403 被拒", "200 写成了", "422 参数栅栏", "404 不存在", "500 服务端炸"),
+)
+def test_breadth_unauth_verdict_per_status(status: int, expect: str, own_words: tuple[str, ...],
+                                           absent_words: tuple[str, ...]) -> None:
+    """查2 的档位表：401/403 = PASS，2xx = FAIL，5xx = FAIL，**其余 4xx = BLOCKED**。
+    422/404 那一支存在的全部理由：把"被别的栅栏拦下"读成"鉴权没问题"就是本项目抓过四次的
+    重叠栅栏空真（MY-4 那次是同一条线）。"""
+    client, _app = _breadth_client(unauth_write_status=status)
+    row = jh.breadth_unauth(client, "POST", "/api/v1/projects/")
+    blob = _blob(row)
+    assert row.status == expect, (status, blob)
+    for word in own_words:
+        assert word in blob, (status, word, blob)
+    for word in absent_words:
+        assert word not in blob, (status, word, blob)
+
+
+def test_breadth_unauth_refused_but_unreadably_is_fail() -> None:
+    """档位对了（401）也不许绿：拒绝信封是 HTML/裸堆栈/message 空白时，§6.2 与 §5 J9 同时不成立。
+    牙在共用表上 —— `_rejection_verdict` 那一颗牙摘掉时这条必须红（见 `mut_task6_wi2`）。"""
+    client, _app = _breadth_client(unauth_write_status=401, unauth_write_shape="html")
+    row = jh.breadth_unauth(client, "POST", "/api/v1/projects/")
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, blob
+    assert "不是 JSON" in blob, blob
