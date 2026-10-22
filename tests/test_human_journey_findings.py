@@ -543,7 +543,7 @@ class _FakeApp:
         if shape == "throttled_429":
             # 真跑里量的到的形状（task-6 报告 WI-5a）：一次全域巡检把 84 行压在同一个 IP 上，
             # `RateLimiterMiddleware`（app/core/config.py:328 `rate_limit_requests: int = 60`，
-            # 窗口 60 秒，`app/core/middleware_setup.py:119`）从第 61 个请求起回 429。
+            # 窗口 60 秒，`app/core/middleware_setup.py:125`）从第 61 个请求起回 429。
             return httpx.Response(429, json={"code": 429, "message": "Too Many Requests", "data": None})
         if shape == "unavailable_503":
             return httpx.Response(503, json={"code": "service_unavailable",
@@ -4466,7 +4466,9 @@ def test_breadth_floor_is_a_lower_bound_only_and_a_grown_product_stays_green() -
                           routes_count=len(routes), budget_s=1e9)
     blob = _blob(rows[-1])
     assert "地板判定 FAIL" not in blob, blob
-    assert f"派生 {len(grown)} 行" not in blob or "地板判定 FAIL" not in blob, blob
+    # 复审抓的"永真断言"（原来那句 `A not in blob or B not in blob` 的右半边在上一行已断过 ⇒ 整句恒真）。
+    # 换成一条**会咬的正面断言**：小计行必须真的报出自己数到的行数（它不报就是没跑/没算）。
+    assert f"{len(grown)} 行" in blob, blob
 
     small = jh.breadth_plan(_grown_routes(13), ui_routes=())
     assert len(small) == 39, len(small)
@@ -4527,3 +4529,56 @@ def test_breadth_plan_never_emits_an_empty_ui_row_so_the_deleted_branch_stays_un
     for name, requests in post_only:
         if name.endswith(jh.BREADTH_SEP + jh.BREADTH_SUFFIX_UI):
             assert requests, name
+
+
+def _ui_shape_client(status: int, message: str):
+    """只回答一个状态码的最小假服务端（给"归因句子按状态码选"那条判据用）。"""
+    payload = {"code": status, "message": message, "data": None}
+    return jh.hush_client.JourneyClient(
+        "http://fake-hush.test",
+        transport=httpx.MockTransport(lambda request: httpx.Response(status, json=payload)))
+
+
+def test_breadth_ui_gloss_names_only_the_status_that_actually_happened() -> None:
+    """PASS 那句解释**只许说这一行自己那个状态码**（复审新发现：404 的行 detail 里含 "429"）。
+
+    上一轮把"（429 = …，404 = …）"两句一起写进 `detail`，于是任何"按 detail 含 429 数行"的口径
+    都会把一条 404 的 `:ui_source` 行数进限流族 —— **数错比少写更糟**，而这一族行数是台账自己印的。
+    两面各钉一次：404 不许带 429、429 不许带 404，且两边都必须仍然说出"没看到真实数据"。
+    """
+    jh._RUNTIME["admin_token"] = "tok-admin"        # 没 token 时这一查是 BLOCKED（前置缺失），先给上
+    four_oh_four = jh.breadth_ui_source(_ui_shape_client(404, "项目不存在"), "/api/v1/projects/nope")
+    blob = _blob(four_oh_four)
+    assert four_oh_four.status == jh.CHECK_PASS, blob          # §6.3 唯一判据：不 500
+    assert "404" in four_oh_four.detail, blob
+    assert "429" not in four_oh_four.detail, four_oh_four.detail
+    assert "没看到" in four_oh_four.detail or "没跑到那个形状" in four_oh_four.detail, blob
+
+    throttled = jh.breadth_ui_source(_ui_shape_client(429, "Too Many Requests"), "/api/v1/projects/")
+    assert throttled.status == jh.CHECK_PASS, _blob(throttled)
+    assert "429" in throttled.detail, throttled.detail
+    assert "路径不存在" not in throttled.detail, throttled.detail
+    assert "限流闸" in throttled.detail, throttled.detail       # 归因进判词（Important 3）
+
+
+def test_breadth_redirect_row_only_says_what_it_read() -> None:
+    """3xx 那一支不许再断言"body 是空的"—— 它过去从没读过 body（复审新发现，与 Important 1 同源）。
+
+    两面：空 body 时可以说"body 为空"；**带 body** 时必须把读到的东西说出来，
+    而不是继续印一句自己没量过的话。
+    """
+    empty = jh.hush_client.JourneyClient(
+        "http://fake-hush.test", transport=httpx.MockTransport(
+            lambda request: httpx.Response(307, headers={"location": "/login"})))
+    row = jh.breadth_unauth(empty, "POST", "/api/v1/projects/")
+    assert row.status == jh.CHECK_BLOCKED, _blob(row)
+    assert "body 为空" in row.detail, row.detail
+
+    with_body = jh.hush_client.JourneyClient(
+        "http://fake-hush.test", transport=httpx.MockTransport(
+            lambda request: httpx.Response(307, text="MOVED-BODY-MARKER",
+                                           headers={"location": "/login"})))
+    second = jh.breadth_unauth(with_body, "POST", "/api/v1/projects/")
+    assert second.status == jh.CHECK_BLOCKED, _blob(second)
+    assert "MOVED-BODY-MARKER" in second.detail, second.detail
+    assert "body 为空" not in second.detail, second.detail

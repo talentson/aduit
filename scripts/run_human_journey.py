@@ -2181,9 +2181,10 @@ BREADTH_READ_LABEL = "读查（§6.1）"
 BREADTH_LIMITER_ATTRIBUTION = (
     "这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、"
     "app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 "
-    "RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟在同一个 60 秒窗口里发了"
-    " 100 多次请求 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；"
-    "真人一分钟里点满 60 次同样会被拒，所以这条发现仍然成立（登记 F-28，R-H39：阈值属产品，本轮不修）")
+    "RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值，"
+    " 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；"
+    "真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；"
+    "阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）")
 #: 巡检行的"现象（可复制命令）"（spec §8 第一段；R-H37 裁定本轮就补齐 per-row command）。
 #: 点击行给**那一次点击**的形状；不点击的行（没有候选 / 无 UI 入口 / 预算耗尽 / 没有用表）
 #: 说的是两张派生表之间的集合关系，只有重跑派生才复现得出来，因此给整趟的复现命令。
@@ -2201,8 +2202,9 @@ def _breadth_command(name: str, requests: list[tuple[str, str]]) -> str:
         return BREADTH_PLAN_REPRO_COMMAND
     if method == "GET":
         return f"GET {{base}}{path} （带 admin token：-H 'Authorization: Bearer <token>'）"
-    return (f"{method} {{base}}{path} （**不带** Authorization，body 给空对象 —— "
-            f"这就是查2 要点的那一下）")
+    return (f"{method} {{base}}{path} （**不带** Authorization"
+            + ("，body 给空对象" if method not in {"GET", "HEAD", "DELETE"} else "")
+            + " —— 这就是查2 要点的那一下）")
 #: 三查的后缀表 —— 有消费者（`breadth_plan` 产它、`_breadth_summary` 数它、判据按它现算）。
 BREADTH_SUFFIXES: tuple[str, ...] = (BREADTH_SUFFIX_READ, BREADTH_SUFFIX_UNAUTH_WRITE, BREADTH_SUFFIX_UI,
                                      BREADTH_SUFFIX_NO_UI, BREADTH_SUFFIX_SKIPPED)
@@ -2275,8 +2277,9 @@ def _breadth_ui_requests(domain: str, ui_paths: list[str], get_paths: set[str],
          `/api/v1/documents/parse` 只有 `POST`）→ **不是线索**：前端本来就用 `api.post` 调它，
          方法点对了就点得动，台账在这里只准印事实。
 
-    这里刻意**不**断言"浏览器点它会拿到什么状态码"：本轮没有任何一次测量测过那件事
-    （旧 docstring 那句 `浏览器点它会 404` 被数据直接否证 —— ④ 那一族浏览器点它拿到的是 200）。
+    这里**两类状态码都不断言**：本轮没有任何一次测量测过"浏览器点它会拿到什么"，
+    所以旧 docstring 那句 `浏览器点它会 404` 被撤走（它没被量过），而它的反面"点它拿到 200"
+    **同样没被量过** —— 上一轮复审抓的就是我把这类推断写进注释。
     台账只说自己量到的那句：活的 openapi 里有没有这一条路径、声明了哪些方法。
     """
     out: list[tuple[str, str]] = []
@@ -2515,7 +2518,7 @@ def _breadth_row_dispatch(client: object, name: str, requests: list[tuple[str, s
                          f"{domain}：第三查没有可直接 GET 的数据源 —— " + "；".join(gaps),
                          hints=["这一行**不是** openapi 缺东西：前端对这些路径用的是非 GET 方法"
                                 "（或带变量的模板路径），HUSH 点不动不等于产品坏了。"
-                                "本轮把它与『活的 openapi 里根本没有这一条』那一族分开写 —— "
+                                "它与『活的 openapi 里根本没有这一条』那一族分开写 —— "
                                 "混在一句里就是编出一条没发生过的缺陷（R-H15）"])
         row = breadth_ui_source(client, hits[0][1])    # type: ignore[arg-type]
         if gaps:
@@ -2577,14 +2580,20 @@ def breadth_ui_source(client: hush_client.JourneyClient, path: str) -> Check:
     # 所以把"没看到真实数据"这句原样附在行上（真跑里 9 行 ui_source 拿的是 429 限流，见 task-6 报告
     # 的 WI-5a 实测一节）。摘掉这句，PASS 就重新变成"看起来查过了"。
     if status >= 400:
-        # 同一句话本轮从 hint 挪进**判词**（Important 3）：`--json` 过去只出 name/status/detail，
+        # 同一句话从 hint 挪进**判词**（Important 3）：`--json` 过去只出 name/status/detail，
         # 于是"为诚实而加的话"只活在 stdout，机器可读的那本台账反而更不诚实。
-        row.detail += (f"；这一行的 PASS **只**等于『不 500』：HTTP {status} 说明这一查没看到"
-                       "该页面在真实数据下的读数（429 = 被限流闸挡在门外，404 = 路径不存在，"
-                       "都是『没跑到那个形状』而不是『跑到了且没问题』）")
+        # 复审补的一刀：解释**只写这一行自己那个状态码**。过去把"429 = …，404 = …"两句一起写进
+        # detail，于是"按 detail 里含 429 数行"的口径会把一条 404 的 :ui_source 行数进限流族 ——
+        # 数错比少写更糟，所以这里按 status 选一句。
+        gloss = ("429 = 被限流闸挡在门外" if status == 429 else
+                 "404 = 活的 openapi 里没有这一条路径" if status == 404 else
+                 f"HTTP {status} = 既不是 200 也不是 5xx 的另一个形状")
+        row.detail += (f"；这一行的 PASS **只**等于『不 500』：这一查没看到该页面在真实数据下的读数"
+                       f"（{gloss}），也就是『没跑到那个形状』而不是『跑到了且没问题』")
         if status == 429:
             row.detail += f" —— {BREADTH_LIMITER_ATTRIBUTION}"
-        row.hints.append("档位不动（§6.3 就一条判据，本轮没加戏也没减）：这里说的是 PASS 说到哪为止 —— "
+        row.hints.append("档位不动：§6.3 就一条判据，这一行没给它加戏、也没替它减档 —— "
+                         "这里说的是 PASS 说到哪为止 —— "
                          "`breadth_summary` 的『第三查看到真实数据=N 行』按判词里那个真状态码数")
     return row
 
@@ -2781,12 +2790,15 @@ def breadth_unauth(client: hush_client.JourneyClient, method: str, path: str) ->
     # 它属"这一查没有可判的形状"那一族 = BLOCKED；共用表 `_rejection_verdict` 本身一个字不改
     # （它还有三个比本任务更早的调用方，4xx 的真拒绝仍然必须走它并被判成 FAIL）。
     if 300 <= status < 400:
+        # 复审补的一刀：这一支过去顺手写"（Location 之外 body 是空的）"，而它**从没读过** body ——
+        # 与本轮 Important 1 刚纠正的那类同源（把自己没量过的事印进台账）。现在按量到的说。
+        body_said = "body 为空" if not text.strip() else f"body 是 {text[:120]!r}"
         return Check(name, CHECK_BLOCKED,
-                     f"{tag} 不带鉴权被 HTTP {status} **重定向**（Location 之外 body 是空的）："
+                     f"{tag} 不带鉴权被 HTTP {status} **重定向**（{body_said}）："
                      f"既不是 401/403（被鉴权拦下），也不是 2xx（真写进去了）"
                      f" —— 这一查没有可判的形状，不判产品；重定向不是『产品说不清』那种拒绝",
                      hints=["这一行是 BLOCKED 而不是 FAIL：没有拒绝信封可判 ≠ 拒绝不成形。"
-                            "真要给 3xx 定产品缺陷，得先量到它最终落点说了什么 —— 本轮没有"])
+                            "真要给 3xx 定产品缺陷，得先量到它最终落点说了什么 —— 本工具不追重定向"])
     _verdict, tier, detail, hints = _rejection_verdict(resp, tag=f"{tag}：")
     if tier not in ("ok",):
         return Check(name, CHECK_FAIL, detail, hints=hints)
