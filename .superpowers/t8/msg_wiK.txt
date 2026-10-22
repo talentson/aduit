@@ -1,0 +1,41 @@
+test(hush): Task 8 修复轮 WI-K —— F-11 的 ④ 改成按行为判，断言消息不再外印整份脚本
+
+复审 task-8-review.md 的 I-3 与 I-5 两条，都是我这本判据自己的形状问题。
+
+一、④ 有已知绕口，而且那个绕口不是假想敌
+旧判据把正则钉在**行首**：`^(call\s+)?(pip|python(\.exe)?\s+-m\s+pip)\b`。
+复审构造出 `%PY% -m pip install -r requirements.txt` ⇒ 三条文案判据与 ④ 全绿，
+而"把依赖装进当前 PATH 上的解释器"这件事**原样发生**。我核过这个写法有多自然：
+`start.bat:64` 自己就 `set "PY=%VENV_DIR%\Scripts\python.exe"` —— 下一个写这个脚本的人
+十有八九就这么写。⇒ 我上一轮交给实现者的"按行为断"要求，被我自己实现成了一条行首锚。
+
+改成模块级 `startbat_exec_pip_lines(bat)`：任何会执行 `pip install` 的行都算，
+只豁免**根本不会执行**的形态（`REM` / `::` / `echo` 文案 / `set` 赋值）；
+`if … pip install` 与 `for … do python -m pip install` 这种一行式**不豁免**，因为它们真会执行。
+抽成模块级函数是故意的：判别式探针要跑**同一份代码**，而不是抄一份可能走样的副本。
+
+判别式 `.superpowers/t8/wiK_pip_guard.py`（不碰 start.bat、不碰端口、不碰库；`wiK_rc=0`）：
+  4 种"真会执行"的形状 ⇒ 新判据全部命中（裸行 pip / `%PY% -m pip` / `if … pip install` / `for … do` ）；
+  3 种"只是文案"的形状 ⇒ 不误伤（echo / REM / set 赋值里提到 pip install）；
+  真文件 ⇒ 新判据 0 命中、旧判据 0 命中；
+  **新判据比旧判据多抓到 3 种形状**（就是这次买的东西，探针里专门断言它非空，
+  否则"改了但没买到"也会被当成修好了）。
+另一侧也如实记进文档（§0.1 第 5 条）：这类判据同时**脆** —— ① 禁的是字符串，
+谁在错误提示里写一句"不会使用系统 Python"（语义恰好是我们要的行为）就会红；
+②′ 钉的是探测行原文，把它改写成 `for %%D in (.venv venv)` 这种更好的实现也会红。
+红了先判断是行为坏了还是文案换了，别直接把断言改松。
+
+二、`assert x, bat` 会把 165 行原文当断言消息打出去
+红证因此已经提交过口令提示行：`.superpowers/t8/t8_wi1_red.txt:184` 那一行是
+`E     echo   默认账户: admin / Audit@20xx…`（值在这里不复述）。
+**顺带更正我自己的一条错话**：我在 `5627523` 的提交消息里写那个变体值"此前只存在于未跟踪的
+工具缓存、tracked 路径里从来没有它"—— 那是**我把 `grep -rl … | head -4` 的截断输出当成了全集**。
+现量 `git grep -l -F "Audit@2026!"` = **22 个已跟踪文件**（README、.github/workflows/main-ci.yml、
+docs/DEPLOYMENT.md、scripts/*.py 等），`Auditor@2026!` 是 3 个。所以那不是首次披露，
+是我拿一条被截断的清单下了一个全称结论 —— 与本轮我在台账计数上犯的"清单长度≠总体大小"
+是同一个毛病的第二种形态（一个是 wc，一个是 head）。提交不能 amend，故在此公开更正。
+判据消息改成只打相关那一行（`_hits(needle)` 截 120 字符），这条**向量**从此关闭。
+
+门禁：四文件 `rc=0` **360 passed**（不新增判据，只强化）、ruff `rc=0` All checks passed!、
+`[N71 哨兵] CLEAN … 2bc291a6…`。工件 `.superpowers/tmp/t8gate/{pytest_after_fix1.txt,
+ruff_after_fix1.txt,wiK_probe.txt}`，每条末行都是命令自己的 rc。

@@ -4767,17 +4767,50 @@ def test_f11_start_bat_never_falls_back_to_the_system_python() -> None:
          依赖缺失时本脚本现在的处置是"报出该由人执行哪一行"，不是代装。
     """
     bat = (REPO / "start.bat").read_text(encoding="utf-8", errors="replace")
-    assert "使用系统 Python" not in bat, bat
-    assert ".venv" in bat, bat                      # 认本仓真实存在的那个 venv 名
+    # 断言消息**不要把整个文件当消息打出去**（复审 I-5）：`assert x, bat` 在红时把 165 行原文
+    # 塞进 pytest 报告，而 start.bat 里有默认口令提示行 —— 那条红证因此已经把口令值提交进过工件
+    # （`.superpowers/t8/t8_wi1_red.txt:184`）。要打就只打**相关那一行**。
+    def _hits(needle: str) -> list[str]:
+        return [ln.strip()[:120] for ln in bat.splitlines() if needle in ln]
+
+    assert "使用系统 Python" not in bat, f"start.bat 里仍有降级文案：{_hits('使用系统 Python')}"
+    assert ".venv" in bat, "start.bat 完全没提 .venv（本仓真实存在的那个 venv 名）"
     assert 'if exist ".venv\\Scripts\\activate.bat"' in bat, (
         '缺"对 .venv 存在性的探测行"：光在文案里提到 .venv 不算，MUT-5 实测那样 ①②③④ 全绿')
     assert "venv\\Scripts\\activate.bat" in bat     # 老的 venv 名继续兼容
     assert '"venv\\Scripts\\activate.bat"' in bat, (
         '老目录名的探测被摘掉了（带左引号的那一处）：上一条是 .venv 那行的子串，'
         "MUT-3 实测删掉兼容分支后它仍然绿")
-    exec_pip = [ln.strip() for ln in bat.splitlines()
-                if re.match(r"^(call\s+)?(pip|python(\.exe)?\s+-m\s+pip)\b", ln.strip(), re.IGNORECASE)]
-    assert not exec_pip, f"start.bat 里存在直接执行的 pip（会把依赖装进当前 PATH 上的解释器）：{exec_pip}"
+    # ④ 「不许存在被执行的那一行 pip」。判据本体抽在模块级
+    # （`startbat_exec_pip_lines`），因为判别式探针要跑**同一份代码**，不是抄一份。
+    # 旧写法把正则钉在**行首**（`^(call\s+)?(pip|python -m pip)`），复审 M-A 实测：
+    # 恢复成 `%PY% -m pip install -r requirements.txt` 这种**再自然不过**的形状
+    # ——`start.bat:64` 自己就 `set "PY=%VENV_DIR%\Scripts\python.exe"` —— 三条判据全绿，
+    # 而"把依赖装进当前 PATH 上的解释器"这件事原样发生 ⇒ ④ 是一条有已知绕口的护栏。
+    # 改成按**行为**判：这一行会执行 pip 安装就算；唯一豁免是"这行根本不会执行"
+    # （REM / :: / echo 文案 / set 赋值），`if … pip install` 那种一行式不豁免。
+    assert not startbat_exec_pip_lines(bat), (
+        f"start.bat 里存在**被执行**的 pip 行（会把依赖装进当前 PATH 上的解释器）："
+        f"{startbat_exec_pip_lines(bat)}"
+    )
+
+
+def startbat_exec_pip_lines(bat: str) -> list[str]:
+    """④ 的判据本体：**这一行会不会执行 pip 安装**。抽成模块级函数，
+    是为了让判别式探针 (`/.superpowers/t8/wiK_pip_guard.py`) 跑的是**同一份代码**，
+    而不是抄一份可能走样的副本 —— 探针与判据分叉过一次的项目不止这一个。
+
+    豁免只给"这一行根本不会执行"的形态：`REM` / `::` 注释、`echo` 文案、`set` 赋值。
+    `if … pip install …` 那种一行式**不豁免**（它真会执行）。
+    """
+    hits: list[str] = []
+    for ln in bat.splitlines():
+        s = ln.strip()
+        if re.match(r"^(REM\b|::|echo\b|set\b)", s, re.IGNORECASE):
+            continue
+        if re.search(r"\bpip\b\s+install\b|-m\s+pip\s+install\b", s, re.IGNORECASE):
+            hits.append(s)
+    return hits
 
 
 def test_f12_start_bat_advertises_the_port_vite_actually_listens_on() -> None:
