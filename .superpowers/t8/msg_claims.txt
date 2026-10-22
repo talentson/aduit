@@ -1,0 +1,18 @@
+chore(claims): Task 8 修复轮的台账行 —— 107 条判定全绿，含两条"希望永远是 0"的钉
+
+新增 12 行（本轮 + 上轮 t8 批）后整本台账 PASS=107 / DRIFT=0 / ERROR=0 / EMPTY=0 /
+ORPHAN=0 / MALFORMED=0 / STALE=0，check_rc=0（`.superpowers/tmp/t8gate/claims_wiKL.txt` 末两行）。
+
+本轮特意钉成 **0** 的两行（"钉一个你希望它永远是 0 的值"）：
+  t8-startbat-no-system-python-fallback   —— `start.bat` 里那句降级文案（改前是 1，在 :51）
+  t8-startbat-no-pip-exec-line            —— 以 `pip` 开头的执行行（改前 1，在 :60）
+**并在此登记这两行的局限**（评审 I-3 教的）：后者原来钉的是"行首是 pip"，
+`%PY% -m pip install` 那种写法它量不到 ⇒ 现在这条台账行的口径与判据本体不再一致，
+判据已经按行为改过（`startbat_exec_pip_lines`），**台账行要跟着升级是 Task 9 的活**：
+要么把它换成"任何会执行 pip install 的行数"，要么在行旁写明它是较窄的那一条。
+留着一行比仓库里真正的护栏更松的台账，是一种"绿得比实际多"的假安全。
+
+其余新增：`.env.example` 生效 ENV 行 / 无生效 DEFAULT_ADMIN_PASSWORD 行 /
+`.venv\Scripts\activate.bat` 字面量 / F-12 判据在位 / F 号判据数=6 /
+md5 全库计数 files=10 & occurrences=23 / ④ 的判据本体在位 / 旧的整文件断言消息已归零 /
+探针 rc 行。

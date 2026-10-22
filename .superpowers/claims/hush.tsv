@@ -138,3 +138,15 @@ t7f3-probe-three-cases	grep -oE 'case\("[0-9]' .superpowers/t7/wiJ_harvest_guard
 #   第一版写成 `grep -c "case("` 钉到 **4** —— 因为 `def case(name, argv, register_root):` 那一行
 #   也被算进去了。"行里出现了 case(" 和"这一遍跑了一个对照"是两个东西 ⇒ 换 `grep -oE 'case\("[0-9]'`，
 #   只数真正带编号标签的调用点。又一次"选错可数单位"（本技能第 4 条）。
+t8-envexample-env-line	grep -m1 "^ENV=" .env.example
+t8-envexample-no-active-admin-pw	grep -c "^DEFAULT_ADMIN_PASSWORD=" .env.example || true
+t8-startbat-no-system-python-fallback	grep -c "使用系统 Python" start.bat || true
+t8-startbat-no-pip-exec-line	grep -cE "^[[:space:]]*(call )?pip install" start.bat || true
+t8-startbat-dots-venv-literal	grep -cF ".venv\Scripts\activate.bat" start.bat
+t8-f12-test-exists	grep -m1 "def test_f12_start_bat_advertises_the_port_vite_actually_listens_on" tests/test_human_journey_findings.py
+t8-f-tests-count	grep -cE "^def test_f(9|10|11|12)_" tests/test_human_journey_findings.py
+t8-md5-pin-files	grep -rl 2bc291a60a9436c7da458c34fe4b7a7b --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=__pycache__ --exclude-dir=.superpowers --exclude-dir=.codeartsdoer --exclude-dir=backups . | wc -l
+t8-md5-pin-occurrences	grep -rc 2bc291a60a9436c7da458c34fe4b7a7b --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=__pycache__ --exclude-dir=.superpowers --exclude-dir=.codeartsdoer --exclude-dir=backups . | awk -F: "{s+=\$2} END {print s}"
+t8wk-exec-pip-helper	grep -m1 "def startbat_exec_pip_lines" tests/test_human_journey_findings.py
+t8wk-no-whole-file-assert-msg	grep -c "not in bat, bat" tests/test_human_journey_findings.py || true
+t8wk-probe-rc	grep -m1 "^wiK_rc=0" .superpowers/tmp/t8gate/wiK_probe.txt
