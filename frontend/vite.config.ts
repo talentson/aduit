@@ -5,6 +5,7 @@ import { visualizer } from 'rollup-plugin-visualizer'
 import { compression } from 'vite-plugin-compression2'
 import { VitePWA } from 'vite-plugin-pwa'
 import path from 'path'
+import { hushApiProxyTarget } from './e2e/hush-port'
 
 export default defineConfig({
   plugins: [
@@ -113,7 +114,9 @@ export default defineConfig({
     host: '127.0.0.1',
     proxy: {
       '/api': {
-        target: 'http://localhost:8000',
+        // R-H25：目标端口不再写死。它与 e2e 的 globalSetup 共用 frontend/e2e/hush-port.ts 那一处供数，
+        // 默认值仍是 http://localhost:8000（现有开发流程零变化）；换端口只准 HUSH_API_PORT=… 一处换。
+        target: hushApiProxyTarget(),
         changeOrigin: true,
       },
     },

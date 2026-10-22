@@ -309,3 +309,10 @@ ANALYSIS_REPORT_check.txt
 *.pdf
 !docs/**/*.md
 !资源收集/**/*.md
+# === Task 7 R-H27：Playwright 运行期产物（改前一条规则都没有，实测见 task-7-report.md）===
+# 截图/trace/HTML 报告都归这里；证据在报告里以「路径 + md5」引用，不把图贴进正文。
+frontend/e2e/artifacts/
+frontend/e2e/test-results/
+frontend/e2e/playwright-report/
+frontend/test-results/
+frontend/playwright-report/
