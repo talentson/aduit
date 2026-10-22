@@ -829,11 +829,11 @@ def _assert_scratch_db(db: Path) -> Path:
     resolved = Path(db).resolve()
     dev = Path(hush_server.DEV_DB).resolve()
     if resolved == dev:
-        raise SeedRefusalError(f"seeding 的目标就是原件库 {dev} —— 已拦下（Rule 5）")
+        raise SeedRefusalError(f"写库动作（seeding / 篡改自证）的目标就是原件库 {dev} —— 已拦下（Rule 5）")
     if dev.parent in resolved.parents:
-        raise SeedRefusalError(f"seeding 的目标落在 {dev.parent} 里面（拿到的是 {resolved}）—— 已拦下")
+        raise SeedRefusalError(f"写库动作的目标落在 {dev.parent} 里面（拿到的是 {resolved}）—— 已拦下")
     if not resolved.exists():
-        raise SeedRefusalError(f"seeding 目标库不存在：{resolved}")
+        raise SeedRefusalError(f"写库动作的目标库不存在：{resolved}")
     return resolved
 
 
@@ -1413,10 +1413,12 @@ def _j7_report_gate_two_states(client: hush_client.JourneyClient) -> Check:
     seeded_origin = str(_RUNTIME.get("finding_seeded_source") or "")
     is_fixture = "HUSH 种的" in seeded_origin
     origin_line = (
-        "复核对象是 **HUSH 自己种的 fixture 行**（module=hush_seed）→ 这一行只验门禁与文书流水线，"
+        "复核对象是 **HUSH 自己种的 fixture 行**（这一句的依据是下面那条 seeding 声明里按 "
+        "module/detail_json 读出来的来源，不是这里猜的）→ 这一行只验门禁与文书流水线，"
         "**不代表**产品能给真人结论出正式文书"
         if is_fixture else
-        "复核对象是**真人/产品路径产出的结论行**（未见 hush_seed 痕迹）→ 这一行说的是产品自己的结论"
+        "复核对象是**真人/产品路径产出的结论行**（来源同样读自那一行自己，见下面的 seeding 声明）"
+        "→ 这一行说的是产品自己的结论"
         "进了文书流水线；把它标成已复核的仍是 HUSH 的 seeding UPDATE，不是复核端点（F-5 让真人拿不到那一步）"
     )
     after = client.post(path, token=str(tok))
@@ -1815,7 +1817,8 @@ def _j9_error_envelopes_readable(client: hush_client.JourneyClient) -> Check:
 #: 与产出集（`run_journey()` 逐个调用）都从这张表来，但两处各写一次 —— 摘掉任何一处都会
 #: 让台账在"没跑到/未登记"上点名（Task 2 复审 N-7/N-8 的口径）。Task 4/5 往这里加 j4…j9。
 #: 步骤函数的返回类型今天两种都有（`Check` 与 `list[Check]`），所以注解写的是 Union；
-#: `run_journey` 按 `STEP_ROW_NAMES` 那张表核对行数，多一行/少一行都会在台账上显形。
+#: "某一步印几行"只由 `STEP_ROW_NAMES` 一处定义，**核对行数的不是 `run_journey`**（它只管按表展开），
+#: 多一行/少一行由台账装配那一份判据兜住：`assemble_ledger` 的"未登记/没跑到"（Task 2 复审 N-7/N-8）。
 JOURNEY_STEPS: tuple[tuple[str, Callable[[hush_client.JourneyClient], Check | list[Check]]], ...] = (
     ("j1_login_two_roles", j1_login_two_roles),
     ("j2_project_write_then_read", j2_project_write_then_read),
@@ -1904,12 +1907,17 @@ def run_journey(client: hush_client.JourneyClient, *, tamper_hook: object = None
     期望集与产出集要靠**同一个** `planned_steps()` 结果对上，而预算要能在常驻回归里被钉住。
     `tamper_hook` 是 Task 5 的 j8b 接线位，本轮不消费。
     """
-    step_order = planned_steps("") if steps is None else tuple(steps)
+    step_order = planned_steps("") if steps is None else tuple(
+        dict.fromkeys(_step_owning_row(s) for s in steps))
     row_names = [row for step in step_order for row in row_names_for(step)]
     if tamper_hook is not None:
         # 只有显式给了钩子才登记（常驻用例用它把"篡改动作"换成可观察的桩）；
-        # 没给就留着，`j8_chain_selftest` 会按本轮有没有副本库自己决定。
+        # 没给就**清掉**上一轮的登记 —— 同进程里跑第二轮旅程时（Task 6/7 会这么做），
+        # 留着上一轮的桩钩子会被 `j8_chain_selftest` 优先取用，那一行的 j8b 就验的是
+        # 一个已经不存在的库（评审 M9）。
         _RUNTIME["tamper_hook"] = tamper_hook
+    else:
+        _RUNTIME.pop("tamper_hook", None)
     by_name = dict(JOURNEY_STEPS)
     out: list[Check] = []
     started = time.monotonic()
@@ -1932,7 +1940,11 @@ def run_journey(client: hush_client.JourneyClient, *, tamper_hook: object = None
 
 
 def _step_owning_row(row_name: str) -> str:
-    """行名 → 产出它的那个步骤名（`steps=` 传的是行名，查表靠这张反向索引）。"""
+    """行名 → 产出它的那个步骤名；传进来的已经是步骤名时原样返回。
+
+    `run_journey(steps=…)` 用它把调用方给的名字**归一**成步骤名（行名也认，与 `--only` 的过滤器
+    同一条口径 —— 不归一的话 `by_name[行名]` 会 KeyError，而 `--only j8b…` 却是合法的用法）。
+    """
     for step, _fn in JOURNEY_STEPS:
         if row_name in row_names_for(step):
             return step

@@ -99,15 +99,6 @@ SENTINEL_PW = "SENTINEL-HUSH-PASSWD-not-real"
 AUDITOR_PW = jh.AUDITOR_DEMO_PASSWORD
 
 
-@pytest.fixture(autouse=True)
-def _isolated_runtime():
-    """执行器用模块级 `_RUNTIME` 传 token 与 id；用例之间必须清零，
-    否则上一条用例的 admin_token 会让下一条"该 BLOCKED 的那一步"悄悄跑起来。"""
-    jh._RUNTIME.clear()
-    yield
-    jh._RUNTIME.clear()
-
-
 # ───────────────────── F-1（N62）：口令每构造一次就换一个 ─────────────────────
 
 
@@ -3162,3 +3153,56 @@ def test_j8b_a_fence_refusal_is_blocked_not_a_product_failure(tmp_path: Path) ->
     blob = _blob(rows[1])
     assert "原件库" in blob, blob
     assert "篡改动作本身失败" not in blob, blob             # 那句是"工具炸了"的话，不该盖住"栅栏拒做"
+
+
+# ════ Task 5 修复轮 WI-4：接线层的两处卫生（评审 M4(c) / M9）════
+
+
+def test_run_journey_normalizes_a_row_name_passed_as_a_step(tmp_path: Path) -> None:
+    """`steps=` 与 `--only` 同一条口径：给**行名**也认，归一到产出它的那一步（不许 KeyError）。
+
+    原来这个位置是错的：`_step_owning_row` 的 docstring 写着"`steps=` 传的是行名"，
+    而 `run_journey` 直接 `by_name[step]` —— 真按行名传进去会炸（评审 M4(c)）。
+    重复的名字先归一再去重，否则 `steps=("j8…","j8b…")` 会把链自证跑两遍、台账以"重复"红，
+    那是调用方写法问题，不该被剧本当成两次独立证据。
+    """
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    jh._RUNTIME["db"] = _scratch_with_chain_rows(tmp_path)
+    app = _FakeApp()
+    rows = jh.run_journey(_client(app), steps=("j8b_chain_tamper_is_detected",))
+    assert [r.name for r in rows] == ["j8_chain_continuous", "j8b_chain_tamper_is_detected"], rows
+    assert rows[1].status == jh.CHECK_PASS, _blob(rows[1])
+    both = jh.run_journey(_client(_FakeApp()),
+                          steps=("j8_chain_continuous", "j8b_chain_tamper_is_detected"))
+    assert [r.name for r in both] == ["j8_chain_continuous", "j8b_chain_tamper_is_detected"], both
+    assert app.verify_calls == 2, app.verify_calls        # 归一后只跑了一次链自证（两次校验）
+
+
+def test_run_journey_does_not_reuse_last_rounds_tamper_hook(tmp_path: Path) -> None:
+    """同进程里跑第二轮时，上一轮登记的桩钩子**不许**被第二轮取用（评审 M9）。
+
+    没有这一条，Task 6/7 在同进程跑第二轮旅程时，j8b 那一行验的是一个已经不存在的库 ——
+    而且它还会绿（桩说什么闸门就核什么），是最安静的一种谎。
+    """
+    calls: list[int] = []
+
+    def spy() -> str:
+        calls.append(1)
+        return "副本库 first.db 的 seq=777 那一行的 payload_json 已被改写"
+
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    jh._RUNTIME["db"] = _scratch_with_chain_rows(tmp_path)
+    first = jh.run_journey(_client(_FakeApp()), steps=("j8_chain_continuous",), tamper_hook=spy)
+    assert calls == [1], calls                             # 第一轮：显式给的桩被用上了
+    # 桩说自己改的是 777，服务端点名的是 2 —— 闸门当场抓住（这一行 FAIL 是**接线层在核**的证据）
+    assert first[1].status == jh.CHECK_FAIL, _blob(first[1])
+    assert "seq=777" in first[1].detail, first[1].detail
+
+    calls.clear()
+    (tmp_path / "second").mkdir()
+    jh._RUNTIME["db"] = _scratch_with_chain_rows(tmp_path / "second")
+    app2 = _FakeApp()
+    second = jh.run_journey(_client(app2), steps=("j8_chain_continuous",))
+    assert calls == [], "上一轮的桩钩子被第二轮复用了 —— j8b 验的是一个已经不存在的库"
+    assert "broken_at=2" in second[1].detail, second[1].detail
+    assert app2.verify_calls == 2, app2.verify_calls
