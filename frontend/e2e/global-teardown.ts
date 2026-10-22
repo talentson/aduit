@@ -66,6 +66,13 @@ export default async function globalTeardown(): Promise<void> {
         setTimeout(resolvePromise, 10_000)
       })
     }
+    // I-1 的契约：serve-only 的**退出码就是拆场结论码**（0=拆场干净，非 0=stdout 那一行点名了坏项）。
+    // 所以这里读 rc、不去 parse 那行中文 —— 读码是设计，解析文案是漂移。
+    if (state.started && child.exitCode !== 0) {
+      problems.push(
+        `HUSH 自己报拆场不干净（rc=${child.exitCode}）：见 stdout 那一行「# HUSH 拆场结论: …」点名的项`
+      )
+    }
   } else {
     console.log('[hush] teardown：拿不到 child（globalSetup 在 spawn 之前就红了），跳过 stdin 那一步')
   }
