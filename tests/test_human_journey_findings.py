@@ -216,7 +216,10 @@ def test_f1_pointer_does_not_follow_cwd_into_another_file(tmp_path: Path, monkey
     """换 cwd 启动**不许**在 cwd 下面另建一份指针：生效口令只来自被钉住的那一个路径。
 
     这是评审探针里 `os.chdir(tempfile)` 那一条的常驻版本（原来只活在 untracked 探针
-    `f1_green_probe.py:27` 那句"指针是相对 cwd 的（F-7 的根因）"里，不在套件里）。
+    `f1_green_probe.py:27` 那句"指针是相对 cwd 的"里，不在套件里。
+    复核 N-2c 就是盯这一句：那里原先写的是 `F-7`，而 `F-7` 是计划**预登记给 Task 5** 的号
+    （R-H10 的号段规矩），本轮的问题不该占它。这条 docstring 曾经把冲突带了回来，
+    所以同轮加上了 `test_no_stray_pre_registered_finding_id_in_hush_sources` 那条源码面判据。）
     """
     cfg = _config_module()
     cwd_here = tmp_path / "elsewhere"          # 假装的启动目录
@@ -341,6 +344,8 @@ class _FakeApp:
             # 所以这里必须能把故障精确放到后续调用上。
             "boom_when": None,           # None = 每次调用都抛；(METHOD, 路径子串) = 只在那次调用上抛
             "bogus_status": 200,         # 对照组那个不存在的项目回什么：200=看得见/看不见，404/422=拒绝，500=服务端坏了
+            "drop_me_role": False,       # /auth/me 整个不回 role 字段（与"回成别人的角色"是两种病）
+            "me_role_swap": False,         # /auth/me 把两个身份的角色对调（"读回别人的角色"那一面）
         }
         self.shapes.update(shapes)
         self.requests: list[httpx.Request] = []
@@ -373,10 +378,15 @@ class _FakeApp:
         if (path, method) == ("/api/v1/auth/me", "GET"):
             token = (request.headers.get("Authorization") or "").replace("Bearer ", "")
             ids = self.shapes["me_id_by_token"]
-            return self._ok({"id": ids[token], "username": token.removeprefix("tok-"),  # type: ignore[index]
-                             "email": "x@y", "role": token.removeprefix("tok-"),
-                             "is_active": True, "mfa_enabled": False,
-                             "last_login": None, "created_at": None})
+            payload = {"id": ids[token], "username": token.removeprefix("tok-"),  # type: ignore[index]
+                       "email": "x@y", "role": token.removeprefix("tok-"),
+                       "is_active": True, "mfa_enabled": False,
+                       "last_login": None, "created_at": None}
+            if self.shapes["drop_me_role"]:
+                payload.pop("role")   # 服务端**没给**这个角色字段，与"给了别人的角色"是两件事
+            elif self.shapes["me_role_swap"]:
+                payload["role"] = "auditor" if payload["role"] == "admin" else "admin"
+            return self._ok(payload)
         if (path, method) == ("/api/v1/projects/", "POST"):
             body = json.loads(request.content)
             self.project_name = str(body.get("name"))
@@ -476,6 +486,29 @@ def test_j1_silent_service_is_blocked_not_fail() -> None:
     row = jh.j1_login_two_roles(_client(app), ("admin", SENTINEL_PW, "auditor", AUDITOR_PW))
     assert row.status == jh.CHECK_BLOCKED, _blob(row)
     assert SENTINEL_PW not in _blob(row), _blob(row)
+
+
+def test_j1_missing_role_field_says_the_field_is_absent_not_that_roles_are_mixed_up() -> None:
+    """两种红不许混着说：`/auth/me` **没有** role 字段 ≠ 读回了**别人的**角色（评审 Minor N-2e）。
+
+    后一句暗示"身份混淆/越权"，是一条比"这个端点没回这个字段"重得多的指控。
+    HUSH 的台账会被人照抄进 KNOWN_GAPS 与工单，所以文案的**强度**也是判据的一部分 ——
+    过度指控与漏指控同样让人不再相信这份台账。
+    变异形状：把 `run_human_journey.py` 里那句按 `role is None` 分支的文案改回一句到底的
+    "读回别人的角色"，这一条就红（另一半 `assert "别人的角色" not in detail` 专抓它）。
+    """
+    creds = ("admin", SENTINEL_PW, "auditor", AUDITOR_PW)
+    app = _FakeApp(drop_me_role=True)
+    row = jh.j1_login_two_roles(_client(app), creds)
+    assert row.status == jh.CHECK_FAIL, _blob(row)
+    assert "读不回角色字段" in row.detail, row.detail
+    assert "别人的角色" not in row.detail, row.detail
+    # 反面：字段在、但是**别人的** —— 那才许说身份混淆
+    app2 = _FakeApp(me_role_swap=True)
+    row2 = jh.j1_login_two_roles(_client(app2), creds)
+    assert row2.status == jh.CHECK_FAIL, _blob(row2)
+    assert "读回别人的角色" in row2.detail, row2.detail
+    assert SENTINEL_PW not in _blob(row2) and SENTINEL_PW not in _blob(row), _blob(row2)
 
 
 def test_j1_both_roles_resolving_to_the_same_person_is_fail() -> None:
@@ -832,6 +865,34 @@ def test_the_ledger_only_cites_ids_that_belong_to_this_round() -> None:
     strays = sorted(n for n in numbers if n not in {1, 2, 3, 4} and n < 20)
     assert not strays, ([f"F-{n}" for n in strays], blob,
                         "R-H10：本轮新号走 20 段，别占后面任务的号")
+
+
+def test_hush_scripts_only_cite_own_or_migrated_finding_ids() -> None:
+    """号段卫生的**源码面**：三个 HUSH 脚本里出现的 `F-<n>` 只准是 Task 3 自己的（1..4）或本轮迁移的 20 段。
+
+    存在理由（scoped 复审轮 1 的 N-2b/N-2c + 控制器裁定 R-H10）：上面那条只扫 j3 那一行的对外文本，
+    复审把 `F-8` 注进 j1 的 hint 里，70 条用例一条都不红；而 `tests/test_human_journey_findings.py`
+    自己的 docstring 里也曾留着一个 `F-7`（计划预登记给 Task 5 的号）。
+    `F-5..F-19` 这段是**跨任务预登记**的（Task 4 的 F-5、Task 5 的 F-6/F-7、Task 6 的 F-8、Task 8 的 F-9），
+    Task 4 马上要往同一批文件里写 j4/j5 的台账串 —— 那正是最容易把旧号顺手复制回来的时刻，
+    而那时改的是**对外文本**、入册之后要回改 3 处文档 + 用例文案。
+    把面从"一行台账"扩到"三个脚本全文"，代价是一次 read_text，收益是复制粘贴带不回来。
+
+    **射程的边界（明写，别让下一个人以为它比实际更宽）**：这条只扫 `scripts/` 那三个文件，
+    **不扫测试文件**。理由不是省事 —— 测试文件里必然要**叙述**这段号段规矩本身
+    （哪个任务预登记了哪几个号），把测试一起扫会误伤这些"解释冲突"的文字，
+    而为了扫得下去就得给解释性提及开一张白名单 —— 那张白名单本身会是下一个空真。
+    代价也要写出来：本轮复核时在 `test_f1_pointer_does_not_follow_cwd_into_another_file`
+    的 docstring 里确实留着一个属于 Task 5 的号，那是**手工**改掉的，这条判据守不住那一面。
+    """
+    allowed = set(range(1, 5)) | set(range(20, 100))
+    strays: dict[str, list[str]] = {}
+    for rel in ("scripts/run_human_journey.py", "scripts/hush_client.py", "scripts/hush_server.py"):
+        text = (REPO / rel).read_text(encoding="utf-8")
+        hits = sorted({t for t in re.findall(r"\bF-(\d+)\b", text) if int(t) not in allowed})
+        if hits:
+            strays[rel] = [f"F-{h}" for h in hits]
+    assert not strays, (strays, "R-H10：F-5..F-19 是后面任务预登记的号段，本轮新号走 20 段")
 
 
 # ───────────── 步骤表：期望集与产出集同源、预算真的被消费 ─────────────

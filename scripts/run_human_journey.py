@@ -433,8 +433,11 @@ def _j1_login_two_roles(client: hush_client.JourneyClient,
             return Check("j1_login_two_roles", CHECK_FAIL, f"{label} 的 /me 读不回来：{exc}",
                          command=f"GET {client.base_url}/api/v1/auth/me")
         if me.get("role") != label:
+            # 两种红不一样，别混着说：字段**缺失**是"读不回角色"，值**不同**才是"读回别人的角色"。
+            # 台账的口径是说出去的话必须能自己站住 —— 后者暗示越权，前者不。
+            read_back = "读不回角色字段" if me.get("role") is None else "读回别人的角色（暗示身份混淆）"
             return Check("j1_login_two_roles", CHECK_FAIL,
-                         f"{label} 的 /me 角色是 {me.get('role')!r}（登录拿到了 token 却读回别人的角色）")
+                         f"{label} 的 /me 角色是 {me.get('role')!r}（登录拿到了 token 却{read_back}）")
         ids[label] = str(me.get("id") or "")
         _RUNTIME[f"{label}_token"] = tok
     if len(set(ids.values())) != 2 or not all(ids.values()):
