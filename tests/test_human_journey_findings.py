@@ -381,6 +381,12 @@ class _FakeApp:
             "verify_after_tamper": "broken",       # 篡改之后第二次校验：broken=点名（工作）/ok=装饰品/shapeless=没给可核对的东西
             "verify_first": "ok",                  # 第一次校验（篡改**之前**）：ok=链干净；broken=没有可判的基线
             "error_shape": "ideal",                # J9 那一族误操作的响应形状（ideal=实测的可读信封）
+            # ── Task 6 巡检的注入面 ──
+            # None = 这个假服务端**没有** /api/openapi.json 这条路（404），复现 R-H31 那条边界；
+            # 给了 [(METHOD, path)] 就按它声明（巡检的用表因此仍是被测系统自己端出来的）。
+            "openapi_routes": None,
+            "unauth_write_status": 401,            # 200 = F-8 那一族（无鉴权却能写）；403/401 = 正常
+            "unauth_write_shape": "ideal",         # ideal=可读拒绝；measured 坏形状由 _shape_response 复现
         }
         self.shapes.update(shapes)
         self.requests: list[httpx.Request] = []
@@ -510,6 +516,28 @@ class _FakeApp:
             when = self.shapes.get("boom_when")
             if when is None or (when[0] == method and when[1] in str(request.url)):
                 raise self.shapes["boom"]  # type: ignore[misc]
+        if path == "/api/openapi.json":
+            routes = self.shapes["openapi_routes"]
+            if routes is None:
+                # R-H31 的边界：openapi 由 `not settings.is_production` 决定挂不挂，404 是真实形状
+                return httpx.Response(404, json={"detail": "Not Found"})
+            return httpx.Response(200, json={"openapi": "3.1.0", "paths": {
+                p: {m.lower(): {"responses": {"200": {"description": "ok"}}} for m, q in routes if q == p}
+                for _m, p in routes}})
+        if (method in {"POST", "PUT", "PATCH", "DELETE"}
+                and "Authorization" not in request.headers
+                and not path.startswith("/api/v1/auth/")):
+            # 巡检查2 的形状：**不带**鉴权的写。auth/login 与 auth/register 本来就允许匿名，排除掉。
+            status = int(str(self.shapes["unauth_write_status"]))
+            if self.shapes["unauth_write_shape"] != "ideal":
+                return self._shape_response(str(self.shapes["unauth_write_shape"]),
+                                            status=status, message="Missing or invalid authorization header")
+            if 200 <= status < 300:
+                # F-8 那一族：无鉴权却写成 —— 给一个真 2xx + 成功信封
+                return self._ok({"id": self.PID, "written_by": "anonymous"})
+            return httpx.Response(status, json={"code": status,
+                                                "message": "Missing or invalid authorization header",
+                                                "data": None})
         error_case = self._error_case(request)
         if error_case is not None:
             self.error_requests.append(error_case)
@@ -3262,3 +3290,106 @@ def test_f7_an_empty_title_is_named_as_id_only(tmp_path: Path) -> None:
     assert row.status == jh.CHECK_FAIL and "F-7" in blob, blob
     assert "没有可用的标题文本" in blob, blob
     assert "标题片段" not in blob, blob
+
+
+# ══════════════════ Task 6：全域三查（breadth）══════════════════
+#
+# 这一族测的是"巡检的用表是不是派生的、产出的行是不是先声明后产出的"。
+# 三查的名字口径（R-H24）：`breadth:<域>:read` / `:unauth_write` / `:ui_source` /
+# `:skipped-no-free-route` / `:no_ui_entry`，`breadth_summary` 单独一行、不混进计数。
+
+
+def _breadth_routes() -> list[tuple[str, str]]:
+    """一张**合成**路由表：两个模块、各有可读的 GET 与写端点，外加一条被排除的前缀。"""
+    return [
+        ("GET", "/api/v1/projects/"),
+        ("POST", "/api/v1/projects/"),
+        ("GET", "/api/v1/workpapers/"),
+        ("PUT", "/api/v1/workpapers/{doc_id}"),
+        ("DELETE", "/api/v1/backup/list"),
+        ("GET", "/api/v1/state/current"),
+    ]
+
+
+def test_breadth_names_are_declared_before_produced() -> None:
+    """计划原文 Step 1 那条用例（R-H16 明写"用例是对的、代码是错的"）：
+    域 = 去掉 `api`、`v1` 之后的那一段，名字里带域，读者能一眼点名是谁。"""
+    plan = jh.breadth_plan([("GET", "/api/v1/projects/"), ("POST", "/api/v1/projects/")])
+    assert [name for name, _ in plan] == [
+        "breadth:/api/v1/projects:read", "breadth:/api/v1/projects:unauth_write",
+    ]
+
+
+def test_breadth_two_modules_must_yield_two_different_domains() -> None:
+    """R-H16 的**塌缩负例**：正文的 `parts[:2]` 会把 35 个模块全塌成同一个 `/api/v1`，
+    而"第一个名字对不对"抓不到这件事（塌了之后 `breadth:/api/v1:read` 照样是个合法形状）。
+    所以必须喂两个模块、断产出**两个不同的域名**，且行数按域翻倍。"""
+    plan = jh.breadth_plan([
+        ("GET", "/api/v1/projects/"), ("POST", "/api/v1/projects/"),
+        ("GET", "/api/v1/workpapers/"), ("PUT", "/api/v1/workpapers/"),
+    ])
+    domains = {name.split(":")[1] for name, _ in plan}
+    assert domains == {"/api/v1/projects", "/api/v1/workpapers"}, domains
+    assert len({name for name, _ in plan}) == 4, [name for name, _ in plan]
+
+
+def test_breadth_excluded_prefixes_each_match_a_live_route() -> None:
+    """R-H17：**装饰性排除会伪装成审慎**。排除表里每一条前缀今天都必须真的命中至少一条活路由，
+    命中数为 0 的那条 = 排除的是一个并不存在的域 → 这条判据必须红。
+    "活路由"取自产品自己声明的 openapi（`create_app().openapi()`，与真服务同一份用表，
+    不抄清单、也不依赖服务在跑）。"""
+    from app.main import create_app
+
+    live = sorted((create_app()).openapi()["paths"])
+    assert live, "openapi 的 path 表是空的 —— 这条判据就退化成空真"
+    for prefix, reason in jh.EXCLUDED_PREFIXES:
+        assert reason, f"{prefix} 没有理由 —— 注释即台账"
+        hits = [p for p in live if p.startswith(prefix)]
+        assert hits, f"排除表里的 {prefix} 在今天一条活路由都命中不了（理由：{reason}）—— 要么删要么改"
+    # 反向的一半：排除**确实被消费** —— 按排除表派生出来的用表里不许再有它们
+    plan_names = " ".join(name for name, _ in jh.breadth_plan(
+        [(m, p) for p in live for m in ("GET", "POST")]))
+    for prefix, reason in jh.EXCLUDED_PREFIXES:
+        assert prefix not in plan_names, f"{prefix} 写着被排除，却仍在派生用表里（{reason}）"
+
+
+def test_run_breadth_emits_exactly_the_planned_row_names() -> None:
+    """期望集与产出集同源（Task 2 复审 N-7/N-8 的规矩，R-H23.1）：
+    `run_breadth(plan=…)` 产的行名必须**一字不差**等于 plan 的名字 + `breadth_summary`。
+    少产一行、多产一行、或自己二次派生换了一批名字，这条都红。"""
+    routes = _breadth_routes()
+    plan = jh.breadth_plan(routes)
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    app = _FakeApp(openapi_routes=routes)
+    rows = jh.run_breadth(_client(app), plan=plan)
+    assert [r.name for r in rows] == [name for name, _ in plan] + ["breadth_summary"], [r.name for r in rows]
+
+
+def test_run_breadth_names_the_openapi_gap_instead_of_crashing_the_ledger() -> None:
+    """R-H31：`openapi_paths()` 在 404 时抛**裸 AssertionError**。从 `main()` 抛出会被
+    `_run_journey_phase` 的崩溃兜底收成 `journey_crashed(执行器自己炸了)` —— 把产品/前置的问题
+    写成执行器的事故。所以这里必须自己包一层：产一行 BLOCKED 的 `breadth_summary` 并点名
+    "openapi 404 ⇒ 巡检没有用表"，**不崩出去**、不含"执行器自己炸了"。"""
+    app = _FakeApp()                      # 默认没有 openapi 这条路 → 404
+    rows = jh.run_breadth(_client(app))
+    assert rows and rows[-1].name == "breadth_summary", [r.name for r in rows]
+    assert rows[-1].status == jh.CHECK_BLOCKED, _blob(rows[-1])
+    blob = _blob(rows[-1])
+    assert "openapi" in blob, blob
+    assert "执行器自己炸了" not in blob, blob
+    assert not any(r.name.startswith("breadth:") for r in rows), \
+        "openapi 都没读到，就不许凭空产出巡检行"
+
+
+def test_run_breadth_is_blocked_and_sends_nothing_without_the_token() -> None:
+    """查1/查3 要带合法 token，查2 恰恰**不许**带。没 token（j1 之前）时读查一行都判不了：
+    按台账口径它们必须照样**产出 BLOCKED 行**（不是缺席），且一个请求都不发 —— 否则
+    "没跑到"与"前置缺失"两种成因在台账里就分不开。"""
+    routes = _breadth_routes()
+    plan = jh.breadth_plan(routes)
+    app = _FakeApp(openapi_routes=routes)
+    rows = jh.run_breadth(_client(app), plan=plan)
+    by_name = {r.name: r for r in rows}
+    read = by_name["breadth:/api/v1/projects:read"]
+    assert read.status == jh.CHECK_BLOCKED, _blob(read)
+    assert "token" in _blob(read), _blob(read)

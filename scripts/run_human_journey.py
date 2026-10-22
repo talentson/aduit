@@ -1970,8 +1970,285 @@ def _step_owning_row(row_name: str) -> str:
     return row_name
 
 
-def run_breadth(client: object) -> list[Check]:  # Task 6 填实
-    raise NotImplementedError("全域三查在 Task 6 接线；本任务不产出任何巡检行")
+def run_breadth(client: object, *, plan: list[tuple[str, list[tuple[str, str]]]] | None = None,
+                budget_s: float | None = None) -> list[Check]:
+    """全域三查的**执行**面：逐行按 `plan` 派发，串行，每行之后节流（R-H20 的 `budget_s` 见下面）。
+
+    为什么串行（R-H20 把没有消费者的 `BREADTH_CONCURRENCY` 删掉了，这句话 therefore 只能写在这里）：
+    并发会把请求压在 `RateLimiterMiddleware`（实测 `app/core/limiter.py:5`、
+    `app/core/middleware_setup.py:123` —— 这一族今天真实存在）上，而"被限流拒绝"是 4xx，
+    下游查2 会把它误读成"这个域没鉴权也能写/有鉴权缺陷"。巡检的每一行都必须是**它自己那一次点击**的形状。
+
+    `plan` 由 `main()` 在**第一个巡检请求发出之前**算好并喂进来（R-H18：期望集与产出集同源，
+    不许在执行中途按实发回填）；不传 `plan` 就是自派生（常驻用例与单步调试的姿势）。
+    `budget_s` 是偏离申报 D-T6-1（与 `run_journey` 的 D-T3-5 同款）：给注入位是为了让
+    "超预算把剩余行产成 BLOCKED"这条判据能红 —— R-H20："没有任何一处按时间判红的预算，不是预算"。
+    """
+    started = time.monotonic()
+    if plan is None:
+        routes, refusal = breadth_routes(client)
+        if refusal:
+            return [Check(BREADTH_SUMMARY, CHECK_BLOCKED, refusal,
+                          hints=["这一行是 BLOCKED 而不是 FAIL：巡检**没有用表**，一个域都没点，"
+                                 "把'没得点'写成产品缺陷就是编造（R-H31）",
+                                 "openapi 由 not settings.is_production 决定挂不挂（app/main.py:366），"
+                                 "HUSH 固定跑 development —— 但'应该有'不是证据，所以这里如实报"])]
+        plan = breadth_plan(routes)
+    rows: list[Check] = []
+    budget = TIMEBOX.get("breadth") if budget_s is None else budget_s
+    for index, (name, requests) in enumerate(plan):
+        if budget is not None and (time.monotonic() - started) > budget:
+            # 剩余行**逐行产成 BLOCKED**（不是缺席）—— 否则台账只会以"没跑到"点名，
+            # 而"预算耗尽"与"执行器漏了"这两种成因在读台账的人那里就分不开了（R-H20）。
+            for skipped, _items in plan[index:]:
+                rows.append(Check(skipped, CHECK_BLOCKED,
+                                  f"巡检预算 {budget:.0f}s 在第 {index + 1} 行前耗尽"
+                                  f"（已用 {time.monotonic() - started:.1f}s），本行未点",
+                                  hints=["这一行没跑 ≠ 通过；预算是 spec §7 的数（全域三查 ≤ 20 分钟）"]))
+            break
+        rows.append(_breadth_row(client, name, requests))
+        time.sleep(BREADTH_SLEEP_S)
+    rows.append(_breadth_summary(rows, started, plan))
+    return rows
+
+
+# ══════════════════════════ Task 6：全域三查（breadth）的用表 ══════════════════════════
+#
+# spec §6 的三查 = ① 读 ② 无鉴权写 ③ **前端数据源**（R-H15：计划正文只实现了 ①②，本任务补 ③）。
+# 这一族的**用表不是人抄的清单** —— 抄一次就烂。它由活的 `openapi_paths()` 与前端源码里
+# 派生出来的调用清单（`frontend_api_routes()`）求交得到，`breadth_plan()` 是**纯函数**；
+# 域的名字进台账期望集的时刻在**第一个巡检请求发出之前**（R-H18）。
+
+#: 不参与巡检的路径前缀（R-H17：逐条给理由；每一条都对应一次"点下去不是安全的"）。
+#: 正文那一版里的 `("/api/v1/database", "同上")` 已按**实测删掉**：BASE 的活 openapi 里
+#: `/api/v1/database` 前缀命中的路由数是 0（见 task-6 报告 §0 的命令与读数），而 R-H17 明写
+#: "命中数为 0 的那条 = 排除的是一个并不存在的域，要么删要么改 —— 装饰性排除会伪装成审慎"。
+#: 它的"同上"本来指的是 `dbconn`，删掉不丢任何一条独立理由。
+#: 判据 = `test_breadth_excluded_prefixes_each_match_a_live_route`（正向：每条命中 ≥1 条活路由；
+#: 反向：排除**确实被消费** —— 派生出来的用表里不许再有它们）。
+EXCLUDED_PREFIXES: tuple[tuple[str, str], ...] = (
+    ("/api/v1/backup", '会真的读写备份目录，不属于「点一下看看」的安全动作'),
+    ("/api/v1/dbconn", "会建立到外部数据库的连接"),
+    ("/api/v1/sync", "会写 data/sync_tasks.json（N71 (i) 的硬编码路径还没修）"),
+    ("/api/v1/realtime", "WebSocket 握手，不是 HTTP 读判据的对象"),
+    ("/api/v1/release", "面向部署/外发（本机既无凭据也不该点）"),
+)
+
+#: 行名口径（R-H24 的计数口径就钉在这几个字面上）：`breadth:<域>:<后缀>`，
+#: `<域>` 是第二段（数"几个域"就是按它去重），`breadth_summary` 单独一行、**不混进**计数。
+#: 这些常量与它们唯一的消费者 `breadth_plan` 同一个提交落地 —— Task 2 的小账删掉
+#: `BREADTH_SUFFIXES` 的理由正是"印了但不判"（实测各只出现 1 次 = 定义行本身）。
+BREADTH_PREFIX = "breadth"
+BREADTH_SEP = ":"
+BREADTH_SUMMARY = "breadth_summary"
+BREADTH_SUFFIX_READ = "read"
+BREADTH_SUFFIX_UNAUTH_WRITE = "unauth_write"
+BREADTH_SUFFIX_SKIPPED = "skipped-no-free-route"
+#: 巡检可以点的写方法（与 `hush_client.openapi_paths()` 的白名单同一族，不含 HEAD/OPTIONS）。
+BREADTH_WRITE_METHODS: tuple[str, ...] = ("POST", "PUT", "PATCH", "DELETE")
+#: 每行之后节流 —— **有消费者**（`run_breadth` 的循环），所以保留（R-H20）。
+BREADTH_SLEEP_S = 0.05
+#: 一次行都不派发的哨兵后缀：`breadth_plan` 用它标"这一域没有可点的候选"。
+_BREADTH_NO_CANDIDATE: tuple[tuple[str, str], ...] = ()
+
+
+def _domain_of(path: str) -> str:
+    """域 = 去掉 `api`、`v1` 之后的那一段（R-H16），即 `/api/v1/<模块>`。
+
+    正文写的是 `parts[:2]` —— 真实路径都是 `/api/v1/<模块>/…`，`parts[:2]` = `["api","v1"]`，
+    **所有域会塌成同一个 `/api/v1`**，33 个模块变 1 个格。R-H16 点名这条，判据是
+    `test_breadth_two_modules_must_yield_two_different_domains`（塌缩负例：只断"第一个名字对不对"
+    抓不到"全塌成一个"，因为塌了之后第一个名字照样像样的）。
+    """
+    parts = [p for p in path.split("/") if p]
+    if len(parts) < 3:
+        return path          # 不足三段 = 这不是一个"域"，由 breadth_plan 送进 :skipped 那一支
+    return "/" + "/".join(parts[:3])
+
+
+def _breadth_name(domain: str, suffix: str) -> str:
+    return f"{BREADTH_PREFIX}{BREADTH_SEP}{domain}{BREADTH_SEP}{suffix}"
+
+
+def _breadth_domain(row_name: str) -> str:
+    """行名 → 域（R-H24 数"几个域"用的就是这一刀：第二段去重）。"""
+    parts = row_name.split(BREADTH_SEP)
+    return parts[1] if len(parts) >= 2 else row_name
+
+
+def _breadth_suffix(row_name: str) -> str:
+    parts = row_name.split(BREADTH_SEP)
+    return parts[-1] if len(parts) >= 3 else ""
+
+
+def _free_routes(items: list[tuple[str, str]], methods: tuple[str, ...]) -> list[tuple[str, str]]:
+    """该域里**无路径参数**（不含 `{`）且方法在 `methods` 里的候选，按"最像列表端点"排序。
+
+    排序口径 = 段数少的优先，再按路径字典序（确定性！同一个 openapi 必须每次派生出同一份用表，
+    否则期望集会随 dict 顺序漂）。段数少 = 更可能是 spec §6.1 说的"列表 GET"，
+    而不是 `/x/{id}/sub-note` 这种要先有 id 才点得动的详情。
+    """
+    cands = [(m, p) for m, p in items if m in methods and "{" not in p]
+    return sorted(cands, key=lambda mp: (mp[1].count("/"), mp[1], mp[0]))
+
+
+def breadth_plan(routes: list[tuple[str, str]]) -> list[tuple[str, list[tuple[str, str]]]]:
+    """纯函数：活的 openapi → `[(行名, 该名字要点哪些请求)]`。
+
+    每个域**先声明后产出**：读一行、无鉴权写一行（R-H18 要求这两行的名字在第一个巡检请求之前
+    就进台账期望集）。一行的候选为空时它仍然**出行**，由 `_breadth_row` 产成 BLOCKED 并写明
+    为什么没有候选 —— "这个域没有无路径参数的写端点"是一件**测出来的事实**，不是"没跑"。
+    只有连"域"都构不成（路径不足三段）时才走 `:skipped-no-free-route`（R-H16 那一支）。
+    """
+    grouped: dict[str, list[tuple[str, str]]] = {}
+    shallow: list[str] = []
+    for method, path in routes:
+        if any(path.startswith(prefix) for prefix, _reason in EXCLUDED_PREFIXES):
+            continue
+        domain = _domain_of(path)
+        if domain == path and len([p for p in path.split("/") if p]) < 3:
+            if domain not in shallow:
+                shallow.append(domain)
+            continue
+        grouped.setdefault(domain, []).append((method, path))
+    out: list[tuple[str, list[tuple[str, str]]]] = []
+    for domain in sorted(grouped):
+        items = sorted(grouped[domain])
+        gets = _free_routes(items, ("GET",))
+        writes = _free_routes(items, BREADTH_WRITE_METHODS)
+        if not gets and not writes:
+            # 这个域在 openapi 里只有带路径参数的路由（真人点不到、HUSH 也点不到）—— 出行，别丢
+            out.append((_breadth_name(domain, BREADTH_SUFFIX_SKIPPED), list(_BREADTH_NO_CANDIDATE)))
+            continue
+        out.append((_breadth_name(domain, BREADTH_SUFFIX_READ), gets[:1]))
+        out.append((_breadth_name(domain, BREADTH_SUFFIX_UNAUTH_WRITE), writes[:1]))
+    for domain in sorted(shallow):
+        out.append((_breadth_name(domain, BREADTH_SUFFIX_SKIPPED), []))
+    return out
+
+
+def breadth_routes(client: object) -> tuple[list[tuple[str, str]], str]:
+    """读活的 openapi：成功 = `(routes, "")`，失败 = `([], 判词)`，**绝不往外抛**（R-H31）。
+
+    存在理由：`hush_client.openapi_paths()` 在 404 时抛的是**裸 `AssertionError`**
+    （`scripts/hush_client.py:201`）。让它从 `main()` 冒出去会被 `_run_journey_phase` 的崩溃兜底
+    收成 `journey_crashed(执行器自己炸了)` —— Task 5 已经证明那个形状会把**产品/前置**的问题
+    写成**执行器**的事故，还顺手停掉后面所有步骤。超时那一族仍然是 FAIL（spec §7"超时 = FAIL"），
+    所以这里分开处理，而不是把所有异常一律说成 BLOCKED。
+    """
+    try:
+        routes = client.openapi_paths()  # type: ignore[attr-defined]
+    except hush_client.TimeoutExceeded as exc:
+        return [], _http_outcome(BREADTH_SUMMARY, exc).detail
+    except Exception as exc:  # noqa: BLE001 - 这里要的就是"openapi 读不成也别炸台账"
+        return [], (f"openapi 拿不到 ⇒ 巡检没有用表：{type(exc).__name__}: {exc}")
+    return list(routes), ""
+
+
+def _breadth_row(client: object, name: str, requests: list[tuple[str, str]]) -> Check:
+    """一行巡检派发：按行名的后缀认查次，没有候选就 BLOCKED 并点名为什么。"""
+    suffix = _breadth_suffix(name)
+    domain = _breadth_domain(name)
+    if not requests:
+        if suffix == BREADTH_SUFFIX_READ:
+            return Check(name, CHECK_BLOCKED,
+                         f"{domain} 没有『无路径参数』的 GET 候选（该域在 openapi 里的 GET 都要先有 id）"
+                         f" —— 换不到干净读数，本行没点")
+        if suffix == BREADTH_SUFFIX_UNAUTH_WRITE:
+            return Check(name, CHECK_BLOCKED,
+                         f"{domain} 没有『无路径参数』的写候选（POST/PUT/PATCH/DELETE 里含路径参数的不算，"
+                         f"那要先凑出一个真 id 才点得动）—— 查2 无从点起")
+        return Check(name, CHECK_BLOCKED,
+                     f"{domain} 在 openapi 里连『无路径参数』的读/写候选都没有 —— 换不到干净读数")
+    method, path = requests[0]
+    if suffix == BREADTH_SUFFIX_READ:
+        return breadth_read(client, path)     # type: ignore[arg-type]
+    return breadth_unauth(client, method, path)   # type: ignore[arg-type]
+
+
+def breadth_read(client: hush_client.JourneyClient, path: str) -> Check:
+    """查1（spec §6.1）—— **WI-1 的骨架**：域名/行名/传输族/成功信封可解。
+
+    §6.1 的三条完整判据（列表字段与总数、"空 vs 依赖不可用"可区分、不许裸堆栈或 HTML）
+    与它的判据在 WI-2 落地；这一版先保证"每行都有名有姓、炸了也只折成本行"。
+    """
+    name = _breadth_name(_domain_of(path), BREADTH_SUFFIX_READ)
+    token = str(_RUNTIME.get("admin_token") or "")
+    if not token:
+        return Check(name, CHECK_BLOCKED,
+                     "没有合法 token（成因见 j1 那一行）：§6.1 要的是『带合法 token → 2xx』，"
+                     "没 token 就无从判定",
+                     hints=["这一行没跑 ≠ 通过；先修 j1"])
+    try:
+        resp = client.get(path, token=token)
+        resp.read()
+    except Exception as exc:  # noqa: BLE001 - 传输族的分档只在 _http_outcome 一处（评审 I-4）
+        return _http_outcome(name, exc)
+    if not 200 <= resp.status_code < 300:
+        return Check(name, CHECK_FAIL,
+                     f"GET {path} 带合法 token 却拿 HTTP {resp.status_code}（§6.1 要 2xx）："
+                     f"{resp.text[:160]}")
+    try:
+        data = client.unwrap(resp)
+    except Exception as exc:  # noqa: BLE001
+        return _http_outcome(name, exc)
+    return Check(name, CHECK_PASS,
+                 f"GET {path} → HTTP {resp.status_code}，成功信封可判读（data={hush_client.shape_of(data)}）")
+
+
+def breadth_unauth(client: hush_client.JourneyClient, method: str, path: str) -> Check:
+    """查2（spec §6.2）—— **WI-1 的骨架**：2xx = FAIL（无鉴权却能写）。
+
+    WI-2 会把它换到 `JourneyClient.probe_unauth()`（R-H21：今天还没有这个方法，
+    "无鉴权"这句现在是自称），并加上"抓**真发出去的请求头**断 `Authorization` 不在里面"的判据。
+    """
+    name = _breadth_name(_domain_of(path), BREADTH_SUFFIX_UNAUTH_WRITE)
+    try:
+        if method == "PUT":
+            resp = client.put(path, json_body={})
+        elif method == "DELETE":
+            resp = client.delete(path)
+        else:                       # POST / PATCH：PATCH 走 post 的形状由 WI-2 的 probe_unauth 统一
+            resp = client.post(path, json_body={})
+        resp.read()
+    except Exception as exc:  # noqa: BLE001
+        return _http_outcome(name, exc)
+    if 200 <= resp.status_code < 300:
+        return Check(name, CHECK_FAIL,
+                     f"{method} {path} **不带**鉴权却返回 HTTP {resp.status_code} —— "
+                     f"§6.2 要 401/403：这个域的写端点是开着的：{resp.text[:160]}")
+    if resp.status_code in (401, 403):
+        verdict, tier, detail, hints = _rejection_verdict(resp, tag=f"{method} {path}：")
+        if tier != "ok":
+            return Check(name, CHECK_FAIL, detail, hints=hints)
+        return Check(name, CHECK_PASS,
+                     f"{method} {path} 不带鉴权被可读拒绝：HTTP {resp.status_code}"
+                     f"（§6.2 要的正是这一档）")
+    return Check(name, CHECK_BLOCKED,
+                 f"{method} {path} 不带鉴权拿到 HTTP {resp.status_code}：既不是 401/403（被鉴权拦下），"
+                 f"也不是 2xx（真的写进去了）—— 这一查没有可判的形状，不判产品"
+                 f"（把 422/404 读成'鉴权没问题'就是本项目抓过的那类重叠栅栏）")
+
+
+def _breadth_summary(rows: list[Check], started: float,
+                     plan: list[tuple[str, list[tuple[str, str]]]]) -> Check:
+    """`breadth_summary`：巡检自己的小计行（R-H24：它**不在** `breadth:` 计数口径里）。
+
+    判词按本轮**实测**的数印：行数、域数、PASS/FAIL/BLOCKED 各几条、用了多少秒。
+    任何"≈/约"都不许出现在这里（R-H24）。
+    """
+    counts = {CHECK_PASS: 0, CHECK_FAIL: 0, CHECK_BLOCKED: 0}
+    for row in rows:
+        counts[row.status] = counts.get(row.status, 0) + 1
+    domains = {_breadth_domain(row.name) for row in rows if row.name != BREADTH_SUMMARY}
+    status = CHECK_FAIL if counts[CHECK_FAIL] else CHECK_PASS
+    budget = TIMEBOX.get("breadth")
+    return Check(BREADTH_SUMMARY, status,
+                 f"{len(plan)} 行 / {len(domains)} 个域：PASS={counts[CHECK_PASS]} "
+                 f"FAIL={counts[CHECK_FAIL]} BLOCKED={counts[CHECK_BLOCKED]}，"
+                 f"用时 {time.monotonic() - started:.1f}s"
+                 + (f"（预算 {budget / 60:.0f} 分钟）" if budget else "（本轮没有按时间判红的预算）"))
+
 
 
 def reuse_base_url_check(base_url: str) -> Check:
