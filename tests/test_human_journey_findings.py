@@ -454,7 +454,9 @@ class _FakeApp:
         return httpx.Response(status, json={"code": status, "message": message, "data": None})
 
     def _error_response(self, label: str) -> httpx.Response:
-        """j9 那一族的响应形状：`error_shape="ideal"` 给**实测到的**可读信封，其余给四种坏形状。"""
+        """j9 那一族的响应形状：`error_shape="ideal"` 给**实测到的**可读信封，
+        其余给六种坏形状（`broken_500 / html / empty_message / code_zero / leak / wrapped`，
+        见 `_shape_response`）加一支表外的 `auth_404`（鉴权失败被答成"不存在"）。"""
         mode = str(self.shapes["error_shape"])
         status, payload = self._MEASURED_ERRORS[label]
         if mode != "ideal":
@@ -2975,14 +2977,16 @@ def test_j9_the_auth_case_answered_with_404_is_named_as_wrong_attribution() -> N
     表外那一支最容易成为"写了但从没红过"的装饰，所以这里当场把 no-token 的响应换成 404
     （只换这一个实例的表，不改类属性，`finally` 里不需要还原全局）。
     """
-    client, app = _j9_ready()
-    app._MEASURED_ERRORS = {**app._MEASURED_ERRORS,
-                            "no-token": (404, {"code": "not_found", "message": "资源不存在", "data": None})}
+    client, app = _j9_ready(error_shape="auth_404")
     row = jh.j9_error_envelopes_readable(client)
     blob = _blob(row)
     assert row.status == jh.CHECK_FAIL, blob
     assert "拿到 404 而不是 401/403" in blob, blob
     assert "归因" in blob, blob
+    # 两支鉴权形状都该被点名（no-token 与 bad-token 都在 `_AUTH_LABELS` 里），
+    # 而且六类仍然各问了一次 —— 这个开关从此不再是"定义了从没被赋值"的死值
+    assert blob.count("拿到 404 而不是 401/403") == 2, blob
+    assert sorted(app.error_requests) == sorted(J9_LABELS), app.error_requests
 
 
 def test_j9_leak_detection_comes_from_the_shared_helper_not_its_own_copy() -> None:
@@ -3172,10 +3176,13 @@ def test_run_journey_normalizes_a_row_name_passed_as_a_step(tmp_path: Path) -> N
     rows = jh.run_journey(_client(app), steps=("j8b_chain_tamper_is_detected",))
     assert [r.name for r in rows] == ["j8_chain_continuous", "j8b_chain_tamper_is_detected"], rows
     assert rows[1].status == jh.CHECK_PASS, _blob(rows[1])
-    both = jh.run_journey(_client(_FakeApp()),
+    both_app = _FakeApp()
+    both = jh.run_journey(_client(both_app),
                           steps=("j8_chain_continuous", "j8b_chain_tamper_is_detected"))
     assert [r.name for r in both] == ["j8_chain_continuous", "j8b_chain_tamper_is_detected"], both
-    assert app.verify_calls == 2, app.verify_calls        # 归一后只跑了一次链自证（两次校验）
+    # 数的是**去重那一次**的假服务端（第一次 run 的 `app` 恒为 2，拿它当证据就是记错功劳对象 ——
+    # 复审抓到正是这一条）：归一失效时会跑两遍链自证，这里就是 4。
+    assert both_app.verify_calls == 2, both_app.verify_calls
 
 
 def test_run_journey_does_not_reuse_last_rounds_tamper_hook(tmp_path: Path) -> None:
@@ -3206,3 +3213,52 @@ def test_run_journey_does_not_reuse_last_rounds_tamper_hook(tmp_path: Path) -> N
     assert calls == [], "上一轮的桩钩子被第二轮复用了 —— j8b 验的是一个已经不存在的库"
     assert "broken_at=2" in second[1].detail, second[1].detail
     assert app2.verify_calls == 2, app2.verify_calls
+
+
+def test_j8b_decoration_is_red_at_the_wiring_layer_too(tmp_path: Path) -> None:
+    """C-1 修法的第三件（复审认出前两件做了、这件没做）：Task 4 的函数级用例证明过
+    "改了库而重算仍说 ok = 装饰品"会红，本任务把它**接到接线层** —— 真跑走的是这一层。
+
+    闸门在这里不许插手：那一行本来就是诚实的 FAIL（`j8b.status != CHECK_PASS` 直接返回）。
+    """
+    client, app = _j8_ready(tmp_path, verify_after_tamper="ok")
+    rows = jh.j8_chain_selftest(client)
+    assert rows[0].status == jh.CHECK_PASS, _blob(rows[0])      # 篡改之前链是干净的
+    assert rows[1].status == jh.CHECK_FAIL, _blob(rows[1])
+    blob = _blob(rows[1])
+    assert "防篡改是装饰品" in blob, blob
+    assert app.verify_calls == 2, app.verify_calls
+
+
+def test_j8b_is_blocked_when_the_hook_reports_no_row(tmp_path: Path) -> None:
+    """复审点出的最后一颗"静默跳过"：钩子跑完了却没报 `seq=<n>` 时，排他核做不了 → BLOCKED。
+
+    真钩子一定报（`make_tamper_hook` 的回报文本里有 seq），所以这条只在桩上走得到 ——
+    而"桩会不会不说实话"正是这条判据存在的理由。原来这里的行为是 `broke is None` → 静默放行 PASS。
+    """
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    jh._RUNTIME["db"] = _scratch_with_chain_rows(tmp_path)
+    jh._RUNTIME["tamper_hook"] = lambda: "改了点什么（没说哪一行）"
+    rows = jh.j8_chain_selftest(_client(_FakeApp()))
+    assert rows[1].status == jh.CHECK_BLOCKED, _blob(rows[1])
+    blob = _blob(rows[1])
+    assert "没有报告它改的是哪一行" in blob, blob
+    # 判词里会出现"不能算『篡改被点名』"这句**引用**，所以排除的是"把 PASS 那句话当真话说"，
+    # 不是这个字符串本身（与 `recheck_names_nothing` 那条同一把尺子）
+    assert not rows[1].detail.startswith("篡改被点名"), rows[1].detail
+
+
+def test_f7_an_empty_title_is_named_as_id_only(tmp_path: Path) -> None:
+    """复审 Minor：那一行没有标题文本时 `needles == [fid]`，判词不许再管它叫"标题片段"。
+
+    `audit_findings.title` 是 `nullable=False`（`app/infrastructure/audit_models.py:74`），
+    空串仍然合法 —— 所以这个形状可达（罕见，但不是虚构）。方向上不造成假 PASS：
+    那一支照样 FAIL，只是措辞必须说自己真正查了什么。
+    """
+    client, app = _j7_ready(tmp_path, report_body="measured")
+    app.FINDING_TITLE = ""
+    row = jh.j7_report_gate_two_states(client)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL and "F-7" in blob, blob
+    assert "没有可用的标题文本" in blob, blob
+    assert "标题片段" not in blob, blob

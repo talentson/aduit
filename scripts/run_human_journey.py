@@ -1454,12 +1454,17 @@ def _j7_report_gate_two_states(client: hush_client.JourneyClient) -> Check:
     # 字符串里 —— 原来那句 `keyword not in body and fid not in body` 在英文/短标题上短路，
     # 文书一个字都没写也照样 PASS。退路是"整条标题"而不是"只用 id"：文书正文一般引标题、不引 id，
     # 只按 id 判会反过来造出一条假的产品病（配一对用例各堵一面）。
-    needles = [n for n in (keyword or title, fid) if n]
+    title_needle = keyword or title
+    needles = [n for n in (title_needle, fid) if n]
     if not any(n in body for n in needles):
+        # 复审 Minor：那一行没有标题文本时 `needles == [fid]`，原来仍印"标题片段 <那个 id>"，
+        # 是给自己贴了个错标签。措辞跟着 needle 到底是什么走。
+        where = (f"标题片段 {title_needle!r} 与 id={fid[:8]}…" if title_needle
+                 else f"结论 id={fid[:8]}…（那一行没有可用的标题文本，只能按 id 查）")
         return Check(name, CHECK_FAIL,
                      f"门禁两态本身成立（未复核 409 被拒、复核后出报告并下载 {len(dl.content)} 字节、"
                      f"溯源段齐全），但 F-7：那条让门禁拦下文书的结论**在文书里查无该结论** —— "
-                     f"标题片段 {needles[0]!r} 与 id={fid[:8]}… 在 {len(dl.content)} 字节全文里一次都没出现"
+                     f"{where} 在 {len(dl.content)} 字节全文里一次都没出现"
                      f"（needle 集合={needles!r}）。"
                      "文书汇总的是 `evidences` + `work_papers`，正文不读 `audit_findings`（N52/N55 的"
                      "真人路径现场版）：门禁为它拦过人，出文之后又把它整条抹掉",
@@ -1600,19 +1605,22 @@ def _recording_tamper_hook(hook: Callable[[], str]) -> Callable[[], str]:
     """把钩子的两件事**登记**下来，供接线层判 j8b 那一行能不能绿（评审 I-2 / M5）。
 
     `chain_selftest`（Task 4 的函数，本任务不许重写）只拿得到"两次校验的差"，它不知道本轮
-    动的是哪一行、也不知道那次失败是栅栏拒做还是工具炸了。这两件事由钩子在这一层留下记录：
-      * 成功 → 从它自己的回报文本里取 `seq=<那一行>`（真钩子与测试桩走同一条路：
-        桩说它改了 999，接线层就按 999 去核对服务端点名的是不是 999 —— 说谎的桩会被抓住）；
+    动的是哪一行、也不知道那次失败是栅栏拒做还是工具炸了。三件事由钩子在这一层留下记录：
+      * 跑成了 → 登记"本轮确实动过手"（`tamper_ran`），并从它自己的回报文本里取
+        `seq=<那一行>`（真钩子与测试桩走同一条路：桩说它改了 999，接线层就按 999 去核对
+        服务端点名的是不是 999 —— 说谎的桩会被抓住；**不报 seq 的桩**则由闸门记 BLOCKED）；
       * `SeedRefusalError` → 记下来再原样抛（抛是 Task 4 那一行能活下去的方式，记是给闸门用的）。
     """
     def _wrapped() -> str:
         _RUNTIME.pop("tamper_seq", None)
         _RUNTIME.pop("tamper_refused", None)
+        _RUNTIME.pop("tamper_ran", None)
         try:
             report = hook()
         except SeedRefusalError as exc:
             _RUNTIME["tamper_refused"] = str(exc)
             raise
+        _RUNTIME["tamper_ran"] = True
         found = _SEQ_IN_REPORT_RE.search(str(report))
         if found:
             _RUNTIME["tamper_seq"] = int(found.group(1))
@@ -1669,7 +1677,18 @@ def _exclusive_tamper_verdict(rows: list[Check]) -> list[Check]:
                  "spec §7：外部依赖答不出形状 = BLOCKED 并写明缺什么"])
         return rows
     broke = _RUNTIME.get("tamper_seq")
-    if broke is not None and f"broken_at={broke}" not in detail:
+    if broke is None:
+        if _RUNTIME.get("tamper_ran"):
+            # 复审留下的最后一颗"静默跳过"：钩子跑完了却没报告它动的是哪一行，排他核就做不了。
+            # 真钩子一定报（`make_tamper_hook` 的回报文本里有 `seq=<那一行>`），所以这条只在桩上走得到
+            # —— 而"桩不说谎"恰恰是这条判据存在的理由。
+            replace(CHECK_BLOCKED,
+                    "篡改动作跑完了，却没有报告它改的是哪一行（回报文本里没有 `seq=<n>`）—— "
+                    "**排他核无法进行**，这一行不能算\"篡改被点名\"",
+                    ["这一行 BLOCKED 的是工具：让钩子把动手的那一行报出来（真钩子本来就会报）",
+                     "不许用\"没报告就当没问题\"把一个无法核对的形状读成通过"])
+        return rows
+    if f"broken_at={broke}" not in detail:
         rows[index] = Check(
             j8b.name, CHECK_FAIL,
             f"本轮动手改的是 seq={broke}，整链重算点名的却是另一行（{detail}）—— "
