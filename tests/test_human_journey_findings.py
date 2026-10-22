@@ -1447,7 +1447,46 @@ class _DeadProc:
         return 1
 
 
-def test_f2_blocked_boot_scrubs_the_child_ephemeral_secret_key(monkeypatch, tmp_path) -> None:
+@pytest.fixture
+def synthetic_original_db(tmp_path, monkeypatch) -> Path:
+    """WI-5b-1：本用例自己带一个"原件库"，锚点检查**照真跑**，但不再要仓库里的 `data/audit.db`。
+
+    为什么需要它（Task 5 报告 §5.4 结转，控制器在干净检出上复现）：`boot_checks()` 的第一件事就是
+    `original_db_anchor_check()`（`scripts/run_human_journey.py` 里 `boot_checks` 上方那个函数），
+    原件库缺失时它返回一个 BLOCKED 行、`boot_checks` **直接 return**，于是
+    `_log_tail` / `_boot_scrub_secrets` 这两条判据要观察的那段代码根本没被执行到 ——
+    `git archive HEAD` 的空检出里 `data/` 目录存在而 `data/audit.db` 不在（`.gitattributes`/忽略规则），
+    这一族就必然红（red-before 读数：`2 failed, 3 passed`，
+    原文 `读不到原件库 …/hermetic_t6/data/audit.db：FileNotFoundError`）。
+
+    姿势与 `tests/test_hush_executor.py` 的 `synthetic_dev_db`（评审 I-3 的修法）同源，
+    也是本文件 docstring 开头那条"hermetic"口径的兑现：
+      * 换成合成靶**不是**把锚点判据放宽：`file_md5` 真的读了一遍文件、`DEV_DB_EXPECTED_MD5`
+        是那份文件自己的 md5，"原件不是钉住的那个值就别跑"这段逻辑一字未动、照旧真比较；
+      * 没有生产码改动，也没有断言被削弱（两条用例的断言原文一字未改）；
+      * `DEV_DB` 由 monkeypatch 换，用例结束自动复位，绝不指向真 `data/audit.db`。
+    """
+    import sqlite3 as _sql
+
+    data_dir = tmp_path / "synth-data"
+    data_dir.mkdir()
+    db = data_dir / "audit.db"
+    con = _sql.connect(db)
+    try:
+        with con:
+            con.execute("CREATE TABLE synth_probe (id INTEGER PRIMARY KEY, note TEXT)")
+            con.executemany("INSERT INTO synth_probe (note) VALUES (?)",
+                            [(f"synthetic-row-{i}",) for i in range(50)])
+    finally:
+        con.close()
+    digest = hashlib.md5(db.read_bytes()).hexdigest()
+    monkeypatch.setattr(jh.hush_server, "DEV_DB", db)
+    monkeypatch.setattr(jh.hush_server, "DEV_DB_EXPECTED_MD5", digest)
+    return db
+
+
+def test_f2_blocked_boot_scrubs_the_child_ephemeral_secret_key(
+        monkeypatch, tmp_path, synthetic_original_db: Path) -> None:
     """F-2（= Task 2 复审结转的 N-2，本轮修）：BLOCKED 行内联的日志尾部**只**抹得掉口令。
 
     现象：孩子打印环境/回溯时把一次性 `SECRET_KEY` 也吐出来，而那份密钥生成在
@@ -1479,7 +1518,8 @@ def test_f2_blocked_boot_scrubs_the_child_ephemeral_secret_key(monkeypatch, tmp_
     assert "已脱敏" in blob and "命中口令/密钥 2 处" in blob, blob
 
 
-def test_f2_the_scrub_table_comes_from_the_handle_not_from_memory(monkeypatch, tmp_path) -> None:
+def test_f2_the_scrub_table_comes_from_the_handle_not_from_memory(
+        monkeypatch, tmp_path, synthetic_original_db: Path) -> None:
     """F-2 的正面对照：句柄**没**带密钥回来时，密钥就会漏出去 —— 证明上面那条不是空真。
 
     这条断的是"脱敏表与注入面同源"这件事本身：把 `_boot_scrub_secrets` 换回 `(password,)`，
