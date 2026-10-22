@@ -887,21 +887,19 @@ def test_main_expectation_comes_from_the_plan_not_from_the_rows(
 ) -> None:
     """C-1（评审 MY-1 那条存活变异）：期望集必须**先于**实发行定下来，回填在这里必须先红。
 
-    形状是 brief 给的 (a)+(c)：计划里点名 `j4_mock_provenance_honest`（Task 4 的步骤，声明过但
-    本轮**还没接线**，所以永远不会被产出）、实发里没有它 → 台账必须报 `没跑到 [...]` 且退出码 1，
-    而"期望 N 项"这个数必须等于**计划**数（5）、不等于实发数（4）。回填的实现会算出
-    "期望 4 项；实发 4 项"并把那一行凭空抹掉 —— 那正是评审测到的 `EXIT=1 → EXIT=0` 退化。
+    形状是 brief 给的 (a)+(c)：计划里点名一个**本轮永远不会被产出**的名字、实发里没有它 →
+    台账必须报 `没跑到 [...]` 且退出码 1，而"期望 N 项"这个数必须等于**计划**数（5）、
+    不等于实发数（4）。回填的实现会算出"期望 4 项；实发 4 项"并把那一行凭空抹掉 ——
+    那正是评审测到的 `EXIT=1 → EXIT=0` 退化。
 
-    （Task 3 偏离申报：原用例点的是 `j1_login_two_roles`，那是骨架时代"声明了但没人产出"的
-    现成名字；J1 接线之后它会被真的跑出来，这个形状必须换成一个本轮确实没接线的名字才成立。
-    名字换成 j4 不是放宽断言 —— 判据断的还是"计划过却没产出的那一项必须点名"。
-
-    Task 4 把 j4/j5/j6/j6b 都接线了，同一个名字因此不再成立 → 换成 `j7_report_gate_two_states`
-    （Task 5 才接线）。Task 5 把 J7–J9 接线之后那个名字又不再成立 → 换成 `breadth_summary`
-    （声明面里有、Task 6 才接线）。**换名字不是放宽断言**：期望数 5、实发数 4、
-    "没跑到 ['…']"、"期望 4 项不许出现"这四句一条都没动，判的还是同一件事。）
+    （R-H19：这个名字从今天起是**合成**的，由本用例注进 `DECLARED_CHECKS`，不再跟着接线进度换。
+    历史上它被换过三次（`j1_login_two_roles` → `j4…` → `j7…` → `breadth_summary`），每接一次线
+    就得手动找下一个"声明了但没人产出"的名字，而 Task 6 之后声明面里**再没有**这样的名字了。
+    换成 `SENTINEL_ROW` 不是放宽断言：期望数 5、实发数 4、"没跑到 ['…']"、
+    "期望 4 项不许出现"这四句一条都没动，判的还是同一件事，只是以后再也不会漂。）
     """
-    never_wired = "breadth_summary"
+    monkeypatch.setattr(jh, "DECLARED_CHECKS", tuple(jh.DECLARED_CHECKS) + (SENTINEL_ROW,))
+    never_wired = SENTINEL_ROW
     planned = jh.planned_names(own_service=True, only=never_wired)
     assert len(planned) == 5, planned              # 声明面加项时这条要显式跟着改，不许静默
     assert never_wired in planned, planned
@@ -913,12 +911,46 @@ def test_main_expectation_comes_from_the_plan_not_from_the_rows(
 
     assert client.spawn_calls, "前置自证：这一轮真的走到了 spawn_server"
     assert client.server is not None and client.server.logins == [], \
-        f"--only {never_wired} 却把已接线的 J1–J6b 也跑了：{client.server.logins}"
+        f"--only {never_wired} 却把已接线的 J1–J9 也跑了：{client.server.logins}"
+    assert client.server.openapi_requests == 0, \
+        f"--only {never_wired} 那一支却去派生了巡检用表"
     assert code == jh.EXIT_FAIL, out
     assert f"没跑到 ['{never_wired}']" in out, out
     assert f"期望 {len(planned)} 项（从输入派生）" in out, out
     assert "实发 4 项" in out, out
     assert f"期望 {len(planned) - 1} 项" not in out, "回填算出来的那个期望数不许出现在台账里"
+
+
+def test_main_a_dropped_breadth_summary_row_is_named_not_forgiven(
+    monkeypatch, tmp_path, capsys, synthetic_dev_db
+) -> None:
+    """正文 Step 4 的那半边（R-H19 明写"与上面那半边不是同一件事，别合并"）：
+    **少产出一行必须红**。这里摘的正是恒产出的 `breadth_summary`。
+
+    桩只把小计行从 `run_breadth` 的返回值里拿掉，期望集照旧带着它（它是
+    `build_breadth_plan` 在第一个请求之前就声明过的名字）→ 台账必须以"没跑到"点名它，
+    退出码 FAIL。把这条与上面那条合并成"同一个名字既当'没接线'又当'少产出'"，
+    就是 R-H19 要结束的那种借名写法。
+    """
+    client = _RecordingClient()
+    client.install(monkeypatch, tmp_path)
+    real_run_breadth = jh.run_breadth
+
+    def without_summary(*args, **kwargs):
+        return [row for row in real_run_breadth(*args, **kwargs) if row.name != jh.BREADTH_SUMMARY]
+
+    monkeypatch.setattr(jh, "run_breadth", without_summary)
+    code = jh.main([])
+    out = capsys.readouterr().out
+
+    assert client.server is not None and client.server.openapi_requests >= 1, "这一轮真去派生过用表"
+    assert code == jh.EXIT_FAIL, out
+    ledger_line = _row_line(out, jh.LEDGER_CHECK_NAME)
+    assert "没跑到" in ledger_line and jh.BREADTH_SUMMARY in ledger_line, ledger_line
+    # 其余巡检行仍然一行不少地产出（少的那一行就是被桩摘掉的那一行，不是"整段没跑"）
+    for name, _items in jh.breadth_plan(list(client.server.openapi_routes),
+                                       ui_routes=_breadth_ui_routes_for(client.server.openapi_routes)):
+        assert name in out, name
 
 
 def test_main_asks_planned_names_for_the_expectation(monkeypatch, tmp_path, capsys, synthetic_dev_db) -> None:

@@ -3834,11 +3834,21 @@ def test_breadth_budget_zero_blocks_the_remaining_rows_instead_of_omitting_them(
 def test_breadth_has_no_dead_concurrency_constant_but_the_sleep_is_consumed() -> None:
     """R-H20 的死数据规矩：`BREADTH_CONCURRENCY` 没有消费者（正文自己也不起线程）→ 不许存在；
     `BREADTH_SLEEP_S` 有消费者（`run_breadth` 每行之后节流）→ 必须真的被读。
-    反向的一半也要断：把 sleep 从循环里摘掉，这条必须红（否则"节流"又只是一句注释）。"""
+    反向的一半也要断：把 sleep 从循环里摘掉，这条必须红（否则"节流"又只是一句注释）。
+
+    "为什么不并发"那句**理由**必须落在消费者身上，而且要带得出那个原因的名字：
+    只断 `docstring 里有"串行"两个字` 是装饰 —— 本轮变异 B3 实测抓到过一次，
+    因为第一行摘要里也有"串行"，把整段理由删掉这条仍然绿（本项目第七次同款病）。
+    """
     assert not hasattr(jh, "BREADTH_CONCURRENCY"), "零消费者的死数据又回来了（R-H20）"
     source = (REPO / "scripts" / "run_human_journey.py").read_text(encoding="utf-8")
     assert source.count("BREADTH_SLEEP_S") >= 2, "定义之外没人读它 —— 又成了印了但不判的死数据"
-    assert "串行" in (jh.run_breadth.__doc__ or ""), "为什么不并发必须写在消费者身上，不是写在常量上"
+    doc = jh.run_breadth.__doc__ or ""
+    assert "串行" in doc, "串行这件事要写在消费者身上，不是写在常量上"
+    assert "RateLimiterMiddleware" in doc, (
+        "只写『串行』两个字不是理由：理由必须点出那个中间件的名字，"
+        "否则把整段解释删掉这条判据也不会红（变异 B3 实测）")
+    assert "app/core/limiter.py" in doc, "R-H20 要求这条理由是实测出来的，不是抄的说法"
 
 
 def test_breadth_floor_verdict_names_the_routes_and_the_derived_rows() -> None:
