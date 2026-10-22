@@ -1523,10 +1523,189 @@ def chain_selftest(client: hush_client.JourneyClient, *, tamper_hook: object = N
                       f"篡改被点名：broken_at={second.get('broken_at')} reason={second.get('reason')}",
                       hints=["这一行的 PASS 只等于“改一行会被发现”；它不代替 j8 那一行的连续性结论"])]
 
+def make_tamper_hook() -> Callable[[], str]:
+    """造一个"把本轮**副本库**里的一行留痕改坏"的动作（J8b 的 tamper_hook 实现）。
+
+    为什么它比 seeding 更危险（控制器追加 B-2）：`seed_*` 只是把一行标成已复核，
+    这里是**故意把库改坏** —— 一旦靶子错了，坏掉的是用户的原件库，而且坏得很像"产品自己有病"。
+    所以落点**必须在动手那一刻**重新过 `_assert_scratch_db`（不在造 hook 时验一次就固化路径）：
+      * `_RUNTIME["db"]` 空着 → 拒（本轮没有自起的副本库 = `--base-url` 连的是别人的服务）；
+      * 目标是原件库 / 落在 `data/` 里 / 文件不存在 → 拒（同一道栅栏，与 seeding 共用一个函数，
+        所以两条路都只会有一处口径）。
+    改哪一行：**第二条**（seq 最小的那一行的下一行）。只改 1 行时改的是链头，
+    `verify_chain` 会读成"整表被伪造过"（`chain_head_not_first`）而不是"内容被动过"；
+    库里 0 行/1 行时这一问没东西可篡改 → 响亮拒，不许"顺手 UPDATE 一行"糊过去。
+
+    偏离申报 D-T5-2：brief 说"改一行 payload 并 bump 更新时间"。`audit_events` 根本没有
+    `updated_at` 这一列（模型实测 12 列：seq/ts/action/user_id/username/resource/path/method/
+    status_code/payload_json/prev_hash/hash），而 `ts` 本身就在哈希里 —— 改 `ts` 等于第二次故障，
+    会把"内容被改"混进"时间被改"。所以只改 `payload_json`（探针实测这样已经得到
+    `broken_at=<那一行的 seq> / reason=hash_mismatch`，MEASURED）。
+    """
+
+    def _tamper() -> str:
+        raw = _RUNTIME.get("db")
+        if not raw:
+            raise SeedRefusalError(
+                "本轮没有自起的副本库（boot_server 没跑成，或 --base-url 连的是别人起的服务）—— "
+                "HUSH 拒绝篡改任何不是自己建的库")
+        db = _assert_scratch_db(Path(str(raw)))     # ← 动手那一刻重新验靶（Rule 5 / 追加 B-2）
+        with sqlite3.connect(db, timeout=15.0) as con:
+            rows = [int(seq[0]) for seq in con.execute(
+                "select seq from audit_events order by seq").fetchall()]
+            if not rows:
+                raise SeedRefusalError(f"{db.name} 的 audit_events 里**没有可篡改**的留痕行（0 行）")
+            if len(rows) == 1:
+                raise SeedRefusalError(
+                    f"{db.name} 的 audit_events 只有 1 行（seq={rows[0]}），改它就是改链头 —— "
+                    "那会被读成\"整表被伪造过\"而不是\"内容被动过\"，这一问没被干净地试过")
+            target = rows[1]
+            cur = con.execute("update audit_events set payload_json = "
+                              "json_patch(payload_json, '{\"hush_tamper\":1}') where seq = ?", (target,))
+            con.commit()
+            if cur.rowcount != 1:
+                raise SeedRefusalError(f"篡改命中 {cur.rowcount} 行（期望 1）：seq={target} —— 那一行不在了")
+        return (f"副本库 {db.name} 的 seq={target} 那一行的 payload_json 已被改写"
+                f"（json_patch 加了一个 hush_tamper 键；哈希覆盖内容 → 重算必被点名）")
+
+    return _tamper
+
+
+def _chain_tamper_hook_or_none() -> Callable[[], str] | None:
+    """接线层的"该不该给 hook"判断：**没有本轮副本库就宁可不做**，交回 `j8_chain_selftest` 记 BLOCKED。"""
+    return make_tamper_hook() if _RUNTIME.get("db") else None
+
+
+def j8_chain_selftest(client: hush_client.JourneyClient) -> list[Check]:
+    """J8/J8b 的接线层（Task 4 的 `chain_selftest` 一字未改，这里只管喂什么钩子、补什么行）。
+
+    三种形状：
+      1. 有本轮副本库 → 传真 tamper_hook，`chain_selftest` 产 j8 + j8b 两行；
+      2. 没有副本库（`--base-url` / boot 没成）→ 不给钩子（`chain_selftest` 按 Task 4 的口径
+         只产 j8 一行），**这一层补一行 BLOCKED**，否则台账会以"没跑到"点名一个本就没法跑的问题；
+      3. 没有 token → `chain_selftest` 自己产两行 BLOCKED（原样交给台账）。
+    """
+    hook = _RUNTIME.get("tamper_hook") or _chain_tamper_hook_or_none()
+    rows = chain_selftest(client, tamper_hook=hook)
+    if hook is None and len(rows) == 1:
+        rows.append(Check("j8b_chain_tamper_is_detected", CHECK_BLOCKED,
+                          "本轮没有自起的副本库，**没有东西可篡改** —— 防篡改这一半没被试过"
+                          "（--base-url 连的是别人起的服务，HUSH 不去改别人的库）",
+                          hints=["这不是通过：spec §5 J8 右半句要的是\"改了库里的内容必须被点名\"，"
+                                 "那一句只有在 HUSH 自起自拆的副本库上才问得出"]))
+    return rows
+
+
+# ═════════════════ Task 5 WI-3：J9 真人误操作的错误信封 ═════════════════
+
+#: 六个**真人真会犯**的错（spec §5 J9 / §9"错误可读"）。形状口径 2026-10-22 探针实测
+#: （`.superpowers/tmp/probe_t5.txt`）：401 / 401 / 422 / 404 / 422 / 422，每条都是
+#: `{code, message, data, request_id}` + 真状态码（`app/api/error_handler.py` 的统一信封）。
+#:
+#: ⚠ 偏离申报 D-T5-3（brief 的第四个字段是 stale 的）：brief 的 `garbage-pagination` 用
+#: `?limit=0`，而 `GET /api/v1/projects/` 的真参数是 `page`/`page_size`
+#: （`app/api/audit.py:390-398`，`page_size` 带 `ge=1`）—— FastAPI **静默丢掉**没声明的参数，
+#: 实测 `?limit=0` 拿的是 **HTTP 200 + 整页项目列表**。照抄 brief 会得到两种谎之一：
+#: 把"我们没声明对参数"读成"产品静默接受坏分页"（一条没发生过的产品缺陷），
+#: 或者整步永远问不到那一问。这里改成真参数名 `page_size=0`，实测确实得到 422。
+J9_CASES: tuple[tuple[str, str, str], ...] = (
+    ("no-token", "GET", "/api/v1/projects/"),
+    ("bad-token", "GET", "/api/v1/projects/"),
+    ("garbage-pagination", "GET", "/api/v1/projects/"),
+    ("unknown-id", "GET", "/api/v1/projects/00000000-0000-0000-0000-000000000000"),
+    ("empty-name", "POST", "/api/v1/projects/"),
+    ("oversize-name", "POST", "/api/v1/projects/"),
+)
+#: 鉴权类那一族**不许**用 404 回答（brief 原话：鉴权与"不存在"混在一起，运维无法归因）。
+_AUTH_LABELS: tuple[str, ...] = ("no-token", "bad-token")
+#: 乱填的 token 值：不是凭据（它压根不是真 token），只用来复现"带了一个坏 Authorization"。
+_BAD_TOKEN = "hush-not-a-real-token"
+
+
+def _j9_params(label: str) -> dict[str, object]:
+    """`garbage-pagination` 用**产品真声明了的那个参数**送 0（其余 label 不带参数）。"""
+    return {"page_size": 0} if label == "garbage-pagination" else {}
+
+
+def _j9_body(label: str) -> dict[str, object]:
+    """口径固定：短于 `CreateProjectRequest.name` 的 `min_length=2` / 超过 `max_length=200`。"""
+    if label == "empty-name":
+        return {"name": "x"}
+    if label == "oversize-name":
+        return {"name": "HUSH" + "长" * 250}
+    return {}
+
+
+def j9_error_envelopes_readable(client: hush_client.JourneyClient) -> Check:
+    """步级唯一出口（I-4）：本步**任何一次** HTTP 调用上的传输族都走 `_http_outcome`。"""
+    try:
+        return _j9_error_envelopes_readable(client)
+    except AssertionError as exc:
+        return _http_outcome("j9_error_envelopes_readable", exc)
+
+
+def _j9_error_envelopes_readable(client: hush_client.JourneyClient) -> Check:
+    """J9（spec §5/§9）：六类真人误操作**每一类**都要得到"真状态码 + 非空 message + 不外泄内部路径"。
+
+    判据复用 `_rejection_verdict` 那张分档表（控制器追加 B-4）：`>=500`、不是 JSON、
+    `code == 0`、message 空白、回显内部路径 —— 各说各的判词，各支单独可摘、单独会红。
+    这一族今天**全绿**（探针实测），而它绿得有意义的前提是判表有牙：`error_shape` 的六种坏形状
+    在常驻用例里各红一次（`test_j9_shares_the_rejection_verdict_table`）。
+
+    两条姿势上的硬规矩：
+      * `no-token` 那一支**不带** `Authorization` 头（带着 token 去测"没鉴权会怎样"是自欺 ——
+        常驻判据把"恰好一次请求没有该头"钉住了）；
+      * 缺 admin token 时**四类问不出来**（bad-token/no-token 仍然可问，但拿 401 去冒充
+        "422 有没有可读信封"就是说谎）→ 整行 BLOCKED，不发任何请求。
+    """
+    name = "j9_error_envelopes_readable"
+    tok = _RUNTIME.get("admin_token")
+    if not tok:
+        return Check(name, CHECK_BLOCKED, "j1 没拿到 token：六类里有四类要靠它才问得出那一问"
+                                          "（拿 401 去冒充 422/404 的形状是谎）",
+                     hints=["这一行没跑 ≠ 通过；先修 j1"])
+    offenders: list[str] = []
+    seen: list[str] = []
+    for label, method, path in J9_CASES:
+        anonymous = label == "no-token"
+        token = None if anonymous else (_BAD_TOKEN if label == "bad-token" else str(tok))
+        if method == "GET":
+            resp = client.get(path, token=token, **_j9_params(label))
+        else:
+            resp = client.post(path, token=token, json_body=_j9_body(label))
+        resp.read()
+        seen.append(f"{label}={resp.status_code}")
+        verdict, tier, detail, _hints = _rejection_verdict(resp, tag=f"{label}：")
+        if tier == "ok":
+            # 鉴权那一族拿 404 = "你没登录"与"这东西不存在"被混成同一句话
+            if label in _AUTH_LABELS and resp.status_code == 404:
+                offenders.append(f"{label}：拿到 404 而不是 401/403 —— 鉴权失败被答成\"不存在\"，"
+                                 "运维与真人都会去找错东西（错误可读的另一半是归因正确）")
+            continue
+        if verdict == CHECK_FAIL:
+            offenders.append(detail)
+        else:
+            offenders.append(f"{label}：档位读不出来（{tier}）：{resp.text[:120]}")
+    if offenders:
+        return Check(name, CHECK_FAIL,
+                     "真人误操作的错误信封不成立：" + "；".join(offenders),
+                     command=f"{client.base_url}/api/v1/projects/（六类误操作各打一次）",
+                     hints=["spec §9：错误要可读 —— 真状态码 + 一句人看得懂的 message + 不外泄内部路径；",
+                            "档位表与坏上传同源（`_rejection_verdict`），两边共用同一套判词"])
+    return Check(name, CHECK_PASS,
+                 f"{len(J9_CASES)} 类真人误操作全部给出可读拒绝信封（{', '.join(seen)}；"
+                 "每条都是真状态码 + 非空 message + 无内部路径回显）",
+                 command=f"{client.base_url}/api/v1/projects/（六类误操作各打一次）",
+                 hints=["这一行只断\"答得成人话\"，不断档位该是 401 还是 422："
+                        "具体状态码由产品自己的校验层定，HUSH 不许替它发明期望值"])
+
+
 #: 本轮（Task 3）**真的接线**的旅程步骤：期望集（`main()` 喂给 `planned_names(only=…)`）
 #: 与产出集（`run_journey()` 逐个调用）都从这张表来，但两处各写一次 —— 摘掉任何一处都会
 #: 让台账在"没跑到/未登记"上点名（Task 2 复审 N-7/N-8 的口径）。Task 4/5 往这里加 j4…j9。
-JOURNEY_STEPS: tuple[tuple[str, Callable[[hush_client.JourneyClient], Check]], ...] = (
+#: 步骤函数的返回类型今天两种都有（`Check` 与 `list[Check]`），所以注解写的是 Union；
+#: `run_journey` 按 `STEP_ROW_NAMES` 那张表核对行数，多一行/少一行都会在台账上显形。
+JOURNEY_STEPS: tuple[tuple[str, Callable[[hush_client.JourneyClient], Check | list[Check]]], ...] = (
     ("j1_login_two_roles", j1_login_two_roles),
     ("j2_project_write_then_read", j2_project_write_then_read),
     ("j3_upload_and_attach", j3_upload_and_attach),
@@ -1539,7 +1718,16 @@ JOURNEY_STEPS: tuple[tuple[str, Callable[[hush_client.JourneyClient], Check]], .
     ("j6_self_approval_rejected", j6_self_approval_rejected),
     ("j6b_second_approver_available", j6b_second_approver_available),
     ("j7_report_gate_two_states", j7_report_gate_two_states),
+    # Task 5：链自证那一族**一次调用产两行**（j8 只读校验 + j8b 篡改重算），行名见 STEP_ROW_NAMES
+    ("j8_chain_continuous", j8_chain_selftest),
+    ("j9_error_envelopes_readable", j9_error_envelopes_readable),
 )
+#: 步骤名 → 它产出的行名。没在这儿登记的就是"一行，行名=步骤名"。
+#: 期望集（`expectation_input`）与产出集（`run_journey`）都从这张表算，所以"某一步印几行"
+#: 只有一处定义；把这张表与步骤表里的任何一处摘掉，台账都会红（Task 2 复审 N-7/N-8 同源规矩）。
+STEP_ROW_NAMES: dict[str, tuple[str, ...]] = {
+    "j8_chain_continuous": ("j8_chain_continuous", "j8b_chain_tamper_is_detected"),
+}
 
 
 def _client_for(base_url: str) -> hush_client.JourneyClient:
@@ -1564,13 +1752,10 @@ def planned_steps(only: str) -> tuple[str, ...]:
                  if name in wanted or any(row in wanted for row in row_names_for(name)))
 
 
-#: 一个步骤**产多行**时它产的行名（Task 5 的链自证 = j8 + j8b 是唯一的例子）。
-#: 期望集（`expectation_input`）与产出集（`run_journey`）都从 `JOURNEY_STEPS` + 这张表算，
-#: 所以"某一步会印出几行"这件事只有一处定义 —— 这正是 Task 2 复审 N-7/N-8 要的同源。
+#: 一个步骤**产多行**时它产的行名（表本体与 `JOURNEY_STEPS` 定义在一起）。
+#: 期望集（`expectation_input`）与产出集（`run_journey`）都从同一张步骤表 + 那张行名表算，
+#: 所以"某一步会印出几行"只有一处定义 —— 这正是 Task 2 复审 N-7/N-8 要的同源。
 #: 没登记的步骤默认"一行，行名 = 步骤名"。
-STEP_ROW_NAMES: dict[str, tuple[str, ...]] = {}
-
-
 def row_names_for(step: str) -> tuple[str, ...]:
     return STEP_ROW_NAMES.get(step, (step,))
 
@@ -1608,8 +1793,12 @@ def run_journey(client: hush_client.JourneyClient, *, tamper_hook: object = None
     期望集与产出集要靠**同一个** `planned_steps()` 结果对上，而预算要能在常驻回归里被钉住。
     `tamper_hook` 是 Task 5 的 j8b 接线位，本轮不消费。
     """
-    row_names = list(planned_row_names("") if steps is None else tuple(steps))
-    step_order = list(dict.fromkeys(_step_owning_row(row) for row in row_names))
+    step_order = planned_steps("") if steps is None else tuple(steps)
+    row_names = [row for step in step_order for row in row_names_for(step)]
+    if tamper_hook is not None:
+        # 只有显式给了钩子才登记（常驻用例用它把"篡改动作"换成可观察的桩）；
+        # 没给就留着，`j8_chain_selftest` 会按本轮有没有副本库自己决定。
+        _RUNTIME["tamper_hook"] = tamper_hook
     by_name = dict(JOURNEY_STEPS)
     out: list[Check] = []
     started = time.monotonic()

@@ -80,6 +80,20 @@ jh = _load_run_human_journey()
 hs = sys.modules["hush_server"]
 
 #: 用例里当哨兵用的一串口令。**任何**一条用例的产物（stdout/JSON/detail/hint）里出现它都是缺陷。
+@pytest.fixture(autouse=True)
+def _isolated_runtime_between_tests():
+    """Task 5 的卫生修正（与 `tests/test_hush_executor.py` 的 `_isolated_runtime` 同源）。
+
+    这个文件里的剧本读 `_RUNTIME`（token / project_id / db / finding_seeded*）。
+    没有逐条清空时，上一条留下的 `db` 会让下一条"本轮没有副本库"的用例
+    **真的去篡改了上一个用例的库** —— 于是 `verify_calls == 2` 这种形状读起来像
+    接线层写错了，其实是夹具在互相串。跨用例的状态共享本身就是一种空真。
+    """
+    jh._RUNTIME.clear()
+    yield
+    jh._RUNTIME.clear()
+
+
 SENTINEL_PW = "SENTINEL-HUSH-PASSWD-not-real"
 #: 演示账号口令（F-3）：源码字面量，不是秘密，但同样不许被回显进台账。
 AUDITOR_PW = jh.AUDITOR_DEMO_PASSWORD
@@ -1217,7 +1231,7 @@ def test_run_journey_emits_each_wired_step_exactly_once(tmp_path: Path) -> None:
     """
     app = _FakeApp()
     jh._RUNTIME["admin_password"] = SENTINEL_PW
-    jh._RUNTIME["db"] = _scratch_with_high_row(tmp_path)
+    jh._RUNTIME["db"] = _scratch_with_chain_rows(tmp_path)   # 链自证那一步要真改一行，表都没有就只能响亮失败
     rows = jh.run_journey(_client(app))
     assert [r.name for r in rows] == list(jh.planned_row_names("")), [r.name for r in rows]
     assert all(r.status == jh.CHECK_PASS for r in rows), [_blob(r) for r in rows]
@@ -1522,7 +1536,8 @@ def test_scalar_data_lands_on_its_own_row_and_the_journey_keeps_running() -> Non
     app = _FakeApp(created_data="ok")
     rows = jh.run_journey(_client(app))
     names = [r.name for r in rows]
-    assert names == list(jh.planned_steps("")), names          # 一步都没少
+    # 行名表（Task 5 起一步可以产多行：链自证 = j8 + j8b）—— 一步都没少，一行也没多
+    assert names == list(jh.planned_row_names("")), names
     assert not any("journey_crashed" in n for n in names), names
     by_name = {r.name: r for r in rows}
     blob = _blob(by_name["j2_project_write_then_read"])
@@ -2240,9 +2255,13 @@ def test_r_h11_rows_are_blocked_without_a_project(fn: str) -> None:
     assert app.requests == [], app.urls()
 
 
-def test_the_three_bad_upload_rows_are_actually_three_separate_steps() -> None:
-    """R-H11 要求"各一行判据"：三个名字都必须在声明面、期望集与产出集里，且各自发了一次上传。"""
-    wired = jh.planned_steps("")
+def test_the_three_bad_upload_rows_are_actually_three_separate_steps(tmp_path: Path) -> None:
+    """R-H11 要求"各一行判据"：三个名字都必须在声明面、期望集与产出集里，且各自发了一次上传。
+
+    Task 5 起这一条还要看两件事：`main()` 真跑时**必须把本轮副本库带下去**（j7 的 seeding 与
+    j8b 的 tamper_hook 都靠 `_RUNTIME["db"]`），否则那两步会安静地 BLOCKED，而台账仍会印一堆 PASS。
+    """
+    wired = jh.planned_row_names("")
     for name in ("j3b_upload_zero_byte_rejected", "j3b_upload_overlong_name_rejected",
                  "j3b_upload_illegal_type_rejected"):
         assert name in wired, wired
@@ -2250,6 +2269,7 @@ def test_the_three_bad_upload_rows_are_actually_three_separate_steps() -> None:
     app = _FakeApp()
     jh._RUNTIME["admin_password"] = SENTINEL_PW
     jh._RUNTIME["admin_user_id"] = "id-admin"
+    jh._RUNTIME["db"] = _scratch_with_chain(tmp_path)
     rows = jh.run_journey(_client(app))
     names = [r.name for r in rows]
     assert names == list(wired), names
@@ -2318,6 +2338,34 @@ def _scratch_with_high_row(tmp_path: Path, *, module: str = "bid_review") -> Pat
             " source, llm_provider, reviewed, created_by) values (?,?,?,?,?,?,?,?,?,?,?)",
             (_FakeApp.FID, _FakeApp.PID, module, "issue", _FakeApp.FINDING_TITLE, "high",
              detail, "rule_engine", "mock", 0, "id-admin"))
+        con.commit()
+    return db
+
+
+def _scratch_with_chain_rows(tmp_path: Path, *, module: str = "bid_review") -> Path:
+    """副本库里除了那条高危结论，再放**两条**留痕行（`audit_events`）。
+
+    为什么必须两条：`make_tamper_hook` 刻意不碰链头（改 seq 最小那一行会被读成"整表被伪造过"，
+    而不是"内容被动过"），只有一行时它响亮拒绝。全旅程那条 all-green 用例要走**真**篡改，
+    所以库里得有可改的第二行 —— 用桩替掉篡改动作就等于验了一件没发生的事。
+    """
+    import sqlite3 as _sql
+
+    db = _scratch_with_high_row(tmp_path, module=module)
+    with _sql.connect(db) as con:
+        con.execute(
+            "create table if not exists audit_events (seq integer primary key, ts varchar(32),"
+            " action varchar(40), user_id varchar(36), username varchar(64), resource varchar(40),"
+            " path varchar(200), method varchar(8), status_code integer, payload_json text,"
+            " prev_hash varchar(64), hash varchar(64))"
+        )
+        for seq in (1, 2):
+            con.execute(
+                "insert into audit_events (seq, ts, action, user_id, username, resource, path, method,"
+                " status_code, payload_json, prev_hash, hash) values (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (seq, f"2026-10-22T0{seq}:00:00", "finding.review", "id-admin", "admin", "data",
+                 "/api/v1/findings/x/review", "POST", 200, '{"issue": "seed"}', f"h{seq - 1}", f"h{seq}"),
+            )
         con.commit()
     return db
 
@@ -2552,3 +2600,215 @@ def test_j7_blocked_without_its_preconditions_and_sends_nothing(missing: str) ->
     assert row.status == jh.CHECK_BLOCKED, _blob(row)
     assert "F-7" not in _blob(row), "前置缺失不许写成产品缺陷"
     assert app.requests == [], app.urls()
+
+
+# ═════════════════ Task 5 WI-2 判据：J8/J8b 接线 + 真 tamper_hook ═════════════════
+
+
+def _scratch_with_chain(tmp_path: Path, *, rows: int = 3, module: str = "bid_review") -> Path:
+    """副本库：一条未复核的高危结论（j7 吃）+ `rows` 行留痕（j8b 的篡改靶）。
+
+    `audit_events` 的列按 `app/infrastructure/audit_models.py:165-182` 实测；`hash`/`prev_hash`
+    放的是**假值** —— 常驻用例只验"剧本改的是哪一行、改完之后第二次校验必须被点名"，
+    真链的算术由 `chain_selftest` 那一族与 `scripts/verify_audit_chain.py` 各自守着。
+    """
+    import sqlite3 as _sql
+
+    Path(tmp_path).mkdir(parents=True, exist_ok=True)
+    db = _scratch_with_high_row(tmp_path, module=module)
+    with _sql.connect(db) as con:
+        con.execute(
+            "create table audit_events (seq integer primary key, ts datetime, action varchar(60),"
+            " user_id varchar(36), username varchar(100), resource varchar(200), path varchar(300),"
+            " method varchar(10), status_code integer, payload_json text, prev_hash varchar(64),"
+            " hash varchar(64))")
+        for seq in range(1, rows + 1):
+            con.execute("insert into audit_events (seq, action, payload_json, prev_hash, hash)"
+                        " values (?,?,?,?,?)",
+                        (seq, "login", f'{{"entry_id": "e-{seq}"}}', f"h{seq - 1}", f"h{seq}"))
+        con.commit()
+    return db
+
+
+def _event_payloads(db: Path) -> list[tuple[int, str]]:
+    import sqlite3 as _sql
+
+    with _sql.connect(db) as con:
+        return list(con.execute("select seq, payload_json from audit_events order by seq"))
+
+
+def test_the_chain_rows_are_wired_and_come_from_chain_selftest(tmp_path: Path) -> None:
+    """接线（不许重写）：链那一步要在 `JOURNEY_STEPS` 里、必须产 j8 + j8b 两行、两行都进期望集。
+
+    `chain_selftest` 是 Task 4 交付的（控制器追加 A-1：本任务只许接线），所以这一步断的是**接线面**：
+    步骤名、两张表同源、期望集与产出集对得上，以及"篡改之后重算被点名"那一行在真 tamper_hook
+    下确实产出了（`verify_calls == 2` 才等于"两态都被真问过"）。
+    """
+    step_names = {name for name, _fn in jh.JOURNEY_STEPS}
+    assert "j8_chain_continuous" in step_names, step_names
+    assert jh.row_names_for("j8_chain_continuous") == (
+        "j8_chain_continuous", "j8b_chain_tamper_is_detected"), jh.STEP_ROW_NAMES
+    expected = jh.planned_names(own_service=True, only=jh.expectation_input("", serve_only=False))
+    for row in ("j8_chain_continuous", "j8b_chain_tamper_is_detected"):
+        assert row in jh.DECLARED_CHECKS and row in expected, (row, expected)
+    jh._RUNTIME["admin_password"] = SENTINEL_PW
+    jh._RUNTIME["db"] = _scratch_with_chain(tmp_path)
+    app = _FakeApp()
+    rows = jh.run_journey(_client(app))
+    by_name = {r.name: r for r in rows}
+    assert [r.name for r in rows] == list(jh.planned_row_names("")), [r.name for r in rows]
+    assert by_name["j8_chain_continuous"].status == jh.CHECK_PASS, _blob(by_name["j8_chain_continuous"])
+    assert by_name["j8b_chain_tamper_is_detected"].status == jh.CHECK_PASS, _blob(
+        by_name["j8b_chain_tamper_is_detected"])
+    assert app.verify_calls == 2, app.verify_calls          # 篡改前一次、篡改后一次，缺一个就是没真问
+    broken = [seq for seq, payload in _event_payloads(Path(str(jh._RUNTIME["db"]))) if "hush_tamper" in payload]
+    assert broken == [2], f"篡改的必须是中间那一行（seq=2），实得 {broken}"
+
+
+def test_the_only_filter_accepts_a_row_name_and_selects_the_whole_chain_step() -> None:
+    """`--only j8b_chain_tamper_is_detected` 选中的是**产出它的那一步**（拆开跑没有意义）。"""
+    assert jh.planned_steps("j8b_chain_tamper_is_detected") == ("j8_chain_continuous",)
+    assert jh.planned_row_names("j8b_chain_tamper_is_detected") == (
+        "j8_chain_continuous", "j8b_chain_tamper_is_detected")
+
+
+def test_j8b_is_blocked_when_there_is_no_scratch_db_of_our_own() -> None:
+    """`--base-url`（连别人起的服务）那一支：没有本轮副本库 → **不去改别人的库**，j8b 记 BLOCKED。
+
+    `chain_selftest(tamper_hook=None)` 只产一行是 **Task 4 的形状**（"没验的事不产一行绿的"），
+    接线层必须把缺的那一行补成 BLOCKED 并说清成因，否则台账会以"没跑到"点名 —— 那是执行器病。
+    """
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    app = _FakeApp()
+    bare = jh.chain_selftest(_client(app), tamper_hook=None)
+    assert [r.name for r in bare] == ["j8_chain_continuous"], bare   # Task 4 的形状不许被我改坏
+    # 计数器各用各的：同一个 app 上跑两次调用，`verify_calls == 1` 断的就不是"接线层只问了一次"
+    app2 = _FakeApp()
+    wired = jh.j8_chain_selftest(_client(app2))
+    by_name = {r.name: r for r in wired}
+    assert set(by_name) == {"j8_chain_continuous", "j8b_chain_tamper_is_detected"}, by_name
+    assert by_name["j8b_chain_tamper_is_detected"].status == jh.CHECK_BLOCKED, _blob(
+        by_name["j8b_chain_tamper_is_detected"])
+    assert "副本库" in _blob(by_name["j8b_chain_tamper_is_detected"])
+    assert app2.verify_calls == 1, f"没有可篡改的库却校验了 {app2.verify_calls} 次"
+
+
+def test_tamper_hook_refuses_when_the_runtime_db_becomes_the_original(
+        tmp_path: Path, monkeypatch) -> None:
+    """追加 B-2 的那颗牙：`_RUNTIME["db"]` 是在**动手那一刻**验的，不是造钩子时验过一次就算。
+
+    形状：先用一份合法副本库造出 hook，然后把 `_RUNTIME["db"]` 换成"原件库"，再调用它。
+    它必须拒做，并且**一个字节都不许动那个库**。
+    "原件库"用的是本用例自己 tmp_path 里的合成靶（Task 1 评审 I-6 的口径：不许为了看它红而写真
+    `data/audit.db`）；`hush_server.DEV_DB` 由 monkeypatch 换、跑完自动复位。
+    摘掉 hook 里的 `_assert_scratch_db`、或把它挪到"造 hook 时验一次"，这两把变异都在这一条上红。
+    """
+    import sqlite3 as _sql
+
+    good = _scratch_with_chain(tmp_path / "good")
+    jh._RUNTIME["db"] = good
+    hook = jh.make_tamper_hook()
+
+    fake_original = tmp_path / "synth-data" / "audit.db"
+    fake_original.parent.mkdir()
+    with _sql.connect(fake_original) as con:
+        con.execute("create table audit_events (seq integer primary key, payload_json text,"
+                    " prev_hash text, hash text)")
+        con.execute("insert into audit_events values (1, '{}', 'a', 'b')")
+        con.commit()
+    before = fake_original.read_bytes()
+    monkeypatch.setattr(jh.hush_server, "DEV_DB", fake_original)
+    jh._RUNTIME["db"] = fake_original
+    with pytest.raises(jh.SeedRefusalError) as excinfo:
+        hook()
+    assert "就是原件库" in str(excinfo.value), excinfo.value
+    assert fake_original.read_bytes() == before, "拒了却还是改了原件库的字节"
+    assert _event_payloads(good) == [(seq, f'{{"entry_id": "e-{seq}"}}') for seq in (1, 2, 3)], \
+        "被拒的篡改却顺手动了上一轮的副本库"
+
+
+def test_tamper_hook_refuses_a_target_inside_the_data_dir(tmp_path: Path, monkeypatch) -> None:
+    """同一道栅栏的第二条：落在 `data/` 里的任何目标都拒（与 seeding 用的是**同一个函数**）。
+
+    判词必须点出是**哪一道**栅栏拦的（Task 4 变异 MY-4 的教训：两道栅栏重叠时只断"拦下了"是空真）。
+    """
+    fake_data = tmp_path / "data"
+    fake_data.mkdir()
+    monkeypatch.setattr(jh.hush_server, "DEV_DB", fake_data / "audit.db")
+    target = fake_data / "not-a-copy.db"
+    target.write_bytes(b"")                                 # 栅栏第三条要求"必须存在"，先造好它
+    jh._RUNTIME["db"] = target
+    before = target.read_bytes()
+    with pytest.raises(jh.SeedRefusalError) as excinfo:
+        jh.make_tamper_hook()()
+    assert "落在" in str(excinfo.value), excinfo.value
+    assert "就是原件库" not in str(excinfo.value), "这一条要由 data/ 那一道栅栏拦下，不是原件库那一道"
+    assert target.read_bytes() == before, "拒了却还是写了 data/ 之下的文件"
+
+
+def test_tamper_hook_refuses_a_missing_db_and_never_creates_one(tmp_path: Path) -> None:
+    """栅栏第三条：不存在的路径会被 sqlite **顺手造成一个空库** —— tamper 也必须先拒再连。"""
+    missing = tmp_path / "never-created.db"
+    jh._RUNTIME["db"] = missing
+    with pytest.raises(jh.SeedRefusalError) as excinfo:
+        jh.make_tamper_hook()()
+    assert "不存在" in str(excinfo.value), excinfo.value
+    assert not missing.exists(), "栅栏没拦住：一个空库被 sqlite 顺手造出来了"
+
+
+def test_tamper_hook_refuses_when_no_round_db_is_registered() -> None:
+    """`_RUNTIME["db"]` 空着（boot 没成 / 连别人的服务）时，hook 自己也要响亮拒绝。"""
+    jh._RUNTIME.pop("db", None)
+    with pytest.raises(jh.SeedRefusalError) as excinfo:
+        jh.make_tamper_hook()()
+    assert "没有自起的副本库" in str(excinfo.value), excinfo.value
+
+
+def test_tamper_hook_names_the_row_it_broke_and_leaves_the_neighbours(tmp_path: Path) -> None:
+    """钩子不是装饰：它必须**真改一行**（并说清是哪一行），其余行的 payload 一个字节都不许动。
+
+    为什么只改中间那一行：改首行会同时挪掉 `prev_hash` 的起点，只有 1 行时改的就是链头 ——
+    探针实测 seq=2 → `broken_at=2 / reason=hash_mismatch`，那才是"哈希覆盖到了内容"。
+    """
+    db = _scratch_with_chain(tmp_path, rows=4)
+    jh._RUNTIME["db"] = db
+    before = _event_payloads(db)
+    note = jh.make_tamper_hook()()
+    after = dict(_event_payloads(db))
+    assert "seq=2" in note, note
+    assert [seq for seq, _ in _event_payloads(db)] == [1, 2, 3, 4], "篡改不该增删行"
+    changed = [seq for seq in after if after[seq] != dict(before)[seq]]
+    assert changed == [2], (changed, after)
+    assert "hush_tamper" in after[2], after[2]
+
+
+@pytest.mark.parametrize("rows", (0, 1))
+def test_tamper_hook_refuses_a_chain_with_nothing_to_break(tmp_path: Path, rows: int) -> None:
+    """库里 0 行 / 只有 1 行时不许"顺手 UPDATE 一行"糊过去：这一问没东西可篡改 → 响亮拒。
+
+    0 行时 j8 那一行本来就会 FAIL（"轨迹表是空的"），j8b 再编一个"篡改被点名"就是**第二条谎**；
+    1 行时改的就是链头，`verify_chain` 会把它读成"整表被伪造过"（chain_head_not_first），
+    而不是"内容被动过" —— 两者都不许冒充 spec §5 J8 右半句的证据。
+    """
+    import sqlite3 as _sql
+
+    db = _scratch_with_chain(tmp_path, rows=max(rows, 1))
+    if rows == 0:
+        with _sql.connect(db) as con:
+            con.execute("delete from audit_events")
+            con.commit()
+    jh._RUNTIME["db"] = db
+    with pytest.raises(jh.SeedRefusalError) as excinfo:
+        jh.make_tamper_hook()()
+    needle = "没有可篡改" if rows == 0 else "只有 1 行"
+    assert needle in str(excinfo.value), (rows, excinfo.value)
+
+
+def test_j8_and_j8b_keep_the_i4_verdict_table(tmp_path: Path) -> None:
+    """I-4 的口径延伸到接线的链那一步：第一次校验连不上 = BLOCKED，太慢 = FAIL。"""
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    jh._RUNTIME["db"] = _scratch_with_chain(tmp_path)
+    rows = jh.j8_chain_selftest(_client(_FakeApp(boom=_CONNECT_REFUSED)))
+    assert [r.status for r in rows] == [jh.CHECK_BLOCKED, jh.CHECK_BLOCKED], [r.detail for r in rows]
+    rows = jh.j8_chain_selftest(_client(_FakeApp(boom=_READ_TIMEOUT)))
+    assert rows[0].status == jh.CHECK_FAIL and "超时" in rows[0].detail, rows[0].detail

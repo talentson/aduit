@@ -824,11 +824,11 @@ def test_main_asks_planned_names_for_the_expectation(monkeypatch, tmp_path, caps
     # Task 3：main() 喂给 planned_names 的不再是"原样 argv"，而是 `expectation_input()` 从输入
     # 算出的那份步骤名（`--only` 为空 = 全部已接线步骤）。这里**独立重算**一遍拼起来的字符串，
     # 不抄 `expectation_input` 本身 —— 抄了就等于用被测函数验被测函数。
-    assert seen == [(True, ",".join(jh.planned_steps("")))], \
+    assert seen == [(True, ",".join(jh.planned_row_names("")))], \
         f"main() 没有用本轮输入去向 planned_names() 要期望集：{seen}"
     assert code == jh.EXIT_FAIL, out
     assert "没跑到 ['j9_plan_only_step_never_emitted']" in out, out
-    emitted = 1 + len(jh.planned_steps("")) + len(jh.TEARDOWN_CHECKS)  # boot + J1–J3 + 拆场三判
+    emitted = 1 + len(jh.planned_row_names("")) + len(jh.TEARDOWN_CHECKS)  # boot + 全部行 + 拆场三判
     assert f"期望 {len(plan)} 项" in out and f"实发 {emitted} 项" in out, (out, emitted)
 
 
@@ -1041,9 +1041,10 @@ def test_no_argv_shape_may_absorb_an_undeclared_row(
     client = _RecordingClient()
     client.install(monkeypatch, tmp_path)
     undeclared = "j9_row_nobody_declared"
-    # Task 3 之后 j3 会被**真的产出**，所以"声明过、本轮没计划"这个名字换成还没接线的 j4
-    # （声明面 JOURNEY_CHECKS 里有它，`JOURNEY_STEPS` 里还没有 → 计划不到它也产不出它）。
-    declared_not_planned = "j4_mock_provenance_honest"
+    # "声明过、本轮没计划"这个名字要跟着接线进度走：Task 3/4/5 一路把 j1–j9 都产出了，
+    # 现在只剩 `breadth_summary` 在声明面里而无人产出（Task 6 才接线）——
+    # 它正是 `planned ∪ (emitted ∩ DECLARED)` 那种回填会吞掉的那一类。
+    declared_not_planned = "breadth_summary"
     own_service = "--base-url" not in argv
 
     if own_service:
@@ -1069,7 +1070,7 @@ def test_no_argv_shape_may_absorb_an_undeclared_row(
     # 抄了就是用被测函数验被测函数）：已接线且被 --only 选中的 + argv 里写了的原始名字。
     only_input = _only_of(argv)
     fed_into_plan = ",".join(dict.fromkeys(
-        jh.planned_steps(only_input) + tuple(p.strip() for p in only_input.split(",") if p.strip())
+        jh.planned_row_names(only_input) + tuple(p.strip() for p in only_input.split(",") if p.strip())
     ))
     planned = jh.planned_names(own_service=own_service, only=fed_into_plan)
     code = jh.main(argv)
