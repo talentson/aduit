@@ -16,6 +16,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import sys
@@ -116,8 +117,10 @@ def test_f1_default_admin_password_is_not_regenerated_every_construction(tmp_pat
     first = cfg.Settings().default_admin_password
     second = cfg.Settings().default_admin_password
     cfg.get_settings.cache_clear()
-    assert first == second, "两次构造拿到不同口令 —— 真人无法登录，且每次都把文件刷掉"
-    assert pointer.read_text(encoding="utf-8").strip() == first, "持久化的必须是生效的那个原值，不是哈希"
+    assert _pw_digest(first) == _pw_digest(second), \
+        "两次构造拿到不同口令 —— 真人无法登录，且每次都把文件刷掉"
+    assert _pw_digest(pointer.read_text(encoding="utf-8")) == _pw_digest(first), \
+        "持久化的必须是生效的那个原值，不是哈希"
     cfg.get_settings.cache_clear()
     # 第三次仍要同值：轮转是"每一次构造"都发生的，只比两次会漏掉缓存失效后的那一支
     assert cfg.Settings().default_admin_password == first
@@ -145,6 +148,160 @@ def test_f1_production_still_refuses_a_missing_admin_password(tmp_path: Path, mo
     assert not (tmp_path / ".generated_admin_password").exists(), \
         "生产分支却去生成/落盘了口令：那条「必须显式设置」的硬线被绕开了"
     cfg.get_settings.cache_clear()
+
+
+# ──────── F-1 的另一半（评审 I-1/I-2 + WI-3）："稳定"之外还要"能用、且说得是实话" ────────
+
+
+class _RecordingLogger:
+    """接住 `_stable_generated_password` 的告警。
+
+    不用 caplog：`_config_logger()` 走 `app.core.logging.get_logger`，那条路上 handler/propagate
+    是本应用自己的口径，caplog 能不能看见取决于它 —— 判据不该押在这种事上。
+    """
+
+    def __init__(self) -> None:
+        self.warnings: list[str] = []
+
+    def warning(self, fmt: object, *args: object) -> None:
+        text = str(fmt)
+        self.warnings.append(text % args if args else text)
+
+    def __getattr__(self, _name: str):
+        return lambda *a, **kw: None
+
+
+def _dev_settings(cfg, tmp_path: Path, monkeypatch, pointer: Path) -> str:
+    """按开发态构造一次 Settings，指针文件换成 `pointer`，返回**生效的**缺省 admin 口令。"""
+    monkeypatch.setattr(cfg, "GENERATED_PASSWORD_FILE", pointer, raising=False)
+    monkeypatch.delenv("DEFAULT_ADMIN_PASSWORD", raising=False)
+    monkeypatch.setenv("ENV", "development")
+    monkeypatch.setenv("DEBUG", "true")
+    monkeypatch.setenv("SECRET_KEY", "a-strong-dev-key-long-enough-323333")
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path/'x.db'}")
+    cfg.get_settings.cache_clear()
+    return cfg.Settings().default_admin_password
+
+
+def _pw_digest(value: str) -> str:
+    """口令比较一律走摘要。
+
+    为什么不用 `assert a == b`：pytest 的断言重写会把**操作数原值**打进 stdout（本轮变异跑
+    `MY-i` 时它就干了这件事 —— 第一版 `f1_red.txt` 里因此出现过一枚生成的口令形状的值），
+    "口令绝不进 stdout/JSON/日志/报告"是这个项目的硬线（R-H1）。摘要比较红的时候只暴露两个
+    16 位十六进制串，够定位、不漏值。
+    """
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:16]
+
+
+def test_f1_pointer_paths_are_resolved_from_the_repo_root_not_from_cwd() -> None:
+    """WI-3 第 3 点：`GENERATED_PASSWORD_FILE` 原来是 `Path("data/.generated_admin_password")`，
+    **相对 cwd** —— 评审探针实测换 cwd 启动就在 temp 下另建一份，于是同一台机器两份"生效口令"。
+
+    这一条钉两件事：路径从仓库根解析（绝对），而且 `_SECRET_KEY_FILE` 走**同一条**口径
+    （brief 明写"别只改一半"：只钉口令，留下的就是"口令稳定、密钥仍跟着 cwd 漂"这种更难查的组合，
+    而密钥漂一次 = 全员 JWT 失效一次）。
+    变异形状：把任一半换回相对路径（MY-h）→ 这一条红。
+    """
+    cfg = _config_module()
+    for name in ("GENERATED_PASSWORD_FILE", "_SECRET_KEY_FILE"):
+        path = Path(getattr(cfg, name))
+        assert path.is_absolute(), (name, str(path))
+        assert path == REPO / "data" / path.name, (name, str(path), str(REPO / "data" / path.name))
+        assert path.parent == REPO / "data", name
+
+
+def test_f1_pointer_does_not_follow_cwd_into_another_file(tmp_path: Path, monkeypatch) -> None:
+    """换 cwd 启动**不许**在 cwd 下面另建一份指针：生效口令只来自被钉住的那一个路径。
+
+    这是评审探针里 `os.chdir(tempfile)` 那一条的常驻版本（原来只活在 untracked 探针
+    `f1_green_probe.py:27` 那句"指针是相对 cwd 的（F-7 的根因）"里，不在套件里）。
+    """
+    cfg = _config_module()
+    cwd_here = tmp_path / "elsewhere"          # 假装的启动目录
+    cwd_here.mkdir()
+    pointer = tmp_path / "pinned" / "data" / ".generated_admin_password"   # 被钉住的那一份
+    monkeypatch.chdir(cwd_here)
+    pw = _dev_settings(cfg, tmp_path, monkeypatch, pointer)
+    assert pointer.exists(), "被钉住的指针文件没写出来 —— 生效口令的来源换了地方"
+    assert not (cwd_here / "data" / ".generated_admin_password").exists(), \
+        "换 cwd 就在 cwd 下另建了一份指针（评审探针复现的那个形状）"
+    assert _pw_digest(pw) == _pw_digest(pointer.read_text(encoding="utf-8")), "文件里的值不是生效口令"
+
+
+def test_f1_the_pointer_content_is_exactly_the_effective_password(tmp_path: Path, monkeypatch) -> None:
+    """WI-3 第 3 点第二面：**文件内容 == 生效口令**（原值，不是哈希、不是派生值）。
+
+    这条是"真人能不能登进去"的定义本身：报告 §1 那句"F-1 = N62 真修 ✅"如果只成立到
+    "值稳定"，那它还没被任何东西证明过（评审 I-1）。
+    """
+    cfg = _config_module()
+    pointer = tmp_path / ".generated_admin_password"
+    pw = _dev_settings(cfg, tmp_path, monkeypatch, pointer)
+    assert _pw_digest(pw) == _pw_digest(pointer.read_text(encoding="utf-8")), "生效口令不等于文件内容"
+    assert pw.startswith("Hush-dev@"), "本次生成的值应当是那个形状（外来值另有用例）"
+
+
+def test_f1_editing_the_pointer_file_changes_the_effective_password(tmp_path: Path, monkeypatch) -> None:
+    """WI-3 第 3 点第三面：**人为改文件后生效口令跟着变**（这条正是 WI-3 第 1 点不选"自动重写"的理由）。
+
+    两次构造之间把文件换成别的值，第二次构造必须照用新值 —— 否则"开发态唯一的人可读、可改的
+    口令入口"就是假的，而下面那条外来值用例的前提（照用 + 告警）也不成立。
+    """
+    cfg = _config_module()
+    pointer = tmp_path / ".generated_admin_password"
+    _dev_settings(cfg, tmp_path, monkeypatch, pointer)
+    hand_written = "Hush-dev@handwritten-value"
+    pointer.write_text(hand_written + "\n", encoding="utf-8", newline="\n")
+    edited = _dev_settings(cfg, tmp_path, monkeypatch, pointer)
+    assert _pw_digest(edited) == _pw_digest(hand_written), "人为改过的文件没有跟着变成生效口令"
+
+
+def test_f1_a_foreign_shape_pointer_value_is_honored_but_warned_loudly(tmp_path: Path, monkeypatch) -> None:
+    """WI-3 第 1 点：垃圾值**不许静默生效**（评审探针 A：写一句话 → 它原样成为 admin 口令，
+    不告警、不改写文件）。这里选"响亮告警 + 仍然照用"那一支，并把后果链点名。
+
+    告警必须说到三件事，少一件都不算说真话：
+      1. 它现在**就是**生效 admin 口令（不是"一个参考值"）；
+      2. 它很可能与库里 admin 的哈希不匹配；
+      3. 下一次 development 启动 bootstrap 会把哈希重写成它 → `data/audit.db` 的 md5 变 →
+         钉着这个 md5 的四处与 HUSH 的锚点检查会报红，**要人重锚**。
+    同时**绝不打印值本身**。
+    变异形状：去掉那条 warning（MY-g）→ 这一条红。
+    """
+    cfg = _config_module()
+    pointer = tmp_path / ".generated_admin_password"
+    stale = "Xk8fQ2mZ"                      # 修复前旧代码留下的轮转值形状：22 字节、无 `Hush-dev@` 前缀
+    pointer.write_text(stale + "\n", encoding="utf-8", newline="\n")
+    recorder = _RecordingLogger()
+    monkeypatch.setattr(cfg, "_config_logger", lambda: recorder, raising=False)
+    pw = _dev_settings(cfg, tmp_path, monkeypatch, pointer)
+    assert _pw_digest(pw) == _pw_digest(stale), "外来值应当照用（重写那一支是刻意没选的，理由写在代码注释里）"
+    joined = " ".join(recorder.warnings)
+    assert joined, "外来值静默生效了 —— 一句告警都没有（评审探针 A 的形状）"
+    assert "生效 admin 口令" in joined, joined
+    assert "bootstrap" in joined and "md5" in joined, f"后果链没点名：{joined}"
+    assert stale not in joined, "告警把口令本身打印出来了"
+    assert pointer.read_text(encoding="utf-8").strip() == stale, "不该由 import 替人重写这个文件"
+
+
+def test_f1_a_corrupt_pointer_file_warns_instead_of_killing_startup(tmp_path: Path, monkeypatch) -> None:
+    """非 UTF-8 的指针文件（评审探针 B）：不许炸启动，但**也不会被修好** —— 这一条把取舍钉住。
+
+    今天的行为是"本次内存内稳定 + 警告"，坏文件不覆写，于是下一次启动还会换一个口令。
+    这是**已知未解**的一半（旧病在这个形状下继续发作），判据的作用就是让它别被当成已修：
+    警告必须点名"下一次启动还会换"与"请人工修好或改用环境变量"。
+    """
+    cfg = _config_module()
+    pointer = tmp_path / ".generated_admin_password"
+    pointer.write_bytes(b"\xff\xfe\x00broken\x00\xff")
+    recorder = _RecordingLogger()
+    monkeypatch.setattr(cfg, "_config_logger", lambda: recorder, raising=False)
+    pw = _dev_settings(cfg, tmp_path, monkeypatch, pointer)
+    assert pw.startswith("Hush-dev@"), "回退值应当是本次生成的形状"
+    joined = " ".join(recorder.warnings)
+    assert "下一次启动还会换一个" in joined, f"没把'坏文件没被修好'说出口：{joined}"
+    assert pointer.read_bytes() == b"\xff\xfe\x00broken\x00\xff", "这一支不许覆写那个文件（同上不自动重写）"
 
 
 # ─────────────────── Task 3 剧本判据：J1 两个身份 ───────────────────

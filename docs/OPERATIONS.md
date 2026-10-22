@@ -142,6 +142,36 @@ python -c "import secrets; print(secrets.token_urlsafe(43))"
 # 3. 旧 JWT 全部失效,用户需重新登录
 ```
 
+### 6.1b 开发态 admin 口令指针文件（`data/.generated_admin_password`）
+
+HUSH Task 3 把 N62 修成"生成一次后复用"之后，这个文件里的值**就是**本机 development 的
+生效 admin 口令 —— 它不再是"每次轮转的参考值"，所以旧口径"这个文件不是凭据"作废（评审 I-2）。
+
+- **`chmod 600` 在 Windows 上不给保护**：`os.chmod` 只映射只读位，不改 DACL。本机
+  `icacls data/.generated_admin_password` 实测是 `NT AUTHORITY\Authenticated Users:(I)(M)` +
+  `BUILTIN\Users:(I)(RX)` —— 任何本机登录用户都**读得到、也改得动**。代码注释已改成这句实话，
+  别再按 `chmod` 宣称隔离。要真收紧，得改 ACL（Windows 上以该用户身份执行）：
+
+  ```bat
+  icacls data\.generated_admin_password /inheritance:r /grant:r "%USERNAME%:F"
+  ```
+
+  这条命令删掉继承、只留当前用户 Full。它**不影响服务账号**：uvicorn 由谁启动就必须是谁，
+  否则下一次 dev 启动读不到口令、会去生成一份新的（于是库里 admin 的哈希也被 bootstrap 重写）。
+  收紧之后请把 `icacls` 的输出一并留在工单里，别只写"已收紧"。
+- **哈希不匹配的后果链要预告**：如果文件里的值与 `data/audit.db` 里 admin 的 bcrypt 哈希不匹配
+  （本机今天就是这个状态 —— 文件里是修复前旧代码留下的 22 字节轮转值），
+  下一次 development 启动时 `app/scripts/bootstrap.py:54-63` 会把 admin 的哈希
+  **重写成文件里的值**，于是钉住的 `data/audit.db` md5
+  `2bc291a60a9436c7da458c34fe4b7a7b` **会改变**。四处钉值（`tests/conftest.py` 的 N71 哨兵、
+  本手册 §8.6、`docs/DEPLOYMENT.md`、迁移文件 docstring）与 HUSH 的
+  `scripts/run_human_journey.py` 的 `original_db_anchor_check` 都会因此报红 ——
+  那是**预期的报红**，不是新缺陷；处置是人工确认库内容无损失后更新四处钉值与
+  `hush_server.DEV_DB_EXPECTED_MD5`（见 progress.md 里 R-H10 前那条运维公告）。
+  不想让它生效，就用 `DEFAULT_ADMIN_PASSWORD` 环境变量显式给一个。
+- **路径从仓库根解析**，不再跟着启动目录漂（评审 I-2：相对路径时换个 cwd 启动会在 temp 下
+  另建一份，同机两份"生效口令"）。`data/.secret_key` 同一口径。
+
 ### 6.2 审计日志
 
 - 留痕落在数据库表 `audit_events`，每行带 HMAC-SHA256 链（`prev_hash` 指向

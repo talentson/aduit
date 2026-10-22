@@ -18,11 +18,21 @@ from typing import Annotated, Any
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-_SECRET_KEY_FILE = Path("./data/.secret_key")
-# F-1 (N62): 开发态"生成一次即复用"的口令指针文件。它**不是凭据**（口径见 docs/KNOWN_GAPS.md N62），
-# 但它是"真人今天能不能登进来"的唯一答案来源 —— 所以必须是模块级常量（可在测试里换成 tmp_path），
-# 且写入后不再被下一次构造覆盖。
-GENERATED_PASSWORD_FILE = Path("data/.generated_admin_password")
+# 两个指针路径都**从仓库根解析**，不跟着 cwd 漂（评审 I-2 的判据缺口 / 修复轮 1 WI-3 第 3 点）。
+# 为什么两半一起改：它们是同一条口径 —— 只改口令那一半，留下的就是"口令钉住了、密钥还跟着
+# cwd 走"这种更难查的组合（密钥跟着 cwd 漂 = 换目录启动一次，全员 JWT 失效一次）。
+# 原来的相对路径是实测缺陷：评审探针在 `os.chdir(tempfile)` 之后启动，它就在 temp 下**另建一份**
+# 指针，于是同一台机器上有两份"生效 admin 口令"，而真人只会去 `data/` 那一份里找。
+# 先例在本文件里就有：`_read_version()` 早就是用 `Path(__file__)` 上溯仓库根定位 pyproject。
+_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+_SECRET_KEY_FILE = _REPO_ROOT / "data" / ".secret_key"
+# F-1 (N62): 开发态"生成一次即复用"的口令指针文件。修复之后**它就是本机开发态的生效 admin 口令**
+# —— 旧口径"它不是凭据"在轮转时代成立（那文件里的值每次都换，所以不是任何人的登录口令），
+# 现在再说那句话就是假话，故改口（评审 I-2）。真正的访问控制来自 NTFS/POSIX 的 ACL，
+# 不来自下面那句 chmod（Windows 的 chmod 只映射只读位，不改 DACL）。见 docs/OPERATIONS.md §6.1b。
+GENERATED_PASSWORD_FILE = _REPO_ROOT / "data" / ".generated_admin_password"
+#: 本函数生成值的形状前缀。用来**识别外来值/修复前的旧轮转值**，不是用来拒绝它们（见下面的注释）。
+_GENERATED_PASSWORD_PREFIX = "Hush-dev@"
 
 _PLACEHOLDERS: set[str] = {
     "",
@@ -190,27 +200,67 @@ def _stable_generated_password() -> str:
     """非生产缺省口令：**生成一次后复用**（F-1 / N62）。
 
     旧行为是每次构造 Settings 都重随机并覆写文件，于是真人（和 HUSH）都不知道口令是什么。
-    文件仍然不是凭据（口径不变，见 KNOWN_GAPS N62），但它必须稳定到被人为换掉为止。
+    修好之后这个文件**就是**生效的 admin 口令本身（不是"指向别处的凭据"，见模块顶部改口），
+    所以"文件里的值与库里哈希不一致"是一条有后果的状态：`app/scripts/bootstrap.py:54-63`
+    在 development 下发现哈希不匹配就会把 admin 的哈希**重写成这个值** —— 于是
+    `data/audit.db` 的 md5 会变，钉着它的四处（`tests/conftest.py`、OPERATIONS §8.6、
+    DEPLOYMENT、迁移文件 docstring）与 HUSH 的 `original_db_anchor_check` 都会报红，
+    要**人**重锚。这条后果链下面由响亮告警点名，不由代码替人决定。
     """
-    pw = "Hush-dev@" + base64.urlsafe_b64encode(os.urandom(9)).decode("ascii").rstrip("=")
+    pw = _GENERATED_PASSWORD_PREFIX + base64.urlsafe_b64encode(os.urandom(9)).decode("ascii").rstrip("=")
     try:
         GENERATED_PASSWORD_FILE.parent.mkdir(parents=True, exist_ok=True)
         if GENERATED_PASSWORD_FILE.exists():
             existing = GENERATED_PASSWORD_FILE.read_text(encoding="utf-8").strip()
             if existing:
+                if not existing.startswith(_GENERATED_PASSWORD_PREFIX):
+                    # 形状不对：可能是**修复前旧代码留下的轮转值**（本机实测就是这种，22 字节、
+                    # 非 `Hush-dev@` 前缀），也可能是有人手写的一行字。
+                    # brief 给的两个选项里这里选"响亮告警 + 仍然照用"，不选"识别旧格式并重写一次"，
+                    # 理由（评审 WI-3 第 1 点要求把为什么写进代码注释）：
+                    #   1. 重写 = 由一次 import 替人换掉 admin 口令。这个文件是开发态唯一
+                    #      "人能直接读、直接改"的口令入口，而"人为改文件后生效口令跟着变"
+                    #      是本轮要钉住的行为之一（WI-3 第 3 点）；自动重写会把那条路堵掉。
+                    #   2. 哈希不匹配 bootstrap 本来就会处理（它按 settings 的值重写 admin 哈希），
+                    #      代价是钉住的 md5 变化 —— 那件事该由人判断并重锚，不该由代码静默做完。
+                    # 所以这里警告要点名"值不是本次生成的形状 + 下一次 dev 启动会改库"，
+                    # 但**绝不打印值本身**（口令只准待在进程环境里）。
+                    _config_logger().warning(
+                        "%s 里的值不是本次生成的形状（缺 %s 前缀，长度 %d）—— 它是**本机开发态的生效 admin 口令**"
+                        "（修复前旧代码的轮转值或有人手写的值）。它很可能与 data/audit.db 里 admin 的 bcrypt "
+                        "哈希不匹配；下一次 development 启动时 app/scripts/bootstrap.py 会把 admin 的哈希"
+                        "**重写成这个值**，于是钉住的库 md5 变化（conftest 的 N71 哨兵、OPERATIONS §8.6、"
+                        "DEPLOYMENT 与 HUSH 的 original_db_anchor_check 都会报红），需要人确认内容无损失后重锚。"
+                        "不想让它生效就用 DEFAULT_ADMIN_PASSWORD 环境变量显式给一个。",
+                        GENERATED_PASSWORD_FILE, _GENERATED_PASSWORD_PREFIX, len(existing),
+                    )
                 return existing
         GENERATED_PASSWORD_FILE.write_text(pw, encoding="utf-8", newline="\n")
-        GENERATED_PASSWORD_FILE.chmod(0o600)  # 与修复前的行为对齐：口令文件不放开给同机其他用户
+        # 实话（评审 I-2 实测否证了旧注释）：Windows 的 chmod 只映射只读位，0o600 在这里**不放开也不收紧**
+        # DACL；`icacls data/.generated_admin_password` 量到的是 `NT AUTHORITY\\Authenticated Users:(I)(M)` +
+        # `BUILTIN\\Users:(I)(RX)` —— 本机**任何登录用户**都读得到、也改得动这个文件。
+        # POSIX 上 0o600 仍然有效，所以调用留着；要真收紧走 ACL，命令见 docs/OPERATIONS.md §6.1b。
+        GENERATED_PASSWORD_FILE.chmod(0o600)
     except (OSError, ValueError) as exc:
         # 只报路径与错误，绝不把口令本身写进日志（旧代码也只是报路径，这里不放宽）。
         # 抓 ValueError 是偏离申报 D-T3-4：brief 只写 OSError，而指针文件被人写坏成非 UTF-8 时
         # UnicodeDecodeError 是 ValueError —— 让一个 gitignored 的本机状态文件炸掉整个应用启动
         # 不是任何人的本意，这里宁可退回"本次内存内稳定"并响亮警告。
-        _config_logger().warning("无法持久化开发口令（本次仅内存内稳定）: %s", exc)
+        # ⚠️ 这一支**不会修好那个坏文件**（不覆写），于是每重启一次换一个口令 —— 旧病在
+        # "文件本身坏了"这个形状下还在。这是有意的取舍（同一理由：不许由 import 替人改文件），
+        # 由 `test_f1_a_corrupt_pointer_file_warns_instead_of_killing_startup` 钉住并写明。
+        _config_logger().warning(
+            "无法读取/持久化开发口令 %s（%s: %s）—— 本次只在内存里稳定；下一次启动还会换一个。"
+            "这个 gitignored 文件现在就是生效 admin 口令的来源，请人工修好它或改用 "
+            "DEFAULT_ADMIN_PASSWORD 环境变量。",
+            GENERATED_PASSWORD_FILE, type(exc).__name__, exc,
+        )
         return pw
     _config_logger().warning(
-        "DEFAULT_ADMIN_PASSWORD 未设置，已在 %s 生成一次性开发口令并**持久复用**"
-        "（同一台机器后续构造不会再变；生产环境请改用环境变量）",
+        "DEFAULT_ADMIN_PASSWORD 未设置，已在 %s 生成开发态 admin 口令并**持久复用**"
+        "（同一台机器后续构造不会再变；那个文件里的值现在就是生效 admin 口令，"
+        "读它 = 拿凭据，本机 ACL 下任何登录用户都读得到，见 docs/OPERATIONS.md §6.1b；"
+        "生产环境请改用环境变量）",
         GENERATED_PASSWORD_FILE,
     )
     return pw
