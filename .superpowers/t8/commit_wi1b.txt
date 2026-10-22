@@ -1,0 +1,29 @@
+[WARNING] Unstaged files detected.
+[INFO] Stashing unstaged files to C:\Users\admin\.cache\pre-commit\patch1792708236-17052.
+ruff (legacy alias)......................................................Passed
+fix end of files.........................................................Passed
+trim trailing whitespace.................................................Passed
+check yaml...........................................(no files to check)Skipped
+check json...........................................(no files to check)Skipped
+check toml...........................................(no files to check)Skipped
+detect private key.......................................................Passed
+check for added large files..............................................Passed
+bandit...............................................(no files to check)Skipped
+[INFO] Restored changes from C:\Users\admin\.cache\pre-commit\patch1792708236-17052.
+[main 6a8e358] fix(hush): Task 8 WI-1 —— start.bat 不再退去动全局解释器，前端端口按 vite 现读
+ 16 files changed, 876 insertions(+), 23 deletions(-)
+ create mode 100644 .superpowers/t8/mut_1.txt
+ create mode 100644 .superpowers/t8/mut_2.txt
+ create mode 100644 .superpowers/t8/mut_3.txt
+ create mode 100644 .superpowers/t8/mut_4.txt
+ create mode 100644 .superpowers/t8/mut_5.txt
+ create mode 100644 .superpowers/t8/mut_6.txt
+ create mode 100644 .superpowers/t8/mut_wi1_driver.txt
+ create mode 100644 .superpowers/t8/mut_wi1_summary.txt
+ create mode 100644 .superpowers/t8/mutate_wi1.py
+ create mode 100644 .superpowers/t8/t8_baseline_gate.txt
+ create mode 100644 .superpowers/t8/t8_findings_wi1.txt
+ create mode 100644 .superpowers/t8/t8_ruff_wi1.txt
+ create mode 100644 .superpowers/t8/t8_wi1_green.txt
+ create mode 100644 .superpowers/t8/t8_wi1_red.txt
+commit_rc=0

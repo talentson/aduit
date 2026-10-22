@@ -1,0 +1,5 @@
+usage: run_human_journey.py [-h] [--serve-only] [--port-file PORT_FILE]
+                            [--port P] [--base-url BASE_URL] [--json]
+                            [--only ONLY]
+run_human_journey.py: error: unrecognized arguments: --nonsense-flag
+rc=2

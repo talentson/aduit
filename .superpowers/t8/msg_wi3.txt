@@ -1,0 +1,40 @@
+docs(ops): Task 8 WI-3 —— OPERATIONS 新增"这台机器上怎么起"一节（HUSH 实测口径）
+
+§0 的内容与全部实测读数由 Task 8 实现者写完（它随后撞在本机 150 轮上限，第 8 次；死前那句
+"Now writing the OPERATIONS §0 section" 与盘上不符 —— §0 已在工作树里 +239 行未提交）。
+控制器接手：核引用、改计数口径、拆掉一本自检脚本里的硬编码口令、跑门禁、提交。
+
+新增小节（每条命令都在本机原样跑过，读数逐条跟在后面）：
+  0.1 四件"照抄就会失败"的事；0.2 本机开发起法 —— 今天真的能跑的只有"副本库 + 自动空闲端口"那一条
+      （真跑 witness：--port 2897、/api/_health_ping 200、/readyz database ok、login(admin) 200，
+       口令只报长度与形状，不报值）；0.3 口令三个来源与优先级（演示账号一律引用
+       app/scripts/bootstrap.py:101 这种 file:line，不把字面量贴进入库文档）；
+  0.4 HUSH 一条命令的跑法与退出码读法（0/1/3 是产品结论，2 是 argparse 用法错误 —— 实测工件
+       .superpowers/t8/t8_argparse_rc2.txt 第一行就是 usage: 行、末行 rc=2）；
+  0.5 这台机器上哪些依赖是真、哪些是装饰，以及"没读到"不等于"BLOCKED"的口径；
+  0.6 cmd.exe 与 Git Bash 的差异（照抄命令前先读）；
+  0.7 未决登记：data/.generated_admin_password 的陈旧值 vs 钉住的开发库，A/B/C 三个处置由人拍板，
+      拍板前不要跑 start.bat、不要连原件库登录 admin。
+
+控制器更正 1（重要，错在范围不在数）：实现者按我 R-H44 给的**文件清单**数出 md5 钉在 7 文件 / 13 处，
+仓库现量是 **10 文件 / 23 处** —— 漏的三件都在我清单没覆盖的 docs/superpowers/ 下
+（Phase 3 计划 3 处、HUSH 计划 5 处、HUSH 规格 2 处）。我没有数错：我把清单的长度当成了总体的大小。
+⇒ 文档现在写"数 + 取数命令（含 --exclude-dir 全清单与 . 起点）+ 三段历史（四处 → 7/11 → 10/23）"，
+A/B/C 的代价口径钉在 23 处；重锚那条路还要必然碰两个 R-H9 冻结文件（KNOWN_GAPS 3 + Phase 3 计划 3）。
+
+控制器更正 2（自伤）：.superpowers/t8/apply_wi3_doc.py 的"凭证自检"原本硬编码三个口令字面量当 needle，
+其中一个此前只存在于**未跟踪**的工具缓存（git ls-files .codeartsdoer = 0 命中）——
+一本来证明文档不泄密的脚本，会成为第一个把它带进 tracked 路径的东西。
+改成 credential_needles() 从源里现读（正则抓 bootstrap.py 与 run_human_journey.py 里那两个定义），
+值不再复制第二次，源改了判据自动跟随。现量 needles=2、doc hits=[0,0]；
+grep -rcE "Audit(or)?@2026!" .superpowers/t8/*.py 的命中文件数 = 0。
+（我改它的时候自己又把那个值写进了注释，Read 回看才发现、已去掉 —— 同一族错误在我手上复发的方式
+比在代码里还快，这条留在这里不是为了好看，是为了让下一次"改完不回读"被同一双眼睛抓到。）
+
+核过的引用：build_server_env 确在 scripts/hush_server.py:319、build_server_argv 在 :354（文档就引这两段）；
+witness 端口 2897 而非 :8000。
+
+门禁（每条 rc 在自己工件末行，.superpowers/tmp/t8gate/）：四文件 rc=0 **360 passed**（354 + 6 条
+新增 F 号判据）、ruff rc=0、旅程 rc=1 且 小计: PASS=42 FAIL=30 BLOCKED=32 与
+期望 103 项（从输入派生）；实发 103 项 未动、data/audit.db 仍是 2bc291a60a9436c7da458c34fe4b7a7b
+（**没跑过 start.bat**）、:8000 无监听、8136-8138 存量未动、并发五件（含 Phase 3 计划）仍 M 未 staged。

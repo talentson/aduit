@@ -1,0 +1,34 @@
+D:\工作\audit\data\.generated_admin_password 里的值不是本次生成的形状（缺 Hush-dev@ 前缀，长度 22）—— 它是**本机开发态的生效 admin 口令**（修复前旧代码的轮转值或有人手写的值）。它很可能与 data/audit.db 里 admin 的 bcrypt 哈希不匹配；下一次 development 启动时 app/scripts/bootstrap.py 会把 admin 的哈希**重写成这个值**，于是钉住的库 md5 变化（conftest 的 N71 哨兵、OPERATIONS §8.6、DEPLOYMENT 与 HUSH 的 original_db_anchor_check 都会报红），需要人确认内容无损失后重锚。不想让它生效就用 DEFAULT_ADMIN_PASSWORD 环境变量显式给一个。
+== 运行前指纹 ==
+  data/audit.db: 2bc291a60a9436c7da458c34fe4b7a7b/22040576B
+  data/audit.db-wal: d41d8cd98f00b204e9800998ecf8427e/0B
+  data/audit.db-shm: b7c14ec6110fa820ca6b65f5aec85911/32768B
+  data/.generated_admin_password: d028209f7bfc51ea18d734c62c506b90/22B
+  data/.secret_key: a52fa0d81e23130c993cacccb21a9439/43B
+== 本机两个指针文件的形状 ==
+  .generated_admin_password: len=22 是否带 Hush-dev@ 前缀=False（值不打印）
+  .secret_key: len=43 是否带 Hush-dev@ 前缀=False（值不打印）
+2026-10-23 06:47:09,619 [INFO] audit.startup [-]: [OK] SECRET_KEY 校验通过 (长度=43)
+2026-10-23 06:47:09,619 [INFO] audit.startup [-]: [DB] 使用 SQLite 数据库: sqlite+aiosqlite:///D:\工作\audit\.superpowers\tmp\t8\doc-copy.db
+2026-10-23 06:47:09,619 [INFO] audit.startup [-]: [LLM] Provider: ollama (base=http://localhost:11434, model=audit-assistant-v6)
+2026-10-23 06:47:09,619 [INFO] audit.startup [-]: [NET] 监听端口: 8000 (host=127.0.0.1)
+2026-10-23 06:47:09,619 [INFO] audit.startup [-]: [CACHE] Redis (redis://localhost:6379/0)
+2026-10-23 06:47:09,619 [INFO] audit.startup [-]: [CONTAINER] 已注册服务: ['ai_service', 'audit_service', 'cache', 'database', 'document_service', 'embedder', 'evidence_service', 'knowledge_repository', 'knowledge_service', 'llm_manager', 'report_service', 'skill_agent', 'skill_manager', 'skill_orchestrator', 'trigger_manager', 'vector_store']
+2026-10-23 06:47:09,619 [INFO] audit.startup [-]: 启动检查完成 - overall=ok
+2026-10-23 06:47:09,619 [INFO] audit [-]: Audit System v7.1.0 starting on 127.0.0.1:8000 (env=development, db=sqlite)
+2026-10-23 06:47:09,619 [INFO] audit.middleware_setup [-]: 中间件注册成功: ErrorBoundaryMiddleware
+2026-10-23 06:47:09,619 [INFO] audit.middleware_setup [-]: 中间件注册成功: CORSMiddleware
+2026-10-23 06:47:09,619 [INFO] audit.middleware_setup [-]: 中间件注册成功: RequestIDMiddleware
+2026-10-23 06:47:09,619 [INFO] audit.middleware_setup [-]: 中间件注册成功: PerformanceMiddleware
+2026-10-23 06:47:09,619 [INFO] audit.middleware_setup [-]: 中间件注册成功: SecurityHeadersMiddleware
+2026-10-23 06:47:09,619 [INFO] audit.middleware_setup [-]: 中间件注册成功: CompressionETagMiddleware
+2026-10-23 06:47:09,619 [INFO] audit.middleware_setup [-]: 中间件注册成功: RateLimiterMiddleware
+2026-10-23 06:47:09,619 [INFO] audit.middleware_setup [-]: slowapi limiter 挂载到 app.state 成功
+== 读到的配置（来自本机 .env）==
+  env='development' debug=True workers=2 is_sqlite=True
+  database_url(本次注入)=sqlite+aiosqlite:///D:\工作\audit\.superpowers\tmp\t8\doc-copy.db
+  resolve_worker_count -> RuntimeError:
+  SQLite 部署下拒绝启动多进程：WORKERS=2 > 1，而 DATABASE_URL 指向 SQLite（sqlite+aiosqlite://…）。原因不是性能而是证据：审计哈希链要求取号与追加被跨进程可见的锁罩住，而 PG 侧那把 pg_advisory_xact_lock（app/services/chain_audit.py 的 acquire_chain_write_lock，Task 6B 已落地并实测）在 SQLite 上是刻意 no-op，chain_audit 的 _write_lock() 又是按事件循环分桶的进程内锁 —— 多进程会各自持锁并发追加同一条链（docs/KNOWN_GAPS.md N46 的 (ii) 已在 PG 闭合，SQLite 这一半没有对应原语）；SQLite 本身也只有单写者，多个进程只会抢同一把文件写锁。处置：单机 SQLite 请设 WORKERS=1；确需多进程先把 DATABASE_URL 切到 postgresql+asyncpg://，并按 docs/KNOWN_GAPS.md N76 补一次多 worker 吞吐测量。
+== 运行后指纹 ==
+  与运行前一致
+rc=0

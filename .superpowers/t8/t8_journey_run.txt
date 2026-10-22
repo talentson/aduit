@@ -1,0 +1,304 @@
+PASS    boot_server —— http://127.0.0.1:8770 就绪，DB 副本=hush-audit.db（原件一个字节没动）
+PASS    j1_login_two_roles —— 两个身份都登录并读回角色：admin(admin) / auditor(auditor)，id 分属两人
+PASS    j2_project_write_then_read —— 建项目并读回（列表+详情一致），id=d728bc36…，自动识别类型='general'
+FAIL    j3_upload_and_attach —— 上传成功 id=859f4526…（副本库，跑完即弃），但**关联**这一半不成立：F-21：同一份文档在**不存在的项目** id（hush-nonexistent-project）下也看得见 → 项目隔离是假的（app/api/document.py:1177-1180 把整个 upload_dir 列为兜底搜索目录）；F-20：列表里这一条的 project_id=''，不是写进去的 'd728bc36-8749-44b0-833b-0a9da0f85260'（app/api/document.py:701 把它硬编码成空串，而 frontend/src/stores/documents.ts:75 正是按这个字段过滤 → 真人在项目页刷新就看不见自己刚上传的文件）
+        $ POST http://127.0.0.1:8770/api/v1/documents/upload + GET http://127.0.0.1:8770/api/v1/documents/project/d728bc36-8749-44b0-833b-0a9da0f85260
+        ↳ F-4：`POST /documents/upload` 根本没有 project_id 形参（app/api/document.py:226-231 只收 file），前端 documents.ts:94 发的表单字段被丢掉，文件因此永远进不了 project_{id}/ 目录（而 j2 的 auto_scaffold 已经把该目录建好了）
+        ↳ 修它 = 同时改产品行为（上传归属 + 列表过滤 + 兜底扫描三处），已超本任务预算 → 只登记不修
+        ↳ 落盘路径实测：D:\工作\audit\.superpowers\tmp\hush-20261023-064344\uploads\859f4526-f5ab-4825-8b4e-6e5161d09e8a_hush-sample.txt
+FAIL    j3b_upload_zero_byte_rejected —— F-25：坏输入被**静默接受**：HTTP 200；并且**回显了服务端绝对路径 / 原始 OSError 文本**（错误可读 ≠ 把内部路径交给客户端）（{"code":0,"message":"success","data":{"id":"a29b2791-b0a7-4181-8229-13f0e5a338b9","filename":"hush-zero-byte.txt","file_path":"D:\\工作\\audit\\.superpowers\\tmp\\hush-2026）
+        $ POST http://127.0.0.1:8770/api/v1/documents/upload （0 字节 .txt）
+        ↳ spec §5 J3 右半句要求“可读拒绝信封”。接受就是没有拒绝；0 字节的证据文件进了库，后面任何“已读证据”的话都是空的
+FAIL    j3b_upload_overlong_name_rejected —— F-26：服务端把一次输入错误打成 503（服务不可用那一类）；并且**回显了服务端绝对路径 / 原始 OSError 文本**（错误可读 ≠ 把内部路径交给客户端）：{"code":"service_unavailable","message":"文档解析失败（save_upload）：[Errno 22] Invalid argument: 'D:\\\\工作\\\\audit\\\\.superpowers\\\\tmp\\\\hush-20261023-064344\\\\uploads\\\\1e1eaa5d-d0fe-4c63-a65a-f815f6
+        $ POST http://127.0.0.1:8770/api/v1/documents/upload （文件名 264 字符）
+        ↳ 4xx 才是“你给的东西不对”；503 让运维去找 SRE，而真人只会觉得自己点了个坏按钮
+PASS    j3b_upload_illegal_type_rejected —— 白名单外类型 .exe 被可读拒绝：HTTP 400，code=400，message='不支持的文件类型: .exe (允许: .7z, .bmp, .csv, .doc, .docx, .dps, .dwg, .dxf, .epub, .et, '
+        $ POST http://127.0.0.1:8770/api/v1/documents/upload （白名单外类型 .exe）
+PASS    j4_mock_provenance_honest —— 来源如实：LLM 端点 source='rule_engine'、provenance.llm_provider='mock'、used_mock=True；本轮真人路径产出 3 条结论（analysis=3 + documents=0）；附看：documents/{id}/analyze 的产物里没有 source/provenance 键（本轮实测没有），它没冒称模型、但也没有任何来源标注 —— 登记为 F-27，不是 N16 回归
+        $ POST http://127.0.0.1:8770/api/v1/analysis/analyze + POST http://127.0.0.1:8770/api/v1/documents/859f4526-f5ab-4825-8b4e-6e5161d09e8a/analyze
+        ↳ 口径：服务按 LLM_PROVIDER=mock 起（scripts/hush_server.py 的 build_server_env），所以 source=llm/hybrid 与 used_mock=true 同时出现就是假溯源
+        ↳ 这一行的 PASS 只管“标签不说谎”；“结论有没有落库”由 j5 那一行判
+FAIL    j5_findings_persisted —— F-6：j4 的真人路径产出了 3 条结论，`GET /findings?project_id=` 却读到 0 行 —— Phase 1 的“结论持久化”在真人路径上不成立
+        $ GET http://127.0.0.1:8770/api/v1/findings?project_id=d728bc36-8749-44b0-833b-0a9da0f85260&limit=50
+        ↳ 根因（grep MEASURED）：全仓写 audit_findings 的调用者只有 app/api/bid_review.py:241/254/565/833（record_raw_finding / record_findings）；app/api/document.py 与 app/api/analysis.py 两侧的分析结果只回给客户端、不落库
+        ↳ 别把“没有行”读成“还没有结论”：本轮分析响应里确实有 3 条 issues（j4 那一行点了数）
+        ↳ 后果链：没有落库行 → 复核端点没有可复核的对象 → report_gate 在真人路径上无从触发
+PASS    j6_self_approval_rejected —— seeding：本轮没有真人路径产出的落库结论（F-6），已往**副本库** hush-audit.db 插入 1 条 created_by=admin 的结论行 id=543c2754…（module=hush_seed，非产品产出，只给 J6 一个可复核的对象）；自评被拒：HTTP 403（{"code":"forbidden","message":"不能批准自己产出的结论：这条结论的产出者 created_by=eadab487-6733-46d1-9081-8902f7ee4b48 就是当前登录用户，而「产出者≠批准者」是正式报告门禁的前提（docs/KNOWN_GAPS.md N…）—— Phase 1 的“拒绝自评”在真人路径上成立
+        $ POST http://127.0.0.1:8770/api/v1/findings/543c2754-e991-4d0a-bb15-78d55ade588e/review
+FAIL    j6b_second_approver_available —— 真人拿不到第二个可复核身份：bootstrap 的 auditor 被 HTTP 403 拒；新注册账号只能拿到 role='user'，复核被 HTTP 403 拒（响应 message={"code":"forbidden","message":"无权对 data 执行 approve","data":null,"request_id":"7407003a-d4f0-43a1-808b-303d9588…）。(DATA, APPROVE) 只给 reviewer/admin/superadmin（app/core/permissions.py:112），而 /auth/register 固定建 role=user（app/api/auth.py:167-174），app/api/admin.py 的 11 条端点里没有角色管理 —— **真人无法完成“由另一个人复核”这条法定动作**（F-5 / N51c，本轮按 S 类登记，不新建 RBAC 端点）
+        $ POST /api/v1/auth/register → POST /api/v1/findings/{id}/review
+        ↳ 这一行与 j6 那行合起来才是门禁的完整读数：锁能拦住自批（j6 PASS），但真人今天**没有**合法的钥匙持有人（本行 FAIL）→ 单人部署出不了正式文书
+        ↳ 用 --base-url 连别人的服务时这一行会往**那个库**注册账户；HUSH 默认自起自拆副本库，别把它指到按 .env 起的原件库上
+FAIL    j7_report_gate_two_states —— 门禁两态本身成立（未复核 409 被拒、复核后出报告并下载 2986 字节、溯源段齐全），但 F-7：那条让门禁拦下文书的结论**在文书里查无该结论** —— 标题片段 '未按规定招标即先行发包' 与 id=543c2754… 在 2986 字节全文里一次都没出现（needle 集合=['未按规定招标即先行发包', '543c2754-e991-4d0a-bb15-78d55ade588e']）。文书汇总的是 `evidences` + `work_papers`，正文不读 `audit_findings`（N52/N55 的真人路径现场版）：门禁为它拦过人，出文之后又把它整条抹掉
+        $ GET http://127.0.0.1:8770/api/v1/reports/6b47327f-a623-4c8d-8f23-f9cabec19363/download
+        ↳ 词表读数：产品在这条 HTTP 409 里自报的高危取值集合（就地读，非快照）=['high', '严重', '重大', '高']
+        ↳ seeding 1 条已复核结论（副本库 hush-audit.db，非门禁绕过）：id=543c2754… reviewed_by='hush-seed'，同时验到 reviewed_by/reviewed_at 两列存在（R21）。这行结论的**产出**来源：module=hush_seed 且 detail_json 带 seeded_by —— **HUSH 种的**，不是产品产出
+        ↳ 复核对象是 **HUSH 自己种的 fixture 行**（这一句的依据是下面那条 seeding 声明里按 module/detail_json 读出来的来源，不是这里猜的）→ 这一行只验门禁与文书流水线，**不代表**产品能给真人结论出正式文书
+        ↳ 根因（读到源码）：app/api/report_v2.py:410-444 只 select Evidence/WorkPaper；app/services/report_generation_service.py 的正文不读 audit_findings，只有“依据与局限”那一节印它的**计数**（所以缺的是条目，不是溯源段）
+        ↳ 按预算处置：改报告体的聚合口径 = 跨层改动（N52 本体），超出本任务 ≤5 条 → 只登记不修
+PASS    j8_chain_continuous —— 链连续：total=3，verify ok
+PASS    j8b_chain_tamper_is_detected —— 篡改被点名：broken_at=2 reason=hash_mismatch
+        ↳ 这一行的 PASS 只等于“改一行会被发现”；它不代替 j8 那一行的连续性结论
+PASS    j9_error_envelopes_readable —— 6 类真人误操作全部给出可读拒绝信封（no-token=401, bad-token=401, garbage-pagination=422, unknown-id=404, empty-name=422, oversize-name=422；每条都是真状态码 + 非空 message + 无内部路径回显）
+        $ http://127.0.0.1:8770/api/v1/projects/（六类误操作各打一次）
+        ↳ 这一行只断"答得成人话"，不断档位该是 401 还是 422：具体状态码由产品自己的校验层定，HUSH 不许替它发明期望值
+PASS    breadth:/api/v1/admin:read —— GET /api/v1/admin/api-keys → HTTP 200：items 空而 total=0 —— 这是「确实是空」，不是「依赖不可用被静默成 []」（§6.1 第二条）
+        $ GET {base}/api/v1/admin/api-keys （带 admin token：-H 'Authorization: Bearer <token>'）
+PASS    breadth:/api/v1/admin:unauth_write —— POST /api/v1/admin/api-keys 不带鉴权被可读拒绝：HTTP 401 —— §6.2 要的正是这一档
+        $ POST {base}/api/v1/admin/api-keys （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+PASS    breadth:/api/v1/admin:ui_source —— GET /api/v1/admin/api-keys → HTTP 200：不 500（§6.3 的唯一判据；真状态码在此，不是『通过』的夸奖）
+        $ GET {base}/api/v1/admin/api-keys （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 同一域里前端还调了这些，openapi 里没有对应 GET：/api/v1/admin/api-keys/${id} 是带变量的模板路径：按静态前缀归到 /api/v1/admin（不判产品，也**没丢**）
+FAIL    breadth:/api/v1/aggregate:read —— GET /api/v1/aggregate/dashboard → HTTP 200：§6.1 第一条不成立（列表字段解析不出来）：GET /api/v1/aggregate/dashboard 的读查（§6.1）的响应里没有 items 这个键（拿到的键：['ai_stats', 'generated_at', 'metrics', 'recent_knowledge', 'recent_projects', 'system_health']） —— 这一行由巡检选点规则造成：`_free_routes` 在这一域里按『段数最少 → 字典序』挑第一条无路径参数的 GET，挑到的这个端点本来就不是列表端点（登记 F-30；红的是巡检的选点口径，不是这个端点坏了）
+        $ GET {base}/api/v1/aggregate/dashboard （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 这一行是 巡检选点规则 那一族，不是这个域的读端点坏了 —— `breadth_summary` 按这句数同因族行数
+PASS    breadth:/api/v1/aggregate:unauth_write —— POST /api/v1/aggregate/warm-cache 不带鉴权被可读拒绝：HTTP 401 —— §6.2 要的正是这一档
+        $ POST {base}/api/v1/aggregate/warm-cache （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+PASS    breadth:/api/v1/aggregate:ui_source —— GET /api/v1/aggregate/dashboard → HTTP 200：不 500（§6.3 的唯一判据；真状态码在此，不是『通过』的夸奖）
+        $ GET {base}/api/v1/aggregate/dashboard （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 同一域里前端还调了这些，openapi 里没有对应 GET：前端调 /api/v1/aggregate/project-summary，活的 openapi 里**没有这一条路径**（GET 与任何别的方法都没有） —— 缺陷线索（不许静默丢弃）
+FAIL    breadth:/api/v1/analysis:read —— GET /api/v1/analysis/skills → HTTP 200：§6.1 第一条不成立（列表字段解析不出来）：GET /api/v1/analysis/skills 的读查（§6.1）的响应里没有 items 这个键（拿到的键：['metrics', 'pipelines', 'skills']） —— 这一行由巡检选点规则造成：`_free_routes` 在这一域里按『段数最少 → 字典序』挑第一条无路径参数的 GET，挑到的这个端点本来就不是列表端点（登记 F-30；红的是巡检的选点口径，不是这个端点坏了）
+        $ GET {base}/api/v1/analysis/skills （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 这一行是 巡检选点规则 那一族，不是这个域的读端点坏了 —— `breadth_summary` 按这句数同因族行数
+PASS    breadth:/api/v1/analysis:unauth_write —— POST /api/v1/analysis/analyze 不带鉴权被可读拒绝：HTTP 401 —— §6.2 要的正是这一档
+        $ POST {base}/api/v1/analysis/analyze （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+BLOCKED breadth:/api/v1/analysis:ui_source —— /api/v1/analysis：第三查没有可直接 GET 的数据源 —— 前端调 /api/v1/analysis/forensics，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；前端调 /api/v1/analysis/workbench，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**
+        $ .venv/Scripts/python.exe -X utf8 scripts/run_human_journey.py --json > .superpowers/tmp/hush-full.json
+        ↳ 这一行**不是** openapi 缺东西：前端对这些路径用的是非 GET 方法（或带变量的模板路径），HUSH 点不动不等于产品坏了。它与『活的 openapi 里根本没有这一条』那一族分开写 —— 混在一句里就是编出一条没发生过的缺陷（R-H15）
+PASS    breadth:/api/v1/audit-events:read —— GET /api/v1/audit-events → HTTP 200，§6.1 三条齐：items 3 行 / total=3，响应体无 HTML、无裸堆栈
+        $ GET {base}/api/v1/audit-events （带 admin token：-H 'Authorization: Bearer <token>'）
+PASS    breadth:/api/v1/audit-events:unauth_write —— POST /api/v1/audit-events/verify 不带鉴权被可读拒绝：HTTP 401 —— §6.2 要的正是这一档
+        $ POST {base}/api/v1/audit-events/verify （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+BLOCKED breadth:/api/v1/audit-events:no_ui_entry —— /api/v1/audit-events：无 UI 入口（S 类）—— 活的 openapi 里有这一域，前端调用清单（src 派生）里没有它 → 第三查没有对象，**不判产品失败**
+        $ .venv/Scripts/python.exe -X utf8 scripts/run_human_journey.py --json > .superpowers/tmp/hush-full.json
+        ↳ spec §12.1：这些域的补页是排在 HUSH 之后的独立子项目，不算本轮验收项
+        ↳ 这一行计入输出（spec §6.3 原话：禁止『其余通过』）
+FAIL    breadth:/api/v1/auth:read —— GET /api/v1/auth/me → HTTP 200：§6.1 第一条不成立（列表字段解析不出来）：GET /api/v1/auth/me 的读查（§6.1）的响应里没有 items 这个键（拿到的键：['created_at', 'email', 'id', 'is_active', 'last_login', 'mfa_enabled', 'role', 'username']） —— 这一行由巡检选点规则造成：`_free_routes` 在这一域里按『段数最少 → 字典序』挑第一条无路径参数的 GET，挑到的这个端点本来就不是列表端点（登记 F-30；红的是巡检的选点口径，不是这个端点坏了）
+        $ GET {base}/api/v1/auth/me （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 这一行是 巡检选点规则 那一族，不是这个域的读端点坏了 —— `breadth_summary` 按这句数同因族行数
+PASS    breadth:/api/v1/auth:unauth_write —— POST /api/v1/auth/change-password 不带鉴权被可读拒绝：HTTP 401 —— §6.2 要的正是这一档
+        $ POST {base}/api/v1/auth/change-password （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+BLOCKED breadth:/api/v1/auth:no_ui_entry —— /api/v1/auth：无 UI 入口（S 类）—— 活的 openapi 里有这一域，前端调用清单（src 派生）里没有它 → 第三查没有对象，**不判产品失败**
+        $ .venv/Scripts/python.exe -X utf8 scripts/run_human_journey.py --json > .superpowers/tmp/hush-full.json
+        ↳ spec §12.1：这些域的补页是排在 HUSH 之后的独立子项目，不算本轮验收项
+        ↳ 这一行计入输出（spec §6.3 原话：禁止『其余通过』）
+PASS    breadth:/api/v1/bank-flow:read —— GET /api/v1/bank-flow/imports → HTTP 200：items 空而 total=0 —— 这是「确实是空」，不是「依赖不可用被静默成 []」（§6.1 第二条）
+        $ GET {base}/api/v1/bank-flow/imports （带 admin token：-H 'Authorization: Bearer <token>'）
+PASS    breadth:/api/v1/bank-flow:unauth_write —— POST /api/v1/bank-flow/analyze 不带鉴权被可读拒绝：HTTP 401 —— §6.2 要的正是这一档
+        $ POST {base}/api/v1/bank-flow/analyze （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+PASS    breadth:/api/v1/bank-flow:ui_source —— GET /api/v1/bank-flow/stats → HTTP 200：不 500（§6.3 的唯一判据；真状态码在此，不是『通过』的夸奖）
+        $ GET {base}/api/v1/bank-flow/stats （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 同一域里前端还调了这些，openapi 里没有对应 GET：前端调 /api/v1/bank-flow/analyze，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；前端调 /api/v1/bank-flow/import，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**
+PASS    breadth:/api/v1/bid-review:read —— GET /api/v1/bid-review/records → HTTP 200：items 空而 total=0 —— 这是「确实是空」，不是「依赖不可用被静默成 []」（§6.1 第二条）
+        $ GET {base}/api/v1/bid-review/records （带 admin token：-H 'Authorization: Bearer <token>'）
+PASS    breadth:/api/v1/bid-review:unauth_write —— POST /api/v1/bid-review/records 不带鉴权被可读拒绝：HTTP 401 —— §6.2 要的正是这一档
+        $ POST {base}/api/v1/bid-review/records （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+PASS    breadth:/api/v1/bid-review:ui_source —— GET /api/v1/bid-review/records → HTTP 200：不 500（§6.3 的唯一判据；真状态码在此，不是『通过』的夸奖）
+        $ GET {base}/api/v1/bid-review/records （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 同一域里前端还调了这些，openapi 里没有对应 GET：前端调 /api/v1/bid-review/collusion/analyze，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；前端调 /api/v1/bid-review/collusion/detect，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；/api/v1/bid-review/collusion/records/${id} 是带变量的模板路径：按静态前缀归到 /api/v1/bid-review（不判产品，也**没丢**）；前端调 /api/v1/bid-review/collusion/screen-cross-project，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；前端调 /api/v1/bid-review/compliance/analyze，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；前端调 /api/v1/bid-review/compliance/check，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；/api/v1/bid-review/compliance/records/${id} 是带变量的模板路径：按静态前缀归到 /api/v1/bid-review（不判产品，也**没丢**）；/api/v1/bid-review/documents/batch/${batchId} 是带变量的模板路径：按静态前缀归到 /api/v1/bid-review（不判产品，也**没丢**）；/api/v1/bid-review/documents/batch/${batchId}/image-matches 是带变量的模板路径：按静态前缀归到 /api/v1/bid-review（不判产品，也**没丢**）；前端调 /api/v1/bid-review/full-review/analyze，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；/api/v1/bid-review/full-review/records/${id} 是带变量的模板路径：按静态前缀归到 /api/v1/bid-review（不判产品，也**没丢**）；前端调 /api/v1/bid-review/full-review/run，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；/api/v1/bid-review/records/${id} 是带变量的模板路径：按静态前缀归到 /api/v1/bid-review（不判产品，也**没丢**）；/api/v1/bid-review/reports/${id} 是带变量的模板路径：按静态前缀归到 /api/v1/bid-review（不判产品，也**没丢**）；/api/v1/bid-review/reports/${id}/download 是带变量的模板路径：按静态前缀归到 /api/v1/bid-review（不判产品，也**没丢**）
+FAIL    breadth:/api/v1/cases:read —— GET /api/v1/cases/ → HTTP 200：§6.1 第一条不成立（列表字段解析不出来）：GET /api/v1/cases/ 的读查（§6.1）的响应里没有 items 这个键（拿到的键：['domain', 'query', 'results', 'severity', 'took_ms', 'total']） —— 这一行由巡检选点规则造成：`_free_routes` 在这一域里按『段数最少 → 字典序』挑第一条无路径参数的 GET，挑到的这个端点本来就不是列表端点（登记 F-30；红的是巡检的选点口径，不是这个端点坏了）
+        $ GET {base}/api/v1/cases/ （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 这一行是 巡检选点规则 那一族，不是这个域的读端点坏了 —— `breadth_summary` 按这句数同因族行数
+BLOCKED breadth:/api/v1/cases:unauth_write —— /api/v1/cases 没有『无路径参数』的写候选（POST/PUT/PATCH/DELETE 里含路径参数的不算，那要先凑出一个真 id 才点得动）—— 查2 无从点起
+        $ .venv/Scripts/python.exe -X utf8 scripts/run_human_journey.py --json > .superpowers/tmp/hush-full.json
+PASS    breadth:/api/v1/cases:ui_source —— GET /api/v1/cases/stats → HTTP 200：不 500（§6.3 的唯一判据；真状态码在此，不是『通过』的夸奖）
+        $ GET {base}/api/v1/cases/stats （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 同一域里前端还调了这些，openapi 里没有对应 GET：/api/v1/cases/${caseId}/remediation 是带变量的模板路径：按静态前缀归到 /api/v1/cases（不判产品，也**没丢**）；/api/v1/cases/similar/${caseId} 是带变量的模板路径：按静态前缀归到 /api/v1/cases（不判产品，也**没丢**）
+FAIL    breadth:/api/v1/crossref:read —— GET /api/v1/crossref/graph 带合法 token 却拿 HTTP 422（§6.1 要 2xx）。它的拒绝形状：可读拒绝
+        $ GET {base}/api/v1/crossref/graph （带 admin token：-H 'Authorization: Bearer <token>'）
+PASS    breadth:/api/v1/crossref:unauth_write —— POST /api/v1/crossref/index 不带鉴权被可读拒绝：HTTP 401 —— §6.2 要的正是这一档
+        $ POST {base}/api/v1/crossref/index （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+PASS    breadth:/api/v1/crossref:ui_source —— GET /api/v1/crossref/stats → HTTP 200：不 500（§6.3 的唯一判据；真状态码在此，不是『通过』的夸奖）
+        $ GET {base}/api/v1/crossref/stats （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 同一域里前端还调了这些，openapi 里没有对应 GET：/api/v1/crossref/${id}/references 是带变量的模板路径：按静态前缀归到 /api/v1/crossref（不判产品，也**没丢**）；前端调 /api/v1/crossref/search，活的 openapi 里**没有这一条路径**（GET 与任何别的方法都没有） —— 缺陷线索（不许静默丢弃）
+FAIL    breadth:/api/v1/dashboard:read —— GET /api/v1/dashboard/summary → HTTP 200：§6.1 第一条不成立（列表字段解析不出来）：GET /api/v1/dashboard/summary 的读查（§6.1）的响应里没有 items 这个键（拿到的键：['cache', 'cases', 'evidences', 'generated_at', 'knowledge', 'llm', 'projects', 'rules']） —— 这一行由巡检选点规则造成：`_free_routes` 在这一域里按『段数最少 → 字典序』挑第一条无路径参数的 GET，挑到的这个端点本来就不是列表端点（登记 F-30；红的是巡检的选点口径，不是这个端点坏了）
+        $ GET {base}/api/v1/dashboard/summary （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 这一行是 巡检选点规则 那一族，不是这个域的读端点坏了 —— `breadth_summary` 按这句数同因族行数
+PASS    breadth:/api/v1/dashboard:unauth_write —— POST /api/v1/dashboard/audit-log/record 不带鉴权被可读拒绝：HTTP 401 —— §6.2 要的正是这一档
+        $ POST {base}/api/v1/dashboard/audit-log/record （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+PASS    breadth:/api/v1/dashboard:ui_source —— GET /api/v1/dashboard/summary → HTTP 200：不 500（§6.3 的唯一判据；真状态码在此，不是『通过』的夸奖）
+        $ GET {base}/api/v1/dashboard/summary （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 同一域里前端还调了这些，openapi 里没有对应 GET：/api/v1/dashboard/v2/projects/${projectId}/metrics 是带变量的模板路径：按静态前缀归到 /api/v1/dashboard（不判产品，也**没丢**）；前端调 /api/v1/dashboard/v2/risk-distribution，活的 openapi 里**没有这一条路径**（GET 与任何别的方法都没有） —— 缺陷线索（不许静默丢弃）；前端调 /api/v1/dashboard/v2/workload，活的 openapi 里**没有这一条路径**（GET 与任何别的方法都没有） —— 缺陷线索（不许静默丢弃）
+FAIL    breadth:/api/v1/data-collection:read —— GET /api/v1/data-collection/capabilities 带合法 token 却拿 HTTP 429（§6.1 要 2xx）。它的拒绝形状：可读拒绝 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/data-collection/capabilities （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.1 要的是 2xx，这一行按它仍然是 FAIL。归因写进**判词**而不是只写 hint，是因为 `--json` 的读者过去只看到『带合法 token 却拿 HTTP 429』这一半，把 16 行同因读成 16 个端点的病
+BLOCKED breadth:/api/v1/data-collection:unauth_write —— POST /api/v1/data-collection/batch-upload 不带鉴权拿到 HTTP 429：既不是 401/403（被鉴权拦下），也不是 2xx（真写进去了） —— 这一查没有可判的形状，不判产品（被别的栅栏拦下不等于鉴权没问题） —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ POST {base}/api/v1/data-collection/batch-upload （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+        ↳ 档位不动：§6.2 要的是 401/403，这一行按它仍然是 BLOCKED。限流挡住的是**这一次点击**，不是这个域的鉴权形状 —— 把它读成『这个域没鉴权也没写进去』或『鉴权没问题』都是说谎
+PASS    breadth:/api/v1/data-collection:ui_source —— GET /api/v1/data-collection/capabilities → HTTP 429：不 500（§6.3 的唯一判据；真状态码在此，不是『通过』的夸奖）；这一行的 PASS **只**等于『不 500』：这一查没看到该页面在真实数据下的读数（429 = 被限流闸挡在门外），也就是『没跑到那个形状』而不是『跑到了且没问题』 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/data-collection/capabilities （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.3 就一条判据，这一行没给它加戏、也没替它减档 —— 这里说的是 PASS 说到哪为止 —— `breadth_summary` 的『第三查看到真实数据=N 行』按判词里那个真状态码数
+        ↳ 同一域里前端还调了这些，openapi 里没有对应 GET：前端调 /api/v1/data-collection/batch-upload，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；前端调 /api/v1/data-collection/collect，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；前端调 /api/v1/data-collection/database/connect，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；/api/v1/data-collection/export/${encodeURIComponent 是带变量的模板路径：按静态前缀归到 /api/v1/data-collection（不判产品，也**没丢**）；/api/v1/data-collection/projects/${projectId}/items 是带变量的模板路径：按静态前缀归到 /api/v1/data-collection（不判产品，也**没丢**）；前端调 /api/v1/data-collection/sql/ask，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；前端调 /api/v1/data-collection/sql/execute，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；前端调 /api/v1/data-collection/sql/nl2sql，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；/api/v1/data-collection/tables/${encodeURIComponent 是带变量的模板路径：按静态前缀归到 /api/v1/data-collection（不判产品，也**没丢**）；前端调 /api/v1/data-collection/tables/cleanup，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；前端调 /api/v1/data-collection/tasks，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；/api/v1/data-collection/tasks/${taskId}/progress 是带变量的模板路径：按静态前缀归到 /api/v1/data-collection（不判产品，也**没丢**）；前端调 /api/v1/data-collection/upload，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**
+FAIL    breadth:/api/v1/documents:read —— GET /api/v1/documents/ 带合法 token 却拿 HTTP 429（§6.1 要 2xx）。它的拒绝形状：可读拒绝 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/documents/ （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.1 要的是 2xx，这一行按它仍然是 FAIL。归因写进**判词**而不是只写 hint，是因为 `--json` 的读者过去只看到『带合法 token 却拿 HTTP 429』这一半，把 16 行同因读成 16 个端点的病
+BLOCKED breadth:/api/v1/documents:unauth_write —— POST /api/v1/documents/extract 不带鉴权拿到 HTTP 429：既不是 401/403（被鉴权拦下），也不是 2xx（真写进去了） —— 这一查没有可判的形状，不判产品（被别的栅栏拦下不等于鉴权没问题） —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ POST {base}/api/v1/documents/extract （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+        ↳ 档位不动：§6.2 要的是 401/403，这一行按它仍然是 BLOCKED。限流挡住的是**这一次点击**，不是这个域的鉴权形状 —— 把它读成『这个域没鉴权也没写进去』或『鉴权没问题』都是说谎
+BLOCKED breadth:/api/v1/documents:ui_source —— /api/v1/documents：第三查没有可直接 GET 的数据源 —— /api/v1/documents/${id} 是带变量的模板路径：按静态前缀归到 /api/v1/documents（不判产品，也**没丢**）；/api/v1/documents/${id}/analyze 是带变量的模板路径：按静态前缀归到 /api/v1/documents（不判产品，也**没丢**）；/api/v1/documents/${id}/download 是带变量的模板路径：按静态前缀归到 /api/v1/documents（不判产品，也**没丢**）；/api/v1/documents/${id}/preview 是带变量的模板路径：按静态前缀归到 /api/v1/documents（不判产品，也**没丢**）；前端调 /api/v1/documents/extract，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；前端调 /api/v1/documents/generate，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；前端调 /api/v1/documents/parse，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；前端调 /api/v1/documents/process，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；/api/v1/documents/project/${projectId} 是带变量的模板路径：按静态前缀归到 /api/v1/documents（不判产品，也**没丢**）；前端调 /api/v1/documents/upload，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；前端调 /api/v1/documents/upload-batch，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**
+        $ .venv/Scripts/python.exe -X utf8 scripts/run_human_journey.py --json > .superpowers/tmp/hush-full.json
+        ↳ 这一行**不是** openapi 缺东西：前端对这些路径用的是非 GET 方法（或带变量的模板路径），HUSH 点不动不等于产品坏了。它与『活的 openapi 里根本没有这一条』那一族分开写 —— 混在一句里就是编出一条没发生过的缺陷（R-H15）
+FAIL    breadth:/api/v1/findings:read —— GET /api/v1/findings 带合法 token 却拿 HTTP 429（§6.1 要 2xx）。它的拒绝形状：可读拒绝 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/findings （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.1 要的是 2xx，这一行按它仍然是 FAIL。归因写进**判词**而不是只写 hint，是因为 `--json` 的读者过去只看到『带合法 token 却拿 HTTP 429』这一半，把 16 行同因读成 16 个端点的病
+BLOCKED breadth:/api/v1/findings:unauth_write —— /api/v1/findings 没有『无路径参数』的写候选（POST/PUT/PATCH/DELETE 里含路径参数的不算，那要先凑出一个真 id 才点得动）—— 查2 无从点起
+        $ .venv/Scripts/python.exe -X utf8 scripts/run_human_journey.py --json > .superpowers/tmp/hush-full.json
+BLOCKED breadth:/api/v1/findings:no_ui_entry —— /api/v1/findings：无 UI 入口（S 类）—— 活的 openapi 里有这一域，前端调用清单（src 派生）里没有它 → 第三查没有对象，**不判产品失败**
+        $ .venv/Scripts/python.exe -X utf8 scripts/run_human_journey.py --json > .superpowers/tmp/hush-full.json
+        ↳ spec §12.1：这些域的补页是排在 HUSH 之后的独立子项目，不算本轮验收项
+        ↳ 这一行计入输出（spec §6.3 原话：禁止『其余通过』）
+FAIL    breadth:/api/v1/graph:read —— GET /api/v1/graph/entities 带合法 token 却拿 HTTP 429（§6.1 要 2xx）。它的拒绝形状：可读拒绝 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/graph/entities （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.1 要的是 2xx，这一行按它仍然是 FAIL。归因写进**判词**而不是只写 hint，是因为 `--json` 的读者过去只看到『带合法 token 却拿 HTTP 429』这一半，把 16 行同因读成 16 个端点的病
+BLOCKED breadth:/api/v1/graph:unauth_write —— POST /api/v1/graph/entities 不带鉴权拿到 HTTP 429：既不是 401/403（被鉴权拦下），也不是 2xx（真写进去了） —— 这一查没有可判的形状，不判产品（被别的栅栏拦下不等于鉴权没问题） —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ POST {base}/api/v1/graph/entities （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+        ↳ 档位不动：§6.2 要的是 401/403，这一行按它仍然是 BLOCKED。限流挡住的是**这一次点击**，不是这个域的鉴权形状 —— 把它读成『这个域没鉴权也没写进去』或『鉴权没问题』都是说谎
+PASS    breadth:/api/v1/graph:ui_source —— GET /api/v1/graph/entities → HTTP 429：不 500（§6.3 的唯一判据；真状态码在此，不是『通过』的夸奖）；这一行的 PASS **只**等于『不 500』：这一查没看到该页面在真实数据下的读数（429 = 被限流闸挡在门外），也就是『没跑到那个形状』而不是『跑到了且没问题』 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/graph/entities （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.3 就一条判据，这一行没给它加戏、也没替它减档 —— 这里说的是 PASS 说到哪为止 —— `breadth_summary` 的『第三查看到真实数据=N 行』按判词里那个真状态码数
+        ↳ 同一域里前端还调了这些，openapi 里没有对应 GET：前端调 /api/v1/graph/build/from-knowledge-base，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；/api/v1/graph/entities/${id}/related 是带变量的模板路径：按静态前缀归到 /api/v1/graph（不判产品，也**没丢**）；/api/v1/graph/entities/${id}/relations 是带变量的模板路径：按静态前缀归到 /api/v1/graph（不判产品，也**没丢**）
+FAIL    breadth:/api/v1/health:read —— GET /api/v1/health/ → HTTP 200：§6.1 第一条不成立（列表字段解析不出来）：GET /api/v1/health/ 的读查（§6.1）的响应里没有 items 这个键（拿到的键：['service', 'status', 'timestamp', 'uptime_seconds', 'version']） —— 这一行由巡检选点规则造成：`_free_routes` 在这一域里按『段数最少 → 字典序』挑第一条无路径参数的 GET，挑到的这个端点本来就不是列表端点（登记 F-30；红的是巡检的选点口径，不是这个端点坏了）
+        $ GET {base}/api/v1/health/ （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 这一行是 巡检选点规则 那一族，不是这个域的读端点坏了 —— `breadth_summary` 按这句数同因族行数
+BLOCKED breadth:/api/v1/health:unauth_write —— /api/v1/health 没有『无路径参数』的写候选（POST/PUT/PATCH/DELETE 里含路径参数的不算，那要先凑出一个真 id 才点得动）—— 查2 无从点起
+        $ .venv/Scripts/python.exe -X utf8 scripts/run_human_journey.py --json > .superpowers/tmp/hush-full.json
+BLOCKED breadth:/api/v1/health:no_ui_entry —— /api/v1/health：无 UI 入口（S 类）—— 活的 openapi 里有这一域，前端调用清单（src 派生）里没有它 → 第三查没有对象，**不判产品失败**
+        $ .venv/Scripts/python.exe -X utf8 scripts/run_human_journey.py --json > .superpowers/tmp/hush-full.json
+        ↳ spec §12.1：这些域的补页是排在 HUSH 之后的独立子项目，不算本轮验收项
+        ↳ 这一行计入输出（spec §6.3 原话：禁止『其余通过』）
+FAIL    breadth:/api/v1/knowledge:read —— GET /api/v1/knowledge/cases 带合法 token 却拿 HTTP 429（§6.1 要 2xx）。它的拒绝形状：可读拒绝 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/knowledge/cases （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.1 要的是 2xx，这一行按它仍然是 FAIL。归因写进**判词**而不是只写 hint，是因为 `--json` 的读者过去只看到『带合法 token 却拿 HTTP 429』这一半，把 16 行同因读成 16 个端点的病
+BLOCKED breadth:/api/v1/knowledge:unauth_write —— POST /api/v1/knowledge/items 不带鉴权拿到 HTTP 429：既不是 401/403（被鉴权拦下），也不是 2xx（真写进去了） —— 这一查没有可判的形状，不判产品（被别的栅栏拦下不等于鉴权没问题） —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ POST {base}/api/v1/knowledge/items （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+        ↳ 档位不动：§6.2 要的是 401/403，这一行按它仍然是 BLOCKED。限流挡住的是**这一次点击**，不是这个域的鉴权形状 —— 把它读成『这个域没鉴权也没写进去』或『鉴权没问题』都是说谎
+BLOCKED breadth:/api/v1/knowledge:ui_source —— /api/v1/knowledge：第三查点不动 —— 前端调 /api/v1/knowledge/bulk/delete，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；前端调 /api/v1/knowledge/bulk/export，活的 openapi 里**没有这一条路径**（GET 与任何别的方法都没有） —— 缺陷线索（不许静默丢弃）；前端调 /api/v1/knowledge/bulk/import，活的 openapi 里**没有这一条路径**（GET 与任何别的方法都没有） —— 缺陷线索（不许静默丢弃）；前端调 /api/v1/knowledge/bulk/reindex，活的 openapi 里**没有这一条路径**（GET 与任何别的方法都没有） —— 缺陷线索（不许静默丢弃）；/api/v1/knowledge/bulk/status/${taskId} 是带变量的模板路径：按静态前缀归到 /api/v1/knowledge（不判产品，也**没丢**）
+        $ .venv/Scripts/python.exe -X utf8 scripts/run_human_journey.py --json > .superpowers/tmp/hush-full.json
+        ↳ 这一行是缺陷线索：前端在调一条活的 openapi 里没有的路径（或它只剩带变量的模板路径，而那个域也不在 openapi 里）
+BLOCKED breadth:/api/v1/ledger-penetration:read —— /api/v1/ledger-penetration 没有『无路径参数』的 GET 候选（该域在 openapi 里的 GET 都要先有 id） —— 换不到干净读数，本行没点
+        $ .venv/Scripts/python.exe -X utf8 scripts/run_human_journey.py --json > .superpowers/tmp/hush-full.json
+BLOCKED breadth:/api/v1/ledger-penetration:unauth_write —— POST /api/v1/ledger-penetration/analyze 不带鉴权拿到 HTTP 429：既不是 401/403（被鉴权拦下），也不是 2xx（真写进去了） —— 这一查没有可判的形状，不判产品（被别的栅栏拦下不等于鉴权没问题） —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ POST {base}/api/v1/ledger-penetration/analyze （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+        ↳ 档位不动：§6.2 要的是 401/403，这一行按它仍然是 BLOCKED。限流挡住的是**这一次点击**，不是这个域的鉴权形状 —— 把它读成『这个域没鉴权也没写进去』或『鉴权没问题』都是说谎
+BLOCKED breadth:/api/v1/ledger-penetration:no_ui_entry —— /api/v1/ledger-penetration：无 UI 入口（S 类）—— 活的 openapi 里有这一域，前端调用清单（src 派生）里没有它 → 第三查没有对象，**不判产品失败**
+        $ .venv/Scripts/python.exe -X utf8 scripts/run_human_journey.py --json > .superpowers/tmp/hush-full.json
+        ↳ spec §12.1：这些域的补页是排在 HUSH 之后的独立子项目，不算本轮验收项
+        ↳ 这一行计入输出（spec §6.3 原话：禁止『其余通过』）
+FAIL    breadth:/api/v1/masking:read —— GET /api/v1/masking/rules 带合法 token 却拿 HTTP 429（§6.1 要 2xx）。它的拒绝形状：可读拒绝 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/masking/rules （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.1 要的是 2xx，这一行按它仍然是 FAIL。归因写进**判词**而不是只写 hint，是因为 `--json` 的读者过去只看到『带合法 token 却拿 HTTP 429』这一半，把 16 行同因读成 16 个端点的病
+BLOCKED breadth:/api/v1/masking:unauth_write —— POST /api/v1/masking/detect 不带鉴权拿到 HTTP 429：既不是 401/403（被鉴权拦下），也不是 2xx（真写进去了） —— 这一查没有可判的形状，不判产品（被别的栅栏拦下不等于鉴权没问题） —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ POST {base}/api/v1/masking/detect （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+        ↳ 档位不动：§6.2 要的是 401/403，这一行按它仍然是 BLOCKED。限流挡住的是**这一次点击**，不是这个域的鉴权形状 —— 把它读成『这个域没鉴权也没写进去』或『鉴权没问题』都是说谎
+PASS    breadth:/api/v1/masking:ui_source —— GET /api/v1/masking/rules → HTTP 429：不 500（§6.3 的唯一判据；真状态码在此，不是『通过』的夸奖）；这一行的 PASS **只**等于『不 500』：这一查没看到该页面在真实数据下的读数（429 = 被限流闸挡在门外），也就是『没跑到那个形状』而不是『跑到了且没问题』 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/masking/rules （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.3 就一条判据，这一行没给它加戏、也没替它减档 —— 这里说的是 PASS 说到哪为止 —— `breadth_summary` 的『第三查看到真实数据=N 行』按判词里那个真状态码数
+        ↳ 同一域里前端还调了这些，openapi 里没有对应 GET：前端调 /api/v1/masking/apply，活的 openapi 里**没有这一条路径**（GET 与任何别的方法都没有） —— 缺陷线索（不许静默丢弃）；/api/v1/masking/rules/${id} 是带变量的模板路径：按静态前缀归到 /api/v1/masking（不判产品，也**没丢**）
+FAIL    breadth:/api/v1/projects:read —— GET /api/v1/projects/ 带合法 token 却拿 HTTP 429（§6.1 要 2xx）。它的拒绝形状：可读拒绝 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/projects/ （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.1 要的是 2xx，这一行按它仍然是 FAIL。归因写进**判词**而不是只写 hint，是因为 `--json` 的读者过去只看到『带合法 token 却拿 HTTP 429』这一半，把 16 行同因读成 16 个端点的病
+BLOCKED breadth:/api/v1/projects:unauth_write —— POST /api/v1/projects/ 不带鉴权拿到 HTTP 429：既不是 401/403（被鉴权拦下），也不是 2xx（真写进去了） —— 这一查没有可判的形状，不判产品（被别的栅栏拦下不等于鉴权没问题） —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ POST {base}/api/v1/projects/ （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+        ↳ 档位不动：§6.2 要的是 401/403，这一行按它仍然是 BLOCKED。限流挡住的是**这一次点击**，不是这个域的鉴权形状 —— 把它读成『这个域没鉴权也没写进去』或『鉴权没问题』都是说谎
+PASS    breadth:/api/v1/projects:ui_source —— GET /api/v1/projects/stats → HTTP 429：不 500（§6.3 的唯一判据；真状态码在此，不是『通过』的夸奖）；这一行的 PASS **只**等于『不 500』：这一查没看到该页面在真实数据下的读数（429 = 被限流闸挡在门外），也就是『没跑到那个形状』而不是『跑到了且没问题』 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/projects/stats （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.3 就一条判据，这一行没给它加戏、也没替它减档 —— 这里说的是 PASS 说到哪为止 —— `breadth_summary` 的『第三查看到真实数据=N 行』按判词里那个真状态码数
+        ↳ 同一域里前端还调了这些，openapi 里没有对应 GET：/api/v1/projects/${id} 是带变量的模板路径：按静态前缀归到 /api/v1/projects（不判产品，也**没丢**）；/api/v1/projects/${projectId}/evidences 是带变量的模板路径：按静态前缀归到 /api/v1/projects（不判产品，也**没丢**）；/api/v1/projects/${projectId}/sync 是带变量的模板路径：按静态前缀归到 /api/v1/projects（不判产品，也**没丢**）；/api/v1/projects/${projectId}/sync-logs 是带变量的模板路径：按静态前缀归到 /api/v1/projects（不判产品，也**没丢**）；/api/v1/projects/evidence/${evidenceId}/confirm 是带变量的模板路径：按静态前缀归到 /api/v1/projects（不判产品，也**没丢**）；/api/v1/projects/evidence/${evidenceId}/reject 是带变量的模板路径：按静态前缀归到 /api/v1/projects（不判产品，也**没丢**）；/api/v1/projects/evidence/${evidenceId}/review 是带变量的模板路径：按静态前缀归到 /api/v1/projects（不判产品，也**没丢**）；前端调 /api/v1/projects/evidence/ai-generate，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**；/api/v1/projects/evidences/${id} 是带变量的模板路径：按静态前缀归到 /api/v1/projects（不判产品，也**没丢**）；/api/v1/projects/evidences/${id}/ai-assist 是带变量的模板路径：按静态前缀归到 /api/v1/projects（不判产品，也**没丢**）；/api/v1/projects/evidences/${id}/legal-provisions 是带变量的模板路径：按静态前缀归到 /api/v1/projects（不判产品，也**没丢**）
+FAIL    breadth:/api/v1/reports:read —— GET /api/v1/reports/ 带合法 token 却拿 HTTP 429（§6.1 要 2xx）。它的拒绝形状：可读拒绝 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/reports/ （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.1 要的是 2xx，这一行按它仍然是 FAIL。归因写进**判词**而不是只写 hint，是因为 `--json` 的读者过去只看到『带合法 token 却拿 HTTP 429』这一半，把 16 行同因读成 16 个端点的病
+BLOCKED breadth:/api/v1/reports:unauth_write —— POST /api/v1/reports/ 不带鉴权拿到 HTTP 429：既不是 401/403（被鉴权拦下），也不是 2xx（真写进去了） —— 这一查没有可判的形状，不判产品（被别的栅栏拦下不等于鉴权没问题） —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ POST {base}/api/v1/reports/ （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+        ↳ 档位不动：§6.2 要的是 401/403，这一行按它仍然是 BLOCKED。限流挡住的是**这一次点击**，不是这个域的鉴权形状 —— 把它读成『这个域没鉴权也没写进去』或『鉴权没问题』都是说谎
+BLOCKED breadth:/api/v1/reports:no_ui_entry —— /api/v1/reports：无 UI 入口（S 类）—— 活的 openapi 里有这一域，前端调用清单（src 派生）里没有它 → 第三查没有对象，**不判产品失败**
+        $ .venv/Scripts/python.exe -X utf8 scripts/run_human_journey.py --json > .superpowers/tmp/hush-full.json
+        ↳ spec §12.1：这些域的补页是排在 HUSH 之后的独立子项目，不算本轮验收项
+        ↳ 这一行计入输出（spec §6.3 原话：禁止『其余通过』）
+FAIL    breadth:/api/v1/rules:read —— GET /api/v1/rules/ 带合法 token 却拿 HTTP 429（§6.1 要 2xx）。它的拒绝形状：可读拒绝 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/rules/ （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.1 要的是 2xx，这一行按它仍然是 FAIL。归因写进**判词**而不是只写 hint，是因为 `--json` 的读者过去只看到『带合法 token 却拿 HTTP 429』这一半，把 16 行同因读成 16 个端点的病
+BLOCKED breadth:/api/v1/rules:unauth_write —— POST /api/v1/rules/match 不带鉴权拿到 HTTP 429：既不是 401/403（被鉴权拦下），也不是 2xx（真写进去了） —— 这一查没有可判的形状，不判产品（被别的栅栏拦下不等于鉴权没问题） —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ POST {base}/api/v1/rules/match （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+        ↳ 档位不动：§6.2 要的是 401/403，这一行按它仍然是 BLOCKED。限流挡住的是**这一次点击**，不是这个域的鉴权形状 —— 把它读成『这个域没鉴权也没写进去』或『鉴权没问题』都是说谎
+PASS    breadth:/api/v1/rules:ui_source —— GET /api/v1/rules/stats → HTTP 429：不 500（§6.3 的唯一判据；真状态码在此，不是『通过』的夸奖）；这一行的 PASS **只**等于『不 500』：这一查没看到该页面在真实数据下的读数（429 = 被限流闸挡在门外），也就是『没跑到那个形状』而不是『跑到了且没问题』 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/rules/stats （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.3 就一条判据，这一行没给它加戏、也没替它减档 —— 这里说的是 PASS 说到哪为止 —— `breadth_summary` 的『第三查看到真实数据=N 行』按判词里那个真状态码数
+        ↳ 同一域里前端还调了这些，openapi 里没有对应 GET：前端调 /api/v1/rules/match，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**
+FAIL    breadth:/api/v1/sampling:read —— GET /api/v1/sampling/methods 带合法 token 却拿 HTTP 429（§6.1 要 2xx）。它的拒绝形状：可读拒绝 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/sampling/methods （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.1 要的是 2xx，这一行按它仍然是 FAIL。归因写进**判词**而不是只写 hint，是因为 `--json` 的读者过去只看到『带合法 token 却拿 HTTP 429』这一半，把 16 行同因读成 16 个端点的病
+BLOCKED breadth:/api/v1/sampling:unauth_write —— POST /api/v1/sampling/monetary 不带鉴权拿到 HTTP 429：既不是 401/403（被鉴权拦下），也不是 2xx（真写进去了） —— 这一查没有可判的形状，不判产品（被别的栅栏拦下不等于鉴权没问题） —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ POST {base}/api/v1/sampling/monetary （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+        ↳ 档位不动：§6.2 要的是 401/403，这一行按它仍然是 BLOCKED。限流挡住的是**这一次点击**，不是这个域的鉴权形状 —— 把它读成『这个域没鉴权也没写进去』或『鉴权没问题』都是说谎
+PASS    breadth:/api/v1/sampling:ui_source —— GET /api/v1/sampling/methods → HTTP 429：不 500（§6.3 的唯一判据；真状态码在此，不是『通过』的夸奖）；这一行的 PASS **只**等于『不 500』：这一查没看到该页面在真实数据下的读数（429 = 被限流闸挡在门外），也就是『没跑到那个形状』而不是『跑到了且没问题』 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/sampling/methods （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.3 就一条判据，这一行没给它加戏、也没替它减档 —— 这里说的是 PASS 说到哪为止 —— `breadth_summary` 的『第三查看到真实数据=N 行』按判词里那个真状态码数
+        ↳ 同一域里前端还调了这些，openapi 里没有对应 GET：前端调 /api/v1/sampling/tasks，活的 openapi 里**没有这一条路径**（GET 与任何别的方法都没有） —— 缺陷线索（不许静默丢弃）；/api/v1/sampling/tasks/${id} 是带变量的模板路径：按静态前缀归到 /api/v1/sampling（不判产品，也**没丢**）；/api/v1/sampling/tasks/${id}/results 是带变量的模板路径：按静态前缀归到 /api/v1/sampling（不判产品，也**没丢**）
+FAIL    breadth:/api/v1/settings:read —— GET /api/v1/settings/notifications 带合法 token 却拿 HTTP 429（§6.1 要 2xx）。它的拒绝形状：可读拒绝 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/settings/notifications （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.1 要的是 2xx，这一行按它仍然是 FAIL。归因写进**判词**而不是只写 hint，是因为 `--json` 的读者过去只看到『带合法 token 却拿 HTTP 429』这一半，把 16 行同因读成 16 个端点的病
+BLOCKED breadth:/api/v1/settings:unauth_write —— PUT /api/v1/settings/notifications 不带鉴权拿到 HTTP 429：既不是 401/403（被鉴权拦下），也不是 2xx（真写进去了） —— 这一查没有可判的形状，不判产品（被别的栅栏拦下不等于鉴权没问题） —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ PUT {base}/api/v1/settings/notifications （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+        ↳ 档位不动：§6.2 要的是 401/403，这一行按它仍然是 BLOCKED。限流挡住的是**这一次点击**，不是这个域的鉴权形状 —— 把它读成『这个域没鉴权也没写进去』或『鉴权没问题』都是说谎
+BLOCKED breadth:/api/v1/settings:no_ui_entry —— /api/v1/settings：无 UI 入口（S 类）—— 活的 openapi 里有这一域，前端调用清单（src 派生）里没有它 → 第三查没有对象，**不判产品失败**
+        $ .venv/Scripts/python.exe -X utf8 scripts/run_human_journey.py --json > .superpowers/tmp/hush-full.json
+        ↳ spec §12.1：这些域的补页是排在 HUSH 之后的独立子项目，不算本轮验收项
+        ↳ 这一行计入输出（spec §6.3 原话：禁止『其余通过』）
+FAIL    breadth:/api/v1/skills:read —— GET /api/v1/skills/ 带合法 token 却拿 HTTP 429（§6.1 要 2xx）。它的拒绝形状：可读拒绝 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/skills/ （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.1 要的是 2xx，这一行按它仍然是 FAIL。归因写进**判词**而不是只写 hint，是因为 `--json` 的读者过去只看到『带合法 token 却拿 HTTP 429』这一半，把 16 行同因读成 16 个端点的病
+BLOCKED breadth:/api/v1/skills:unauth_write —— POST /api/v1/skills/trigger 不带鉴权拿到 HTTP 429：既不是 401/403（被鉴权拦下），也不是 2xx（真写进去了） —— 这一查没有可判的形状，不判产品（被别的栅栏拦下不等于鉴权没问题） —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ POST {base}/api/v1/skills/trigger （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+        ↳ 档位不动：§6.2 要的是 401/403，这一行按它仍然是 BLOCKED。限流挡住的是**这一次点击**，不是这个域的鉴权形状 —— 把它读成『这个域没鉴权也没写进去』或『鉴权没问题』都是说谎
+BLOCKED breadth:/api/v1/skills:no_ui_entry —— /api/v1/skills：无 UI 入口（S 类）—— 活的 openapi 里有这一域，前端调用清单（src 派生）里没有它 → 第三查没有对象，**不判产品失败**
+        $ .venv/Scripts/python.exe -X utf8 scripts/run_human_journey.py --json > .superpowers/tmp/hush-full.json
+        ↳ spec §12.1：这些域的补页是排在 HUSH 之后的独立子项目，不算本轮验收项
+        ↳ 这一行计入输出（spec §6.3 原话：禁止『其余通过』）
+FAIL    breadth:/api/v1/state:read —— GET /api/v1/state/current 带合法 token 却拿 HTTP 429（§6.1 要 2xx）。它的拒绝形状：可读拒绝 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/state/current （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.1 要的是 2xx，这一行按它仍然是 FAIL。归因写进**判词**而不是只写 hint，是因为 `--json` 的读者过去只看到『带合法 token 却拿 HTTP 429』这一半，把 16 行同因读成 16 个端点的病
+BLOCKED breadth:/api/v1/state:unauth_write —— POST /api/v1/state/sync 不带鉴权拿到 HTTP 429：既不是 401/403（被鉴权拦下），也不是 2xx（真写进去了） —— 这一查没有可判的形状，不判产品（被别的栅栏拦下不等于鉴权没问题） —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ POST {base}/api/v1/state/sync （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+        ↳ 档位不动：§6.2 要的是 401/403，这一行按它仍然是 BLOCKED。限流挡住的是**这一次点击**，不是这个域的鉴权形状 —— 把它读成『这个域没鉴权也没写进去』或『鉴权没问题』都是说谎
+PASS    breadth:/api/v1/state:ui_source —— GET /api/v1/state/current → HTTP 429：不 500（§6.3 的唯一判据；真状态码在此，不是『通过』的夸奖）；这一行的 PASS **只**等于『不 500』：这一查没看到该页面在真实数据下的读数（429 = 被限流闸挡在门外），也就是『没跑到那个形状』而不是『跑到了且没问题』 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/state/current （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.3 就一条判据，这一行没给它加戏、也没替它减档 —— 这里说的是 PASS 说到哪为止 —— `breadth_summary` 的『第三查看到真实数据=N 行』按判词里那个真状态码数
+        ↳ 同一域里前端还调了这些，openapi 里没有对应 GET：前端调 /api/v1/state/history，活的 openapi 里**没有这一条路径**（GET 与任何别的方法都没有） —— 缺陷线索（不许静默丢弃）；前端调 /api/v1/state/save，活的 openapi 里**没有这一条路径**（GET 与任何别的方法都没有） —— 缺陷线索（不许静默丢弃）
+FAIL    breadth:/api/v1/survey:read —— GET /api/v1/survey/nps 带合法 token 却拿 HTTP 429（§6.1 要 2xx）。它的拒绝形状：可读拒绝 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/survey/nps （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.1 要的是 2xx，这一行按它仍然是 FAIL。归因写进**判词**而不是只写 hint，是因为 `--json` 的读者过去只看到『带合法 token 却拿 HTTP 429』这一半，把 16 行同因读成 16 个端点的病
+BLOCKED breadth:/api/v1/survey:unauth_write —— POST /api/v1/survey/nps 不带鉴权拿到 HTTP 429：既不是 401/403（被鉴权拦下），也不是 2xx（真写进去了） —— 这一查没有可判的形状，不判产品（被别的栅栏拦下不等于鉴权没问题） —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ POST {base}/api/v1/survey/nps （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+        ↳ 档位不动：§6.2 要的是 401/403，这一行按它仍然是 BLOCKED。限流挡住的是**这一次点击**，不是这个域的鉴权形状 —— 把它读成『这个域没鉴权也没写进去』或『鉴权没问题』都是说谎
+PASS    breadth:/api/v1/survey:ui_source —— GET /api/v1/survey/nps → HTTP 429：不 500（§6.3 的唯一判据；真状态码在此，不是『通过』的夸奖）；这一行的 PASS **只**等于『不 500』：这一查没看到该页面在真实数据下的读数（429 = 被限流闸挡在门外），也就是『没跑到那个形状』而不是『跑到了且没问题』 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/survey/nps （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.3 就一条判据，这一行没给它加戏、也没替它减档 —— 这里说的是 PASS 说到哪为止 —— `breadth_summary` 的『第三查看到真实数据=N 行』按判词里那个真状态码数
+FAIL    breadth:/api/v1/system:read —— GET /api/v1/system/config 带合法 token 却拿 HTTP 429（§6.1 要 2xx）。它的拒绝形状：可读拒绝 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/system/config （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.1 要的是 2xx，这一行按它仍然是 FAIL。归因写进**判词**而不是只写 hint，是因为 `--json` 的读者过去只看到『带合法 token 却拿 HTTP 429』这一半，把 16 行同因读成 16 个端点的病
+BLOCKED breadth:/api/v1/system:unauth_write —— /api/v1/system 没有『无路径参数』的写候选（POST/PUT/PATCH/DELETE 里含路径参数的不算，那要先凑出一个真 id 才点得动）—— 查2 无从点起
+        $ .venv/Scripts/python.exe -X utf8 scripts/run_human_journey.py --json > .superpowers/tmp/hush-full.json
+BLOCKED breadth:/api/v1/system:no_ui_entry —— /api/v1/system：无 UI 入口（S 类）—— 活的 openapi 里有这一域，前端调用清单（src 派生）里没有它 → 第三查没有对象，**不判产品失败**
+        $ .venv/Scripts/python.exe -X utf8 scripts/run_human_journey.py --json > .superpowers/tmp/hush-full.json
+        ↳ spec §12.1：这些域的补页是排在 HUSH 之后的独立子项目，不算本轮验收项
+        ↳ 这一行计入输出（spec §6.3 原话：禁止『其余通过』）
+FAIL    breadth:/api/v1/workpapers:read —— GET /api/v1/workpapers/ 带合法 token 却拿 HTTP 429（§6.1 要 2xx）。它的拒绝形状：可读拒绝 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/workpapers/ （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.1 要的是 2xx，这一行按它仍然是 FAIL。归因写进**判词**而不是只写 hint，是因为 `--json` 的读者过去只看到『带合法 token 却拿 HTTP 429』这一半，把 16 行同因读成 16 个端点的病
+BLOCKED breadth:/api/v1/workpapers:unauth_write —— POST /api/v1/workpapers/ 不带鉴权拿到 HTTP 429：既不是 401/403（被鉴权拦下），也不是 2xx（真写进去了） —— 这一查没有可判的形状，不判产品（被别的栅栏拦下不等于鉴权没问题） —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ POST {base}/api/v1/workpapers/ （**不带** Authorization，body 给空对象 —— 这就是查2 要点的那一下）
+        ↳ 档位不动：§6.2 要的是 401/403，这一行按它仍然是 BLOCKED。限流挡住的是**这一次点击**，不是这个域的鉴权形状 —— 把它读成『这个域没鉴权也没写进去』或『鉴权没问题』都是说谎
+PASS    breadth:/api/v1/workpapers:ui_source —— GET /api/v1/workpapers/ → HTTP 429：不 500（§6.3 的唯一判据；真状态码在此，不是『通过』的夸奖）；这一行的 PASS **只**等于『不 500』：这一查没看到该页面在真实数据下的读数（429 = 被限流闸挡在门外），也就是『没跑到那个形状』而不是『跑到了且没问题』 —— 这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值， 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）
+        $ GET {base}/api/v1/workpapers/ （带 admin token：-H 'Authorization: Bearer <token>'）
+        ↳ 档位不动：§6.3 就一条判据，这一行没给它加戏、也没替它减档 —— 这里说的是 PASS 说到哪为止 —— `breadth_summary` 的『第三查看到真实数据=N 行』按判词里那个真状态码数
+        ↳ 同一域里前端还调了这些，openapi 里没有对应 GET：前端调 /api/v1/workpapers，活的 openapi 里**没有这一条路径**（GET 与任何别的方法都没有） —— 缺陷线索（不许静默丢弃）；/api/v1/workpapers/${id} 是带变量的模板路径：按静态前缀归到 /api/v1/workpapers（不判产品，也**没丢**）；/api/v1/workpapers/${id}/approve 是带变量的模板路径：按静态前缀归到 /api/v1/workpapers（不判产品，也**没丢**）；/api/v1/workpapers/${id}/evidences 是带变量的模板路径：按静态前缀归到 /api/v1/workpapers（不判产品，也**没丢**）；/api/v1/workpapers/${id}/export 是带变量的模板路径：按静态前缀归到 /api/v1/workpapers（不判产品，也**没丢**）；/api/v1/workpapers/${id}/submit 是带变量的模板路径：按静态前缀归到 /api/v1/workpapers（不判产品，也**没丢**）；前端调 /api/v1/workpapers/generate-from-forensics，活的 openapi 里有这一条路径、声明的方法只有 POST、没有 GET —— 前端就是按 POST 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**
+FAIL    breadth_summary —— 84 行 / 28 个域：PASS=29 FAIL=23 BLOCKED=32；按查次数 = read=28 unauth_write=28 ui_source=19 no_ui_entry=9 skipped-no-free-route=0；覆盖率（上面那些是 plan 侧行数，不是真点到产品的行数；这一串按产品答没答话分档，四档相加=84 行）：真拿到产品读数(2xx)=17 行、被每 IP 限流闸决定(429)=40 行、其它状态码=10 行、一行请求都没发=17 行；第三查看到真实数据=7 行（:ui_source 共 19 行）；同因族（按成因数，与上面那一串重叠）：由巡检选点规则造成=6 行；用时 4.9s（预算 20 分钟） —— 上面 PASS/FAIL/BLOCKED 是**档位**，不是覆盖率：同一个限流闸在查1 推 FAIL、查3 推 PASS、查2 推 BLOCKED，所以 PASS=29 读不成『29 件事验证过』，FAIL=23 也读不成『23 个产品缺陷』（同因族见上面那一串数）
+        $ .venv/Scripts/python.exe -X utf8 scripts/run_human_journey.py --json > .superpowers/tmp/hush-full.json
+PASS    teardown_clean —— shutdown 拿到的那个直接 child pid=23980 已离场（rc=1）
+PASS    teardown_scratch_removed —— hush-20261023-064344 已删除（`remove_scratch_dir` 本轮只被调用一次，R-H6）
+PASS    teardown_no_repo_writes —— git 面没多出行，且原件库家族 3 项指纹纹丝不动（I-6 的两面证据都取到了）
+PASS    check_ledger_complete(项数不许变少) —— 期望 103 项（从输入派生）；实发 103 项
+
+小计: PASS=42 FAIL=30 BLOCKED=32（用时 11.7s；总预算 30 分钟只是对照，真按时间停下来的是 journey 6 分钟与 breadth 20 分钟这两道闸）
+结论: 有 FAIL —— 见上，逐条有名有姓。
+rc=1

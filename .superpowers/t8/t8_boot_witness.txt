@@ -1,0 +1,22 @@
+口令形状: 长度=21（值不打印，R-H1）
+原件库指纹（运行前）: 3 项
+argv      : D:\工作\audit\.venv\Scripts\python.exe -X utf8 -m uvicorn app.main:app --host 127.0.0.1 --port 2897 --workers 1 --log-level warning
+base_url  : http://127.0.0.1:2897
+副本库    : <repo>\.superpowers\tmp\hush-t8-doc-20261023-064856\hush-audit.db
+/api/_health_ping -> HTTP 200 body='{"status":"ok"}'
+/readyz -> HTTP 200 body='{"status":"ready","dependencies":{"database":{"name":"database","status":"ok","detail":{"status":"connected"}},"cache":{"name":"cache","status":"ok","detail":{"status":"healthy","items":0,"max_size":1000,"approx_bytes":0,"sweep_running":false}},"vector_store":{"name":"vector_store","status":"ok","healthy":false},"llm":{"name":"llm","status":"ok","available":true,"provider":"mock"}}}'
+login(admin, 一次性 env 口令) -> HTTP 200 token_present=True keys=['access_token', 'mfa_required', 'refresh_token', 'token_type', 'user']
+auth/me -> HTTP 200 body='{"code":0,"message":"success","data":{"id":"eadab487-6733-46d1-9081-8902f7ee4b48","username":"admin","email":"admin@audit.local","role":"admin","is_active":true,"mfa_enabled":false,"last_login":"2026-'
+服务端日志尾部：
+2026-10-23 06:49:00,622 [INFO] workflow.engine [-]: 从数据库恢复 4 个活跃工作流实例
+2026-10-23 06:49:00,622 [INFO] audit [-]: 服务就绪 - 端口: 2897 | 环境: development | 调试: False
+2026-10-23 06:49:01,058 [INFO] audit.request [94c047bf-8a2b-445b-b1a7-1cb232d44705]: method=GET path=/api/_health_ping status=200 duration_ms=0.60 request_id=94c047bf-8a2b-445b-b1a7-1cb232d44705 db_queries=0
+2026-10-23 06:49:01,068 [INFO] audit.request [a5d721f0-b931-4b51-af51-8e01510c9436]: method=GET path=/api/_health_ping status=200 duration_ms=0.50 request_id=a5d721f0-b931-4b51-af51-8e01510c9436 db_queries=0
+2026-10-23 06:49:01,080 [INFO] audit.request [254b6f41-233c-48d7-ba6e-45dbd37c5938]: method=GET path=/readyz status=200 duration_ms=2.68 request_id=254b6f41-233c-48d7-ba6e-45dbd37c5938 db_queries=0
+2026-10-23 06:49:01,274 [INFO] audit.auth [daa6e317-05fb-40a2-8a27-9faa9fb9dd16]: 登录成功: username=admin role=admin ip=127.0.0.1
+2026-10-23 06:49:01,287 [INFO] audit.request [daa6e317-05fb-40a2-8a27-9faa9fb9dd16]: method=POST path=/api/v1/auth/login status=200 duration_ms=197.35 request_id=daa6e317-05fb-40a2-8a27-9faa9fb9dd16 db_queries=0
+2026-10-23 06:49:01,326 [INFO] audit.request [28ae2aae-ef57-4652-8730-1dd85da48ecb]: method=GET path=/api/v1/auth/me status=200 duration_ms=3.22 request_id=28ae2aae-ef57-4652-8730-1dd85da48ecb db_queries=0
+原件库指纹（运行后）: 一致，无漂移
+md5(原件) = 2bc291a60a9436c7da458c34fe4b7a7b
+端口 2897 拆场后监听 PID: []（None = 读不到，不等于没人监听）
+rc=0

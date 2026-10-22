@@ -1,0 +1,19 @@
+[WARNING] Unstaged files detected.
+[INFO] Stashing unstaged files to C:\Users\admin\.cache\pre-commit\patch1792708911-22164.
+ruff (legacy alias)......................................................Passed
+fix end of files.........................................................Failed
+- hook id: end-of-file-fixer
+- exit code: 1
+- files were modified by this hook
+
+Fixing .env.example
+
+trim trailing whitespace.................................................Passed
+check yaml...........................................(no files to check)Skipped
+check json...........................................(no files to check)Skipped
+check toml...........................................(no files to check)Skipped
+detect private key.......................................................Passed
+check for added large files..............................................Passed
+bandit...............................................(no files to check)Skipped
+[INFO] Restored changes from C:\Users\admin\.cache\pre-commit\patch1792708911-22164.
+commit_rc=1

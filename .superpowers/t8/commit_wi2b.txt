@@ -1,0 +1,31 @@
+[WARNING] Unstaged files detected.
+[INFO] Stashing unstaged files to C:\Users\admin\.cache\pre-commit\patch1792708936-36648.
+ruff (legacy alias)......................................................Passed
+fix end of files.........................................................Passed
+trim trailing whitespace.................................................Passed
+check yaml...........................................(no files to check)Skipped
+check json...........................................(no files to check)Skipped
+check toml...........................................(no files to check)Skipped
+detect private key.......................................................Passed
+check for added large files..............................................Passed
+bandit...............................................(no files to check)Skipped
+[INFO] Restored changes from C:\Users\admin\.cache\pre-commit\patch1792708936-36648.
+[main a7dde0f] fix(hush): Task 8 WI-2 —— .env.example 照抄得起来了（R-H33），并给它配了三颗牙
+ 18 files changed, 703 insertions(+), 4 deletions(-)
+ create mode 100644 .superpowers/t8/apply_wi2_env.py
+ create mode 100644 .superpowers/t8/msg_wi1.txt
+ create mode 100644 .superpowers/t8/msg_wi2.txt
+ create mode 100644 .superpowers/t8/mut_10.txt
+ create mode 100644 .superpowers/t8/mut_11.txt
+ create mode 100644 .superpowers/t8/mut_12.txt
+ create mode 100644 .superpowers/t8/mut_7.txt
+ create mode 100644 .superpowers/t8/mut_8.txt
+ create mode 100644 .superpowers/t8/mut_9.txt
+ create mode 100644 .superpowers/t8/mut_wi2_driver.txt
+ create mode 100644 .superpowers/t8/mut_wi2_summary.txt
+ create mode 100644 .superpowers/t8/mutate_wi2.py
+ create mode 100644 .superpowers/t8/t8_gate_wi2.txt
+ create mode 100644 .superpowers/t8/t8_ruff_wi2.txt
+ create mode 100644 .superpowers/t8/t8_wi2_green.txt
+ create mode 100644 .superpowers/t8/t8_wi2_red.txt
+commit_rc=0
