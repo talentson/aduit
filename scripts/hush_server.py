@@ -18,17 +18,22 @@
     并把残留文件名逐个列进异常文本（M-5）。
 
 如实的边界（不是绿灯，是登记）：
-  * `shutdown` 只收割**直接子进程**（terminate → kill），不做进程树收割。实测（修复轮 1 探针 #3/#4/#6，
-    脚本在 `.superpowers/tmp/hushfix1/`）：
-      - 人工造的"父 → 孙"里，父被 terminate 之后**孙仍在 LISTENING** —— 所以"树"不是 shutdown 能给的保证；
-      - 真起来的 uvicorn(`--workers 1`) **确实有两层进程**：`.venv/Scripts/python.exe`（uv 的重定向器，
-        就是 `handle.proc.pid`）→ 真解释器 `cpython-3.12`，而**监听套接字在孩子手上**（netstat 实测归属）。
-        terminate 重定向器之后真解释器也退了、端口也关了（连测两次都这样）—— 但那是重定向器把孩子
-        放进 job object 的性质，不是 `shutdown` 做的动作。换一种没有 job object 的解释器形状，
-        这里就会留下一个连着副本库的活服务。
-      - 主轮报告"workers 1 时 uvicorn 不另起 worker 子进程"这句已被探针 #6 推翻。
-    所以拆场的判据断的是**可观测后果**（拆场后端口没人接、副本文件被放开所以 scratch 删得掉），
-    不是"树被收割"这件事；哪天要放开 workers，得先补真正的树收割（Task 8 的启动口径要注意）。
+  * `shutdown` 从 Task 7（R-H29）起做三件事，顺序是刻意的：
+      1. **趁直接 child 还活着**把后代 PID 登记下来（`descendant_pids`）—— 父一死，进程表里
+         那条父子关系就再也查不回来，所以这一步没有第二次机会；
+      2. 直接 child 按原路 terminate → kill；随后对登记到的后代各发一次终止信号；
+      3. **复核端口**：`port_listener_pids(handle.port)` 在窗口内仍是非空 → 抛
+         `ServerLifecycleError` 并把 PID 与子孙清单一起写进异常文本。
+    实测根据（修复轮 1 探针 #3/#4/#6，脚本在 `.superpowers/tmp/hushfix1/`）：真起来的
+      uvicorn(`--workers 1`) **确实有两层进程** —— `.venv/Scripts/python.exe`（uv 的重定向器，
+      就是 `handle.proc.pid`）→ 真解释器 `cpython-3.12`，而**监听套接字在孩子手上**（netstat 实测归属）；
+      人工造的"父 → 孙"里，父被 terminate 之后**孙仍在 LISTENING**。今天真服务拆得干净靠的是
+      重定向器的 job object，不是 `shutdown` 的动作 —— 所以这里把"孩子没了"与"端口空了"分成
+      两个断言，后者由 netstat 现场核，不以前者自称。
+    主轮报告"workers 1 时 uvicorn 不另起 worker 子进程"这句已被探针 #6 推翻。
+    口径限制（照实说）：`process_table()` 的 PowerShell 那一支只在本机 Windows 实测过，
+    POSIX 的 `ps` 那一支是照形状写的**未实测**分支；`port_listener_pids` 取不到时返回 None，
+    调用方一律按"未验证"处理，不许读成"没人监听"。
   * `worktree_snapshot` 只看 `git status --porcelain`，因此**看不见 gitignored 的写动作**。
     App 每次启动都会刷新 `data/.startup_report`（`app/core/startup.py:29`，实测 mtime 推进），
     而该文件被 `.gitignore` 屏蔽 —— 所以"git status 为空"只等于"tracked 没动"，不等于"没写脏"。
@@ -41,7 +46,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import os
+import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -182,6 +189,92 @@ def pick_free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return int(sock.getsockname()[1])
+
+
+def port_listener_pids(port: int) -> list[str] | None:
+    """谁在 LISTENING 这个端口：netstat 那些行的 PID 列（字符串原样带出，不去重不改写）。
+
+    三态是刻意的（R-H29 的"改坏必红"要能落在观察面上）：
+      * `[]`  = 现场量到了"确实没人监听"；
+      * `[..]`= 有人监听，PID 逐个点名（错误信息里要能直接拿去 tasklist 查）；
+      * `None`= **这台机器上量不到**（netstat 不可用/超时/输出解析不了）。
+        调用方不许把 None 当 []：那正是本仓已经抓过六次的"印自己没量过的话"那一族。
+    """
+    try:
+        proc = subprocess.run(
+            ["netstat", "-ano"], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=20,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    pattern = re.compile(rf"^\s*TCP\s+\S+:{port}\s+\S+\s+LISTENING\s+(\S+)", re.MULTILINE | re.IGNORECASE)
+    return [m.group(1) for m in pattern.finditer(proc.stdout)]
+
+
+def process_table() -> dict[str, str] | None:
+    """全量 (pid → ppid) 表。量不到返回 **None**（不是空表）—— 空表会把"谁都查不到"
+    读成"这进程没有后代"，那是假绿（与 `port_listener_pids` 同一个三态口径）。
+
+    口径只在本机 Windows 上实测过（PowerShell 的 `Get-CimInstance Win32_Process`，2026-10-23）；
+    POSIX 走 `ps -eo pid=,ppid=` 那一支是照形状写的**未实测**分支。
+    """
+    if os.name == "nt":
+        cmd = ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+               "Get-CimInstance Win32_Process | ForEach-Object { '{0}|{1}' -f $_.ProcessId, $_.ParentProcessId }"]
+    else:
+        cmd = ["ps", "-eo", "pid=,ppid="]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    table: dict[str, str] = {}
+    for line in proc.stdout.splitlines():
+        parts = line.replace("|", " ").split()
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+            table[parts[0]] = parts[1]
+    return table or None
+
+
+def descendant_pids(pid: int) -> list[str] | None:
+    """`pid` 的**全部**后代（广度优先，带环路保护）。None = 表取不到，未验证。
+
+    R-H7/R-H29 的根据：真起来的 uvicorn 在本机是两层进程 —— `.venv/Scripts/python.exe`
+    是 uv 的重定向器（`handle.proc.pid`），监听套接字在它生出来的**真解释器**手上。
+    要"拆干净"就得在孩子还活着的时候先把孙子登记下来：孩子一死，进程表里那条父子关系就查不回来了。
+    """
+    table = process_table()
+    if table is None:
+        return None
+    out: list[str] = []
+    queue = [str(pid)]
+    seen = {queue[0]}
+    while queue:
+        parent = queue.pop(0)
+        for child, ppid in table.items():
+            if ppid == parent and child not in seen:
+                seen.add(child)
+                out.append(child)
+                queue.append(child)
+    return out
+
+
+def _terminate_pid(pid: str) -> bool:
+    """尽力终止一个**我们自己登记过**的 pid；成功发出信号返回 True。
+
+    Windows 上 `os.kill` 对非 CTRL_* 信号就是 OpenProcess+TerminateProcess（硬杀，没有优雅期），
+    POSIX 上是 SIGTERM。这里要的是"别留下一个连着副本库的活服务"，不是"给它写完 last call"；
+    真正的保证由调用方的 `port_listener_pids()` 复核给出，不靠这一句自称。
+    """
+    try:
+        os.kill(int(pid), signal.SIGTERM)
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 def make_scratch_db(scratch_dir: Path, *, source: Path = DEV_DB) -> Path:
@@ -378,16 +471,24 @@ def _tail(path: Path, lines: int = 12) -> str:
     return "\n".join(text[-lines:]) if text else "(空日志)"
 
 
-def shutdown(handle: ServerHandle, grace_s: float = 20.0) -> None:
-    """终止 → 超时 kill。必须留下"进程确实没了"的证据。
+def shutdown(handle: ServerHandle, grace_s: float = 20.0, *, harvest_tree: bool = True) -> None:
+    """终止 → 超时 kill → **收割后代** → 复核端口真的没人听了。
 
     I-4：两处 `wait()` 都要包。以前只包了 terminate 那一次，kill 之后的第二次
     直接逃逸裸 `subprocess.TimeoutExpired`，结果是旁边那条"pid=… 属残留，必须人工清"
     的 `ServerLifecycleError` 在运行时**不可达**（评审探针实测：假 proc 的 wait 恒超时
     → 冒出去的是 TimeoutExpired）。现在两个分支都能被走到，也都不是死代码。
 
-    只收割直接子进程（树收割的边界见模块 docstring）。
+    R-H29（Task 7 还 Task 1/2 留下的那笔树收割债）：
+      * 第一件事是**趁孩子还活着**把后代登记下来（`descendant_pids`）—— 顺序错了就永远查不到，
+        进程表在父进程一死就不再记录它的父子关系；
+      * 直接 child 按原路 terminate→kill；随后逐个终止登记到的后代；
+      * 最后**复核端口**：`port_listener_pids(handle.port)` 在窗口内仍不为空就抛
+        `ServerLifecycleError` 并点名 PID。这一句是外部保证，不指望"信号发出去了"自称成功。
+      * `harvest_tree=False` 是判据用的口子（只拆直接 child），常驻回归用它证明
+        "无监听残留"那一步真的能红（见 tests/test_hush_server.py 的 R-H29 那组）。
     """
+    tree = descendant_pids(handle.proc.pid) if harvest_tree else None
     if handle.proc.poll() is None:
         handle.proc.terminate()
         try:
@@ -403,6 +504,35 @@ def shutdown(handle: ServerHandle, grace_s: float = 20.0) -> None:
                 ) from exc
     if handle.proc.poll() is None:
         raise ServerLifecycleError(f"pid={handle.proc.pid} 没能终止，属残留，必须人工清")
+
+    if harvest_tree:
+        if tree is None:
+            raise ServerLifecycleError(
+                f"进程表取不到（pid={handle.proc.pid} 的后代无从登记）—— 未验证不等于拆干净（R-H29）"
+            )
+        if tree:
+            # 一次全表就够：`process_table()` 每次是一整个 PowerShell 调用，别按 pid 各问一遍。
+            alive = process_table()
+            for pid in tree:
+                if alive is None or pid in alive:
+                    _terminate_pid(pid)
+
+    deadline = time.monotonic() + min(grace_s, 10.0)
+    while True:
+        holders = port_listener_pids(handle.port)
+        if holders is None:
+            raise ServerLifecycleError(
+                f"netstat 量不到 :{handle.port} 的监听面 —— 未验证不等于没人监听（R-H29）"
+            )
+        if not holders:
+            return
+        if time.monotonic() >= deadline:
+            raise ServerLifecycleError(
+                f"拆场后 :{handle.port} 仍有进程在 LISTENING（netstat PID {' '.join(holders)}）—— "
+                f"直接 child pid={handle.proc.pid} 已离场，所以这是**后代残留**（R-H7 说的那个形状）；"
+                f"harvest_tree={harvest_tree}，登记的子孙={tree}"
+            )
+        time.sleep(0.25)
 
 
 def worktree_snapshot(repo_root: Path = REPO_ROOT) -> list[str]:

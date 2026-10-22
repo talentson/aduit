@@ -678,3 +678,147 @@ def test_gitignored_runtime_artifacts_are_declared_where_the_app_writes_them() -
         timeout=120,
     )
     assert check.returncode == 0, f"{rel} 不再被 gitignore 屏蔽了（rc={check.returncode}）：{check.stdout} {check.stderr}"
+
+# ─────────── Task 7 WI-2（R-H29）：拆场要收割后代，并复核端口真的空了 ───────────
+
+#: 被测的"孙子"形状：自己绑一个空闲端口开始 LISTENING，把 (pid, port) 报给父进程，然后睡。
+_LISTENER_CODE = (
+    "import os, socket, sys, time\n"
+    "s = socket.socket()\n"
+    "s.bind(('127.0.0.1', 0))\n"
+    "s.listen(1)\n"
+    "print('%d %d' % (os.getpid(), s.getsockname()[1]), flush=True)\n"
+    "time.sleep(300)\n"
+)
+#: 中间那一层：真起一个上面的监听者，把它的 (pid, port) 转印给自己 stdout，然后睡。
+_PARENT_CODE = (
+    "import subprocess, sys, time\n"
+    "child = subprocess.Popen([sys.executable, '-c', {!r}], stdout=subprocess.PIPE, text=True)\n"
+    "print(child.pid, child.stdout.readline().strip(), flush=True)\n"
+    "time.sleep(300)\n"
+)
+
+
+def _wait_for_line(stream, timeout_s: float = 30.0) -> str:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        line = stream.readline()
+        if line.strip():
+            return line.strip()
+    raise AssertionError(f"{timeout_s:.0f}s 内没读到子进程的任何输出（前置没成立，不是被测行为）")
+
+
+def _listener_handle(tmp_path: Path, proc: object, port: int) -> hush.ServerHandle:
+    return hush.ServerHandle(
+        base_url=f"http://127.0.0.1:{port}", port=port, db_path=tmp_path / "x.db",
+        log_path=tmp_path / "x.log", proc=proc,  # type: ignore[arg-type]
+    )
+
+
+def test_port_listener_pids_separates_free_from_unmeasurable(tmp_path: Path, monkeypatch) -> None:
+    """三态口径（R-H29 的"未验证不等于通过"）：`[]` 是量到的"没人听"，`None` 是**量不到**。
+
+    把 None 折成 [] 就等于让"netstat 挂了"那一支永远绿 —— 本仓已经抓过六次这个形状。
+    """
+    free = socket.socket()
+    free.bind(("127.0.0.1", 0))
+    port = free.getsockname()[1]
+    free.close()
+    assert hush.port_listener_pids(port) == [], "空闲端口必须被量成 []（不是 None、也不是命中）"
+
+    def boom(*a, **kw):
+        raise OSError("netstat 没了")
+
+    monkeypatch.setattr(hush.subprocess, "run", boom)
+    assert hush.port_listener_pids(port) is None, "netstat 不可用必须报『量不到』，不许报『没人监听』"
+
+
+def test_shutdown_reaps_a_real_two_level_tree_and_leaves_the_port_free(tmp_path: Path) -> None:
+    """R-H29 的正例：真两层进程（父 → 监听套接字的子），`shutdown` 之后端口上没人听。
+
+    这里刻意把"监听者在孩子手上"这句话做成**真进程**，而不是桩：
+      * `descendant_pids()` 必须真的在进程表里找到那个 PID（新函数不是装饰）；
+      * `shutdown()` 之后 `port_listener_pids()` 现场复核必须是 `[]`。
+    本机真服务的孩子是由重定向器的 job object 带走的（见模块 docstring），
+    所以"绿"不归功于任何一处自称 —— 归功的是 netstat 那一行。
+    """
+    parent = subprocess.Popen(
+        [sys.executable, "-c", _PARENT_CODE.format(_LISTENER_CODE)],
+        stdout=subprocess.PIPE, text=True, encoding="utf-8",
+    )
+    try:
+        parts = _wait_for_line(parent.stdout).split()
+        assert len(parts) == 3, f"父进程报回来的形状不对：{parts}"
+        outer_pid, listener_pid, port_s = parts[0], parts[1], parts[2]
+        port = int(port_s)
+        assert hush.port_listener_pids(port) == [str(listener_pid)], (
+            f"前置自证：监听者 PID 应当就是那个孩子（netstat 现量），实际 {hush.port_listener_pids(port)}"
+        )
+        tree = hush.descendant_pids(parent.pid)
+        assert tree is not None and str(listener_pid) in tree, (
+            f"后代登记没抓到那个监听者（父={parent.pid}/子={outer_pid}/{listener_pid}）：{tree}"
+        )
+        hush.shutdown(_listener_handle(tmp_path, parent, port), grace_s=10.0)
+        assert hush.port_listener_pids(port) == [], "拆场后仍有进程在该端口 LISTENING = 残留"
+    finally:
+        for pid in (parent,):
+            if pid.poll() is None:
+                pid.kill()
+        parent.wait(timeout=10)
+
+
+def test_shutdown_is_loud_when_only_the_direct_child_was_reaped(tmp_path: Path) -> None:
+    """R-H29 要求的那条**红**：故意只拆直接 child（`harvest_tree=False`）时，
+    "拆完端口没人听"那一步必须自己红，并把残留 PID 念出来。
+
+    形状刻意不依赖本机解释器的 job object：监听者是**另一个**真进程（不是那个 child 的后代），
+    所以没有任何"父亲带儿子一起死"的机制会替我们收尾 —— 这条红在任何机器上都是红的。
+    同一个残留再用默认的 `harvest_tree=True` 跑一次：照样必须红（收割只准碰自己登记过的后代，
+    别人的进程不许顺手杀 —— 本任务的硬约束"只准 kill 自己起的进程"在这里同样是判据）。
+    """
+    listener = subprocess.Popen([sys.executable, "-c", _LISTENER_CODE],
+                                stdout=subprocess.PIPE, text=True, encoding="utf-8")
+    try:
+        listener_pid, port_s = _wait_for_line(listener.stdout).split()
+        port = int(port_s)
+        # 直接 child：一个立刻自己退出的普通进程（它本来就没有后代可收）
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.2)"])
+        child.wait(timeout=30)
+        handle = _listener_handle(tmp_path, child, port)
+        with pytest.raises(hush.ServerLifecycleError) as excinfo:
+            hush.shutdown(handle, grace_s=2.0, harvest_tree=False)
+        text = str(excinfo.value)
+        assert "仍有进程在 LISTENING" in text and str(listener_pid) in text, text
+        assert hush.port_listener_pids(port) == [str(listener_pid)], "红完之后残留还在，说明那句红是空的"
+
+        with pytest.raises(hush.ServerLifecycleError) as excinfo:
+            hush.shutdown(handle, grace_s=2.0)
+        assert str(listener_pid) in str(excinfo.value), "默认路径也必须响亮，而且不许把别人的 PID 杀了了事"
+        assert listener.poll() is None, "HUSH 把不是自己后代的监听者杀了 —— 违反「只准 kill 自己起的进程」"
+    finally:
+        listener.kill()
+        listener.wait(timeout=10)
+    assert hush.port_listener_pids(port) == [], "用例自己没把残留清掉（下一步会把残留读成被测行为坏了）"
+
+
+def test_shutdown_refuses_to_claim_clean_when_the_port_cannot_be_measured(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """量不到监听面 = 不许绿（三态口径的第二个面）：`port_listener_pids()` 返回 None 时必须抛。"""
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait(timeout=30)
+    monkeypatch.setattr(hush, "port_listener_pids", lambda port: None)
+    with pytest.raises(hush.ServerLifecycleError) as excinfo:
+        hush.shutdown(_listener_handle(tmp_path, child, 65001), grace_s=5.0)
+    assert "量不到" in str(excinfo.value), str(excinfo.value)
+
+
+def test_descendant_pids_reports_none_when_the_process_table_is_unavailable(monkeypatch) -> None:
+    """`process_table()` 取不到 → `descendant_pids()` 必须是 None，不是 `[]`。
+
+    `[]` 在这里的含义是"这个进程确实没有后代"，把"查不到"写成"没有"就是假绿（同一族病）。
+    """
+    monkeypatch.setattr(hush, "process_table", lambda: None)
+    assert hush.descendant_pids(os.getpid()) is None
+    monkeypatch.setattr(hush, "process_table", lambda: {})
+    assert hush.descendant_pids(os.getpid()) == []
