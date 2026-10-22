@@ -98,7 +98,9 @@ test('审计员能真的登录、真的建项目、真的在列表里看到它',
   await modal.getByRole('button', { name: /确\s*定/ }).click()
 
   // 4) 产品的下一个动作是自动弹"审计通知书"编辑器（Projects.tsx 的设计），人点"稍后再填"回列表。
-  await page.getByRole('button', { name: /稍后再填/ }).click()
+  //    显式 15s：产品不弹编辑器是**界面事实**，不该烧满 test.setTimeout(180_000) 才红
+  //    （变异 M7 在 22d91d1 上就是这么烧掉 3 分钟的，见 mut_M7_playwright.log 的 180000ms exceeded）。
+  await page.getByRole('button', { name: /稍后再填/ }).click({ timeout: 15_000 })
 
   // 5) 真的出现在列表里 —— 两件事各断一次：那一行在、总数比刚才多 1。
   const row = page.getByRole('row').filter({ hasText: name })
