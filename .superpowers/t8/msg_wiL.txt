@@ -1,0 +1,39 @@
+docs(ops): Task 8 修复轮 WI-L —— 把 23 处这个数改到**每一处**，并收回"每条命令都跑过"那句过头话
+
+复审 I-4 / I-6 两条都是"更正只落了标题、没落进正文"的同一族：
+
+一、I-4：我上一轮宣布"A/B/C 的代价口径钉在 23 处"，但那只改了 §0.7 的标题与表格；
+   正文里另有三处仍把 13 处当现行事实publish —— `docs/OPERATIONS.md:242`（处置 A 那句
+   "一次提交重钉 13 处"）、`:415`（"真值是 7 个文件 / 13 处"）、`:418`（"次数按 13 处核对"）。
+   全部改成 **10 个文件 / 23 处**，并就地说明 13 那个数为什么存在（手挑清单的长度）；
+   顺带把"冻结文件里占几处"也算准：**6 处**（KNOWN_GAPS 3 + Phase 3 计划 3），先前只说 3 处。
+   复核命令现量：`git grep` 之外用
+   `grep -rc 2bc291a… --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=__pycache__
+    --exclude-dir=.superpowers --exclude-dir=.codeartsdoer --exclude-dir=backups .`
+   ⇒ 10 files / 23 occurrences（台账 `t8-md5-pin-files` / `t8-md5-pin-occurrences` 钉的就是这两个数）。
+   ⇒ 我的错法名叫"**改了一处就当改完了**"：一个数字在一份文档里出现 N 次，更正的完成度
+   要用 N 次命中来量，不能用"我改过那一段"来断言。本轮之后现量
+   `grep -c "13 处" docs/OPERATIONS.md` = **2**（`:273` 与 `:449`），两行都明确写成
+   "这里曾数错过"的历史标注，**没有一处再把 13 当现行数** ——
+   这条计数我原本在草稿里写成"还剩 3 行"，也是没量就写，写完才 grep 出来是 2。
+
+二、I-6：§0 开头那句"下面每一条命令都在本机原样跑过"对 §0.2 那段 `set …` 命令行不成立。
+   现量对比：`scripts/hush_server.py:319-353` 的 `build_server_env` 一共给 **15** 个变量
+   （含 `SECRET_KEY`、`CHROMA_PERSIST_DIR`、`LOG_DIR`、`UPLOAD_DIR`、`PYTHONIOENCODING`），
+   那段只列了 **10** 个；逐字跑的那一遍走的是 `server_session`，端口 2897、副本库带时间戳。
+   后果不是"文档略简"而是**照抄会改动仓库状态**：少了 `SECRET_KEY`，
+   `app/core/config.py:157-159` 就自己生成一枚并写进 `data/.secret_key`。
+   ⇒ 文档现在明写这段是"形状参考"，要真起就走 `run_human_journey.py --serve-only --port <空闲端口>`，
+   并加了一条"别让『都跑过』变成护身符"的自我约束句式。
+
+三、复审 I-3 的另一半与一条既存事实落进 §0.1 第 5、6 条：
+   * F-11 / F-12 是**文本形状**判据而非运行行为判据，`start.bat` 本机从未运行过；
+     既有绕口（已在 WI-K 按行为改掉）也**脆**（禁字符串 ⇒ 无害改写会误红），
+     两侧都写进文档，附改判据前先读哪几条、红了先分清"行为坏了"还是"文案换了"。
+   * `start.bat` 在仓库里是 LF，而 `.gitattributes:13` 写的是 `*.bat text crlf`
+     （现量 CR 计数 0 / 共 165 行）。这是**本任务之前就有**的状态，WI-1 只改内容未改行尾，
+     报告也披露过 —— 缺的是文档里的这句。修它属于 whitespace-only 变更，会污染别人正在改的 diff，
+     所以明确留给一次独立提交，不夹进功能改动。
+
+门禁（WI-K 之后同一条命令再量一遍）：四文件 rc=0 **360 passed**、ruff rc=0、
+`[N71 哨兵] CLEAN … 2bc291a60a9436c7da458c34fe4b7a7b`、:8000 无监听、并发五件仍 ` M` 未 staged。
