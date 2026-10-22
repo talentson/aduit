@@ -939,3 +939,103 @@ def test_no_argv_shape_may_absorb_an_undeclared_row(
 def _only_of(argv: list[str]) -> str:
     """把 argv 里的 `--only` 值取出来喂给 `planned_names`（判据的期望集必须与 main 同一口径来源）。"""
     return argv[argv.index("--only") + 1] if "--only" in argv else ""
+
+
+# ─────────── 第三条说谎防护（Task 4 Step 1）："篡改必红"这一条自己也得会红 ───────────
+
+
+def _blob_of(check) -> str:
+    """一行结论的全部对外文本（detail + command + hints），断言"点没点名成因"要看整体。"""
+    return " | ".join([check.detail, check.command, *check.hints])
+
+
+def test_tampered_chain_makes_the_selftest_red() -> None:
+    """j8b 的价值在于"它真的会红"：给一个假 client，让 verify 第一次说 ok、篡改后说 not ok。
+
+    存在理由（spec §5 的 J8 右半句 / 计划 Task 4 Step 1）：整链校验如果只在"链是好的"时候跑一次，
+    它永远绿，而"永远绿的门禁"等于没有门禁 —— 与本轮前面两条说谎防护（期望集不许回填、少产出一行必红）
+    同族，所以计划把它算作第三条。这里喂的是**只实现了 chain_verify 的假 client**：
+    第一次 ok=True、第二次 ok=False，`chain_selftest` 必须
+      * j8 记 PASS（第一次确实连续）、
+      * j8b 记 PASS（篡改后**不等价**，也就是防篡改不是装饰品）、
+      * 真的调用两次 verify（`calls == 2`；只调一次就等于没验）。
+    改坏形状自证（本轮变异，见报告）：把 `if second.get("ok")` 的反面写错、或把第二次 verify
+    省掉，本用例立刻红。
+    """
+
+    class FakeClient:
+        base_url = "http://fake"
+        calls = 0
+
+        def chain_verify(self, token):
+            FakeClient.calls += 1
+            return {"ok": True if FakeClient.calls == 1 else False,
+                    "broken_at": None if FakeClient.calls == 1 else 3,
+                    "total": 4, "empty": False,
+                    "reason": None if FakeClient.calls == 1 else "hash_mismatch"}
+
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    checks = jh.chain_selftest(FakeClient(), tamper_hook=lambda: None)
+    names = {c.name: c.status for c in checks}
+    assert names["j8_chain_continuous"] == "PASS"
+    assert names["j8b_chain_tamper_is_detected"] == "PASS", names   # 篡改后必须**不等价**才算这条判据在工作
+    assert FakeClient.calls == 2, "只跑了一次就等于没验"
+
+
+def test_the_tamper_hook_itself_failing_is_named_not_swallowed() -> None:
+    """篡改动作自己炸了 → j8b 记 FAIL 并点名成因，不许冒出去把整本台账带走（R-H5 同族）。"""
+
+    class FakeClient:
+        base_url = "http://fake"
+
+        def chain_verify(self, token):
+            return {"ok": True, "broken_at": None, "total": 4, "empty": False, "reason": None}
+
+    def boom() -> None:
+        raise OSError("副本库被别的会话占着")
+
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    names = {c.name: c.status for c in jh.chain_selftest(FakeClient(), tamper_hook=boom)}
+    assert names["j8_chain_continuous"] == "PASS"
+    assert names["j8b_chain_tamper_is_detected"] == "FAIL", names
+
+
+def test_a_chain_that_still_verifies_ok_after_tampering_is_a_hard_fail() -> None:
+    """改完库、重算还说 ok = 防篡改是装饰品 —— 这一行必须 FAIL，而不是"看起来没事"。"""
+
+    class FakeClient:
+        base_url = "http://fake"
+
+        def chain_verify(self, token):
+            return {"ok": True, "broken_at": None, "total": 4, "empty": False, "reason": None}
+
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    rows = jh.chain_selftest(FakeClient(), tamper_hook=lambda: None)
+    bad = next(c for c in rows if c.name == "j8b_chain_tamper_is_detected")
+    assert bad.status == "FAIL", _blob_of(bad)
+    assert "装饰品" in bad.detail, bad.detail
+
+
+def test_an_empty_or_broken_chain_is_fail_and_no_tamper_row_is_invented() -> None:
+    """空表 / 第一次就不 ok 都是 FAIL（"没留痕"不等于合规）；tamper_hook=None 时**不产** j8b 行。"""
+
+    class FakeClient:
+        def chain_verify(self, token):
+            return {"ok": True, "broken_at": None, "total": 0, "empty": True, "reason": None}
+
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    rows = jh.chain_selftest(FakeClient(), tamper_hook=None)
+    assert [c.name for c in rows] == ["j8_chain_continuous"], [c.name for c in rows]
+    assert rows[0].status == "FAIL" and "空" in _blob_of(rows[0]), _blob_of(rows[0])
+
+
+def test_chain_selftest_without_a_token_is_blocked_and_still_emits_both_rows() -> None:
+    """没 token 时两行都要产出（BLOCKED），否则台账会以"没跑到"再红一次、成因就混了。"""
+
+    class NeverClient:  # 一条请求都不该发出去
+        def __getattr__(self, item):  # pragma: no cover - 被调用即测试失败
+            raise AssertionError(f"没 token 却去调 {item}")
+
+    rows = jh.chain_selftest(NeverClient(), tamper_hook=lambda: None)
+    assert [c.name for c in rows] == ["j8_chain_continuous", "j8b_chain_tamper_is_detected"]
+    assert all(c.status == "BLOCKED" for c in rows), rows

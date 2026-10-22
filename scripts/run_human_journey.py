@@ -644,6 +644,64 @@ def _j3_upload_and_attach(client: hush_client.JourneyClient) -> Check:
 #: 演示账号口令是**源码字面量**（F-3 的证据；只在这里出现一次，绝不进任何输出/日志）。
 AUDITOR_DEMO_PASSWORD = "Auditor@2026!"
 
+
+def chain_selftest(client: hush_client.JourneyClient, *, tamper_hook: object = None) -> list[Check]:
+    """J8 那一族的**第三条说谎防护**：整链校验第一次的读数 + "篡改之后必须不等价"。
+
+    存在理由（spec §5 的 J8 右半句 / 计划 Task 4 Step 1）：只在校验说 ok 的时候读一次，
+    这一行永远绿；而"永远绿的门禁"就是装饰品。所以它必须**自己会被改坏**：
+      1. 第一次 `POST /audit-events/verify` → `empty`（整张表没留痕）与 `ok=False` 各判一次 FAIL，
+         两者不许混读（`app/api/audit_events.py:145-155` 明写 `empty` 是独立状态）；
+      2. 给了 `tamper_hook` 就跑它（真跑时它对**副本库**改一行，绝不碰原件库 —— 那是 Task 5 的接线），
+         然后**再验一次**：第二次仍说 ok → FAIL"防篡改是装饰品"；点名了 broken_at/reason → PASS；
+      3. `tamper_hook=None` 时**只产 j8 一行**（没验的事不产一行绿的）。
+
+    本轮（Task 4）只落地函数与它的常驻判据，**不接进 `JOURNEY_STEPS`**：计划把 j8/j8b 的
+    接线与"真改一行副本库"的 tamper_hook 一起放在 Task 5（`task-5-brief.md` 的 Files 行点名
+    `chain_selftest`，并且它的 Interfaces 行写着"Task 4 的测试已依赖其名与返回形状"）。
+    两个名字本来就在声明面 `JOURNEY_CHECKS` 里，未接线 → 不进期望集 → 台账一行都不产，
+    与本轮之前"没跑到的步不许假装跑过"同一口径。
+    """
+    token = _RUNTIME.get("admin_token")
+    if not token:
+        return [Check("j8_chain_continuous", CHECK_BLOCKED, "没有 admin token（j1 没跑成），整链校验发不出去"),
+                Check("j8b_chain_tamper_is_detected", CHECK_BLOCKED, "同上：篡改那一半也无从判")]
+    try:
+        first = client.chain_verify(str(token))
+    except AssertionError as exc:
+        # 判词仍由异常类型决定（I-4）：连不上 = BLOCKED、太慢 = FAIL、答得不成形状 = FAIL。
+        # j8b 这时记 BLOCKED 而不是 FAIL —— 它没被试到，说"装饰品"是没有证据的指控。
+        return [_http_outcome("j8_chain_continuous", exc),
+                Check("j8b_chain_tamper_is_detected", CHECK_BLOCKED,
+                      "第一次整链校验就没跑成，篡改这一半没有证据可判（成因见 j8 那一行）")]
+    problems: list[str] = []
+    if first.get("empty"):
+        problems.append("轨迹表是空的（“没留痕”不等于合规，spec §5 J8）")
+    if not first.get("ok"):
+        problems.append(f"整链校验第一次就不 ok：broken_at={first.get('broken_at')} reason={first.get('reason')}")
+    j8 = Check("j8_chain_continuous", CHECK_FAIL if problems else CHECK_PASS,
+               "；".join(problems) if problems else f"链连续：total={first.get('total')}，verify ok")
+    if tamper_hook is None:
+        return [j8]
+    try:
+        tamper_hook()  # type: ignore[operator]
+    except Exception as exc:  # noqa: BLE001 - 篡改动作自己炸了要落在行里，不许带走整本台账（R-H5）
+        return [j8, Check("j8b_chain_tamper_is_detected", CHECK_FAIL,
+                          f"篡改动作本身失败：{type(exc).__name__}: {exc}",
+                          hints=["这一行红的是**工具**不是产品：先确认改的是副本库、库没被别的会话占着"])]
+    try:
+        second = client.chain_verify(str(token))
+    except AssertionError as exc:
+        return [j8, _http_outcome("j8b_chain_tamper_is_detected", exc)]
+    if second.get("ok"):
+        return [j8, Check("j8b_chain_tamper_is_detected", CHECK_FAIL,
+                          "改了库里的内容，整链重算却说 ok —— 防篡改是装饰品",
+                          command="UPDATE audit_events SET payload_json=… 之后 POST /api/v1/audit-events/verify",
+                          hints=["这条 FAIL 是**产品**的病：哈希链没能在内容变化时报警，spec §5 J8 右半句不成立"])]
+    return [j8, Check("j8b_chain_tamper_is_detected", CHECK_PASS,
+                      f"篡改被点名：broken_at={second.get('broken_at')} reason={second.get('reason')}",
+                      hints=["这一行的 PASS 只等于“改一行会被发现”；它不代替 j8 那一行的连续性结论"])]
+
 #: 本轮（Task 3）**真的接线**的旅程步骤：期望集（`main()` 喂给 `planned_names(only=…)`）
 #: 与产出集（`run_journey()` 逐个调用）都从这张表来，但两处各写一次 —— 摘掉任何一处都会
 #: 让台账在"没跑到/未登记"上点名（Task 2 复审 N-7/N-8 的口径）。Task 4/5 往这里加 j4…j9。

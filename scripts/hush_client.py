@@ -182,6 +182,17 @@ class JourneyClient:
             )
         return data
 
+    def chain_verify(self, token: str | None = None) -> dict:
+        """`POST /api/v1/audit-events/verify` 并 `unwrap`：返回 `{ok, broken_at, total, empty, reason}`。
+
+        五个键的形状以端点为准（`app/api/audit_events.py:145-155`：`empty` 是"整张表没有留痕"
+        这一**独立**状态，不是 `ok=True` 的同义词）。这里刻意不解释语义 —— 解释是剧本的事
+        （`run_human_journey.chain_selftest`），客户端只负责"发出去、把信封解出来、解不成点名"。
+        授权是 `(SYSTEM, EXECUTE)` = {admin, superadmin}，所以 403 会以 `EnvelopeError` 冒出去
+        （HTTP 200 而 `code != 0` / 非 200 都不是成功信封）。
+        """
+        return self.unwrap(self.post("/api/v1/audit-events/verify", token=token, json_body={}))
+
     def openapi_paths(self) -> list[tuple[str, str]]:
         """[(method, path)]，来自运行中的服务自己声明的 /api/openapi.json（开发态才有）。
         巡检的用表因此**不是人抄的清单**，抄的清单一定会漂。"""
