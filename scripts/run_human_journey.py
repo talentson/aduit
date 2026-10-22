@@ -1156,42 +1156,75 @@ def _leak_note(text: str) -> str:
     return ""
 
 
-def _rejection_check(name: str, resp: httpx.Response, *, what: str, finding: str) -> Check:
-    """一次坏上传的响应 → 一行判据。判定表与 j6 同源：接受/5xx/不成形/可读拒绝各说什么。"""
-    command = f"POST {{base}}/api/v1/documents/upload （{what}）"
+def _rejection_verdict(resp: httpx.Response, *, tag: str) -> tuple[str, str, str, list[str]]:
+    """**唯一的**一张"这一次请求该被可读拒绝，它拒了吗"的判定表（控制器追加 B-4）。
+
+    返回 `(状态, 档位名, 判词, 档位提示)`。调用方自己包成一行：`_rejection_check` 给坏上传、
+    `j7` 给报告门禁（2xx 那一族要说"门禁被绕过"，它换的是自己的主语）、`j9` 给真人误操作。
+    存在理由：Task 5 起有三处要问同一族问题，另写一张表就会有两张松紧不一的判据 ——
+    而"哪一支摘掉了会红"必须只有一个答案。**档位名是表的一部分**，就是为了下游能换主语
+    而不必复制判定条件（复制出来的第二张表一定会漂）。
+
+    档位从上到下，各说各的判词（各支都可单独被摘掉并被用例抓住）：
+      * `wrapped` **2xx 而信封 `code != 0`**："拒绝被包成接受"（状态码说成功、body 说拒绝，
+        运维只按状态码归因；技能通道那一族，`docs/KNOWN_GAPS.md` 已登记）；
+      * `accepted` 2xx 且 `code == 0`：坏输入被**静默接受**，连拒绝都没发生过；
+      * `server_5xx` `>=500`：把一次**输入**错误打成服务不可用；
+      * `not_json`：HTML / 裸堆栈；
+      * `no_envelope`：不是 dict，或 4xx 却回 `code == 0`；
+      * `empty_message`：`message` 空白，真人读不出为什么被拒；
+      * `path_leak`：回显服务端绝对路径 / 原始 OSError 文本（`_leak_note`，5xx 与 4xx 两面共用）；
+      * `ok`：其余（真状态码 + 失败信封 + 有 message + 不外泄内部路径）。
+    """
     text = resp.text
-    tag = f"{finding}：" if finding else ""
     if resp.status_code in (200, 201):
-        return Check(name, CHECK_FAIL,
-                     f"{tag}坏输入被**静默接受**：HTTP {resp.status_code}{_leak_note(text)}（{text[:170]}）",
-                     command=command,
-                     hints=["spec §5 J3 右半句要求“可读拒绝信封”。接受就是没有拒绝；"
-                            "0 字节的证据文件进了库，后面任何“已读证据”的话都是空的"])
+        try:
+            early = resp.json()
+        except ValueError:
+            early = None
+        if isinstance(early, dict) and early.get("code") not in (None, 0):
+            # 这一支是 j7 的 Step-1 那一族（brief 预登记"200 + success=false"）：
+            # 客户端只看 `status_code != 200` 就会把它读成"通过了"。
+            return CHECK_FAIL, "wrapped", (f"{tag}拒绝被**包成接受**：HTTP {resp.status_code} 而信封 "
+                                           f"code={early.get('code')!r}（状态码说成功、body 说拒绝）"
+                                           f"{_leak_note(text)}：{text[:170]}"), [
+                "spec §7 要求拒绝用真状态码表达；200 的拒绝在网关、监控与前端的 toast 里都会被读成成功"]
+        return CHECK_FAIL, "accepted", (f"{tag}坏输入被**静默接受**：HTTP {resp.status_code}"
+                                        f"{_leak_note(text)}（{text[:170]}）"), [
+            "spec §5 J3 右半句要求“可读拒绝信封”。接受就是没有拒绝；"
+            "0 字节的证据文件进了库，后面任何“已读证据”的话都是空的"]
     if resp.status_code >= 500:
-        return Check(name, CHECK_FAIL,
-                     f"{tag}服务端把一次输入错误打成 {resp.status_code}（服务不可用那一类）{_leak_note(text)}："
-                     f"{text[:200]}",
-                     command=command,
-                     hints=[f"4xx 才是“你给的东西不对”；{resp.status_code} 让运维去找 SRE，"
-                            "而真人只会觉得自己点了个坏按钮"])
+        return CHECK_FAIL, "server_5xx", (f"{tag}服务端把一次输入错误打成 {resp.status_code}"
+                                          f"（服务不可用那一类）{_leak_note(text)}：{text[:200]}"), [
+            f"4xx 才是“你给的东西不对”；{resp.status_code} 让运维去找 SRE，"
+            "而真人只会觉得自己点了个坏按钮"]
     try:
         payload = resp.json()
     except ValueError:
-        return Check(name, CHECK_FAIL, f"{tag}拒绝响应不是 JSON（HTML/裸堆栈）：{text[:170]!r}", command=command)
+        return CHECK_FAIL, "not_json", f"{tag}拒绝响应不是 JSON（HTML/裸堆栈）：{text[:170]!r}", []
     if not isinstance(payload, dict) or payload.get("code") == 0:
-        return Check(name, CHECK_FAIL, f"{tag}回的不是失败信封（code=0 或缺 code）：{text[:170]}", command=command)
+        return CHECK_FAIL, "no_envelope", f"{tag}回的不是失败信封（code=0 或缺 code）：{text[:170]}", []
     message = str(payload.get("message") or "")
     if not message.strip():
-        return Check(name, CHECK_FAIL, f"{tag}拒绝信封里没有 message 文本（真人读不出为什么被拒）：{text[:170]}",
-                     command=command)
+        return CHECK_FAIL, "empty_message", (f"{tag}拒绝信封里没有 message 文本"
+                                             f"（真人读不出为什么被拒）：{text[:170]}"), []
     if _leak_note(message) or _leak_note(text):
-        return Check(name, CHECK_FAIL,
-                     f"{tag}拒绝信封里回显了服务端绝对路径 / 原始 OSError 文本：{text[:200]}",
-                     command=command,
-                     hints=["错误可读 ≠ 把内部路径交给客户端；spec §9 的“错误可读”要的是人能看懂的一句话"])
-    return Check(name, CHECK_PASS,
-                 f"{what} 被可读拒绝：HTTP {resp.status_code}，code={payload.get('code')!r}，"
-                 f"message={message[:80]!r}", command=command)
+        return CHECK_FAIL, "path_leak", (f"{tag}拒绝信封里回显了服务端绝对路径 / 原始 OSError 文本："
+                                         f"{text[:200]}"), [
+            "错误可读 ≠ 把内部路径交给客户端；spec §9 的“错误可读”要的是人能看懂的一句话"]
+    return CHECK_PASS, "ok", "", []
+
+
+def _rejection_check(name: str, resp: httpx.Response, *, what: str, finding: str) -> Check:
+    """一次坏上传的响应 → 一行判据。判定表与 j6 同源：接受/5xx/不成形/可读拒绝各说什么。"""
+    command = f"POST {{base}}/api/v1/documents/upload （{what}）"
+    tag = f"{finding}：" if finding else ""
+    status, tier, detail, hints = _rejection_verdict(resp, tag=tag)
+    if tier == "ok":
+        payload = resp.json()
+        detail = (f"{what} 被可读拒绝：HTTP {resp.status_code}，code={payload.get('code')!r}，"
+                  f"message={str(payload.get('message') or '')[:80]!r}")
+    return Check(name, status, detail, command=command, hints=hints)
 
 
 def j3b_upload_zero_byte_rejected(client: hush_client.JourneyClient) -> Check:
@@ -1233,6 +1266,204 @@ def _bad_upload(client: hush_client.JourneyClient, case: tuple[str, str, bytes, 
 
 #: 演示账号口令是**源码字面量**（F-3 的证据；只在这里出现一次，绝不进任何输出/日志）。
 AUDITOR_DEMO_PASSWORD = "Auditor@2026!"
+
+
+# ═══════════════════════ J7：报告门禁的两态（Task 5）═══════════════════════
+
+#: 状态一"真拒绝"的档位。**409 是 2026-10-22 探针实测值**（`POST /reports/from-project/{pid}`
+#: 在本项目有 1 条未复核高危结论时回 409 + `{"code":"conflict",…}`），403 是同族的权限形状。
+#: brief 原文写的 `HTTP ∈ {409,403}` 与实测一致，这里不放宽到"任何非 200"。
+_GATE_REFUSE_STATUS: tuple[int, ...] = (403, 409)
+#: 门禁只拦高危那一组。取值集合**抄的是产品自己在那条 409 响应里报出来的**
+#: `data.counted_severity_values = ["high","严重","重大","高"]`（MEASURED，探针 probe_t5.txt），
+#: 不是这里发明的词表。
+HIGH_SEVERITY_TOKENS: tuple[str, ...] = ("high", "严重", "重大", "高")
+#: 复核之后那份文书必须有的段落。**这三个字符串是探针在下载体里实测到的原文**：
+#: `- **正文条目来自哪里**…`、`- **本次分析结论来源(source)**：未知`、`## 文书依据与局限（系统自动生成）`。
+#: ⚠ 偏离申报 D-T5-1：brief 写的第三个标记是 `"保证"`，而今天的文书里**没有**"保证"二字
+#: （那一节叫"文书依据与局限"）。照抄就会产出一条"缺少保证等级段"的**假**产品缺陷
+#: —— 正是 Task 3 WI-1 立过的那条线。
+_REPORT_MARKERS: tuple[str, ...] = ("依据与局限", "来源", "未知")
+
+
+def _title_fingerprint(title: str) -> str:
+    """从结论标题里取一段**能拿去文书正文里找**的连续汉字（至少 4 字）。
+
+    为什么不用整条标题：标题带标点与括号（`HUSH seeding：…（重大）`），整串比对会把"写了但换了
+    个括号"当成没写。为什么不用 id：真人读不出 id，判词里两个都给（id 由调用方另附）。
+    取不到汉字连续串时返回空串，调用方**只**按 id 判 —— 不许拿一个空串去"在任何文书里都能找到"。
+    """
+    runs = re.findall(r"[\u4e00-\u9fff]{4,}", str(title or ""))
+    return max(runs, key=len) if runs else ""
+
+
+def j7_report_gate_two_states(client: hush_client.JourneyClient) -> Check:
+    """步级唯一出口（I-4）：本步**任何一次** HTTP 调用上的传输族都走 `_http_outcome`。"""
+    try:
+        return _j7_report_gate_two_states(client)
+    except AssertionError as exc:
+        return _http_outcome("j7_report_gate_two_states", exc)
+
+
+def _j7_report_gate_two_states(client: hush_client.JourneyClient) -> Check:
+    """J7（spec §5）：正式报告门禁的**两态都要被真问过** —— 未复核必须被真状态码拒掉，
+    复核之后必须真出一份**下载得回来**的文书。
+
+    形状（2026-10-22 探针实测，`.superpowers/tmp/probe_t5.txt`）：
+      未复核 → `HTTP 409 {"code":"conflict","message":"存在 1 条高危结论未经复核，不能生成正式报告"…}`
+      已复核 → `HTTP 200` + 报告 id；`GET /reports/{id}/download` → 200 / text/markdown / 2986 字节。
+    所以"拒绝被包成 200 + success=false"那一族（技能通道今天的病）在报告侧**没有**发生；
+    判据仍留着那一支，改坏必红（`test_f7_a_refusal_wrapped_in_a_200_is_not_read_as_success`）。
+
+    三条不说谎的规矩：
+      1. **前置不齐就问不出话**：本项目读不到"未复核的高危结论行"时记 BLOCKED，并且一个报告请求
+         都不发 —— 与 Task 4 的 `produced=0` 那一支同族（没被试过的事不许记成 PASS 或 FAIL）；
+      2. **复核这一步是 HUSH 自己写的 UPDATE**（真人拿不到第二个可复核身份 = F-5），所以那一行的
+         来源（种子 / 产品产出）必须跟着**那一行自己**说出来，不许两种形状印同一句话（追加 B-1）；
+      3. 文书里查不到那条结论 = **F-7**（N52 的真人路径现场版），不是"没有溯源段"（那是 F-27 的方向）。
+    """
+    name = "j7_report_gate_two_states"
+    tok = _RUNTIME.get("admin_token")
+    pid = _RUNTIME.get("project_id")
+    if not tok:
+        return Check(name, CHECK_BLOCKED, "j1 没拿到 token")
+    if not pid:
+        return Check(name, CHECK_BLOCKED, "j2 没产出 project_id")
+    fid = str(_RUNTIME.get("finding_id") or "")
+    if not fid:
+        return Check(name, CHECK_BLOCKED, "没有可复核的对象（成因见 j5/j6 那一行），门禁两态问不出话")
+    path = f"/api/v1/reports/from-project/{pid}"
+    command = f"POST {client.base_url}{path}"
+
+    # ── 前置：用产品自己的列表读"本项目确实有一条未复核的高危结论" ──
+    list_command = f"GET {client.base_url}/api/v1/findings?project_id={pid}"
+    try:
+        rows = _rows_of(client.unwrap(client.get("/api/v1/findings", token=str(tok),
+                                                 project_id=str(pid), limit=50)), "结论列表")
+    except AssertionError as exc:
+        _rethrow_http_failure(exc)
+        return Check(name, CHECK_FAIL, f"复核对象读不回来，门禁这一问没被试过：{exc}", command=list_command)
+    if not rows:
+        return Check(name, CHECK_BLOCKED,
+                     "本项目读不到任何结论行，**没有未复核的高危结论**可问门禁 —— 两态都没被试过"
+                     "（真人路径不落库 = F-6，seeding 也没种出可行；成因见 j5/j6 那一行）",
+                     command=list_command)
+    mine = [row for row in rows if str(row.get("id")) == fid]
+    if not mine:
+        return Check(name, CHECK_BLOCKED,
+                     f"门禁的对象（id={fid[:8]}…）在本项目的结论列表里**读不到** —— "
+                     "真人看不见它的东西，门禁为不为它拦人都无从核对，这一问没被回答",
+                     command=list_command)
+    subject = mine[0]
+    if subject.get("reviewed"):
+        return Check(name, CHECK_BLOCKED,
+                     f"那一行（id={fid[:8]}…）**已经是已复核**状态（reviewed_by={subject.get('reviewed_by')!r}），"
+                     "“未复核要不要被拦”这一问没被试过；换一个新对象重跑，别放宽这一支",
+                     command=list_command)
+    severity = str(subject.get("severity") or "")
+    if severity not in HIGH_SEVERITY_TOKENS:
+        return Check(name, CHECK_BLOCKED,
+                     f"那一行的 severity={severity!r} 不属于门禁认的**高危**那一组"
+                     f"（产品自己在 409 里报的集合={list(HIGH_SEVERITY_TOKENS)}），"
+                     "门禁本来就不为它拦人 —— 拿它问“未复核能不能出报告”会问到别的问题",
+                     command=list_command)
+
+    # ── 状态一：未复核 → 必须被**可读的真状态码**拒掉 ──
+    # 先过那张分档表**再**看档位：409 但 message 空白 / 409 但回显内部路径 / 409 但不是 JSON
+    # 都还是产品的病（追加 B-4 要的是复用同一张表，而不是"状态码对就完事"）。
+    before = client.post(path, token=str(tok))
+    before.read()
+    verdict, tier, detail, hints = _rejection_verdict(before, tag="未复核时的报告请求：")
+    subject_ref = f"本项目有 1 条未经复核的高危结论（id={fid[:8]}… severity={severity}）"
+    if tier == "accepted":
+        detail = (f"门禁被绕过：{subject_ref}，报告端点却回 HTTP {before.status_code} + 成功信封"
+                  f"并真的生成了文书（{before.text[:170]}）")
+        hints = ["这一条若成立，Phase 1 完成定义 #6 直接不成立：先查 app/api/report_v2.py:403-408 "
+                 "有没有真的调用 app/services/report_gate.py::assert_reportable"]
+    elif tier == "wrapped":
+        detail = (f"门禁的拒绝被包成接受：{subject_ref}，报告端点回 HTTP 200 而信封 "
+                  f"code={before.json().get('code')!r}（状态码说成功、body 说拒绝）：{before.text[:170]}")
+        hints = ["网关/监控/前端 toast 都按状态码归因，200 的拒绝等于没拒绝"
+                 "（技能通道那一族的同族病，docs/KNOWN_GAPS.md 已登记 200+success=false）"]
+    elif verdict == CHECK_FAIL:
+        detail = f"{subject_ref}，而报告端点的响应本身不成形：{detail}"
+    elif verdict == CHECK_PASS and before.status_code not in _GATE_REFUSE_STATUS:
+        # 404/422/401 这一族：信封是**可读的**，但它不是在拒绝"出文书"这件事 → 这一问没被回答
+        return Check(name, CHECK_BLOCKED,
+                     f"门禁这一问没被回答：未复核时报告端点回 HTTP {before.status_code}，"
+                     f"是可读信封但不是 403/409 的拒绝（{before.text[:160]}）",
+                     command=command)
+    if verdict == CHECK_FAIL:
+        return Check(name, CHECK_FAIL, detail, command=command, hints=hints)
+
+    # ── 状态二：把那一行标成已复核（HUSH 自己写的 UPDATE），再问一次 ──
+    try:
+        note = seed_reviewed_finding(Path(str(_RUNTIME.get("db") or "")), fid)
+    except (SeedRefusalError, sqlite3.Error, OSError) as exc:
+        return Check(name, CHECK_BLOCKED,
+                     f"复核那一步做不了（seeding 被拒或库错）：{type(exc).__name__}: {exc}",
+                     command=command,
+                     hints=["这一行红的是**工具/前置**，不是产品：复核之后的那一态因此没被试过"])
+    # 来源从**那一行自己**读出来的那段判词里取（`seed_reviewed_finding` 已按 module/detail_json 判过），
+    # 不读易失的布尔位 —— 那是 Task 4 修复轮 2 里被控制器复核过两次的位置。
+    seeded_origin = str(_RUNTIME.get("finding_seeded_source") or "")
+    is_fixture = "HUSH 种的" in seeded_origin
+    origin_line = (
+        "复核对象是 **HUSH 自己种的 fixture 行**（module=hush_seed）→ 这一行只验门禁与文书流水线，"
+        "**不代表**产品能给真人结论出正式文书"
+        if is_fixture else
+        "复核对象是**真人/产品路径产出的结论行**（未见 hush_seed 痕迹）→ 这一行说的是产品自己的结论"
+        "进了文书流水线；把它标成已复核的仍是 HUSH 的 seeding UPDATE，不是复核端点（F-5 让真人拿不到那一步）"
+    )
+    after = client.post(path, token=str(tok))
+    after.read()
+    if after.status_code not in (200, 201):
+        return Check(name, CHECK_FAIL,
+                     f"已复核仍出不了报告：HTTP {after.status_code} {after.text[:200]}（状态一拦得对：409）",
+                     command=command, hints=[note])
+    try:
+        rid = client.unwrap(after).get("id")
+    except AssertionError as exc:
+        _rethrow_http_failure(exc)
+        return Check(name, CHECK_FAIL, f"报告生成了但响应读不出报告 id：{exc}", command=command)
+    if not rid:
+        return Check(name, CHECK_FAIL, "报告端点回 200 却没有 id 字段", command=command)
+    dl = client.get(f"/api/v1/reports/{rid}/download", token=str(tok))
+    dl.read()
+    dl_command = f"GET {client.base_url}/api/v1/reports/{rid}/download"
+    if dl.status_code != 200 or not dl.text.strip():
+        return Check(name, CHECK_FAIL,
+                     f"报告下载异常：HTTP {dl.status_code}，{len(dl.content)} 字节（门禁两态本身没白问）",
+                     command=dl_command, hints=[note])
+    body = dl.text
+    missing = [marker for marker in _REPORT_MARKERS if marker not in body]
+    if missing:
+        return Check(name, CHECK_FAIL,
+                     f"文书里缺少溯源/依据段（不含 {missing}；已复核后出报告并下载 {len(dl.content)} 字节）",
+                     command=dl_command, hints=[note,
+                     "标记集合来自探针实测的下载体原文（`_REPORT_MARKERS`），不是猜的词"])
+    keyword = _title_fingerprint(str(subject.get("title") or ""))
+    if keyword not in body and fid not in body:
+        return Check(name, CHECK_FAIL,
+                     f"门禁两态本身成立（未复核 409 被拒、复核后出报告并下载 {len(dl.content)} 字节、"
+                     f"溯源段齐全），但 F-7：那条让门禁拦下文书的结论**在文书里查无该结论** —— "
+                     f"标题片段 {keyword!r} 与 id={fid[:8]}… 在 {len(dl.content)} 字节全文里一次都没出现。"
+                     "文书汇总的是 `evidences` + `work_papers`，正文不读 `audit_findings`（N52/N55 的"
+                     "真人路径现场版）：门禁为它拦过人，出文之后又把它整条抹掉",
+                     command=dl_command,
+                     hints=[note, origin_line,
+                            "根因（读到源码）：app/api/report_v2.py:410-444 只 select Evidence/WorkPaper；"
+                            "app/services/report_generation_service.py 的正文不读 audit_findings，"
+                            "只有“依据与局限”那一节印它的**计数**（所以缺的是条目，不是溯源段）",
+                            "按预算处置：改报告体的聚合口径 = 跨层改动（N52 本体），超出本任务 ≤5 条 → "
+                            "只登记不修"])
+    two_states = (f"两态都对：未复核 HTTP {before.status_code} 被真状态码拒"
+                  f"（{before.json().get('message', '')[:40]}…），复核之后出报告并下载 {len(dl.content)} 字节"
+                  f"（溯源/依据段齐：{list(_REPORT_MARKERS)}）")
+    return Check(name, CHECK_PASS, f"{two_states}。{origin_line}",
+                 command=command,
+                 hints=[f"seeding 声明（非产品产出）：{note}",
+                        "状态二的“复核”是 HUSH 写的 UPDATE，因为真人拿不到第二个可复核身份（F-5 / j6b 那一行）"])
 
 
 def chain_selftest(client: hush_client.JourneyClient, *, tamper_hook: object = None) -> list[Check]:
@@ -1307,6 +1538,7 @@ JOURNEY_STEPS: tuple[tuple[str, Callable[[hush_client.JourneyClient], Check]], .
     ("j5_findings_persisted", j5_findings_persisted),
     ("j6_self_approval_rejected", j6_self_approval_rejected),
     ("j6b_second_approver_available", j6b_second_approver_available),
+    ("j7_report_gate_two_states", j7_report_gate_two_states),
 )
 
 
@@ -1320,11 +1552,32 @@ def _client_for(base_url: str) -> hush_client.JourneyClient:
 
 
 def planned_steps(only: str) -> tuple[str, ...]:
-    """本轮输入打算**跑**哪些已接线的步骤（`--only` 是过滤器，不是追加器）。"""
+    """本轮输入打算**跑**哪些已接线的步骤（`--only` 是过滤器，不是追加器）。
+
+    Task 5 起过滤器也认"行名"：`--only j8b_chain_tamper_is_detected` 选中的是产出那一行的那一步
+    （链自证一次调用产 j8/j8b 两行，拆开跑没有意义 —— 篡改之前必须先有第一次校验）。
+    """
     wanted = {part.strip() for part in only.split(",") if part.strip()}
     if not wanted:
         return tuple(name for name, _ in JOURNEY_STEPS)
-    return tuple(name for name, _ in JOURNEY_STEPS if name in wanted)
+    return tuple(name for name, _ in JOURNEY_STEPS
+                 if name in wanted or any(row in wanted for row in row_names_for(name)))
+
+
+#: 一个步骤**产多行**时它产的行名（Task 5 的链自证 = j8 + j8b 是唯一的例子）。
+#: 期望集（`expectation_input`）与产出集（`run_journey`）都从 `JOURNEY_STEPS` + 这张表算，
+#: 所以"某一步会印出几行"这件事只有一处定义 —— 这正是 Task 2 复审 N-7/N-8 要的同源。
+#: 没登记的步骤默认"一行，行名 = 步骤名"。
+STEP_ROW_NAMES: dict[str, tuple[str, ...]] = {}
+
+
+def row_names_for(step: str) -> tuple[str, ...]:
+    return STEP_ROW_NAMES.get(step, (step,))
+
+
+def planned_row_names(only: str) -> tuple[str, ...]:
+    """本轮打算产出的**行名**序列（步骤表按 `STEP_ROW_NAMES` 展开，顺序按表）。"""
+    return tuple(row for step in planned_steps(only) for row in row_names_for(step))
 
 
 def expectation_input(only: str, *, serve_only: bool) -> str:
@@ -1340,7 +1593,7 @@ def expectation_input(only: str, *, serve_only: bool) -> str:
     if serve_only:
         return ""
     requested = tuple(part.strip() for part in only.split(",") if part.strip())
-    return ",".join(dict.fromkeys(planned_steps(only) + requested))
+    return ",".join(dict.fromkeys(planned_row_names(only) + requested))
 
 
 def run_journey(client: hush_client.JourneyClient, *, tamper_hook: object = None,
@@ -1355,21 +1608,35 @@ def run_journey(client: hush_client.JourneyClient, *, tamper_hook: object = None
     期望集与产出集要靠**同一个** `planned_steps()` 结果对上，而预算要能在常驻回归里被钉住。
     `tamper_hook` 是 Task 5 的 j8b 接线位，本轮不消费。
     """
-    chosen = planned_steps("") if steps is None else tuple(steps)
+    row_names = list(planned_row_names("") if steps is None else tuple(steps))
+    step_order = list(dict.fromkeys(_step_owning_row(row) for row in row_names))
     by_name = dict(JOURNEY_STEPS)
     out: list[Check] = []
     started = time.monotonic()
     budget = TIMEBOX["journey"] if budget_s is None else budget_s
-    for index, name in enumerate(chosen):
+    for index, step in enumerate(step_order):
         elapsed = time.monotonic() - started
         if elapsed > budget:
-            for skipped in chosen[index:]:
+            # 停：剩下**没跑的那些步骤各自产的行**照旧出行（按行名，不是按步骤名），
+            # 否则台账会以"没跑到"点名，而那一行的成因（预算耗尽）就没人说了。
+            for skipped in [row for row in row_names if _step_owning_row(row) in step_order[index:]]:
                 out.append(Check(skipped, CHECK_BLOCKED,
                                  f"主旅程预算 {budget:.0f}s 在第 {index + 1} 步前耗尽（已用 {elapsed:.1f}s），本步未跑",
                                  hints=["这一步没跑 ≠ 这一步通过；预算是 spec §5 的数，不是这里量出来的"]))
             break
-        out.append(by_name[name](client))
+        rows = by_name[step](client)
+        # 一次调用可能产多行（链自证 = j8 + j8b）；几行、叫什么名字由 `STEP_ROW_NAMES` 那张表说了算。
+        # 产出不按表来就会以"未登记/没跑到"两处同时红 —— 这里不替剧本兜底。
+        out.extend(rows if isinstance(rows, list) else [rows])
     return out
+
+
+def _step_owning_row(row_name: str) -> str:
+    """行名 → 产出它的那个步骤名（`steps=` 传的是行名，查表靠这张反向索引）。"""
+    for step, _fn in JOURNEY_STEPS:
+        if row_name in row_names_for(step):
+            return step
+    return row_name
 
 
 def run_breadth(client: object) -> list[Check]:  # Task 6 填实

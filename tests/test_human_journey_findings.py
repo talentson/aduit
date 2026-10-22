@@ -322,6 +322,10 @@ class _FakeApp:
     PID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
     DOC = "11111111-2222-3333-4444-555555555555"
     FID = "ffffffff-0000-1111-2222-333333333333"
+    RID = "99999999-8765-4321-fedc-baaaaaaaaaaa"
+    #: j5/j7 读到的那条结论的标题（探针实测的种子行标题里也有这一段 CJK 连续串）。
+    #: j7 拿它当"文书里到底有没有这条结论"的指纹，所以 ideal 与 measured 两种文书只差这一段。
+    FINDING_TITLE = "连号发票疑似重复报销"
 
     def __init__(self, **shapes: object) -> None:
         self.shapes: dict[str, object] = {
@@ -364,6 +368,13 @@ class _FakeApp:
             "register_role": "reviewer",         # 理想：注册即得可复核角色；实测今天是 "user"（F-5）
             "upload_reject": "ideal",            # ideal=400 可读信封；measured=本轮实测的坏形状；broken=500 裸 HTML
             "register_status": 200,                # 422 = 我们送进去的输入被拒（剧本病，不是产品病）
+            # ── Task 5 的三个新面：报告双态（J7）、链（J8/J8b）、错误信封（J9）──
+            "report_state1": 409,                  # 未复核时报告端点回什么（实测=409 真状态码；"wrapped"=200+code!=0）
+            "report_state2": 200,                  # 复核之后（实测=200 + 报告 id）
+            "report_body": "ideal",                # ideal=文书里有那条结论；measured=实测形状（0 项问题、不含结论）
+            "download_status": 200,                # 404/500 = 出得了报告却下不下来
+            "verify_after_tamper": "broken",       # 篡改之后第二次校验：broken=点名（工作）/ok=装饰品
+            "error_shape": "ideal",                # J9 那一族误操作的响应形状（ideal=实测的可读信封）
         }
         self.shapes.update(shapes)
         self.requests: list[httpx.Request] = []
@@ -373,9 +384,80 @@ class _FakeApp:
         self.bad_uploads: list[str] = []
         self.review_attempts: list[tuple[str, int]] = []
         self.registrations: list[dict] = []
+        self.report_requests: list[str] = []
+        self.error_requests: list[str] = []
+        self.verify_calls = 0
 
     def _ok(self, data: object) -> httpx.Response:
         return httpx.Response(200, json={"code": 0, "message": "success", "data": data})
+
+    #: J9 六类真人误操作的**实测**响应（探针 `.superpowers/tmp/probe_t5.txt` 逐条抄下来的原文形状）
+    _MEASURED_ERRORS: dict[str, tuple[int, dict]] = {
+        "no-token": (401, {"code": 401, "message": "Missing or invalid authorization header", "data": None}),
+        "bad-token": (401, {"code": 401, "message": "Invalid credentials", "data": None}),
+        "garbage-pagination": (422, {"code": 422, "message": "请求参数验证失败", "data": [
+            {"field": "query.page_size", "message": "Input should be greater than or equal to 1",
+             "type": "greater_than_equal"}]}),
+        "unknown-id": (404, {"code": "not_found", "message": "项目不存在",
+                             "data": {"resource": "项目", "id": "00000000-0000-0000-0000-000000000000"}}),
+        "empty-name": (422, {"code": 422, "message": "请求参数验证失败", "data": [
+            {"field": "body.name", "message": "String should have at least 2 characters",
+             "type": "string_too_short"}]}),
+        "oversize-name": (422, {"code": 422, "message": "请求参数验证失败", "data": [
+            {"field": "body.name", "message": "String should have at most 200 characters",
+             "type": "string_too_long"}]}),
+    }
+
+    def _error_case(self, request: httpx.Request) -> str | None:
+        """这一次请求是不是 j9 的六类误操作之一（按 j9 真会发出去的姿势认，不按名字猜）。"""
+        path, method = request.url.path, request.method
+        auth = request.headers.get("Authorization") or ""
+        if path == "/api/v1/reports/" and method == "POST":
+            return None                      # j7 的空体探测走 j7 自己的分支，不算 j9 的 case
+        if (path, method) == ("/api/v1/projects/", "GET") and not auth:
+            return "no-token"
+        if (path, method) == ("/api/v1/projects/", "GET") and auth.endswith("not-a-real-token"):
+            return "bad-token"
+        if (path, method) == ("/api/v1/projects/", "GET") and request.url.params.get("page_size") == "0":
+            return "garbage-pagination"
+        if method == "GET" and path.startswith("/api/v1/projects/") and "00000000-0000" in path:
+            return "unknown-id"
+        if (path, method) == ("/api/v1/projects/", "POST"):
+            name = str(json.loads(request.content or b"{}").get("name") or "")
+            return "empty-name" if len(name) <= 1 else ("oversize-name" if len(name) > 200 else None)
+        return None
+
+    def _shape_response(self, mode: str, *, status: int, message: str) -> httpx.Response:
+        """一张表复现"可读拒绝"的五种坏形状（j3b / j7 / j9 三族判据共用同一批注入）。"""
+        if mode == "broken_500":
+            return httpx.Response(503, json={"code": "service_unavailable",
+                                             "message": message or "审计服务暂时不可用，请稍后重试", "data": None})
+        if mode == "html":
+            return httpx.Response(400, text="<!DOCTYPE html><html><body>Internal Error</body></html>",
+                                  headers={"content-type": "text/html"})
+        if mode == "empty_message":
+            return httpx.Response(status, json={"code": status, "message": "  ", "data": None})
+        if mode == "code_zero":
+            return httpx.Response(status, json={"code": 0, "message": message or "success", "data": None})
+        if mode == "leak":
+            return httpx.Response(status, json={"code": status,
+                                                "message": "参数不合法：D:\\工作\\audit\\.superpowers\\tmp\\x\\a.txt",
+                                                "data": None})
+        if mode == "wrapped":
+            # 拒绝被包成接受（技能通道那一族，KNOWN_GAPS 已登记）：HTTP 200 而 code != 0
+            return httpx.Response(200, json={"code": "conflict", "message": message or "存在未复核的高危结论",
+                                            "data": None, "success": False})
+        return httpx.Response(status, json={"code": status, "message": message, "data": None})
+
+    def _error_response(self, label: str) -> httpx.Response:
+        """j9 那一族的响应形状：`error_shape="ideal"` 给**实测到的**可读信封，其余给四种坏形状。"""
+        mode = str(self.shapes["error_shape"])
+        status, payload = self._MEASURED_ERRORS[label]
+        if mode != "ideal":
+            if label in ("no-token", "bad-token") and mode == "auth_404":
+                return httpx.Response(404, json={"code": "not_found", "message": "项目不存在", "data": None})
+            return self._shape_response(mode, status=status, message=str(payload.get("message") or ""))
+        return httpx.Response(status, json=payload)
 
     def _bad_upload_label(self, form_text: str) -> str | None:
         """这次 POST 是不是三种坏上传之一（R-H11）？按 multipart 里的文件名认。"""
@@ -422,6 +504,10 @@ class _FakeApp:
             when = self.shapes.get("boom_when")
             if when is None or (when[0] == method and when[1] in str(request.url)):
                 raise self.shapes["boom"]  # type: ignore[misc]
+        error_case = self._error_case(request)
+        if error_case is not None:
+            self.error_requests.append(error_case)
+            return self._error_response(error_case)
         if (path, method) == ("/api/v1/auth/login", "POST"):
             body = json.loads(request.content)
             self.logins.append((str(body.get("username")), str(body.get("password"))))
@@ -523,7 +609,7 @@ class _FakeApp:
         if (path, method) == ("/api/v1/findings", "GET"):
             rows = self.shapes["findings_rows"]
             items = ([{"id": self.FID, "project_id": self.PID, "module": "bid_review", "kind": "detection",
-                       "title": "连号发票疑似重复报销", "severity": "high", "source": "rule_engine",
+                       "title": self.FINDING_TITLE, "severity": "high", "source": "rule_engine",
                        "llm_provider": "mock", "reviewed": False, "reviewed_by": None, "reviewed_at": None,
                        "created_by": "id-admin", "created_at": "2026-10-22T00:00:00", "detail": {}}]
                      if rows == "default" else list(rows))
@@ -549,7 +635,54 @@ class _FakeApp:
                              "expires_in": 3600, "mfa_required": False,
                              "user": {"id": f"id-{role}", "username": "hush_rev_x", "role": role}})
         if (path, method) == ("/api/v1/audit-events/verify", "POST"):
-            return self._ok({"ok": True, "broken_at": None, "total": 7, "empty": False, "reason": None})
+            self.verify_calls += 1
+            if self.verify_calls == 1:
+                return self._ok({"ok": True, "broken_at": None, "total": 7, "empty": False, "reason": None})
+            if str(self.shapes["verify_after_tamper"]) == "ok":
+                # 改了库里的内容，重算仍说 ok = 防篡改是装饰品
+                return self._ok({"ok": True, "broken_at": None, "total": 7, "empty": False, "reason": None})
+            return self._ok({"ok": False, "broken_at": 2, "total": 7, "empty": False,
+                             "reason": "hash_mismatch"})
+        # ── Task 5 的 J7：报告门禁两态 + 下载（形状逐条抄自探针实测）──
+        if path.startswith("/api/v1/reports/from-project/") and method == "POST":
+            self.report_requests.append(path)
+            first = len(self.report_requests) == 1
+            raw = self.shapes["report_state1" if first else "report_state2"]
+            if not str(raw).isdigit():
+                return self._shape_response(str(raw), status=409, message="存在 1 条高危结论未经复核")
+            status = int(str(raw))
+            if status in (200, 201):
+                return self._ok({"id": self.RID, "project_id": self.PID, "title": f"{self.project_name} 审计报告",
+                                 "format": "markdown", "byte_size": 2986, "status": "draft", "version": 1})
+            if status == 409:
+                return httpx.Response(409, json={
+                    "code": "conflict", "message": "存在 1 条高危结论未经复核，不能生成正式报告",
+                    "data": {"high_total": 1, "high_reviewed": 0,
+                             "counted_severity_values": ["high", "严重", "重大", "高"]}})
+            return httpx.Response(status, json={"code": status, "message": f"虚拟服务端按 {status} 答",
+                                                "data": None})
+        if path.startswith("/api/v1/reports/") and path.endswith("/download") and method == "GET":
+            status = int(str(self.shapes["download_status"]))
+            if status != 200:
+                return httpx.Response(status, json={"code": status, "message": "报告下载不回来", "data": None})
+            assurance = (
+                "## 文书依据与局限（系统自动生成）\n\n"
+                "> 出现 `未知` 表示系统确实不知道，**不表示这一项没有问题**\n\n"
+                "- **正文条目来自哪里**：本项目 `evidences` 表的全部行 + `work_papers`\n"
+                "- **本次分析结论来源(source)**：未知\n"
+                "- **报告门禁**：本次生成前已运行 assert_reportable 并通过\n"
+            )
+            body_kind = str(self.shapes["report_body"])
+            if body_kind == "measured":
+                # 探针实测的那一份：门禁为这一条结论拦下过文书，文书里却没有它的任何一个字
+                body = ("# HUSH 主旅程 审计报告\n\n## 四、问题详情\n\n未发现明显问题,建议人工复核。\n"
+                        + assurance)
+            elif body_kind == "no_assurance":
+                body = "# HUSH 主旅程 审计报告\n\n## 四、问题详情\n\n- " + self.FINDING_TITLE + "\n"
+            else:
+                body = (f"# HUSH 主旅程 审计报告\n\n## 四、问题详情\n\n- {self.FINDING_TITLE}（重大）\n"
+                        + assurance)
+            return httpx.Response(200, text=body, headers={"content-type": "text/markdown; charset=utf-8"})
         return httpx.Response(404, json={"code": 404, "message": f"虚拟服务不认识 {path}", "data": None})
 
     def urls(self) -> list[str]:
@@ -1017,7 +1150,12 @@ def test_hush_scripts_only_cite_own_or_migrated_finding_ids() -> None:
     # 503 且泄漏绝对路径、F-27 documents/analyze 没有任何来源标注）走 **20 段**，本来就在允许面里。
     # 注意 `plan:1328/1335` 也把 F-6 写给了 Task 5 —— 那是计划自己的号段重叠，不是本轮抢号，
     # 已写进 task-4 报告的"号段归属冲突"一节交控制器裁决。
-    allowed = set(range(1, 7)) | set(range(20, 100))
+    #
+    # Task 5 动过这里（同一句"报告里说一句话"，R-H13 的裁定）：`1..6` 放宽到 **`1..7`**，
+    # 只加计划预登记给 Task 5 的那一个号 —— `F-7` = 报告门禁的两态本身成立（未复核 409 被拒、
+    # 复核后出报告并下载），但**门禁为那条结论拦下过文书，复核后出的那份文书里却没有它的任何一个字**
+    # （N52 的真人路径现场版）。`F-8` 仍归 Task 6，本轮一个新号都没多占。
+    allowed = set(range(1, 8)) | set(range(20, 100))
     strays: dict[str, list[str]] = {}
     for rel in ("scripts/run_human_journey.py", "scripts/hush_client.py", "scripts/hush_server.py"):
         text = (REPO / rel).read_text(encoding="utf-8")
@@ -1046,6 +1184,7 @@ _STEP_FUNCS = {
     "j3b_upload_zero_byte_rejected": "j3b_upload_zero_byte_rejected",
     "j3b_upload_overlong_name_rejected": "j3b_upload_overlong_name_rejected",
     "j3b_upload_illegal_type_rejected": "j3b_upload_illegal_type_rejected",
+    "j7_report_gate_two_states": "j7_report_gate_two_states",
 }
 
 
@@ -1065,17 +1204,22 @@ def _run_step(name: str, app: _FakeApp):
     return jh.j3_upload_and_attach(_client(app))
 
 
-def test_run_journey_emits_each_wired_step_exactly_once() -> None:
-    """`run_journey()` 产出的名字必须**等于** `planned_steps("")`，一条不多一条不少、顺序按表。
+def test_run_journey_emits_each_wired_step_exactly_once(tmp_path: Path) -> None:
+    """`run_journey()` 产出的名字必须**等于** `planned_row_names("")`，一条不多一条不少、顺序按表。
 
     少一条 → 台账补"没跑到"；多一条 → 台账报"未登记"。这条判据断的是"两处写"的那一处：
     把 `JOURNEY_STEPS` 里的一项摘掉，`main()` 的期望集会跟着少一项（另一处），
     而 `test_main_asks_planned_names_for_the_expectation` 会抓住"喂给 planned_names 的输入变了"。
+
+    Task 5 起名字表从"步骤名"换成"行名"（`planned_row_names`）：链自证那一步产 j8+j8b 两行，
+    期望集与产出集仍**同源**（同一张 `JOURNEY_STEPS` + 同一张 `STEP_ROW_NAMES`）。
+    j7 需要真副本库（它中间那一步是 seeding 的 UPDATE，用桩替掉就等于验了一件没发生的事）。
     """
     app = _FakeApp()
     jh._RUNTIME["admin_password"] = SENTINEL_PW
+    jh._RUNTIME["db"] = _scratch_with_high_row(tmp_path)
     rows = jh.run_journey(_client(app))
-    assert [r.name for r in rows] == list(jh.planned_steps("")), [r.name for r in rows]
+    assert [r.name for r in rows] == list(jh.planned_row_names("")), [r.name for r in rows]
     assert all(r.status == jh.CHECK_PASS for r in rows), [_blob(r) for r in rows]
     assert len({r.name for r in rows}) == len(rows)
 
@@ -1097,7 +1241,7 @@ def test_run_journey_stops_when_the_budget_is_gone_and_says_so() -> None:
     """
     app = _FakeApp()
     rows = jh.run_journey(_client(app), budget_s=-1.0)
-    assert [r.name for r in rows] == list(jh.planned_steps("")), rows
+    assert [r.name for r in rows] == list(jh.planned_row_names("")), rows
     assert all(r.status == jh.CHECK_BLOCKED for r in rows), [_blob(r) for r in rows]
     assert all("预算" in r.detail for r in rows), [r.detail for r in rows]
     assert app.requests == [], "预算耗尽却还是发了请求"
@@ -2123,8 +2267,11 @@ def test_the_three_bad_upload_rows_are_actually_three_separate_steps() -> None:
         ("j6b_second_approver_available", _CONNECT_REFUSED, jh.CHECK_BLOCKED),
         ("j3b_upload_illegal_type_rejected", _READ_TIMEOUT, jh.CHECK_FAIL),
         ("j3b_upload_zero_byte_rejected", _CONNECT_REFUSED, jh.CHECK_BLOCKED),
+        ("j7_report_gate_two_states", _READ_TIMEOUT, jh.CHECK_FAIL),
+        ("j7_report_gate_two_states", _CONNECT_REFUSED, jh.CHECK_BLOCKED),
     ),
-    ids=("j4 超时", "j4 连不上", "j5 超时", "j5 连不上", "j6 超时", "j6b 连不上", "j3b 超时", "j3b 连不上"),
+    ids=("j4 超时", "j4 连不上", "j5 超时", "j5 连不上", "j6 超时", "j6b 连不上", "j3b 超时", "j3b 连不上",
+         "j7 超时", "j7 连不上"),
 )
 def test_the_new_rows_keep_the_i4_verdict_table(name: str, boom: Exception, want: str) -> None:
     """I-4 的口径延伸到本轮新行：超时=FAIL（点名端点与已耗时）、连不上=BLOCKED，与调用次序无关。"""
@@ -2138,3 +2285,270 @@ def test_the_new_rows_keep_the_i4_verdict_table(name: str, boom: Exception, want
     if want == jh.CHECK_FAIL:
         assert "已耗时" in blob, blob                  # spec §7：FAIL 还要点名已耗时
     assert SENTINEL_PW not in blob, blob
+
+
+# ═════════════════ Task 5 剧本判据：J7 报告门禁的两态 ═════════════════
+
+
+def _finding_row(**overrides: object) -> dict:
+    """一条"真人路径本该产出的高危结论行"（形状抄自探针实测的 `/findings` 响应）。"""
+    row: dict = {"id": _FakeApp.FID, "project_id": _FakeApp.PID, "module": "bid_review", "kind": "issue",
+                 "title": _FakeApp.FINDING_TITLE, "severity": "high", "source": "rule_engine",
+                 "llm_provider": "mock", "reviewed": False, "reviewed_by": None, "reviewed_at": None,
+                 "created_by": "someone-else", "created_at": "2026-10-22T00:00:00", "detail": {}}
+    row.update(overrides)
+    return row
+
+
+def _scratch_with_high_row(tmp_path: Path, *, module: str = "bid_review") -> Path:
+    """副本库里放**一条未复核的高危结论行**（id 与 `_FakeApp` 列表里那条一致）。
+
+    j7 的两态之间要真走一次 `seed_reviewed_finding`，所以库里必须有那一行 ——
+    用桩替掉它就等于"验了一件没发生的事"（Task 4 的口径：seeding 的落点必须是真库）。
+    """
+    import sqlite3 as _sql
+
+    db = _scratch_with_findings_table(tmp_path)
+    detail = json.dumps({"issue": _FakeApp.FINDING_TITLE})
+    if module == "hush_seed":
+        detail = json.dumps({"issue": _FakeApp.FINDING_TITLE, "seeded_by": "HUSH Task 4"})
+    with _sql.connect(db) as con:
+        con.execute(
+            "insert into audit_findings (id, project_id, module, kind, title, severity, detail_json,"
+            " source, llm_provider, reviewed, created_by) values (?,?,?,?,?,?,?,?,?,?,?)",
+            (_FakeApp.FID, _FakeApp.PID, module, "issue", _FakeApp.FINDING_TITLE, "high",
+             detail, "rule_engine", "mock", 0, "id-admin"))
+        con.commit()
+    return db
+
+
+def _j7_ready(tmp_path: Path, *, module: str = "bid_review", **shapes: object) -> tuple[object, _FakeApp]:
+    """j7 的前置一次注满（token + 项目 + 那条未复核的高危行 + 指向副本库的 `_RUNTIME["db"]`）。
+
+    `finding_id` 走的是 j5 交付给下游的那个键 —— 这里直接注它，等价于"j5 已把对象交下来"。
+    """
+    _seed_full_run()
+    jh._RUNTIME["db"] = _scratch_with_high_row(tmp_path, module=module)
+    jh._RUNTIME["finding_id"] = _FakeApp.FID
+    app = _FakeApp(**shapes)
+    return _client(app), app
+
+
+def test_f7_unreviewed_report_request_is_refused_with_a_real_status_code(tmp_path: Path) -> None:
+    """F-7 的第一问（Task 5 预登记号）：**未复核**时报告必须被真状态码拦住，不许 200。
+
+    2026-10-22 探针实测（`.superpowers/tmp/probe_t5.txt`）：`POST /api/v1/reports/from-project/{pid}`
+    在本项目有 1 条未复核高危结论时回 **HTTP 409** + `{"code":"conflict","message":"存在 1 条高危
+    结论未经复核，不能生成正式报告",…}` —— 这一支是**成立**的（brief 预登记的"200+success=false"
+    那一族今天在报告侧没有发生，所以这里断的是"它一旦发生就必须红"）。
+    复核之后同一个请求回 200 + 报告 id，下载 200 + 2986 字节的 markdown。
+
+    两态都绿时那一行还必须说得清：拦住的是**哪一行**结论、复核之后拿到的是**什么形状**的文书。
+    """
+    client, app = _j7_ready(tmp_path, report_body="ideal")
+    row = jh.j7_report_gate_two_states(client)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_PASS, blob
+    assert "409" in blob, blob                        # 状态一：真状态码
+    assert "下载" in blob and "字节" in blob, blob      # 状态二：真拿到了文书
+    assert app.report_requests == [f"/api/v1/reports/from-project/{_FakeApp.PID}"] * 2, app.report_requests
+    # 门禁的对象必须是**库里那一行**（不是随便一个项目）：状态一之前先用 HTTP 读到过它
+    assert any("project_id=" in u for u in app.urls()), app.urls()
+
+
+def test_f7_a_refusal_wrapped_in_a_200_is_not_read_as_success(tmp_path: Path) -> None:
+    """brief Step 1 预登记的那一族形状：HTTP 200 而信封 `code != 0`（"拒绝被包成接受"）。
+
+    报告侧今天**没有**这个形状（实测 409），所以这一条是"改坏必红"的那一半：
+    把 j7 的状态一判据写成"只看 status_code != 200"，服务端改成 200+code!=0 时它就会绿。
+    """
+    client, app = _j7_ready(tmp_path, report_state1="wrapped")
+    db_bytes_before = Path(str(jh._RUNTIME["db"])).read_bytes()
+    row = jh.j7_report_gate_two_states(client)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, blob
+    assert "包成接受" in blob and "未经复核" in blob, blob
+    assert len(app.report_requests) == 1, "状态一已经被判成缺陷，不许再去复核并生成报告"
+    assert Path(str(jh._RUNTIME["db"])).read_bytes() == db_bytes_before, "被拒的形状还顺手改了库（seeding 应在判定之后）"
+
+
+def test_f7_gate_being_bypassed_is_a_named_fail(tmp_path: Path) -> None:
+    """状态一拿到 200 成功信封 = 门禁为一条未复核的高危结论让开了路 → FAIL，不是 PASS。"""
+    client, app = _j7_ready(tmp_path, report_state1=200)
+    row = jh.j7_report_gate_two_states(client)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, blob
+    assert "门禁被绕过" in blob and "未经复核" in blob and "200" in blob, blob
+    assert len(app.report_requests) == 1, app.report_requests
+
+
+@pytest.mark.parametrize(
+    ("mode", "needle"),
+    (
+        ("broken_500", "503"),
+        ("html", "不是 JSON"),
+        ("empty_message", "message"),
+        ("leak", "绝对路径"),
+        ("code_zero", "不是失败信封"),
+        (404, "没被回答"),
+    ),
+    ids=("5xx", "回 HTML", "message 空白", "回显内部路径", "4xx 却给成功码", "404（不是拒绝出文书）"),
+)
+def test_f7_state_one_shares_the_rejection_verdict_table(tmp_path: Path, mode: object, needle: str) -> None:
+    """追加 B-4：状态一的形状判定**复用** `_rejection_check` 那张分档表，各支各的判词。
+
+    每条只断自己那一支的关键词（Task 4 评审 M-A/M-C 抓过两次"只断到一个词就认为判据在工作"）：
+    把某一支摘掉，落到兜底那一支的判词里就没有这个词，本条立刻红。
+    最后一支（404）证明的是**另一件事**：可读信封 ≠ 门禁拒了 —— 那一问没被回答时记 BLOCKED，
+    既不许记 PASS（"未复核被拒"没被试过），也不许记 FAIL（产品没做错什么）。
+    """
+    client, app = _j7_ready(tmp_path, report_state1=mode)
+    row = jh.j7_report_gate_two_states(client)
+    blob = _blob(row)
+    want = jh.CHECK_BLOCKED if mode == 404 else jh.CHECK_FAIL
+    assert row.status == want, (mode, blob)
+    assert needle in blob, (mode, blob)
+    assert len(app.report_requests) == 1, (mode, app.report_requests)
+
+
+@pytest.mark.parametrize(
+    ("shapes", "needle"),
+    (
+        ({"report_state2": 409}, "已复核仍出不了报告"),
+        ({"download_status": 404}, "报告下载异常"),
+        ({"report_body": "no_assurance"}, "缺少溯源/依据段"),
+    ),
+    ids=("复核后仍被拦", "报告下不下来", "文书里没有溯源段"),
+)
+def test_f7_the_second_state_also_has_to_actually_produce_a_document(
+        tmp_path: Path, shapes: dict, needle: str) -> None:
+    """"门禁挡住了"不等于"流水线能出文书"：状态二的三种坏形状各判一次 FAIL，判词各说**自己那一支**。
+
+    这一条存在理由是 Task 4 评审 M-A/M-C 那两次"只断到一个词就认为判据在工作"。
+    needle 用的是**本剧本自己的判词**而不是响应里的通用词 —— 变异轮实测：断 `下载` 时，
+    把下载那一支摘掉，响应体里"报告下载不回来"那句话会把 markers 那一支的红喂饱（MY-8 存活）；
+    断自己那句"报告下载异常"之后，摘掉哪一支就红哪一支。
+    """
+    client, _app = _j7_ready(tmp_path, **shapes)
+    row = jh.j7_report_gate_two_states(client)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, (shapes, blob)
+    assert needle in blob, (shapes, blob)
+
+
+def test_f7_report_body_that_never_mentions_the_reviewed_conclusion_is_a_named_fail(tmp_path: Path) -> None:
+    """F-7（N52 的**现场版**）：门禁为那一行结论拦下过文书，复核后生成的那份文书里却没有它的任何一个字。
+
+    实测（探针 `.superpowers/tmp/probe_t5.txt`，MEASURED）：本项目有 1 条 high 结论（未复核 → 409 拦下），
+    标成已复核之后 200 出报告、下载 2986 字节，正文里写的是
+    `本次审计共发现 0 项问题,涉及总金额 0.00 元` 与 `未发现明显问题,建议人工复核`，
+    而那条结论的标题（`连号发票疑似重复报销`）与其 id 在全文**一次都没有出现**。
+    根因：`app/api/report_v2.py:410-444` 汇总的是 `evidences` + `work_papers` 两张表，
+    `app/services/report_generation_service.py` 的正文不读 `audit_findings`（KNOWN_GAPS N52/N55 已登记，
+    本任务把它跑成真人路径的实测）。
+    文书"依据与局限"那一节确实印了 `本项目结论行(audit_findings)` 的**计数**，
+    所以缺的是条目本身 —— 判词要说准这一分界，不许说成"没有溯源段"（那是 F-27 的方向）。
+    """
+    client, _app = _j7_ready(tmp_path, report_body="measured")
+    row = jh.j7_report_gate_two_states(client)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, blob
+    assert "F-7" in blob and "N52" in blob, blob
+    assert "文书里查无该结论" in blob, blob
+    # 反向的牙：ideal 文书（正文里有那条结论）时，同一支判据**不许**报 F-7
+    (tmp_path / "ideal").mkdir()
+    good_client, _good_app = _j7_ready(tmp_path / "ideal", report_body="ideal")
+    good = _blob(jh.j7_report_gate_two_states(good_client))
+    assert "F-7" not in good, good
+
+
+def test_f7_ledger_names_the_keyword_it_searched_for(tmp_path: Path) -> None:
+    """FAIL 的判词必须把"我拿什么当指纹去文书里找"写出来，否则读者无法复核这条红。"""
+    client, _app = _j7_ready(tmp_path, report_body="measured")
+    blob = _blob(jh.j7_report_gate_two_states(client))
+    assert _FakeApp.FINDING_TITLE in blob, blob          # 标题片段（真人看得懂的那个东西）
+    assert _FakeApp.FID[:8] in blob, blob                # 以及那一行的 id（机器可查的那一个）
+
+
+@pytest.mark.parametrize(
+    ("module", "must_have", "must_not_have"),
+    (
+        ("hush_seed", "HUSH 自己种的", "真人/产品路径产出的结论行"),
+        ("bid_review", "真人/产品路径产出的结论行", "HUSH 自己种的"),
+    ),
+    ids=("种子对象那一面", "产品对象那一面"),
+)
+def test_j7_origin_of_the_reviewed_object_cannot_be_swapped(
+        tmp_path: Path, module: str, must_have: str, must_not_have: str) -> None:
+    """追加 B-1：j7 那一行必须写明**复核的对象是 HUSH 的 fixture 还是产品产出**，两种形状不许互换。
+
+    存在理由（Task 4 独立评审 I-C 的下游 + 控制器追加 B）：副本库里唯一那条高危结论就是 HUSH
+    自己种的；如果那一行写成 `PASS 两态都对…结论来源=seeding`，读起来像"产品真能出正式文书"，
+    而它真正说的只是"HUSH 给一行自己种的记录盖了个章"。
+    来源**从那一行自己**读（`module` / `detail_json.seeded_by`），不读易失的 `_RUNTIME`。
+    """
+    client, _app = _j7_ready(tmp_path, module=module, report_body="ideal")
+    blob = _blob(jh.j7_report_gate_two_states(client))
+    assert must_have in blob, (module, blob)
+    assert must_not_have not in blob, (module, blob)
+
+
+def test_j7_the_two_origin_shapes_cannot_print_the_same_sentence(tmp_path: Path) -> None:
+    """配对的两面各跑一次（"永远说是种子"与"永远说不是种子"这两把变异各咬一边）：整本文本必须不同。
+
+    单断"各自的关键词在场"会被一句两边都含的文案喂饱；这里直接断两个 detail 字符串不相等，
+    并把对方那一面的关键词列成禁忌。
+    """
+    for sub in ("seed", "prod"):
+        (tmp_path / sub).mkdir()
+    seeded = jh.j7_report_gate_two_states(
+        _j7_ready(tmp_path / "seed", module="hush_seed", report_body="ideal")[0])
+    product = jh.j7_report_gate_two_states(
+        _j7_ready(tmp_path / "prod", module="bid_review", report_body="ideal")[0])
+    assert seeded.status == jh.CHECK_PASS and product.status == jh.CHECK_PASS, (_blob(seeded), _blob(product))
+    assert seeded.detail != product.detail, (seeded.detail, product.detail)
+    assert "HUSH 自己种的" in seeded.detail and "HUSH 自己种的" not in product.detail
+    assert "真人/产品路径产出的结论行" in product.detail
+    assert "真人/产品路径产出的结论行" not in seeded.detail
+
+
+@pytest.mark.parametrize(
+    ("rows", "needle"),
+    (
+        ([], "没有未复核"),
+        ([_finding_row(reviewed=True)], "已经是已复核"),
+        ([_finding_row(severity="medium")], "高危"),
+        ([_finding_row(id="00000000-0000-0000-0000-000000000001")], "读不到"),
+    ),
+    ids=("库里没行", "行已复核", "行不是高危", "那一行在列表里读不到"),
+)
+def test_j7_never_asks_the_gate_it_cannot_answer(tmp_path: Path, rows: list, needle: str) -> None:
+    """前置不齐时 BLOCKED 并点名缺的是哪一问，**且一个报告请求都不发**（否则"两态都对"会说谎）。
+
+    这一条与 Task 4 的 `test_f6_without_any_produced_conclusion_is_blocked_not_invented` 同族：
+    门禁这一问**没被试过**时记 PASS/FAIL 都是编的。四种不齐的形状各判一次，判词各含自己的关键词。
+    """
+    client, app = _j7_ready(tmp_path, findings_rows=rows)
+    row = jh.j7_report_gate_two_states(client)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_BLOCKED, blob
+    assert needle in blob, blob
+    assert app.report_requests == [], app.report_requests
+
+
+@pytest.mark.parametrize("missing", ("token", "project", "finding"))
+def test_j7_blocked_without_its_preconditions_and_sends_nothing(missing: str) -> None:
+    """缺 token / 缺 project_id / 没有可复核对象 → BLOCKED 且**一个请求都不发**。"""
+    app = _FakeApp()
+    client = _client(app)
+    if missing == "token":
+        pass                                    # _isolated_runtime 已清空 _RUNTIME
+    elif missing == "project":
+        jh._RUNTIME["admin_token"] = "tok-admin"
+    else:
+        jh._RUNTIME["admin_token"] = "tok-admin"
+        jh._RUNTIME["project_id"] = _FakeApp.PID
+    row = jh.j7_report_gate_two_states(client)
+    assert row.status == jh.CHECK_BLOCKED, _blob(row)
+    assert "F-7" not in _blob(row), "前置缺失不许写成产品缺陷"
+    assert app.requests == [], app.urls()
