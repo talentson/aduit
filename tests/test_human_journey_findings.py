@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -803,6 +804,34 @@ def test_the_control_group_is_actually_queried_on_the_bogus_id() -> None:
     app = _FakeApp(bogus_status=404)
     jh.j3_upload_and_attach(_client(app))
     assert any(f"/api/v1/documents/project/{jh._BOGUS_PROJECT_ID}" in u for u in app.urls()), app.urls()
+
+
+def test_the_ledger_only_cites_ids_that_belong_to_this_round() -> None:
+    """台账（收尾闸会照抄进 KNOWN_GAPS 的那段对外文本）只准引用 `F-1..F-4` 或 **20 段**。
+
+    存在理由（评审 I-6 / 控制器裁定 R-H10）：`F-5`/`F-6`/`F-8`/`F-9` 是计划**预登记给
+    Task 4/5/6/8** 的号（`plan:1145/1153/1196`、`:1328/1335`、`:1482`、`:1732`），本轮原先占了
+    它们并把 `F-8` 在同一提交里用了两次。冲突入册之后要改 3 处文档 + 用例文案才解得掉，
+    而它可以被一次复制粘贴重新引入 —— 所以这里要有牙，不能只靠
+    `.superpowers/tmp/probe-t3-fix1/F_NUMBERS.md` 那张对照表。
+
+    断的是**对外文本**而不是源码全文，是有意的：本文件的 docstring 必然要提到那些号
+    （正是在解释这次迁移），扫全文会把这种自指读成违规。真正会被抄走、会造成号段事故的
+    是 j3 那行 detail/hint 原文。
+    变异形状（控制器接手后补齐，三条都要红）：MY-k 把台账串里的 F-21 改回旧号 → 红；
+    MY-k2 把 F-20 改回旧号 → 红；MY-k3 把**两处可达编号一起抹掉** → 也必须红。
+    第三形状原先漏网：那一行还留着 `F-4` 的 hint，`numbers` 非空但 20 段全空，判据就变成空真 ——
+    所以这里断的不是"有没有号"，而是"**本轮迁移出来的 20 段号在不在**"。
+    """
+    _seed_project()
+    app = _FakeApp(doc_visible_in_bogus_project=True, pool_project_id="")
+    blob = _blob(jh.j3_upload_and_attach(_client(app)))
+    numbers = {int(t[2:]) for t in re.findall(r"\bF-\d+\b", blob.replace("UTF-8", "U-T-F-X"))}
+    migrated = {n for n in numbers if n >= 20}
+    assert migrated, f"j3 的台账串里一个 20 段号都没有（本轮的号被抹掉了），这条判据正在空真：{blob}"
+    strays = sorted(n for n in numbers if n not in {1, 2, 3, 4} and n < 20)
+    assert not strays, ([f"F-{n}" for n in strays], blob,
+                        "R-H10：本轮新号走 20 段，别占后面任务的号")
 
 
 # ───────────── 步骤表：期望集与产出集同源、预算真的被消费 ─────────────
