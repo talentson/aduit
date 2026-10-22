@@ -2,11 +2,20 @@
 
 执行器是"判据的判据"。它最容易犯的两种罪：把自己起不来算成产品的 FAIL、
 以及少产出一行却因期望值回填而自报"台账完整"。前 3 条就是计划点名的那三条；
-其余 7 条是评审轮 1 结转给 Task 2 的三条约束与两条输出面红线，它们同样必须"改坏会红"：
+其余是评审轮 1 结转的三条约束、两条输出面红线，与修复轮 1 补的 C-1/I-1/I-2/I-3 判据，
+它们同样必须"改坏会红"：
 
+  * C-1 台账装配处的**期望集来源**：main() 用的期望必须是 planned_names() 的返回值，
+    回填实发行的实现在这里先红（评审 MY-1 那条变异今天靠一行注释守着）；
+  * I-1 `--serve-only` 的退出码跟着拆场结论走（Task 7 的 Playwright globalTeardown 只吃这个码）；
+  * I-2 "起不来 → BLOCKED" 那条用例必须**必然走到 spawn_server**，锚点那一支单独一条；
+  * I-3 套件 hermetic：走 main()/boot_checks 的用例一律在本用例的 tmp_path 里造合成 dev DB
+    并注入 `hush_server` 的模块常量，不吃 gitignored 的 `data/audit.db`（fresh clone / CI 会红）；
   * R-H6 `remove_scratch_dir` 不再幂等 —— 拆场只准调一次（见 `_scratch_called_once`）；
   * R-H7 `shutdown` 只收割它拿到的那个直接子进程 —— 拆场判据不许承诺"进程树"；
   * I-6 `worktree_snapshot` 看不见 gitignored 的写动作 —— "没把仓库弄脏"不能只有 git 一面证据；
+  * Min-2 BLOCKED 行的日志尾部就地内联（scratch 连同 server.log 随后就被拆场删掉）且先脱敏；
+  * Min-5 `--port-file` 有落点栅栏（不许往仓库里写）；
   * 硬约束：口令/密钥只准待在进程环境里，绝不进 stdout/JSON/报告。
 
 这里**不测** J1–J9 的旅程内容（Task 3–6），也不测 hush_server 自己的生命周期
@@ -16,6 +25,7 @@
 from __future__ import annotations
 
 import importlib.util
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -40,10 +50,30 @@ def _load(name: str, rel: str):
 # 会红在"异常类型不匹配"上而不是红在该测的行为上。这里先用**真名**登记 hush_server，
 # 再加载 run_human_journey（它那句 `import hush_server` 拿到的就是同一份对象），
 # 与生产姿势一致。三条计划点名的用例正文一字未改。
+#
+# 但"以真名登记"= 把 `sys.modules["hush_server"]` 留给同一会话的后续 import（评审 Min-7）。
+# 下面成对的 `_PRIOR_MODULES` + 模块级 autouse 用例负责在会话收尾还原，姿势对齐
+# tests/test_scripts_importable.py:86 的 `sys.modules.pop(module_name, None)`；
+# 实测判据见 .superpowers/tmp/ 里的探针跑法（修复轮 1 报告"小账 3"）。
+_LOADED_NAMES = ("hush_server", "jh_under_test")
+_PRIOR_MODULES = {name: sys.modules[name] for name in _LOADED_NAMES if name in sys.modules}
+
 hs = _load("hush_server", "scripts/hush_server.py")
 jh = _load("jh_under_test", "scripts/run_human_journey.py")
 
 assert jh.hush_server is hs, "执行器与测试必须用同一份 hush_server 模块对象（见上面 D-T1）"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _restore_sys_modules_when_this_module_finishes():
+    """Min-7：本文件为了 D-T1 必须把 hush_server 以真名登记，但模块跑完要把名字还原，
+    不让同会话后面任何 `import hush_server` 拿到这份手工 exec 出来的对象。"""
+    yield
+    for name in _LOADED_NAMES:
+        if name in _PRIOR_MODULES:
+            sys.modules[name] = _PRIOR_MODULES[name]
+        else:
+            sys.modules.pop(name, None)
 
 
 @pytest.fixture(autouse=True)
@@ -53,6 +83,54 @@ def _isolated_runtime():
     jh._RUNTIME.clear()
     yield
     jh._RUNTIME.clear()
+
+
+# ─────────────────── I-3：合成 dev DB（套件必须 hermetic）───────────────────
+
+#: 合成旁路文件：与 `hush_server.db_family_fingerprint` 的"按名字前缀扫"口径对上，
+#: 故意含一个非空 `audit.db.backup_*`（R-H8 说它也算"不许变"的家族成员）。
+_SYNTH_SIDECARS = ("audit.db-journal", "audit.db-shm", "audit.db.backup_before_cleanup")
+
+
+def _synth_make_scratch_db(scratch_dir: Path, **kwargs) -> Path:
+    """把副本来源也换成合成靶（`make_scratch_db` 的 `source` 默认值是**定义时**绑定的真路径，
+    光换 `hs.DEV_DB` 换不动它 —— 这正是 I-3 在 CI 里会红的第二条路）。"""
+    source = Path(hs.DEV_DB)
+    dest = Path(scratch_dir) / "hush-audit.db"
+    dest.write_bytes(source.read_bytes())
+    for suffix in ("-wal", "-shm"):
+        side = Path(str(source) + suffix)
+        if side.exists():
+            Path(str(dest) + suffix).write_bytes(side.read_bytes())
+    return dest
+
+
+@pytest.fixture
+def synthetic_dev_db(tmp_path, monkeypatch):
+    """在本用例自己的 `tmp_path` 里造一个几 KB 的真 sqlite 库 + 同名旁路文件，
+    再把 `hush_server` 的两个模块常量注入进去（评审 I-3 的修法）。
+
+    为什么不干脆 monkeypatch 掉锚点：锚点是**产品行为**（"原件不是钉住的那个值就别跑"），
+    判据要跑的是锚点之后那条路。换成合成靶后 `file_md5` 与 `db_family_fingerprint` 都真的
+    读了一遍文件，锚点逻辑本身照跑，而 `data/audit.db` 不再是任何用例的隐含前置。
+    真原件的 md5 锚点仍留在执行器路径里（CLI 实跑 + 下面锚点那一支用例各自判一次）。
+    """
+    data_dir = tmp_path / "synth-data"
+    data_dir.mkdir()
+    db = data_dir / "audit.db"
+    con = sqlite3.connect(db)
+    with con:
+        con.execute("CREATE TABLE synth_probe (id INTEGER PRIMARY KEY, note TEXT)")
+        con.executemany(
+            "INSERT INTO synth_probe (note) VALUES (?)", [(f"synthetic-row-{i}",) for i in range(200)]
+        )
+    con.close()
+    for sidecar in _SYNTH_SIDECARS:
+        (data_dir / sidecar).write_bytes(b"synthetic sidecar content\n")
+    monkeypatch.setattr(hs, "DEV_DB", db)
+    monkeypatch.setattr(hs, "DEV_DB_EXPECTED_MD5", hs.file_md5(db))
+    monkeypatch.setattr(hs, "make_scratch_db", _synth_make_scratch_db)
+    return db
 
 
 class _FakeProc:
@@ -80,10 +158,18 @@ def _fake_handle(tmp_path: Path, *, alive: bool) -> hs.ServerHandle:
 # ────────────────────────── 计划点名的三条 ──────────────────────────
 
 
-def test_service_that_cannot_start_is_blocked_not_fail(monkeypatch, tmp_path) -> None:
-    """起不来 → 该项 BLOCKED（退出码 3），且绝不许把后面的检查静默吞掉。"""
+def test_service_that_cannot_start_is_blocked_not_fail(monkeypatch, tmp_path, synthetic_dev_db) -> None:
+    """起不来 → 该项 BLOCKED（退出码 3），且绝不许把后面的检查静默吞掉。
+
+    I-2：这条用例原来是**空真**的（评审 MY-7b 实测：`data/audit.db` 不存在时它仍 1 passed，
+    因为 `boot_checks()` 先被原件锚点挡下，`spawn_server` 一次都没被调用，BLOCKED 来自锚点
+    而不是"起不来"）。合成靶把锚点那一关真读过去，末尾的 `calls` 自证"这一条 BLOCKED 确实
+    经过 spawn_server 抛的那条路" —— 两支现在各有各的判据，锚点那一支在下一条。
+    """
+    calls: list[dict] = []
 
     def boom(**kwargs):
+        calls.append(dict(kwargs))
         raise hs.ServerLifecycleError("故意起不来：测试用")
 
     monkeypatch.setattr(jh.hush_server, "spawn_server", boom)
@@ -91,6 +177,36 @@ def test_service_that_cannot_start_is_blocked_not_fail(monkeypatch, tmp_path) ->
     boot = [c for c in checks if c.name == "boot_server"]
     assert boot and boot[0].status == jh.CHECK_BLOCKED, boot
     assert jh.exit_code(checks) == jh.EXIT_BLOCKED
+    # 前置自证：BLOCKED 的成因必须是"起不来"，不是"锚点不符/读不到原件库"
+    assert len(calls) == 1, f"spawn_server 被调了 {len(calls)} 次 —— 这条 BLOCKED 来自哪儿？"
+    assert "故意起不来" in boot[0].detail, boot[0].detail
+    assert "锚点" not in boot[0].detail and "读不到" not in boot[0].detail, boot[0].detail
+    assert Path(calls[0]["log_path"]) == tmp_path / "server.log", calls[0]["log_path"]
+
+
+def test_original_db_anchor_mismatch_blocks_before_any_spawn(monkeypatch, tmp_path, synthetic_dev_db) -> None:
+    """I-2 的另一支，与上一条**分开**：锚点不符 / 原件读不到 → BLOCKED，且一次都不许 spawn。
+
+    换靶、重锚都是人来判的事（`original_db_anchor_check` 的 docstring），执行器不许"锚点不对
+    但还是要不起起来再说"。这一条同时是 I-3 的反面教材哨兵：它跑在合成靶上，
+    所以 fresh clone 里也照样能判。
+    """
+    calls: list[int] = []
+    monkeypatch.setattr(jh.hush_server, "spawn_server", lambda **kw: calls.append(1))
+
+    # 支 1：原件在，但 md5 不是钉住的那个值
+    monkeypatch.setattr(hs, "DEV_DB_EXPECTED_MD5", "0" * 32)
+    checks = jh.boot_checks(port=0, scratch=tmp_path)
+    assert calls == [], "锚点不符时却已经去起服务了"
+    assert not (tmp_path / "hush-audit.db").exists(), "锚点不符时却已经复制了副本"
+    assert checks[0].status == jh.CHECK_BLOCKED and "锚点不符" in checks[0].detail, checks[0].detail
+    assert jh.exit_code(checks) == jh.EXIT_BLOCKED
+
+    # 支 2：原件读不到（fresh clone 的真实形状）—— 同样 BLOCKED，同样不起服务
+    monkeypatch.setattr(hs, "DEV_DB", tmp_path / "nope" / "audit.db")
+    checks = jh.boot_checks(port=0, scratch=tmp_path)
+    assert calls == [], "读不到原件时却已经去起服务了"
+    assert checks[0].status == jh.CHECK_BLOCKED and "读不到原件库" in checks[0].detail, checks[0].detail
 
 
 def test_expectation_is_derived_not_backfilled() -> None:
@@ -242,21 +358,27 @@ def test_scratch_is_removed_exactly_once_and_leftovers_are_loud(monkeypatch, tmp
 
 
 class _RecordingClient:
-    """替 main() 把"起服务/等就绪/拆场"这四件事换成假动作，好让整条最小闭环
-    在没有真子进程的情况下被跑一遍（真跑另见报告的 Step 4 原样输出）。"""
+    """替 main() 把"起服务/等就绪/拆场"这几件事换成假动作，好让整条最小闭环
+    在没有真子进程的情况下被跑一遍（真跑另见报告的 Step 4 原样输出）。
+
+    `make_scratch_db` 不在这里换 —— 由 `synthetic_dev_db` 换成"从合成靶复制一份"（I-3），
+    所以用这个类的用例**必须**带上那个 fixture，否则副本会去读真 `data/audit.db`。
+    """
 
     def __init__(self) -> None:
         self.spawned_password: str | None = None
+        self.spawn_calls: list[Path] = []
         self.shutdowns = 0
         self.removes = 0
+        self.stdin_waits = 0
 
     def install(self, monkeypatch, tmp_path: Path) -> None:
         monkeypatch.setattr(jh.hush_server, "make_scratch_dir", lambda run_id: tmp_path)
         monkeypatch.setattr(jh.hush_server, "pick_free_port", lambda: 59998)
-        monkeypatch.setattr(jh.hush_server, "make_scratch_db", lambda scratch, **kw: scratch / "hush-audit.db")
 
         def fake_spawn(*, db_path, port, log_path, admin_password, **kw):
             self.spawned_password = admin_password
+            self.spawn_calls.append(Path(db_path))
             return _fake_handle(tmp_path, alive=False)
 
         monkeypatch.setattr(jh.hush_server, "spawn_server", fake_spawn)
@@ -268,12 +390,21 @@ class _RecordingClient:
 
         monkeypatch.setattr(jh.hush_server, "remove_scratch_dir", fake_remove)
         monkeypatch.setattr(jh.hush_server, "worktree_snapshot", lambda *a, **kw: [])
-        monkeypatch.setattr(jh.hush_server, "db_family_fingerprint", lambda *a, **kw: ())
+        # `db_family_fingerprint` 这里**不**换成桩：拆场的第二面证据真的去读合成靶（I-3），
+        # 于是"原件库家族纹丝不动"这句话在测试里也是算出来的，不是桩给的。
+        # `--serve-only` 的等 stdin 必须假动作化，否则用例会挂在真实 stdin 上；次数由用例断。
+        monkeypatch.setattr(jh, "_wait_for_stdin_close", lambda: setattr(self, "stdin_waits", self.stdin_waits + 1))
 
 
-def test_main_run_carries_no_password_and_self_checks_its_ledger(monkeypatch, tmp_path, capsys) -> None:
+def test_main_run_carries_no_password_and_self_checks_its_ledger(
+    monkeypatch, tmp_path, capsys, synthetic_dev_db
+) -> None:
     """硬约束"口令只准待在进程环境里" + "退出码与内容一致"（spec §9 第 1 条）：
-    真跑一遍 main()，stdout/JSON 里都不许出现那串哨兵口令，台账自检行必须是 PASS 且 exit=0。"""
+    真跑一遍 main()，stdout/JSON 里都不许出现那串哨兵口令，台账自检行必须是 PASS 且 exit=0。
+
+    I-3：`synthetic_dev_db` 让这条用例在 fresh clone 里也成立（原来它隐含依赖
+    本机那个 md5 钉住的 gitignored 文件 —— 评审 MY-7b 实测 2 failed）。
+    """
     sentinel = "SENTINEL-HUSH-PASSWD-not-real"
     client = _RecordingClient()
     client.install(monkeypatch, tmp_path)
@@ -283,6 +414,7 @@ def test_main_run_carries_no_password_and_self_checks_its_ledger(monkeypatch, tm
     out = capsys.readouterr().out
     # 前置自证：哨兵口令确实走过这条路径（否则下面那句 not in 是空真）
     assert client.spawned_password == sentinel, client.spawned_password
+    assert client.spawn_calls == [tmp_path / "hush-audit.db"], client.spawn_calls
     assert client.removes == 1, client.removes
     assert sentinel not in out, "口令漏进 stdout 了"
     assert "HUSH_ADMIN_PASSWORD" not in out and "SECRET_KEY" not in out, out
@@ -290,8 +422,10 @@ def test_main_run_carries_no_password_and_self_checks_its_ledger(monkeypatch, tm
     assert code == jh.EXIT_ALL_PASS, out
 
 
-def test_main_json_output_is_machine_readable_and_secret_free(monkeypatch, tmp_path, capsys) -> None:
-    """`--json` 是别的工具要吃的：形状（checks/counts/exit_code）与"不含口令"同时成立。"""
+def test_main_json_output_is_machine_readable_and_secret_free(
+    monkeypatch, tmp_path, capsys, synthetic_dev_db
+) -> None:
+    """`--json` 是别的工具要吃的：形状（checks/counts/exit_code）与"不含口令"同时成立（I-3 同上一条）。"""
     import json
 
     sentinel = "SENTINEL-HUSH-PASSWD-not-real"
@@ -339,18 +473,195 @@ def test_reusing_a_dead_base_url_is_blocked_never_green(monkeypatch) -> None:
     assert live.status == jh.CHECK_PASS and "原件" in " ".join(live.hints), live
 
 
-def test_main_blocks_and_still_prints_the_ledger_when_service_never_started(monkeypatch, tmp_path, capsys) -> None:
+def test_main_blocks_and_still_prints_the_ledger_when_service_never_started(
+    monkeypatch, tmp_path, capsys, synthetic_dev_db
+) -> None:
     """服务起不来时 `--serve-only` 不许阻塞等待、更不许只印一行就走：
     BLOCKED 的 boot_server 必须连同台账一起打印，退出码 3（spec §9 第 1 条：码与内容一致）。"""
+    calls: list[int] = []
     client = _RecordingClient()
     client.install(monkeypatch, tmp_path)
 
     def boom(**kwargs):
+        calls.append(1)
         raise hs.ServerLifecycleError("故意起不来：serve-only 路径")
 
     monkeypatch.setattr(jh.hush_server, "spawn_server", boom)
     code = jh.main(["--serve-only", "--port-file", str(tmp_path / "port")])
     out = capsys.readouterr().out
+    assert calls == [1], f"这条 BLOCKED 的成因不是「起不来」（spawn_server 被调 {len(calls)} 次）"
     assert code == jh.EXIT_BLOCKED, out
     assert "BLOCKED" in out and "boot_server" in out and "小计" in out, out
+    assert "故意起不来：serve-only 路径" in out, out
+    assert client.stdin_waits == 0, "服务没起来却还去等 stdin（Playwright 会永远挂着）"
     assert not (tmp_path / "port").exists(), "服务没起来却写了 port 文件"
+    assert client.removes == 1, client.removes
+
+
+# ─────────────────── C-1：期望集的来源在装配处也要有判据 ───────────────────
+
+
+def test_main_expectation_comes_from_the_plan_not_from_the_rows(
+    monkeypatch, tmp_path, capsys, synthetic_dev_db
+) -> None:
+    """C-1（评审 MY-1 那条存活变异）：期望集必须**先于**实发行定下来，回填在这里必须先红。
+
+    形状是 brief 给的 (a)+(c)：计划里点名 `j1_login_two_roles`、实发里没有它 →
+    台账必须报 `没跑到 [...]` 且退出码 1，而"期望 N 项"这个数必须等于**计划**数（5）、
+    不等于实发数（4）。回填的实现会算出"期望 4 项；实发 4 项"并把那一行凭空抹掉 ——
+    那正是评审测到的 `EXIT=1 → EXIT=0` 退化。
+    """
+    planned = jh.planned_names(own_service=True, only="j1_login_two_roles")
+    assert len(planned) == 5, planned              # 声明面加项时这条要显式跟着改，不许静默
+    assert "j1_login_two_roles" in planned, planned
+
+    client = _RecordingClient()
+    client.install(monkeypatch, tmp_path)
+    code = jh.main(["--only", "j1_login_two_roles"])
+    out = capsys.readouterr().out
+
+    assert client.spawn_calls, "前置自证：这一轮真的走到了 spawn_server"
+    assert code == jh.EXIT_FAIL, out
+    assert "没跑到 ['j1_login_two_roles']" in out, out
+    assert f"期望 {len(planned)} 项（从输入派生）" in out, out
+    assert "实发 4 项" in out, out
+    assert f"期望 {len(planned) - 1} 项" not in out, "回填算出来的那个期望数不许出现在台账里"
+
+
+def test_main_asks_planned_names_for_the_expectation(monkeypatch, tmp_path, capsys, synthetic_dev_db) -> None:
+    """C-1 的 (b) 面：直接断言 `main()` 用的期望集**就是 planned_names() 的返回值**。
+
+    桩返回一个实发里永远不会出现的名字。实现改成从 checks 反推时这条桩不会被调用
+    （`seen` 为空 → 第一条断言就炸）；即便被调用却又被实发行覆盖，那句"没跑到"也不会出现。
+    """
+    seen: list[tuple[bool, str]] = []
+    plan = (
+        "boot_server",
+        "j9_plan_only_step_never_emitted",
+        "teardown_clean",
+        "teardown_scratch_removed",
+        "teardown_no_repo_writes",
+    )
+
+    def fake_planned(*, own_service, only="", breadth_ran=None):
+        seen.append((bool(own_service), str(only)))
+        return plan
+
+    monkeypatch.setattr(jh, "planned_names", fake_planned)
+    client = _RecordingClient()
+    client.install(monkeypatch, tmp_path)
+    code = jh.main([])
+    out = capsys.readouterr().out
+
+    assert seen == [(True, "")], f"main() 没有用本轮输入去向 planned_names() 要期望集：{seen}"
+    assert code == jh.EXIT_FAIL, out
+    assert "没跑到 ['j9_plan_only_step_never_emitted']" in out, out
+    assert "期望 5 项" in out and "实发 4 项" in out, out
+
+
+# ───────────── I-1：--serve-only 的退出码必须跟着拆场结论走 ─────────────
+
+
+def test_serve_only_exit_code_follows_the_teardown_verdict(
+    monkeypatch, tmp_path, capsys, synthetic_dev_db
+) -> None:
+    """I-1：Task 7 的 Playwright `globalTeardown` 只吃 serve-only 的退出码。
+
+    两支各一条：拆场全绿 → 0，并且只印**一行**结论（整本台账不许来干扰 globalSetup
+    解析那行 ready）；拆场坏一支 → 非 0 且把坏掉那行的名字印出来。评审 MY-6 实测的形状是
+    "普通跑 EXIT=1、--serve-only 仍 EXIT=0 且台账根本没印出来"。
+    """
+    port_file = tmp_path / "port"
+    client = _RecordingClient()
+    client.install(monkeypatch, tmp_path)
+
+    code = jh.main(["--serve-only", "--port-file", str(port_file)])
+    out = capsys.readouterr().out
+    assert client.stdin_waits == 1, "没真的等过 stdin 就等于没进过拆场阶段"
+    assert port_file.read_text(encoding="utf-8") == "http://127.0.0.1:59999", port_file
+    assert code == jh.EXIT_ALL_PASS, out
+    assert "拆场结论" in out, out
+    assert len([line for line in out.splitlines() if "拆场结论" in line]) == 1, out
+    assert jh.LEDGER_CHECK_NAME not in out, "serve-only 不许把整本台账搬到 stdio 上"
+    assert "PASS" in out and "boot_server" not in out, out
+
+    # 坏一支：scratch 删不掉（R-H6 要求它响亮）→ serve-only 的码必须跟着红，且点名
+    def boom_remove(path, *a, **kw):
+        raise hs.ServerLifecycleError("hush-audit.db-wal 还没放开")
+
+    monkeypatch.setattr(jh.hush_server, "remove_scratch_dir", boom_remove)
+    code = jh.main(["--serve-only", "--port-file", str(tmp_path / "port2")])
+    out = capsys.readouterr().out
+    assert code == jh.EXIT_FAIL, out
+    assert "teardown_scratch_removed" in out, out
+    assert "拆场结论" in out, out
+
+
+# ───────────── 小账：BLOCKED 的取证线索 / --port-file 的落点栅栏 ─────────────
+
+
+def test_blocked_boot_inlines_a_scrubbed_log_tail(monkeypatch, tmp_path, synthetic_dev_db) -> None:
+    """Min-2：BLOCKED 的 hint 原来指向 `scratch/server.log`，而那个目录随后就被拆场删掉。
+
+    现在把尾部**内联**进结论（就地留证），并且先脱敏 —— 硬约束"输出/JSON 绝不含口令"
+    在这一行上同样成立：日志里出现本轮口令时，进结论的必须是脱敏后的形状。
+    """
+    sentinel = "SENTINEL-HUSH-PASSWD-not-real"
+    (tmp_path / "server.log").write_text(
+        "\n".join([f"INFO boot line {i}" for i in range(30)] + [f"starting with {sentinel}"]),
+        encoding="utf-8",
+    )
+
+    def boom(**kwargs):
+        raise hs.ServerLifecycleError("服务 3 秒内没就绪")
+
+    monkeypatch.setattr(jh.hush_server, "spawn_server", boom)
+    checks = jh.boot_checks(port=59998, scratch=tmp_path, admin_password=sentinel)
+    row = checks[0]
+    blob = " | ".join([row.detail, *row.hints])
+    assert row.status == jh.CHECK_BLOCKED, row
+    assert sentinel not in blob, "口令顺着日志尾部漏进结论了"
+    assert "已脱敏" in blob, blob                      # 哨兵那行确实过了脱敏，不是恰好落在尾部之外
+    assert "INFO boot line 29" in blob, blob           # 尾部真的内联进来了
+    assert "INFO boot line 0" not in blob, blob        # 只取尾部若干行，不是把整份日志搬出来
+    assert "内联" in blob, blob                        # 文案要说明这是内联留证，不是指向将被删掉的文件
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [Path("data") / "hush-portfile-probe", Path("hush-portfile-probe"), Path("app") / "port"],
+)
+def test_port_file_refuses_destinations_inside_the_repo(
+    monkeypatch, tmp_path, relative, synthetic_dev_db
+) -> None:
+    """Min-5：`--port-file` 是个能往任意路径写文件的开关，之前没有落点栅栏。
+
+    口径与 `hush_server.make_scratch_db` 对 `data/` 的拒绝一致并更严一档：仓库内一律拒绝，
+    唯一例外是运行期产物根 `.superpowers/tmp/`；仓库外（系统 tmp、Playwright 自己的目录）放行。
+    拒绝走 argparse 的用法错误 = 2（与 `--serve-only/--base-url` 互斥同族），不是结论态。
+    """
+    client = _RecordingClient()
+    client.install(monkeypatch, tmp_path)
+    bad = REPO / relative
+    try:
+        with pytest.raises(SystemExit) as excinfo:
+            jh.main(["--serve-only", "--port-file", str(bad)])
+        assert excinfo.value.code == 2, excinfo.value.code
+        assert not bad.exists(), f"栅栏没拦住，port 文件被写进了仓库：{bad}"
+    finally:
+        bad.unlink(missing_ok=True)  # 栅栏被改坏（本条变异的形状）时这里兜底，不给仓库留脏文件
+
+
+def test_port_file_guard_admits_runtime_root_and_outside_repo() -> None:
+    """栅栏的另一面：合法落点必须放行，否则 I-1 的 serve-only 会把 Playwright 一起挡死。"""
+    assert jh.port_file_refusal(Path(hs.REPO_ROOT) / ".superpowers" / "tmp" / "t7" / "port") is None
+    assert jh.port_file_refusal(Path(hs.REPO_ROOT) / ".superpowers" / "tmp" / "port") is None
+    assert jh.port_file_refusal(Path("C:/Users/other/.cache/hush/port")) is None
+    assert jh.port_file_refusal(Path("/tmp/hush/port")) is None
+    for blocked in (
+        Path(hs.DATA_DIR) / "port",
+        Path(hs.REPO_ROOT) / "port",
+        Path(hs.REPO_ROOT) / ".superpowers" / "port",
+        Path(hs.REPO_ROOT) / ".superpowers" / "sdd" / "port",
+    ):
+        assert jh.port_file_refusal(blocked) is not None, blocked

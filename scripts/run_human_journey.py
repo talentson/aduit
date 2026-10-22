@@ -70,12 +70,7 @@ TEARDOWN_CHECKS: tuple[str, ...] = (
 #: 声明面全集 = 判据的锚。Task 3–6 加步骤必须先加进这里（`test_hush_executor.py` 钉住项数，
 #: 摘项与加项都会先在那条判据上显形，而不是静默改变台账口径）。
 DECLARED_CHECKS: tuple[str, ...] = tuple(dict.fromkeys(JOURNEY_CHECKS + TEARDOWN_CHECKS))
-BREADTH_SUFFIXES = ("read", "unauth_write", "no_traceback")
 TIMEBOX = {"journey": 6 * 60.0, "breadth": 20 * 60.0, "total": 30 * 60.0}
-PUBLIC_PATHS = {"/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/auth/refresh",
-                "/healthz", "/readyz", "/api/_health_ping", "/healthz/dependencies"}
-#: 无鉴权探针**不许**碰的破坏性前缀（N1–N4 修过一部分，但拿真人请求去试删除类端点不是本工具的职责）
-DESTRUCTIVE_PREFIXES = ("/api/v1/backup", "/api/v1/dbconn", "/api/v1/database", "/api/v1/sync")
 #: `teardown_clean` 的边界提示（R-H7）：结论只覆盖它拿到的那个 child，不覆盖进程树。
 R_H7_HINT = (
     "这一行只断 `shutdown()` 拿到的那个直接 child；两层进程与进程树收割的边界见 "
@@ -84,6 +79,41 @@ R_H7_HINT = (
 
 #: 运行期上下文（句柄、base_url、口令）。只在本进程内存里活；口令**绝不**进输出/日志/JSON。
 _RUNTIME: dict[str, object] = {}
+
+#: BLOCKED 行内联的日志尾部长度的上限（Min-2：scratch 连同 server.log 随后就被拆场删掉，
+#: 指路径等于没指）。
+LOG_TAIL_LINES = 12
+#: 命中口令后写进结论的形状。它本身必须可见 —— 读到这行的人要能看出这里抹过东西。
+SECRET_MASK = "***口令已脱敏***"
+
+
+def _scrub(line: str, secrets: tuple[str, ...]) -> tuple[str, int]:
+    """把一行里出现的每一个秘密换成 SECRET_MASK，返回（脱敏后的行, 命中次数）。"""
+    hits = 0
+    for secret in secrets:
+        if secret:
+            hits += line.count(secret)
+            line = line.replace(secret, SECRET_MASK)
+    return line, hits
+
+
+def _log_tail(path: Path, secrets: tuple[str, ...]) -> tuple[str, int]:
+    """取日志尾部**并就地脱敏**（先脱敏再进结论，不是"进完结论再指望没人看见"）。
+
+    读不到/空日志返回空串，由调用方退回"去手跑一遍"那句提示 —— 不许在这里编造尾部。
+    多行用 ` ⏎ ` 连成一行：台账的口径是"一项一行"，内嵌换行会把一行结论撑成十行。
+    """
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return "", 0
+    masked = 0
+    tail: list[str] = []
+    for line in lines[-LOG_TAIL_LINES:]:
+        clean, hits = _scrub(line, secrets)
+        masked += hits
+        tail.append(clean)
+    return " ⏎ ".join(tail), masked
 
 
 @dataclass
@@ -154,10 +184,21 @@ def boot_checks(*, port: int, scratch: Path, admin_password: str | None = None) 
         _RUNTIME["db"] = db
         hush_server.wait_ready(handle)
     except hush_server.ServerLifecycleError as exc:
+        hints = ["先手跑同样命令看日志；HUSH 不许把环境问题记成产品缺陷"]
+        log_path = scratch / "server.log"
+        tail, masked = _log_tail(log_path, (password,))
+        if tail:
+            hints.insert(
+                0,
+                f"{log_path.name} 尾部已内联留证（上限 {LOG_TAIL_LINES} 行；scratch 连同日志会被拆场删掉，"
+                f"路径留着也读不回来）"
+                + (f"，命中口令 {masked} 处、已脱敏" if masked else "，未发现口令")
+                + f"：{tail}",
+            )
+        else:
+            hints.insert(0, f"{log_path} 读不到或为空 —— 服务可能在打印任何日志之前就死了")
         return [Check("boot_server", CHECK_BLOCKED, f"服务起不来：{exc}".splitlines()[0],
-                      command=f"uvicorn app.main:app --port {port}",
-                      hints=["先手跑同样命令看日志；HUSH 不许把环境问题记成产品缺陷",
-                             f"服务日志尾部见 {scratch / 'server.log'}（日志里也不会有口令/密钥）"])]
+                      command=f"uvicorn app.main:app --port {port}", hints=hints)]
     except Exception as exc:  # 非生命周期异常同样是产品/接线缺陷，但不能崩掉台账
         return [Check("boot_server", CHECK_FAIL, f"起服务时抛了非预期异常 {type(exc).__name__}: {exc}")]
     _RUNTIME["base_url"] = handle.base_url
@@ -361,7 +402,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="HUSH 人工使用模拟器（只走 HTTP）")
     parser.add_argument("--serve-only", action="store_true",
                         help="只起服务并把 base_url/port 写进 --port-file，等 SIGINT/stdin 关闭（Playwright 用）")
-    parser.add_argument("--port-file", type=Path, default=None, help="--serve-only 时写 base_url 的文件")
+    parser.add_argument("--port-file", type=Path, default=None,
+                        help="--serve-only 时写 base_url 的文件（仓库内一律拒绝，除 .superpowers/tmp/ 之下）")
     parser.add_argument("--base-url", default=None, help="连一个**已经在跑**的服务（不自己起，便于复现）")
     parser.add_argument("--json", action="store_true", help="输出机器可读结果（不含任何口令）")
     parser.add_argument("--only", default="",
@@ -369,17 +411,36 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _serve_only(*, args: argparse.Namespace, scratch: Path | None) -> int | None:
-    """`--serve-only` 的正常返回路径：写出 base_url，阻塞到 stdin 关闭；拆场交给外层 finally。
+def port_file_refusal(path: Path) -> str | None:
+    """`--port-file` 的落点栅栏（Min-5）：仓库内一律拒绝，唯一例外是运行期产物根 `.superpowers/tmp/`。
 
-    返回 None 表示"不是 serve-only 模式"，交回主流程出台账。服务没起来时同样返回 None，
-    让 BLOCKED 的 boot_server 行连同台账一起打印 —— 起不来也要有名有姓，不许只印一行就走。
+    这是个能往任意路径写文件的开关。口径与 `hush_server.make_scratch_db` 对 `data/` 的拒绝一致
+    并**更严一档**：整个仓库都不许写（往 `data/` 写会让 N71 的整轮守卫红，往别处写就是给仓库
+    留脏文件），仓库外（系统 tmp、Playwright 自己的目录）放行。返回 None = 放行。
+    """
+    resolved = Path(path).expanduser().resolve()
+    repo = Path(hush_server.REPO_ROOT).resolve()
+    runtime_tmp = repo / ".superpowers" / "tmp"
+    if not resolved.is_relative_to(repo):
+        return None
+    if runtime_tmp in resolved.parents:
+        return None
+    return f"{resolved} 在仓库里（运行期产物只准落 {runtime_tmp} 之下或仓库外）"
+
+
+def _serve_only(*, args: argparse.Namespace, scratch: Path | None) -> bool:
+    """`--serve-only` 的正常路径：写出 base_url，阻塞到 stdin 关闭。返回"是否真的服务过"。
+
+    `False` = 不是 serve-only 模式，或服务根本没起来 —— 两种都交回主流程把整本台账打出来，
+    起不来也要有名有姓，不许只印一行就走。**True** 时退出码不在这里定：拆场在上一层的
+    `finally` 里跑，结论由 `_emit_serve_only_verdict()` 跟着拆场结果给（I-1：Task 7 的
+    Playwright `globalTeardown` 只吃这一个码，它必须等于拆场结论）。
     """
     if not args.serve_only:
-        return None
+        return False
     handle = _RUNTIME.get("handle")
     if not isinstance(handle, hush_server.ServerHandle):
-        return None
+        return False
     port_file = args.port_file or ((scratch / "port") if scratch is not None else None)
     print(f"# HUSH serve-only ready {handle.base_url}"
           + (f"（写进 {port_file}；stdin 关闭即拆场）" if port_file is not None else "（stdin 关闭即拆场）"),
@@ -388,7 +449,19 @@ def _serve_only(*, args: argparse.Namespace, scratch: Path | None) -> int | None
         port_file.parent.mkdir(parents=True, exist_ok=True)
         port_file.write_text(handle.base_url, encoding="utf-8", newline="\n")
     _wait_for_stdin_close()
-    return EXIT_ALL_PASS
+    return True
+
+
+def _emit_serve_only_verdict(checks: list[Check]) -> int:
+    """serve-only 只印**一行**拆场结论（整本台账会干扰 globalSetup 解析那行 ready）。
+
+    坏掉的项按名字=状态点名；全绿时印 PASS。stdout 契约因此是"ready 行 + 拆场结论行"两行，
+    第三件事由退出码表达：0=拆场干净，非 0=见那行点名的项。
+    """
+    bad = [f"{c.name}={c.status}" for c in checks if c.status != CHECK_PASS]
+    code = exit_code(checks)
+    print(f"# HUSH 拆场结论: {'PASS' if not bad else ' '.join(bad)}", flush=True)
+    return code
 
 
 def _wait_for_stdin_close() -> None:
@@ -435,13 +508,19 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.serve_only and args.base_url:
         parser.error("--serve-only 与 --base-url 互斥")
+    if args.port_file is not None:
+        refusal = port_file_refusal(args.port_file)
+        if refusal is not None:
+            parser.error(f"--port-file 的落点被拒绝：{refusal}")
 
     started = time.monotonic()
     own_service = args.base_url is None
     expected = planned_names(own_service=own_service, only=args.only)
     before = snapshot_repo_evidence() if own_service else None
     checks: list[Check] = []
+    teardown: list[Check] = []
     scratch: Path | None = None
+    served = False
     try:
         if own_service:
             try:
@@ -462,13 +541,17 @@ def main(argv: list[str] | None = None) -> int:
         # Task 3–6 从这里接线：client = JourneyClient(_RUNTIME["base_url"], ...) → run_journey/run_breadth，
         # 并把步骤名同时喂给上面的 planned_names()（期望集与产出集必须同源不同笔）。
         served = _serve_only(args=args, scratch=scratch)
-        if served is not None:
-            return served
     finally:
         # R-H3：声明过的项必须有人产出（缺的由 assemble_ledger 补 BLOCKED 行）；
         # R-H5：finally 里不许 return（那会把 try 里的异常吞掉）。所以拆场只**产 Check**，
         # 台账与输出留在正常路径上做。
-        checks.extend(_teardown_checks(scratch=scratch, own_service=own_service, before=before))
+        teardown = _teardown_checks(scratch=scratch, own_service=own_service, before=before)
+        checks.extend(teardown)
+
+    # I-1：serve-only 的退出码就是拆场结论码（Playwright 的 globalTeardown 只吃这一个数）。
+    # 服务没起来时 served=False，落回下面整本台账那条路 —— BLOCKED 也要有名有姓。
+    if served:
+        return _emit_serve_only_verdict(teardown)
 
     full = assemble_ledger(checks, expected)[0]
     _emit(full, started, as_json=args.json)
