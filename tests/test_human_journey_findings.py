@@ -1673,7 +1673,7 @@ def test_openapi_paths_comes_from_the_running_service_or_names_the_gap() -> None
     空表在 breadth 那一步会读成"一个端点都没有 = 全域绿" —— 那是本计划最不能接受的形状。
     """
     spec = {"paths": {"/api/v1/projects/": {"get": {}, "post": {}}, "/api/v1/auth/login": {"post": {}},
-                      "/api/v1/x": {"options": {}}}}
+                      "/api/v1/x": {"options": {}, "parameters": [], "summary": "路径级说明"}}}
     client = _raw_client(lambda request: httpx.Response(200, json=spec))
     assert client.openapi_paths() == [
         ("POST", "/api/v1/auth/login"), ("GET", "/api/v1/projects/"), ("POST", "/api/v1/projects/"),
@@ -3790,3 +3790,81 @@ def test_ui_plan_accounts_for_every_derived_entry_on_the_live_tables() -> None:
         clicked += 1 if hits else 0
         assert jh._breadth_domain(name) in derived_domains, name
     assert clicked, "整张 ui_source 表没有一条能真点 —— 第三查就成了只会喊缺口的装饰"
+
+
+# ── WI-4：预算真咬 + 地板值（R-H20 / R-H18.2）──
+
+
+def test_breadth_timebox_key_exists_and_is_the_spec_number() -> None:
+    """spec §7 的数**逐字**进来：全域三查 ≤ 20 分钟。摘掉这个键或改数，这条先红。"""
+    assert "breadth" in jh.TIMEBOX, jh.TIMEBOX
+    assert jh.TIMEBOX["breadth"] == 20 * 60.0, jh.TIMEBOX
+
+
+def test_timebox_breadth_key_is_actually_consumed(monkeypatch) -> None:
+    """R-H20："没有任何一处按时间判红的预算，不是预算。"
+    把 `TIMEBOX["breadth"]` 改成一个不可能的数，`run_breadth` 必须真的停下来 —— 与
+    `test_timebox_journey_key_is_actually_consumed` 同一把尺子，数从 `TIMEBOX` 现取。"""
+    monkeypatch.setitem(jh.TIMEBOX, "breadth", -1.0)
+    routes = _breadth_routes()
+    app = _FakeApp(openapi_routes=routes)
+    rows = jh.run_breadth(_client(app), plan=jh.breadth_plan(routes, ui_routes=()))
+    assert rows, rows
+    assert all(r.status == jh.CHECK_BLOCKED for r in rows), [_blob(r) for r in rows]
+    assert "预算" in _blob(rows[0]), _blob(rows[0])
+    assert app.requests == [], [f"{r.method} {r.url.path}" for r in app.requests]
+
+
+def test_breadth_budget_zero_blocks_the_remaining_rows_instead_of_omitting_them() -> None:
+    """`budget_s=0` 的形状必须是**每行都在、每行都是 BLOCKED（预算耗尽）**，不是"没跑"。
+    少了这一条，"预算停下来的行"与"执行器漏掉的行"在台账里就分不开 —— 而后者是 R-H18 的期望集
+    要抓的病，前者是本轮自己的口径。行名与 plan 一字不差，且一个请求都不发。"""
+    routes = _breadth_routes()
+    plan = jh.breadth_plan(routes, ui_routes=("/api/v1/projects/",))
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    app = _FakeApp(openapi_routes=routes)
+    rows = jh.run_breadth(_client(app), plan=plan, budget_s=0.0)
+    assert [r.name for r in rows] == [n for n, _ in plan] + [jh.BREADTH_SUMMARY], [r.name for r in rows]
+    budgeted = [r for r in rows if r.name != jh.BREADTH_SUMMARY]
+    assert budgeted and all(r.status == jh.CHECK_BLOCKED for r in budgeted), [_blob(r) for r in budgeted]
+    assert all("预算耗尽" in _blob(r) for r in budgeted), [_blob(r) for r in budgeted][:2]
+    assert app.requests == [], [f"{r.method} {r.url.path}" for r in app.requests]
+
+
+def test_breadth_has_no_dead_concurrency_constant_but_the_sleep_is_consumed() -> None:
+    """R-H20 的死数据规矩：`BREADTH_CONCURRENCY` 没有消费者（正文自己也不起线程）→ 不许存在；
+    `BREADTH_SLEEP_S` 有消费者（`run_breadth` 每行之后节流）→ 必须真的被读。
+    反向的一半也要断：把 sleep 从循环里摘掉，这条必须红（否则"节流"又只是一句注释）。"""
+    assert not hasattr(jh, "BREADTH_CONCURRENCY"), "零消费者的死数据又回来了（R-H20）"
+    source = (REPO / "scripts" / "run_human_journey.py").read_text(encoding="utf-8")
+    assert source.count("BREADTH_SLEEP_S") >= 2, "定义之外没人读它 —— 又成了印了但不判的死数据"
+    assert "串行" in (jh.run_breadth.__doc__ or ""), "为什么不并发必须写在消费者身上，不是写在常量上"
+
+
+def test_breadth_floor_verdict_names_the_routes_and_the_derived_rows() -> None:
+    """R-H18.2：**这一条是整个任务最容易说谎的地方** —— 期望集如果来自"openapi 读回什么"，
+    一次 500、一次限流、一次空返回都会把期望集缩小，台账于是"期望 = 实发"双双绿。
+    所以路由读回空、或派生行数低于地板值时，`breadth_summary` 必须 **FAIL**，
+    而且判词要原文带上"openapi 读回来 N 条路由 / 派生 M 行"。"""
+    routes = _breadth_routes()
+    plan = jh.breadth_plan(routes, ui_routes=("/api/v1/projects/",))
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    low = jh.run_breadth(_client(_FakeApp(openapi_routes=routes)), plan=plan,
+                        routes_count=0, budget_s=1e9)
+    blob = _blob(low[-1])
+    assert low[-1].status == jh.CHECK_FAIL, blob
+    assert "读回来 0 条路由" in blob, blob
+    assert f"派生 {len(plan)} 行" in blob, blob
+
+    enough = jh.run_breadth(_client(_FakeApp(openapi_routes=routes)), plan=plan,
+                            routes_count=len(_live_routes()), budget_s=1e9)
+    assert enough[-1].status != jh.CHECK_BLOCKED, _blob(enough[-1])
+
+
+def test_breadth_floor_constant_is_measured_not_guessed() -> None:
+    """地板值必须**先测后定**（R-H18.2 与 R-H24 同一条规矩）：
+    它不许高于本轮实测的派生行数（否则每次真跑都红 = 判据在跟自己吵架），
+    也不许低到抓不住"用表只剩一角"（那才是这条存在的理由）。"""
+    live_plan = jh.breadth_plan(_live_routes(), ui_routes=jh.frontend_api_routes()[0])
+    assert jh.BREADTH_MIN_PLAN_ROWS <= len(live_plan), (jh.BREADTH_MIN_PLAN_ROWS, len(live_plan))
+    assert jh.BREADTH_MIN_PLAN_ROWS >= len(live_plan) // 2, (jh.BREADTH_MIN_PLAN_ROWS, len(live_plan))

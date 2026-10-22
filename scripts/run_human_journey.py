@@ -84,13 +84,14 @@ TEARDOWN_CHECKS: tuple[str, ...] = (
 #: 声明面全集 = 判据的锚。Task 3–6 加步骤必须先加进这里（`test_hush_executor.py` 钉住项数，
 #: 摘项与加项都会先在那条判据上显形，而不是静默改变台账口径）。
 DECLARED_CHECKS: tuple[str, ...] = tuple(dict.fromkeys(JOURNEY_CHECKS + TEARDOWN_CHECKS))
-#: 预算是**显示用**的对照，不是判据：本文件里没有任何一处因超时而判红。看门狗要等 Task 6
-#: 的 breadth 与 `main()` 的计时分支一起落地（届时这条也得跟着变成"改坏必红"的判据）。
-#: 复审 N-3 就是盯这个：与其留一句"总预算 30 分钟"让人以为是量过的数，不如在文案里写明白没量。
-#: Task 3 起 `journey` 有了**第一个消费者**（`run_journey()` 在步骤之间查它，超了就停下把剩下的
-#: 步骤记 BLOCKED）；它仍然**不是**看门狗 —— 杀不掉卡死的单步（那件事按计划留给 Task 6），
-#: 本文件也没有任何一处"用时超过预算就判红"。`breadth` 仍然是零消费者的死数据。
-TIMEBOX = {"total": 30 * 60.0, "journey": 6 * 60.0}
+#: 预算：`journey` 与 `breadth` 两个键**都有消费者**（`run_journey()` 在步骤之间查它、
+#: `run_breadth()` 在**域与域之间**查它），超了就停下把剩下的行逐行产成 BLOCKED —— 不是"印了但不判"。
+#: 两条都不是看门狗：单步里挂死的 HTTP 调用由 `JourneyClient` 的显式 timeout 兜着，
+#: 杀不掉卡死的单步（spec §7 的 wall-clock 上限在这一版仍是"步/域之间"的闸门）。
+#: 复审 N-3 盯的是"写着预算却没有一处按它动作"：常驻判据
+#: `test_timebox_journey_key_is_actually_consumed` 与 `test_timebox_breadth_key_is_actually_consumed`
+#: 各把这两个键改成一个不可能的数，看执行器是否真的停下来。数取自 spec §7（逐字）。
+TIMEBOX = {"total": 30 * 60.0, "journey": 6 * 60.0, "breadth": 20 * 60.0}
 #: `teardown_clean` 的边界提示（R-H7）：结论只覆盖它拿到的那个 child，不覆盖进程树。
 R_H7_HINT = (
     "这一行只断 `shutdown()` 拿到的那个直接 child；两层进程与进程树收割的边界见 "
@@ -1898,20 +1899,23 @@ def planned_row_names(only: str) -> tuple[str, ...]:
     return tuple(row for step in planned_steps(only) for row in row_names_for(step))
 
 
-def expectation_input(only: str, *, serve_only: bool) -> str:
+def expectation_input(only: str, *, serve_only: bool,
+                      breadth: tuple[str, ...] = ()) -> str:
     """把本轮**输入**折成 `planned_names(only=…)` 那一个参数（期望集唯一的喂法）。
 
-    三段都在里面，缺一就说谎：
+    四段都在里面，缺一就说谎：
       * `planned_steps(only)` —— 已接线且被 `--only` 选中的步骤；`--serve-only` 时**整段为空**：
         那条路上使用者是 Playwright，HUSH 只把服务留着、自己一步都不跑，所以连"打算跑"都不许声明；
       * `only` 里写了的**原始**名字 —— 含没登记过的拼写。它们照收（`--serve-only` 时同样不收，
         因为那条路连 `--only` 都不适用），于是"拼错的步骤名"以"没跑到"点名而不是静默消失；
+      * `breadth` —— **R-H18.3**：巡检的行名也是本轮输入的一部分（plan 在第一个巡检请求之前就算好了，
+        见 `build_breadth_plan`）。`--serve-only` 与 `--only …`（过滤掉巡检）时它恒为空；
       * 去重保序（`dict.fromkeys`），否则 `--only j1,j1` 会喂出两个 j1。
     """
     if serve_only:
         return ""
     requested = tuple(part.strip() for part in only.split(",") if part.strip())
-    return ",".join(dict.fromkeys(planned_row_names(only) + requested))
+    return ",".join(dict.fromkeys(planned_row_names(only) + requested + tuple(breadth)))
 
 
 def run_journey(client: hush_client.JourneyClient, *, tamper_hook: object = None,
@@ -1971,10 +1975,11 @@ def _step_owning_row(row_name: str) -> str:
 
 
 def run_breadth(client: object, *, plan: list[tuple[str, list[tuple[str, str]]]] | None = None,
-                budget_s: float | None = None) -> list[Check]:
-    """全域三查的**执行**面：逐行按 `plan` 派发，串行，每行之后节流（R-H20 的 `budget_s` 见下面）。
+                budget_s: float | None = None, routes_count: int | None = None,
+                refusal: str = "") -> list[Check]:
+    """全域三查的**执行**面：逐行按 `plan` 派发，串行，每行之后节流，**在域与域之间**查预算。
 
-    为什么串行（R-H20 把没有消费者的 `BREADTH_CONCURRENCY` 删掉了，这句话 therefore 只能写在这里）：
+    为什么串行（R-H20 把没有消费者的 `BREADTH_CONCURRENCY` 删掉了，这句话因此只能写在这里）：
     并发会把请求压在 `RateLimiterMiddleware`（实测 `app/core/limiter.py:5`、
     `app/core/middleware_setup.py:123` —— 这一族今天真实存在）上，而"被限流拒绝"是 4xx，
     下游查2 会把它误读成"这个域没鉴权也能写/有鉴权缺陷"。巡检的每一行都必须是**它自己那一次点击**的形状。
@@ -1983,32 +1988,44 @@ def run_breadth(client: object, *, plan: list[tuple[str, list[tuple[str, str]]]]
     不许在执行中途按实发回填）；不传 `plan` 就是自派生（常驻用例与单步调试的姿势）。
     `budget_s` 是偏离申报 D-T6-1（与 `run_journey` 的 D-T3-5 同款）：给注入位是为了让
     "超预算把剩余行产成 BLOCKED"这条判据能红 —— R-H20："没有任何一处按时间判红的预算，不是预算"。
+    `routes_count` 给的是"openapi 读回来几条路由"（R-H18.2 的地板判据要用它；None = 调用方没给，
+    本行不宣布一个自己没量的数）。`refusal` 非空 = 用表根本没读回来（R-H31 → BLOCKED，不崩台账）。
     """
     started = time.monotonic()
+    if refusal:
+        return [Check(BREADTH_SUMMARY, CHECK_BLOCKED, refusal,
+                      hints=["这一行是 BLOCKED 而不是 FAIL：巡检**没有用表**，一个域都没点，"
+                             "把'没得点'写成产品缺陷就是编造（R-H31）",
+                             "openapi 由 not settings.is_production 决定挂不挂（app/main.py:366），"
+                             "HUSH 固定跑 development —— 但'应该有'不是证据，所以这里如实报"])]
     if plan is None:
         routes, refusal = breadth_routes(client)
         if refusal:
-            return [Check(BREADTH_SUMMARY, CHECK_BLOCKED, refusal,
-                          hints=["这一行是 BLOCKED 而不是 FAIL：巡检**没有用表**，一个域都没点，"
-                                 "把'没得点'写成产品缺陷就是编造（R-H31）",
-                                 "openapi 由 not settings.is_production 决定挂不挂（app/main.py:366），"
-                                 "HUSH 固定跑 development —— 但'应该有'不是证据，所以这里如实报"])]
-        plan = breadth_plan(routes)
+            return run_breadth(client, refusal=refusal, budget_s=budget_s)
+        ui_paths, ui_refusal = frontend_api_routes()
+        plan = breadth_plan(routes, ui_routes=ui_paths, ui_refusal=ui_refusal)
+        routes_count = len(routes)
     rows: list[Check] = []
     budget = TIMEBOX.get("breadth") if budget_s is None else budget_s
+    previous_domain: str | None = None
     for index, (name, requests) in enumerate(plan):
-        if budget is not None and (time.monotonic() - started) > budget:
+        domain = _breadth_domain(name)
+        # 闸门设在**域与域之间**（R-H20），域内的那一行不会被半路截断。
+        # 边界用 `>=` 而不是 `>`：`budget_s=0`（常驻回归传的那个数）必须在**第一行之前**就确定性耗尽，
+        # 用 `>` 时它会因为"两次取钟取到同一个值"而先跑掉一个域 —— 一条时好时坏的判据不算判据。
+        if budget is not None and domain != previous_domain and (time.monotonic() - started) >= budget:
             # 剩余行**逐行产成 BLOCKED**（不是缺席）—— 否则台账只会以"没跑到"点名，
             # 而"预算耗尽"与"执行器漏了"这两种成因在读台账的人那里就分不开了（R-H20）。
             for skipped, _items in plan[index:]:
                 rows.append(Check(skipped, CHECK_BLOCKED,
-                                  f"巡检预算 {budget:.0f}s 在第 {index + 1} 行前耗尽"
-                                  f"（已用 {time.monotonic() - started:.1f}s），本行未点",
+                                  f"巡检预算耗尽：{budget:.0f}s 在第 {index + 1} 行"
+                                  f"（{skipped}）之前已到（已用 {time.monotonic() - started:.1f}s），本行未点",
                                   hints=["这一行没跑 ≠ 通过；预算是 spec §7 的数（全域三查 ≤ 20 分钟）"]))
             break
+        previous_domain = domain
         rows.append(_breadth_row(client, name, requests))
         time.sleep(BREADTH_SLEEP_S)
-    rows.append(_breadth_summary(rows, started, plan))
+    rows.append(_breadth_summary(rows, started, plan, routes_count=routes_count))
     return rows
 
 
@@ -2057,6 +2074,15 @@ BREADTH_SUFFIXES: tuple[str, ...] = (BREADTH_SUFFIX_READ, BREADTH_SUFFIX_UNAUTH_
 BREADTH_WRITE_METHODS: tuple[str, ...] = ("POST", "PUT", "PATCH", "DELETE")
 #: 每行之后节流 —— **有消费者**（`run_breadth` 的循环），所以保留（R-H20）。
 BREADTH_SLEEP_S = 0.05
+#: 派生行数的**地板值**（R-H18.2）。这不是拍脑袋：本轮在 BASE `6ef84b3` 实测
+#: 活的 openapi 342 条路由 / 28 个域 → `breadth_plan` 派生 **84 行**（命令与读数见
+#: task-6 报告 §0 与 §4），地板取实测的一半 = **42**。
+#: 为什么是"一半"而不是"等于 84"：产品加一条路由就会让期望集变大，那是对的；
+#: 而期望集**变小**（一次 500、一次限流、一次空返回都会）才是这条要防的病 —— 判据只钉下界。
+#: 常驻判据 `test_breadth_floor_constant_is_measured_not_guessed` 断的是"地板 ≤ 本轮实测派生行数
+#: 且 地板 ≥ 实测的一半"，所以把它调成 999（每次真跑都红 = 判据跟自己吵架）或调成 1
+#: （抓不住"用表只剩一角"）都会先在那条用例上红。
+BREADTH_MIN_PLAN_ROWS = 42
 #: 一次行都不派发的哨兵：`breadth_plan` 用它标"这一域没有可点的候选"。
 _BREADTH_NO_CANDIDATE: tuple[tuple[str, str], ...] = ()
 
@@ -2510,13 +2536,18 @@ def breadth_unauth(client: hush_client.JourneyClient, method: str, path: str) ->
 
 
 def _breadth_summary(rows: list[Check], started: float,
-                     plan: list[tuple[str, list[tuple[str, str]]]]) -> Check:
+                     plan: list[tuple[str, list[tuple[str, str]]]],
+                     routes_count: int | None = None) -> Check:
     """`breadth_summary`：巡检自己的小计行（R-H24：它**不在** `breadth:` 计数口径里）。
 
     判词里的每一个数都是从 `plan`/`rows` **现算**的（硬编码一个数就会在下一轮接线时漂；
     "≈/约"在本任务的台账与报告里一处都不许出现 —— R-H24）。三查各几行也一起印：
-    第三查有没有对象，读这一行就该看得见（R-H15："一张永远为空的 ui_source 表会让第三查整段
-    变成装饰"）。
+    第三查有没有对象，读这一行就该看得见（R-H15："一张永远为空的 ui_source 表会让第三查整段变成装饰"）。
+
+    **R-H18.2 那颗第一钉子**（本任务最容易说谎的地方）：期望集来自"openapi 读回什么"，
+    所以一次 500 / 一次限流 / 一次空返回都会把期望集**缩小**，台账于是"期望 = 实发"双双绿。
+    路由读回 0 条、或派生行数低于地板值时，这一行必须是 **FAIL**，判词原文带上两个实测数。
+    `routes_count=None`（调用方没给这个数）时**不宣布**任何地板判定 —— 不印一个自己没量的数。
     """
     counts = {CHECK_PASS: 0, CHECK_FAIL: 0, CHECK_BLOCKED: 0}
     for row in rows:
@@ -2524,16 +2555,82 @@ def _breadth_summary(rows: list[Check], started: float,
     domains = {_breadth_domain(row.name) for row in rows if row.name != BREADTH_SUMMARY}
     per_suffix = {suffix: sum(1 for name, _ in plan if name.endswith(BREADTH_SEP + suffix))
                   for suffix in BREADTH_SUFFIXES}
-    status = CHECK_FAIL if counts[CHECK_FAIL] else CHECK_PASS
+    below_floor = (routes_count is not None
+                   and (routes_count == 0 or len(plan) < BREADTH_MIN_PLAN_ROWS))
+    # 三档：有 FAIL 就 FAIL；**一次都没点成**（全 BLOCKED）就是 BLOCKED —— 不是 PASS
+    # （spec §7 明写"不许把 BLOCKED 写成 PASS"，而"预算耗尽/没 token/没有用表"三种都能把这行推到那一档）；
+    # 有任一 PASS 读数才 PASS。地板判定永远压过前两者（它是执行器自己失能，不是产品的病）。
+    if counts[CHECK_FAIL] or below_floor:
+        status = CHECK_FAIL
+    elif counts[CHECK_PASS] == 0:
+        status = CHECK_BLOCKED
+    else:
+        status = CHECK_PASS
     budget = TIMEBOX.get("breadth")
     return Check(BREADTH_SUMMARY, status,
                  f"{len(plan)} 行 / {len(domains)} 个域：PASS={counts[CHECK_PASS]} "
                  f"FAIL={counts[CHECK_FAIL]} BLOCKED={counts[CHECK_BLOCKED]}；按查次数 = "
                  + " ".join(f"{suffix}={per_suffix[suffix]}" for suffix in BREADTH_SUFFIXES)
                  + f"；用时 {time.monotonic() - started:.1f}s"
-                 + (f"（预算 {budget / 60:.0f} 分钟）" if budget else "（本轮没有按时间判红的预算）"))
+                 + (f"（预算 {budget / 60:.0f} 分钟）" if budget else "（本轮没有按时间判红的预算）")
+                 + (f" —— **地板判定 FAIL**：openapi 读回来 {routes_count} 条路由 / "
+                    f"派生 {len(plan)} 行，地板值是 {BREADTH_MIN_PLAN_ROWS} 行"
+                    if below_floor else ""))
 
 
+def build_breadth_plan(client: object) -> tuple[list[tuple[str, list[tuple[str, str]]]],
+                                                tuple[str, ...], str, int]:
+    """R-H18.1：巡检的用表必须在**第一个巡检请求之前**算好 —— 名字集合随后直接进期望集。
+
+    返回 `(plan, 名字, openapi 的拒绝判词, openapi 读回的路由数)`。名字里带 `breadth_summary`：
+    那一行**恒产出**（成功时是小计、读不到 openapi 时是 BLOCKED），所以它也是"先声明"的一部分。
+    路由数为 0（或派生行数低于地板值）时 `run_breadth` 会把 `breadth_summary` 判成 **FAIL**
+    —— 这就是 R-H18.2 说的"本任务最容易说谎的地方"：期望集不能跟着"读回来多少"一起缩水。
+
+    第 3 位**只装 openapi 的拒绝**：前端表读不到（`ui_refusal`）不是"巡检没有用表"，
+    它已经由 `breadth_plan` 逐域折成 BLOCKED 的 `:ui_source` 行了（R-H15），再把它当"没有用表"
+    传下去会让 `run_breadth` 一个域都不点、并把那句判词印成"openapi 拿不到"（**说错成因**），
+    还会让 plan 里那 50 来行以"没跑到"点名（**说错事实**）。判据
+    `test_main_a_refusal_to_derive_the_frontend_table_still_runs_every_row` 钉这一条。
+    """
+    routes, refusal = breadth_routes(client)
+    if refusal:
+        return [], (BREADTH_SUMMARY,), refusal, 0
+    ui_paths, ui_refusal = frontend_api_routes()
+    plan = breadth_plan(routes, ui_routes=ui_paths, ui_refusal=ui_refusal)
+    names = tuple(dict.fromkeys([name for name, _ in plan] + [BREADTH_SUMMARY]))
+    return plan, names, "", len(routes)
+
+
+def _run_breadth_phase(plan: list[tuple[str, list[tuple[str, str]]]], *, refusal: str,
+                       routes_count: int, skip: bool,
+                       budget_s: float | None = None) -> list[Check]:
+    """巡检相：有可连的服务才跑；执行器自己炸了产**一行故意没登记**的响亮行（R-H5 同族）。
+
+    注意 `journey_crashed` 与 `breadth_crashed` 的分工：openapi 读不到**不是**崩溃，
+    它由 `run_breadth` 自己收成 BLOCKED 的 `breadth_summary`（R-H31）；这里兜的只是"除此之外
+    执行器又炸了"那一种，而那一种必须让台账红两次（未登记 + 少产出），不能留一个安静的空档。
+
+    闸门只有 `skip` 与"没有可连的服务"两个条件（R-H18.1 的"恒产出小计行"就靠这一点）：
+    `plan` 为空也**必须**进去，由 `run_breadth` 产那一行的 FAIL/BLOCKED 判词 ——
+    在这里因为"没东西可点"而早退，台账就会以"没跑到 breadth_summary"点名一个
+    本轮明明声明过、也明明该产出的行。
+    """
+    base_url = _RUNTIME.get("base_url")
+    if skip or not base_url:
+        return []
+    client = _client_for(str(base_url))
+    try:
+        return run_breadth(client, plan=plan, refusal=refusal, routes_count=routes_count,
+                           budget_s=budget_s)
+    except Exception as exc:  # noqa: BLE001 - 这里要的就是"什么都不放过"
+        return [Check("breadth_crashed(执行器自己炸了)", CHECK_FAIL,
+                      f"{type(exc).__name__}: {exc}",
+                      hints=["这一行**故意**不在声明面里：巡检自己炸了必须让台账红两次"
+                             "（未登记 + 少产出），而不是把那几十行静默吞掉",
+                             "与 journey_crashed 的分工见本函数 docstring"])]
+    finally:
+        client.close()
 
 
 def reuse_base_url_check(base_url: str) -> Check:
@@ -2769,8 +2866,9 @@ def _emit(checks: list[Check], started: float, *, as_json: bool) -> None:
         for hint in c.hints:
             print(f"        ↳ {hint}")
     print(f"\n小计: PASS={counts[CHECK_PASS]} FAIL={counts[CHECK_FAIL]} BLOCKED={counts[CHECK_BLOCKED]}"
-          f"（用时 {time.monotonic() - started:.1f}s；预算 {TIMEBOX['total'] / 60:.0f} 分钟只是对照，"
-          f"本文件没有任何一处按它判红）")
+          f"（用时 {time.monotonic() - started:.1f}s；总预算 {TIMEBOX['total'] / 60:.0f} 分钟只是对照，"
+          f"真按时间停下来的是 journey {TIMEBOX['journey'] / 60:.0f} 分钟与 "
+          f"breadth {TIMEBOX['breadth'] / 60:.0f} 分钟这两道闸）")
     if code == EXIT_FAIL:
         print("结论: 有 FAIL —— 见上，逐条有名有姓。")
     elif code == EXIT_BLOCKED:
@@ -2794,14 +2892,21 @@ def main(argv: list[str] | None = None) -> int:
     started = time.monotonic()
     own_service = args.base_url is None
     # 期望集与产出集**同源两处写**（Task 2 复审 N-7/N-8）：`expectation_input()` 从本轮**输入**
-    # （`--only` + `--serve-only`）算出打算跑哪些步骤并喂给 `planned_names()`；下面
-    # `_run_journey_phase()` 只可能产出同一张表（`planned_steps()`）选中的那些行。
+    # （`--only` + `--serve-only` + 巡检 plan 的名字）算出打算跑哪些行并喂给 `planned_names()`；
+    # 下面 `_run_journey_phase()` / `_run_breadth_phase()` 只可能产出同一批名字。
     # 两处任何一处被改成"看已产出的行"，`test_no_argv_shape_may_absorb_an_undeclared_row` 就会红。
     steps = planned_steps(args.only)
+    # R-H18.1：巡检的**行名**在第一个巡检请求之前就定下来 —— 它来自 openapi（只有服务活着才有答案），
+    # 所以期望集必须在服务起来**之后**、跑任何巡检行**之前**算。`expected` 在这里先按"不跑巡检"
+    # 定一份**兜底**（boot 之前就炸了也要有一本台账可打）；真路径在下面被 plan 的名字覆盖一次。
     expected = planned_names(
         own_service=own_service,
         only=expectation_input(args.only, serve_only=args.serve_only),
     )
+    plan: list[tuple[str, list[tuple[str, str]]]] = []
+    breadth_names: tuple[str, ...] = ()
+    breadth_refusal = ""
+    breadth_routes_count = 0
     before = snapshot_repo_evidence() if own_service else None
     checks: list[Check] = []
     teardown: list[Check] = []
@@ -2824,10 +2929,28 @@ def main(argv: list[str] | None = None) -> int:
             base_url = str(args.base_url).rstrip("/")
             _RUNTIME["base_url"] = base_url
             checks.append(reuse_base_url_check(base_url))
-        # Task 3 接线处：`JourneyClient(_RUNTIME["base_url"])` → `run_journey()`（J1–J3）。
+        # Task 3 接线处：`JourneyClient(_RUNTIME["base_url"])` → `run_journey()`（J1–J9）。
         # 服务没起来 → `_RUNTIME` 里没有 base_url → 一行旅程都不产，由台账按期望集补"没跑到"（R-H3）。
-        # `run_breadth()`（全域三查）仍是 Task 6 的活，它产的名字要另外并进 `planned_names(breadth_ran=…)`。
+        # Task 6 接线处（R-H18）：先 `build_breadth_plan()` 拿用表与行名 → 名字并进**同一份输入**
+        # → 期望集在此刻定死 → 才允许 `run_breadth()` 点第一行。`--only` 与 `--serve-only` 过滤掉巡检
+        # （那条路上 plan 恒为空，R-H18.3 的那个 argv 形状由判据钉住）。
+        breadth_running = not args.serve_only and not args.only and bool(_RUNTIME.get("base_url"))
+        if breadth_running:
+            plan_client = _client_for(str(_RUNTIME.get("base_url")))
+            try:
+                plan, breadth_names, breadth_refusal, breadth_routes_count = \
+                    build_breadth_plan(plan_client)
+            finally:
+                plan_client.close()
+            expected = planned_names(
+                own_service=own_service,
+                only=expectation_input(args.only, serve_only=args.serve_only, breadth=breadth_names),
+                breadth_ran=set(breadth_names),
+            )
         checks.extend(_run_journey_phase(steps, skip=args.serve_only))
+        checks.extend(_run_breadth_phase(plan, refusal=breadth_refusal,
+                                         routes_count=breadth_routes_count,
+                                         skip=not breadth_running))
         served = _serve_only(args=args, scratch=scratch)
     finally:
         # R-H3：声明过的项必须有人产出（缺的由 assemble_ledger 补 BLOCKED 行）；

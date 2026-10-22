@@ -420,7 +420,42 @@ class _JourneyFakeServer:
 
     `logins` 记的是**送进 login 的凭据**：口令泄漏那条判据因此有前置自证
     （不记的话，`sentinel not in out` 可能是空真 —— 口令压根没走过这条路）。
+
+    Task 6：巡检的用表来自 `/api/openapi.json`，所以这个假服务端也得**真的端出那张表并答那些请求**。
+    `OPENAPI_ROUTES` = 旅程自己的两条 projects 路由 + **16 个合成域**（每域一条无路径参数的 GET
+    与一条 POST），`breadth_plan` 因此派生 17 域 × 三查 = **51 行 > 地板值 42**（R-H18.2）。
+    这张表必须真的大到过地板，而不是让 `main()` 把 `routes_count` 传成 None 绕开地板 ——
+    绕开就是**放宽判据**（spec §8），而地板恰恰是本任务最容易说谎那处的第一颗钉子。
+    "表小到过不了地板"是另一件事，由 `test_main_breadth_below_the_floor_is_a_fail_row`
+    用一张**显式小表**单独钉（那条用例喂 2 行路由，断 `breadth_summary` = FAIL 并带上两个实测数）。
+    `handle()` 里巡检那一段是真的把三类请求答成三类 PASS 的形状（读 = items/total 信封、
+    其中一个域回**空列表 + total=0** 以走 §6.1 第二条那一支、无鉴权写 = 可读 401、
+    页面数据源 = 不 500），所以"理想服务端 main() 全绿"这句话把三查也算过了一遍。
+
+    前端那张表（`frontend_api_routes()`）在本层由 `_BREADTH_UI_ROUTES` **合成**：
+    理想服务端端不出真产品的 22 个域，若让运行时派生的真表与合成域表求交，交集为空 →
+    每域 BLOCKED → "全绿"那条判据永远跑不起来。第三查的**派生本身**（真表非空、模板路径归域、
+    逐条点名缺口）由 `tests/test_human_journey_findings.py` 在活的 openapi + 活的 frontend 上钉，
+    本层只钉接线（R-H18.1 的"先派生后进期望集"、地板、预算、台账同源）。
     """
+
+    #: 巡检用的**合成域**（名字前缀一眼是假靶，不与真产品模块名重合）
+    BREADTH_DOMAINS: tuple[str, ...] = tuple(f"hushmod{i:02d}" for i in range(1, 17))
+    #: 这一域故意回"items 空而 total=0"—— §6.1 第二条那一支（确实是空，不是静默 []）在接线层也得被走到
+    EMPTY_LIST_DOMAIN = "hushmod03"
+    #: 旅程自己会处理的路径前缀：这些**不**归巡检分支管，否则 projects/documents 的旅程响应会被顶掉
+    _JOURNEY_PREFIXES = ("/api/v1/auth", "/api/v1/projects", "/api/v1/documents", "/api/v1/analysis",
+                         "/api/v1/findings", "/api/v1/reports", "/api/v1/audit-events")
+
+    #: 假服务端端出来的活路由表（巡检唯一用表的来源）
+    OPENAPI_ROUTES: tuple[tuple[str, str], ...] = (
+        ("GET", "/api/v1/projects/"),
+        ("POST", "/api/v1/projects/"),
+    ) + tuple(
+        (method, f"/api/v1/{domain}/")
+        for domain in BREADTH_DOMAINS
+        for method in ("GET", "POST")
+    )
 
     PROJECT_ID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
     DOC_ID = "11111111-2222-3333-4444-555555555555"
@@ -429,12 +464,16 @@ class _JourneyFakeServer:
     #: j7 拿去文书正文里找的那条结论的标题（与 `_materialize_journey_tables` 种进行同一个串）
     FINDING_TITLE = "连号发票疑似重复报销"
 
-    def __init__(self) -> None:
+    def __init__(self, *, openapi_status: int = 200,
+                 openapi_routes: tuple[tuple[str, str], ...] | None = None) -> None:
         self.logins: list[tuple[str, str]] = []
         self.project_name: str | None = None
         self.registrations: list[dict] = []
         self.report_requests: list[str] = []
         self.verify_calls = 0
+        self.openapi_status = openapi_status
+        self.openapi_routes = _JourneyFakeServer.OPENAPI_ROUTES if openapi_routes is None else openapi_routes
+        self.openapi_requests = 0
 
     @staticmethod
     def _ok(data: object) -> httpx.Response:
@@ -468,6 +507,20 @@ class _JourneyFakeServer:
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        if path == "/api/openapi.json":
+            # 巡检唯一用表的来源（`hush_client.openapi_paths()`）：形状照真服务的 openapi，
+            # 方法键小写、path item 同级还带 responses —— 白名单之外的键（parameters/summary）
+            # 由 openapi_paths() 自己滤掉，这里刻意**也**塞一条 `parameters` 进去，
+            # 好让"把白名单简化成遍历 ops.keys()"那种改法当场显形（R-H31 第三条边界）。
+            self.openapi_requests += 1
+            if self.openapi_status != 200:
+                return httpx.Response(self.openapi_status, json={"detail": "Not Found"})
+            routes = self.openapi_routes
+            return httpx.Response(200, json={"openapi": "3.1.0", "paths": {
+                p: {**{m.lower(): {"responses": {"200": {"description": "ok"}}}
+                      for m, q in routes if q == p},
+                    "parameters": []}
+                for _m, p in routes}})
         j9 = self._j9_case(request)
         if j9 is not None:
             return j9
@@ -572,7 +625,52 @@ class _JourneyFakeServer:
         if path == "/api/v1/audit-events":
             return self._ok({"items": [{"seq": seq, "action": "login"} for seq in (3, 2, 1)],
                              "total": 3, "offset": 0, "limit": 200})
+        breadth = self._breadth_answer(request)
+        if breadth is not None:
+            return breadth
         return httpx.Response(404, json={"code": 404, "message": f"虚拟服务不认识 {path}", "data": None})
+
+    def _breadth_answer(self, request: httpx.Request) -> httpx.Response | None:
+        """巡检三类请求的应答面（合成域那 16 个域；projects/documents 等旅程域仍走上面那些分支）。
+
+        返回 None = 这不是巡检合成域的请求，交回上面既有的旅程分支。
+        三种形状各对应一条 PASS 分支，且都是**真答话**，不是"没有 token 所以没点"：
+          * 查1（带合法 token 的列表 GET）→ `items` + `total` + 分页信封，响应体是 JSON、
+            没有 HTML/裸堆栈（§6.1 三条齐）；`EMPTY_LIST_DOMAIN` 那一域回**空列表 + total=0**，
+            走"确实是空、不是被静默成 []"那一支（§6.1 第二条）；
+          * 查2（`probe_unauth` 发的、不带 Authorization 的写）→ 可读 401 信封（§6.2 要的档位，
+            过共用表 `_rejection_verdict` 的 `ok` 档）；
+          * 查3（前端页面数据源 GET）→ 同一个 200 列表信封，**不 500**（§6.3 的唯一判据）。
+        """
+        parts = [p for p in request.url.path.split("/") if p]
+        if len(parts) < 3 or parts[0] != "api" or parts[1] != "v1":
+            return None
+        if any(request.url.path.startswith(prefix) for prefix in self._JOURNEY_PREFIXES):
+            return None
+        domain = "/" + "/".join(parts[:3])
+        auth = request.headers.get("Authorization") or ""
+        if request.method == "GET":
+            if not auth:
+                return self._reject(401, "Missing or invalid authorization header")
+            if parts[2] == self.EMPTY_LIST_DOMAIN:
+                return self._ok({"items": [], "total": 0, "page": 1, "page_size": 50})
+            return self._ok({"items": [{"id": self.PROJECT_ID, "name": f"{domain} 的合成行"}],
+                             "total": 1, "page": 1, "page_size": 50})
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            if not auth:
+                # 查2 要的正是这一档：**不带**凭据就被鉴权拦下（2xx 就是 §6.2 的红线，见 F-8 那一族）
+                return self._reject(401, "Missing or invalid authorization header")
+            return self._ok({"id": self.PROJECT_ID, "written_by": "authorized"})
+        return None
+
+
+def _breadth_ui_routes_for(routes: tuple[tuple[str, str], ...]) -> tuple[str, ...]:
+    """把假服务端端出的 GET 路径当作"前端调过的那些数据源"（合成表，见 `_JourneyFakeServer` 的注释）。
+
+    口径与真派生一致的地方在于：它是**从那张被端出来的表**算的，不是手抄的第二份清单 ——
+    真派生的正确性（非空、模板归域、缺口逐条点名）在 `test_human_journey_findings.py` 的活表上钉。
+    """
+    return tuple(sorted({p for method, p in routes if method == "GET"}))
 
 
 class _RecordingClient:
@@ -587,13 +685,16 @@ class _RecordingClient:
     `journey=False` 时**不**换 —— 用于"服务在跑但没人答话"这一类形状。
     """
 
-    def __init__(self, *, journey: bool = True) -> None:
+    def __init__(self, *, journey: bool = True,
+                 openapi_routes: tuple[tuple[str, str], ...] | None = None,
+                 openapi_status: int = 200) -> None:
         self.spawned_password: str | None = None
         self.spawn_calls: list[Path] = []
         self.shutdowns = 0
         self.removes = 0
         self.stdin_waits = 0
-        self.server = _JourneyFakeServer() if journey else None
+        self.server = (_JourneyFakeServer(openapi_routes=openapi_routes, openapi_status=openapi_status)
+                       if journey else None)
         self.base_url_seen: list[str] = []
 
     def install(self, monkeypatch, tmp_path: Path) -> None:
@@ -626,6 +727,10 @@ class _RecordingClient:
                 )
 
             monkeypatch.setattr(jh, "_client_for", fake_client_for)
+            # 第三查的用表在这一层是**合成**的（理由见 _JourneyFakeServer 的 docstring）：
+            # 它是"被端出来的那张表"的投影，不是第二份手抄清单 —— 派生本身在 findings 层的活表上钉。
+            monkeypatch.setattr(jh, "frontend_api_routes",
+                                lambda *a, **kw: (_breadth_ui_routes_for(self.server.openapi_routes), ""))
 
 
 
@@ -660,6 +765,19 @@ def test_main_run_carries_no_password_and_self_checks_its_ledger(
     assert len(logins) == 3 and logins[2][0].startswith("hush_rev_"), [u for u, _ in logins]
     assert logins[2][1] not in {sentinel, jh.AUDITOR_DEMO_PASSWORD, ""}
     assert client.server.registrations, "j6b 没注册第二个身份"
+    # ── Task 6：巡检这一趟也**真的跑了**，而且是"过了地板"地跑的 ──
+    # 前置自证 1：期望集的行名确实来自服务端端出的那张表（不是 refusal 兜底那条路）。
+    assert client.server.openapi_requests >= 1, "巡检的 plan 没有从假服务端端出的 openapi 派生"
+    # 前置自证 2：这张合成表**合法地**过地板（R-H18.2）—— 全绿不是因为绕开了地板。
+    derived = jh.breadth_plan(list(client.server.openapi_routes),
+                              ui_routes=_breadth_ui_routes_for(client.server.openapi_routes))
+    assert len(derived) >= jh.BREADTH_MIN_PLAN_ROWS, (len(derived), jh.BREADTH_MIN_PLAN_ROWS)
+    # 前置自证 3：三查各至少有一行**真答话**的 PASS，不是"没有候选所以没点"
+    assert f"PASS    {jh.BREADTH_SUMMARY}" in out, out
+    read_rows = [name for name, _items in derived if name.endswith(jh.BREADTH_SEP + jh.BREADTH_SUFFIX_READ)]
+    assert read_rows and all(f"PASS    {name}" in out for name in read_rows), out
+    assert f"PASS    breadth:/api/v1/{client.server.EMPTY_LIST_DOMAIN}{jh.BREADTH_SEP}" in out, out
+    assert "确实是空" in out, "§6.1 第二条那一支（空列表 + total=0）没在接线层被走到"
     assert sentinel not in out, "口令漏进 stdout 了"
     assert jh.AUDITOR_DEMO_PASSWORD not in out, "演示账号口令（F-3，源码字面量）漏进 stdout 了"
     assert "HUSH_ADMIN_PASSWORD" not in out and "SECRET_KEY" not in out, out
@@ -691,6 +809,13 @@ def test_main_json_output_is_machine_readable_and_secret_free(
     # Task 3 起 JSON 里必须看得见三行旅程 —— 看不见就是"跑没跑过"这件事又只能靠信执行器自己
     for step in jh.planned_steps(""):
         assert step in names, (step, names)
+    # Task 6：巡检的每一行也要**在 JSON 里数得出来**（别的工具吃的就是这本台账；
+    # "期望 = 实发"那句如果不含巡检行，它就还是两查的口径）
+    breadth_names = _breadth_names_from_the_fake(client)
+    assert len(breadth_names) >= jh.BREADTH_MIN_PLAN_ROWS, (len(breadth_names), jh.BREADTH_MIN_PLAN_ROWS)
+    assert all(name in names for name in breadth_names), [n for n in breadth_names if n not in names]
+    assert names.count(jh.BREADTH_SUMMARY) == 1, names
+    assert client.server.openapi_requests >= 1, "巡检的 plan 没有从假服务端端出的 openapi 派生"
     assert payload["counts"][jh.CHECK_PASS] == len(payload["checks"])
     assert sentinel not in raw and "SENTINEL" not in raw, raw
     assert jh.AUDITOR_DEMO_PASSWORD not in raw, raw
@@ -801,8 +926,16 @@ def test_main_asks_planned_names_for_the_expectation(monkeypatch, tmp_path, caps
 
     桩返回一个实发里永远不会出现的名字。实现改成从 checks 反推时这条桩不会被调用
     （`seen` 为空 → 第一条断言就炸）；即便被调用却又被实发行覆盖，那句"没跑到"也不会出现。
+
+    Task 6（R-H18.1）把这一条改成**两次调用**的真相，并把第三个参数也记下来：
+      * 第一次在 boot 之前 —— 兜底（连服务都没起来时也要有一本台账可打），`breadth_ran` 必须是 None；
+      * 第二次在巡检用表派生之后、第一个巡检请求之前 —— 它带 plan 的名字，期望集**以它为准**。
+    断言只认"最后一调用带名字、兜底那一次不带"，因为反过来的实现（先带名字再被兜底覆盖）
+    等于期望集回到"不含巡检"，那正是 R-H18 要防的缩水。
+    期望的巡检名字由本用例**直接调 `breadth_plan()` 的纯函数面**在假服务端自己的路由表上重算
+    （R-H18.3：不许调 `expectation_input()`，用被测函数验被测函数就是装饰）。
     """
-    seen: list[tuple[bool, str]] = []
+    seen: list[tuple[bool, str, object]] = []
     plan = (
         "boot_server",
         "j9_plan_only_step_never_emitted",
@@ -812,23 +945,29 @@ def test_main_asks_planned_names_for_the_expectation(monkeypatch, tmp_path, caps
     )
 
     def fake_planned(*, own_service, only="", breadth_ran=None):
-        seen.append((bool(own_service), str(only)))
+        seen.append((bool(own_service), str(only), breadth_ran))
         return plan
 
     monkeypatch.setattr(jh, "planned_names", fake_planned)
     client = _RecordingClient()
     client.install(monkeypatch, tmp_path)
+    assert client.server is not None
+    # **独立重算**：巡检的行名 = breadth_plan(假服务端端出的那张表, 合成前端表) + 恒产出的小计行
+    routes = list(client.server.openapi_routes)
+    derived = jh.breadth_plan(routes, ui_routes=_breadth_ui_routes_for(client.server.openapi_routes))
+    expected_breadth = tuple(name for name, _items in derived) + (jh.BREADTH_SUMMARY,)
+    fallback_only = ",".join(jh.planned_row_names(""))
     code = jh.main([])
     out = capsys.readouterr().out
 
-    # Task 3：main() 喂给 planned_names 的不再是"原样 argv"，而是 `expectation_input()` 从输入
-    # 算出的那份步骤名（`--only` 为空 = 全部已接线步骤）。这里**独立重算**一遍拼起来的字符串，
-    # 不抄 `expectation_input` 本身 —— 抄了就等于用被测函数验被测函数。
-    assert seen == [(True, ",".join(jh.planned_row_names("")))], \
-        f"main() 没有用本轮输入去向 planned_names() 要期望集：{seen}"
+    assert seen == [
+        (True, fallback_only, None),
+        (True, fallback_only + "," + ",".join(expected_breadth), set(expected_breadth)),
+    ], f"main() 没有按'先兜底、再带巡检名'这两步向 planned_names() 要期望集：{seen}"
     assert code == jh.EXIT_FAIL, out
     assert "没跑到 ['j9_plan_only_step_never_emitted']" in out, out
-    emitted = 1 + len(jh.planned_row_names("")) + len(jh.TEARDOWN_CHECKS)  # boot + 全部行 + 拆场三判
+    emitted = (1 + len(jh.planned_row_names("")) + len(expected_breadth)
+               + len(jh.TEARDOWN_CHECKS))  # boot + 全部旅程行 + 巡检行 + 拆场三判
     assert f"期望 {len(plan)} 项" in out and f"实发 {emitted} 项" in out, (out, emitted)
 
 
@@ -1017,6 +1156,23 @@ def test_port_file_without_serve_only_is_a_usage_error(
 # ─────────── 复审轮 2 结转：N-7 按模式吸收 / N-8 只吸收声明名 / N-9 base-url 装配面 ───────────
 
 
+def _breadth_names_from_the_fake(client: _RecordingClient) -> tuple[str, ...]:
+    """用例侧**独立**重算巡检的行名：直接调 `breadth_plan()` 的纯函数面，
+    喂假服务端自己端出的那张路由表（R-H18.3：不许调 `expectation_input()`，
+    用被测函数验被测函数就是装饰；也不许抄 `main()` 的返回值）。
+    """
+    assert client.server is not None
+    derived = jh.breadth_plan(list(client.server.openapi_routes),
+                              ui_routes=_breadth_ui_routes_for(client.server.openapi_routes))
+    return tuple(name for name, _items in derived) + (jh.BREADTH_SUMMARY,)
+
+
+#: R-H19：台账那颗"声明过、本轮没计划"的 token **不再借接线进度的名字**。
+#: 这个名字是合成的、并且由用例自己注进 `DECLARED_CHECKS`，于是以后接线多少步都不必回来改它，
+#: 而 `expected = planned ∪ (emitted ∩ DECLARED)` 那种吸收型实现**永远**在这里红。
+SENTINEL_ROW = "row_declared_but_never_planned"
+
+
 @pytest.mark.parametrize(
     "argv",
     (
@@ -1037,14 +1193,18 @@ def test_no_argv_shape_may_absorb_an_undeclared_row(
     Task 3 的真实病状就是"计划与产出同源两处写"，名字声明过、本轮没计划，正会被这种形状抹掉。
     而 `--base-url` 那一支今天**没有任何判据从 `main()` 走过**：它该是"期望 1 项、拆场三判不适用"，
     这个形状只在纯函数面上断过（N9）。这里一次把三面都堵上。
+
+    Task 6（R-H18.3）加进来的两面：期望集里必须有巡检的行名，且**行名与 plan 同源**；
+    而 `--only` 那一支巡检的行名必须是**空**（那条路上 plan 根本不派生，`openapi_requests == 0`
+    就是它真的一个巡检请求都没发的自证）。
     """
     client = _RecordingClient()
     client.install(monkeypatch, tmp_path)
     undeclared = "j9_row_nobody_declared"
-    # "声明过、本轮没计划"这个名字要跟着接线进度走：Task 3/4/5 一路把 j1–j9 都产出了，
-    # 现在只剩 `breadth_summary` 在声明面里而无人产出（Task 6 才接线）——
-    # 它正是 `planned ∪ (emitted ∩ DECLARED)` 那种回填会吞掉的那一类。
-    declared_not_planned = "breadth_summary"
+    # "声明过、本轮没计划"这个名字与接线进度无关（R-H19）：合成名 + 用例把它注进声明面。
+    # 于是这一支不再需要"每接一次线就找一个还没接的名字"，而吸收型实现照样永远红。
+    monkeypatch.setattr(jh, "DECLARED_CHECKS", tuple(jh.DECLARED_CHECKS) + (SENTINEL_ROW,))
+    declared_not_planned = SENTINEL_ROW
     own_service = "--base-url" not in argv
 
     if own_service:
@@ -1066,17 +1226,29 @@ def test_no_argv_shape_may_absorb_an_undeclared_row(
             lambda base_url: jh.Check(undeclared, jh.CHECK_PASS, "复用桩：这一行没人登记过"),
         )
 
-    # 判据**自己重算一遍**"本轮输入 → 喂给 planned_names 的那份步骤名"（不抄 expectation_input，
-    # 抄了就是用被测函数验被测函数）：已接线且被 --only 选中的 + argv 里写了的原始名字。
+    # 判据**自己重算一遍**"本轮输入 → 喂给 planned_names 的那份行名"（不抄 expectation_input，
+    # 抄了就是用被测函数验被测函数）：已接线且被 --only 选中的 + argv 里写了的原始名字
+    # + 巡检的行名（`--only` 过滤掉巡检 → 空集，R-H18.3 的那个 argv 形状）。
     only_input = _only_of(argv)
+    breadth_names = () if only_input else _breadth_names_from_the_fake(client)
     fed_into_plan = ",".join(dict.fromkeys(
-        jh.planned_row_names(only_input) + tuple(p.strip() for p in only_input.split(",") if p.strip())
+        jh.planned_row_names(only_input)
+        + tuple(p.strip() for p in only_input.split(",") if p.strip())
+        + breadth_names
     ))
-    planned = jh.planned_names(own_service=own_service, only=fed_into_plan)
+    planned = jh.planned_names(own_service=own_service, only=fed_into_plan,
+                               breadth_ran=set(breadth_names))
     code = jh.main(argv)
     out = capsys.readouterr().out
     assert client.stdin_waits == 0, "这条判据必须走普通路径（serve-only 的 stdout 是另一套契约）"
     assert code == jh.EXIT_FAIL, out
+    if only_input:
+        assert client.server is not None and client.server.openapi_requests == 0, \
+            "--only 过滤掉了巡检，却仍然去端 openapi 取用表（plan 应为空，R-H18.3）"
+        assert jh.BREADTH_SUMMARY not in out, f"--only 那一支却产了巡检行：{out}"
+    elif own_service:
+        assert client.server is not None and client.server.openapi_requests >= 1, \
+            "巡检的行名不是从服务端端出的那张表派生的（期望集没有同源）"
     # 断在**自检那一行**上，不是"整个 stdout 里找得到这个名字"：台账会把每一行自己的名字都印出来，
     # 被吸收掉的判据名照样在 stdout 里 —— 只在文案上找名字的那句断言是空的（复审 N-8 的点正在这里）。
     ledger_line = next((ln for ln in out.splitlines() if "check_ledger_complete" in ln), out)
@@ -1086,16 +1258,142 @@ def test_no_argv_shape_may_absorb_an_undeclared_row(
         assert declared_not_planned in ledger_line, ledger_line
     assert f"期望 {len(planned)} 项" in ledger_line, ledger_line  # N-10：数从计划算出来，不硬编码
     assert f"期望 {len(planned) + 1} 项" not in ledger_line, "实发行的名字被并进期望集了"
+    # 巡检的行**全部**在期望集里（少一行就是台账自己给自己发合格证），且真被产出
+    for name in breadth_names:
+        assert name in planned, f"{name} 是 plan 的行名却不在期望集里"
+    assert not breadth_names or breadth_names[-1] == jh.BREADTH_SUMMARY, breadth_names
     # Task 3 的另一面：**已接线又被计划**的步骤必须真被产出 —— 少产出一行时，吸收型实现
     # （`expected |= emitted`）会把那一行读成"完整"，台账自检于是自己给自己发合格证。
     missing_part = ledger_line.split("没跑到")[1].split("；")[0] if "没跑到" in ledger_line else ""
     for step in jh.planned_steps(only_input):
         assert step not in missing_part, f"{step} 计划过、也接了线，却被台账报成没跑到：{ledger_line}"
+    if not only_input:
+        for name in breadth_names:
+            assert name not in missing_part, f"巡检行 {name} 计划过却没被产出：{ledger_line}"
 
 
 def _only_of(argv: list[str]) -> str:
     """把 argv 里的 `--only` 值取出来喂给 `planned_names`（判据的期望集必须与 main 同一口径来源）。"""
     return argv[argv.index("--only") + 1] if "--only" in argv else ""
+
+
+# ─────────── Task 6 WI-4a：地板的判别式 + 前端表读不到时巡检仍然逐行点 ───────────
+
+
+def _row_line(out: str, name: str) -> str:
+    """台账里某一行的那一行输出（`_emit` 的形状是 `{状态:<7} {名字} —— {判词}`）。
+
+    按"状态列之后正好是这个名字"来认，不是"整段 stdout 里找得到这个名字" ——
+    后者会把台账自检行里那些列名/别名也算进去（复审 N-8 点过的空真）。
+    """
+    matched = []
+    for line in out.splitlines():
+        for status in (jh.CHECK_PASS, jh.CHECK_FAIL, jh.CHECK_BLOCKED):
+            if line.startswith(status):
+                rest = line[len(status):].lstrip()
+                if rest == name or rest.startswith(name + " "):
+                    matched.append(line)
+    assert len(matched) == 1, f"台账里 {name} 应当正好一行，实得 {matched}"
+    return matched[0]
+
+
+def test_main_breadth_below_the_floor_is_a_fail_row(monkeypatch, tmp_path, capsys,
+                                                    synthetic_dev_db) -> None:
+    """R-H18.2 的**判别式**：用表小到过不了地板时 `breadth_summary` 必须 FAIL，判词带上两个实测数。
+
+    与"理想服务端 main() 全绿"那两条是**两件事**，不许合并（R-H19 说同一句话）：
+    那两条证明"合法地过了地板才绿"，这一条证明"过不了地板必红"。只留任一条，地板都是装饰：
+    只留前者，把 42 改成 1 没人拦；只留后者，`main()` 传 `routes_count=None` 绕过地板也没人拦
+    （那条改法会把这一条也变绿 —— 所以这一条用的是**真走 main() 的 routes_count**：
+    小表读回 2 条路由，`build_breadth_plan` 如实报 2，地板如实判 FAIL）。
+
+    这张表**故意**只有 2 行路由 → 派生 3 行 < 地板 42。
+    """
+    tiny = (("GET", "/api/v1/tinyonly/"), ("POST", "/api/v1/tinyonly/"))
+    client = _RecordingClient(openapi_routes=tiny)
+    client.install(monkeypatch, tmp_path)
+    code = jh.main([])
+    out = capsys.readouterr().out
+
+    planned = jh.breadth_plan(list(tiny), ui_routes=_breadth_ui_routes_for(tiny))
+    assert len(planned) < jh.BREADTH_MIN_PLAN_ROWS, planned
+    assert code == jh.EXIT_FAIL, out
+    summary = _row_line(out, jh.BREADTH_SUMMARY)
+    assert summary.startswith(jh.CHECK_FAIL), summary
+    assert f"读回来 {len(tiny)} 条路由" in summary, summary
+    assert f"派生 {len(planned)} 行" in summary, summary
+    assert f"地板值是 {jh.BREADTH_MIN_PLAN_ROWS} 行" in summary, summary
+    # 地板压不住事实：那三行各自仍然按真响应判（这一域确实读得成人话），台账也确实完整
+    read_row = _row_line(out, jh._breadth_name("/api/v1/tinyonly", jh.BREADTH_SUFFIX_READ))
+    assert read_row.startswith(jh.CHECK_PASS), read_row
+    assert "check_ledger_complete" in out and "没跑到" not in out and "未登记" not in out, out
+
+
+def test_main_an_empty_openapi_table_is_a_floor_fail_and_still_prints_a_summary_row(
+    monkeypatch, tmp_path, capsys, synthetic_dev_db
+) -> None:
+    """R-H18.2 的第二种说谎形状：**openapi 端出来了，但一条路由都没有**（不是 404，没有异常）。
+
+    这时 plan 是空的、期望集里只剩 `breadth_summary` 一行 —— 台账"期望 1 项 / 实发 1 项"看着像完整。
+    所以这一行必须**产出**且是 **FAIL**，判词带上"读回来 0 条路由"。
+    它同时钉住 `_run_breadth_phase` 的闸门只看 `skip`/有没有可连的服务：
+    闸门里若再写一条"plan 为空就不跑了"，这一行会以"没跑到"出现（BLOCKED），
+    于是"执行器什么都没量"被读成"这一轮没有巡检" —— 与回填一个方向，只是把谎挪到了小计行上。
+    """
+    client = _RecordingClient(openapi_routes=())
+    client.install(monkeypatch, tmp_path)
+    code = jh.main([])
+    out = capsys.readouterr().out
+
+    assert code == jh.EXIT_FAIL, out
+    assert client.server is not None and client.server.openapi_requests >= 1, "根本没去端 openapi"
+    summary = _row_line(out, jh.BREADTH_SUMMARY)
+    assert summary.startswith(jh.CHECK_FAIL), summary
+    assert "读回来 0 条路由" in summary and "派生 0 行" in summary, summary
+    assert "没跑到" not in out, f"小计行没产出，被台账补了一行合成 BLOCKED：{out}"
+
+
+def test_main_a_frontend_table_refusal_still_runs_every_breadth_row(
+    monkeypatch, tmp_path, capsys, synthetic_dev_db
+) -> None:
+    """`frontend_api_routes()` 读不到（判词非空）**不是**『巡检没有用表』。
+
+    那一半已经由 `breadth_plan` 逐域折成 BLOCKED 的 `:ui_source` 行（R-H15），巡检照旧逐行点。
+    把这句判词当 openapi 的 refusal 传下去会一次犯两个错：一个域都不点（并把成因说成
+    『openapi 拿不到』，而 openapi 明明拿到了），并把 plan 里那几十行以『没跑到』点名
+    （把事实说错）。`build_breadth_plan` 的第 3 位因此**只装 openapi 的拒绝**。
+    """
+    client = _RecordingClient()
+    client.install(monkeypatch, tmp_path)
+    refusal = "前端源码目录读不到：/nowhere —— 第三查没有用表（这是没得查，不是查过且通过）"
+    monkeypatch.setattr(jh, "frontend_api_routes", lambda *a, **kw: ((), refusal))
+    code = jh.main([])
+    out = capsys.readouterr().out
+
+    assert client.server is not None and client.server.openapi_requests >= 1, \
+        "前端表读不到时连 openapi 都没去端（那是 refusal 被当成了『没有用表』的形状）"
+    summary = _row_line(out, jh.BREADTH_SUMMARY)
+    # 小计行不是那句"用表没读回来"的判词（那一支会把整段巡检折成一行 BLOCKED），
+    # 也不是地板 FAIL：openapi 真读回了 34 条路由、plan 真派生了 51 行。
+    assert "前端源码目录读不到" not in summary, summary
+    assert "openapi 拿不到" not in summary and "地板判定" not in summary, summary
+    assert summary.startswith(jh.CHECK_PASS), summary
+    derived = jh.breadth_plan(list(client.server.openapi_routes), ui_routes=(), ui_refusal=refusal)
+    ui_suffix = jh.BREADTH_SEP + jh.BREADTH_SUFFIX_UI
+    read_suffix = jh.BREADTH_SEP + jh.BREADTH_SUFFIX_READ
+    write_suffix = jh.BREADTH_SEP + jh.BREADTH_SUFFIX_UNAUTH_WRITE
+    ui_rows = [name for name, _ in derived if name.endswith(ui_suffix)]
+    assert ui_rows, derived
+    for name in ui_rows:
+        line = _row_line(out, name)
+        assert line.startswith(jh.CHECK_BLOCKED) and "前端调用清单派生失败" in line, line
+    # 前两查照旧逐行点成 PASS（读与无鉴权写用的是 openapi 那张表，与前端表无关）
+    for name, _items in derived:
+        if name.endswith(read_suffix) or name.endswith(write_suffix):
+            assert _row_line(out, name).startswith(jh.CHECK_PASS), name
+    # 台账仍然完整：期望集里有这几十行、实发也产了这几十行，退出码因此是 BLOCKED 而不是 FAIL
+    assert "没跑到" not in out and "未登记" not in out, out
+    assert code == jh.EXIT_BLOCKED, out
 
 
 # ─────────── 第三条说谎防护（Task 4 Step 1）："篡改必红"这一条自己也得会红 ───────────
