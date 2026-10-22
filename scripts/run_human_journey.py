@@ -1294,7 +1294,8 @@ def _title_fingerprint(title: str) -> str:
 
     为什么不用整条标题：标题带标点与括号（`HUSH seeding：…（重大）`），整串比对会把"写了但换了
     个括号"当成没写。为什么不用 id：真人读不出 id，判词里两个都给（id 由调用方另附）。
-    取不到汉字连续串时返回空串，调用方**只**按 id 判 —— 不许拿一个空串去"在任何文书里都能找到"。
+    取不到汉字连续串时返回空串，调用方**不许**把空串当 needle 用（空串恒在任何文本里）——
+    j7 那一支在这种情况下退化成"拿整条标题去查"，见 `_j7_report_gate_two_states` 里的 `needles`。
     """
     runs = re.findall(r"[\u4e00-\u9fff]{4,}", str(title or ""))
     return max(runs, key=len) if runs else ""
@@ -1445,12 +1446,19 @@ def _j7_report_gate_two_states(client: hush_client.JourneyClient) -> Check:
                      f"文书里缺少溯源/依据段（不含 {missing}；已复核后出报告并下载 {len(dl.content)} 字节）",
                      command=dl_command, hints=[note,
                      "标记集合来自探针实测的下载体原文（`_REPORT_MARKERS`），不是猜的词"])
-    keyword = _title_fingerprint(str(subject.get("title") or ""))
-    if keyword not in body and fid not in body:
+    title = str(subject.get("title") or "")
+    keyword = _title_fingerprint(title)
+    # 评审 I-1（成立，已核）：`_title_fingerprint` 取不到连续汉字串时返回**空串**，而空串恒"在"任何
+    # 字符串里 —— 原来那句 `keyword not in body and fid not in body` 在英文/短标题上短路，
+    # 文书一个字都没写也照样 PASS。退路是"整条标题"而不是"只用 id"：文书正文一般引标题、不引 id，
+    # 只按 id 判会反过来造出一条假的产品病（配一对用例各堵一面）。
+    needles = [n for n in (keyword or title, fid) if n]
+    if not any(n in body for n in needles):
         return Check(name, CHECK_FAIL,
                      f"门禁两态本身成立（未复核 409 被拒、复核后出报告并下载 {len(dl.content)} 字节、"
                      f"溯源段齐全），但 F-7：那条让门禁拦下文书的结论**在文书里查无该结论** —— "
-                     f"标题片段 {keyword!r} 与 id={fid[:8]}… 在 {len(dl.content)} 字节全文里一次都没出现。"
+                     f"标题片段 {needles[0]!r} 与 id={fid[:8]}… 在 {len(dl.content)} 字节全文里一次都没出现"
+                     f"（needle 集合={needles!r}）。"
                      "文书汇总的是 `evidences` + `work_papers`，正文不读 `audit_findings`（N52/N55 的"
                      "真人路径现场版）：门禁为它拦过人，出文之后又把它整条抹掉",
                      command=dl_command,

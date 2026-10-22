@@ -691,6 +691,13 @@ class _FakeApp:
                         + assurance)
             elif body_kind == "no_assurance":
                 body = "# HUSH 主旅程 审计报告\n\n## 四、问题详情\n\n- " + self.FINDING_TITLE + "\n"
+            elif body_kind == "rewritten":
+                # "结论确实写了，但排版换了分隔符/括号" —— 真实报告里最常见的一种"写了"。
+                # 它专门用来测 `_title_fingerprint` 为什么取**最长连续汉字串**而不是整条标题：
+                # 标题带顿号时整串比对会把"写了但换个标点"读成"没写"（那是一条假的产品病）。
+                runs = re.findall(r"[一-鿿]+", self.FINDING_TITLE) or [self.FINDING_TITLE]
+                body = ("# HUSH 主旅程 审计报告\n\n## 四、问题详情\n\n- "
+                        + " ".join(runs) + " (重大)\n" + assurance)
             else:
                 body = (f"# HUSH 主旅程 审计报告\n\n## 四、问题详情\n\n- {self.FINDING_TITLE}（重大）\n"
                         + assurance)
@@ -2997,3 +3004,62 @@ def test_j9_leak_detection_comes_from_the_shared_helper_not_its_own_copy() -> No
         assert row.status == jh.CHECK_PASS, _blob(row)
     finally:
         jh._leak_note = original                      # type: ignore[assignment]
+
+
+def test_f7_a_title_without_any_cjk_run_cannot_make_the_branch_unreachable(tmp_path: Path) -> None:
+    """I-1（评审抓到、控制器核过成立）：标题里没有 ≥4 字连续汉字时，F-7 那一支**不许**永不触发。
+
+    修复前的形状：`if keyword not in body and fid not in body:` —— 空串恒"在"任何字符串里，
+    `_title_fingerprint("Invoice duplication 0001")` 返回 `""` → `"" not in body` 是 False →
+    `and` 短路 → 文书一个字都没写也照样 PASS。而 `_title_fingerprint` 自己的 docstring 写的是
+    "取不到汉字连续串时返回空串，调用方**只**按 id 判" —— 话对，码没做到（本项目第三次同款雷）。
+
+    真人路径上这个形状不罕见：标题是英文、是编号、或只有三个汉字，都会落进空串那一支。
+    """
+    client, app = _j7_ready(tmp_path, report_body="measured")
+    app.FINDING_TITLE = "Invoice duplication 0001"       # 一个汉字都没有
+    row = jh.j7_report_gate_two_states(client)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, blob
+    assert "F-7" in blob, blob
+    assert _FakeApp.FID[:8] in blob, blob                # 判词要点名它实际拿去查的那个东西
+    assert "查无该结论" in blob, blob
+
+
+def test_f7_a_document_that_quotes_an_ascii_title_is_not_read_as_a_missing_finding(tmp_path: Path) -> None:
+    """I-1 的反面（这一半才是"不许发明缺陷"）：正文里**有**那条英文标题时不许报 F-7。
+
+    只按 id 判的修法会在这条上造出一条假的产品病 —— 文书通常引标题而不引 id。
+    两条用例是一对：一条堵"永不触发"，一条堵"触发得太狠"。
+    """
+    client, app = _j7_ready(tmp_path, report_body="ideal")
+    app.FINDING_TITLE = "Invoice duplication 0001"
+    row = jh.j7_report_gate_two_states(client)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_PASS, blob
+    assert "F-7" not in blob, blob
+
+
+def test_f7_the_short_three_character_title_also_falls_back_to_the_whole_title(tmp_path: Path) -> None:
+    """短标题（不足 4 字连续汉字）走的是同一条退路：整条标题当指纹，而不是空串。"""
+    client, app = _j7_ready(tmp_path, report_body="measured")
+    app.FINDING_TITLE = "重复报"                          # 3 个汉字，`{4,}` 取不到
+    row = jh.j7_report_gate_two_states(client)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL and "F-7" in blob, blob
+    assert "重复报" in blob, blob                         # 判词里印的是它真正查过的那串字
+
+
+def test_f7_a_document_that_retypes_the_title_is_not_read_as_missing(tmp_path: Path) -> None:
+    """标题带顿号时按**最长连续汉字串**去查，"写了但换了标点"不许被读成"没写"。
+
+    这一条是给 `_title_fingerprint` 的那句理由（"整串比对会把'写了但换个括号'当成没写"）配的钉子：
+    在它之前，全仓没有任何用例能区分"取最长汉字串"与"用整条标题"两种实现 —— 那句话只是理由，
+    不是证据。把 `keyword or title` 换成 `title or keyword`，这一条必红（变异台账 M9）。
+    """
+    client, app = _j7_ready(tmp_path, report_body="rewritten")
+    app.FINDING_TITLE = "连号发票、疑似重复报销"
+    row = jh.j7_report_gate_two_states(client)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_PASS, blob
+    assert "F-7" not in blob, blob
