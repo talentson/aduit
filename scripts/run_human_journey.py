@@ -1534,6 +1534,7 @@ def chain_selftest(client: hush_client.JourneyClient, *, tamper_hook: object = N
                       f"篡改被点名：broken_at={second.get('broken_at')} reason={second.get('reason')}",
                       hints=["这一行的 PASS 只等于“改一行会被发现”；它不代替 j8 那一行的连续性结论"])]
 
+
 def make_tamper_hook() -> Callable[[], str]:
     """造一个"把本轮**副本库**里的一行留痕改坏"的动作（J8b 的 tamper_hook 实现）。
 
@@ -1590,24 +1591,115 @@ def _chain_tamper_hook_or_none() -> Callable[[], str] | None:
     return make_tamper_hook() if _RUNTIME.get("db") else None
 
 
-def j8_chain_selftest(client: hush_client.JourneyClient) -> list[Check]:
-    """J8/J8b 的接线层（Task 4 的 `chain_selftest` 一字未改，这里只管喂什么钩子、补什么行）。
+_SEQ_IN_REPORT_RE = re.compile(r"seq=(\d+)")
 
-    三种形状：
-      1. 有本轮副本库 → 传真 tamper_hook，`chain_selftest` 产 j8 + j8b 两行；
+
+def _recording_tamper_hook(hook: Callable[[], str]) -> Callable[[], str]:
+    """把钩子的两件事**登记**下来，供接线层判 j8b 那一行能不能绿（评审 I-2 / M5）。
+
+    `chain_selftest`（Task 4 的函数，本任务不许重写）只拿得到"两次校验的差"，它不知道本轮
+    动的是哪一行、也不知道那次失败是栅栏拒做还是工具炸了。这两件事由钩子在这一层留下记录：
+      * 成功 → 从它自己的回报文本里取 `seq=<那一行>`（真钩子与测试桩走同一条路：
+        桩说它改了 999，接线层就按 999 去核对服务端点名的是不是 999 —— 说谎的桩会被抓住）；
+      * `SeedRefusalError` → 记下来再原样抛（抛是 Task 4 那一行能活下去的方式，记是给闸门用的）。
+    """
+    def _wrapped() -> str:
+        _RUNTIME.pop("tamper_seq", None)
+        _RUNTIME.pop("tamper_refused", None)
+        try:
+            report = hook()
+        except SeedRefusalError as exc:
+            _RUNTIME["tamper_refused"] = str(exc)
+            raise
+        found = _SEQ_IN_REPORT_RE.search(str(report))
+        if found:
+            _RUNTIME["tamper_seq"] = int(found.group(1))
+        return report
+
+    return _wrapped
+
+
+def _exclusive_tamper_verdict(rows: list[Check]) -> list[Check]:
+    """j8b 的绿必须**排他**（评审 I-2）：一句"第二次不 ok"不等于"篡改被检测到"。
+
+    三种能因别的原因变绿的形状，各有一种处置：
+      1. 链在篡改**之前**就已不 ok（j8 记 FAIL）→ 第二次照样不 ok 不含信息 → **BLOCKED**
+         （"没有可判的基线"，别把没试过的说成试过的）；
+      2. 重算回来的 `data` 里没有 `ok`/`broken_at`/`reason`（`second.get("ok")` 为假，但那是因为
+         什么都没答）→ **BLOCKED**（"没有给出可核对的点名"；原形状会印 `broken_at=None reason=None`
+         并把不知道的事说出来）；
+      3. 服务端点名的那一行与本轮动手记录的那一行不是同一行 → **FAIL**，而且这一行红的是产品：
+         "改了这一行却点名另一行"比"没点名"更难查。
+    栅栏拒做（`SeedRefusalError`）今天会被 Task 4 那层收成 FAIL"篡改动作本身失败"，与
+    "没有副本库"那一支（BLOCKED）同源不同判（评审 M5）→ 在这里统一成 BLOCKED。
+    """
+    j8 = next((r for r in rows if r.name == "j8_chain_continuous"), None)
+    j8b = next((r for r in rows if r.name == "j8b_chain_tamper_is_detected"), None)
+    if j8 is None or j8b is None:
+        return rows
+    index = rows.index(j8b)
+
+    def replace(status: str, detail: str, hints: list[str]) -> None:
+        rows[index] = Check(j8b.name, status, detail, command=j8b.command, hints=hints)
+
+    refused = _RUNTIME.get("tamper_refused")
+    if refused and j8b.status == CHECK_FAIL and "篡改动作本身失败" in j8b.detail:
+        replace(CHECK_BLOCKED, f"篡改动作被栅栏拒做，这一问没被试过：{refused}",
+                ["这一行 BLOCKED 的成因与\"本轮没有副本库\"那一支同一类：**前置缺失**，"
+                 "不是产品缺陷（Task 1 评审 M-2 的口径）",
+                 "栅栏本身在工作（它拒的就是原件库 / 不在 scratch 里的路径），所以这里不报 FAIL"])
+        return rows
+    if j8b.status != CHECK_PASS:
+        return rows                                   # FAIL / BLOCKED 各说各的那一面，闸门不插手
+    if j8.status != CHECK_PASS:
+        replace(CHECK_BLOCKED,
+                "篡改之前整链就已经不 ok（j8 那一行记的是 FAIL）—— **没有可判的基线**，"
+                "\"第二次也不 ok\"这一句里不含任何检测信息",
+                ["这一行 BLOCKED 不是通过：spec §5 J8 右半句问的是\"干净链被改一行之后必须报警\"",
+                 "先看 j8 那一行的成因（链本来就断 = 另一条产品病）"])
+        return rows
+    detail = j8b.detail
+    if "broken_at=None" in detail or "reason=None" in detail:
+        replace(CHECK_BLOCKED,
+                f"篡改之后整链重算**没有给出可核对的点名**（原样读回来是：{detail}）—— "
+                "`ok` 为假有两种成因：链真的报警，和这个端点什么都没答；这里属于后者",
+                ["不许把\"什么都没答\"印成\"篡改被点名\"：那是把不知道的事说成知道",
+                 "spec §7：外部依赖答不出形状 = BLOCKED 并写明缺什么"])
+        return rows
+    broke = _RUNTIME.get("tamper_seq")
+    if broke is not None and f"broken_at={broke}" not in detail:
+        rows[index] = Check(
+            j8b.name, CHECK_FAIL,
+            f"本轮动手改的是 seq={broke}，整链重算点名的却是另一行（{detail}）—— "
+            "这一行不能算\"篡改被点名\"：报错了位置比不报错更难查",
+            command=j8b.command,
+            hints=["这一行红的是**产品**：`verify_chain` 点名的行必须就是内容变了的那一行，"
+                   "否则运维照着 broken_at 去查会查错行"])
+    return rows
+
+
+def j8_chain_selftest(client: hush_client.JourneyClient) -> list[Check]:
+    """J8/J8b 的接线层（Task 4 的 `chain_selftest` 一字未改，这里管三件事：喂什么钩子、补什么行、
+    以及**j8b 那一行到底能不能绿**（`_exclusive_tamper_verdict`，评审 I-2/M5）。
+
+    四种形状：
+      1. 有本轮副本库 → 传真 tamper_hook，`chain_selftest` 产 j8 + j8b 两行，再过闸门；
       2. 没有副本库（`--base-url` / boot 没成）→ 不给钩子（`chain_selftest` 按 Task 4 的口径
          只产 j8 一行），**这一层补一行 BLOCKED**，否则台账会以"没跑到"点名一个本就没法跑的问题；
-      3. 没有 token → `chain_selftest` 自己产两行 BLOCKED（原样交给台账）。
+      3. 没有 token → `chain_selftest` 自己产两行 BLOCKED（原样交给台账）；
+      4. 钩子被栅栏拒做 / 篡改之前链就不 ok / 重算什么都没答 → 闸门把那一行从 PASS 降下来
+         （BLOCKED 或 FAIL，成因各不相同，见 `_exclusive_tamper_verdict`）。
     """
     hook = _RUNTIME.get("tamper_hook") or _chain_tamper_hook_or_none()
-    rows = chain_selftest(client, tamper_hook=hook)
+    rows = chain_selftest(client, tamper_hook=_recording_tamper_hook(hook) if hook else None)
     if hook is None and len(rows) == 1:
         rows.append(Check("j8b_chain_tamper_is_detected", CHECK_BLOCKED,
                           "本轮没有自起的副本库，**没有东西可篡改** —— 防篡改这一半没被试过"
                           "（--base-url 连的是别人起的服务，HUSH 不去改别人的库）",
                           hints=["这不是通过：spec §5 J8 右半句要的是\"改了库里的内容必须被点名\"，"
                                  "那一句只有在 HUSH 自起自拆的副本库上才问得出"]))
-    return rows
+        return rows
+    return _exclusive_tamper_verdict(rows)
 
 
 # ═════════════════ Task 5 WI-3：J9 真人误操作的错误信封 ═════════════════

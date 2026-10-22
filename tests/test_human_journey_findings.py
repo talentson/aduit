@@ -387,7 +387,8 @@ class _FakeApp:
             "report_state2": 200,                  # 复核之后（实测=200 + 报告 id）
             "report_body": "ideal",                # ideal=文书里有那条结论；measured=实测形状（0 项问题、不含结论）
             "download_status": 200,                # 404/500 = 出得了报告却下不下来
-            "verify_after_tamper": "broken",       # 篡改之后第二次校验：broken=点名（工作）/ok=装饰品
+            "verify_after_tamper": "broken",       # 篡改之后第二次校验：broken=点名（工作）/ok=装饰品/shapeless=没给可核对的东西
+            "verify_first": "ok",                  # 第一次校验（篡改**之前**）：ok=链干净；broken=没有可判的基线
             "error_shape": "ideal",                # J9 那一族误操作的响应形状（ideal=实测的可读信封）
         }
         self.shapes.update(shapes)
@@ -649,10 +650,18 @@ class _FakeApp:
         if (path, method) == ("/api/v1/audit-events/verify", "POST"):
             self.verify_calls += 1
             if self.verify_calls == 1:
+                if str(self.shapes["verify_first"]) == "broken":
+                    # 链在**篡改之前**就已经不 ok：篡改检测没有可判的基线（评审 I-2 的第 ① 面）
+                    return self._ok({"ok": False, "broken_at": 3, "total": 7, "empty": False,
+                                     "reason": "hash_mismatch"})
                 return self._ok({"ok": True, "broken_at": None, "total": 7, "empty": False, "reason": None})
             if str(self.shapes["verify_after_tamper"]) == "ok":
                 # 改了库里的内容，重算仍说 ok = 防篡改是装饰品
                 return self._ok({"ok": True, "broken_at": None, "total": 7, "empty": False, "reason": None})
+            if str(self.shapes["verify_after_tamper"]) == "shapeless":
+                # 200 + 成功信封，但 data 里**什么可核对的东西都没有**（评审 I-2 的第 ② 面：
+                # `second.get("ok")` 为假 ≠ 篡改被检测到）
+                return self._ok({})
             return self._ok({"ok": False, "broken_at": 2, "total": 7, "empty": False,
                              "reason": "hash_mismatch"})
         # ── Task 5 的 J7：报告门禁两态 + 下载（形状逐条抄自探针实测）──
@@ -3063,3 +3072,93 @@ def test_f7_a_document_that_retypes_the_title_is_not_read_as_missing(tmp_path: P
     blob = _blob(row)
     assert row.status == jh.CHECK_PASS, blob
     assert "F-7" not in blob, blob
+
+
+# ═════════ Task 5 修复轮 WI-3（评审 I-2 + M5）：j8b 的绿必须排他 ═════════
+
+
+def _j8_ready(tmp_path: Path, **shapes: object) -> tuple[object, _FakeApp]:
+    """j8/j8b 走到"真篡改"那一步所需的前置：token + 一个至少两行留痕的**本轮副本库**。"""
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    jh._RUNTIME["db"] = _scratch_with_chain_rows(tmp_path)
+    app = _FakeApp(**shapes)
+    return _client(app), app
+
+
+def test_j8b_is_not_green_when_the_chain_was_already_broken_before_the_tamper(tmp_path: Path) -> None:
+    """评审 I-2 的第 ① 面：链在篡改**之前**就不 ok 时，"第二次也不 ok"不含任何检测信息。
+
+    `chain_selftest` 只看第二次 `ok` 为假就印 PASS（Task 4 的函数，本任务不许重写），
+    于是 j8 记 FAIL 的那一轮里 j8b 照样绿 —— 闸必须加在**同时握着两行**的接线层。
+    """
+    client, app = _j8_ready(tmp_path, verify_first="broken")
+    rows = jh.j8_chain_selftest(client)
+    j8, j8b = rows[0], rows[1]
+    assert j8.status == jh.CHECK_FAIL, _blob(j8)          # 基线就是坏的（这一面 Task 4 已经管对）
+    assert j8b.status != jh.CHECK_PASS, _blob(j8b)
+    assert j8b.status == jh.CHECK_BLOCKED, _blob(j8b)
+    blob = _blob(j8b)
+    assert "没有可判的基线" in blob, blob
+    assert "篡改被点名" not in blob, blob                  # 那句 PASS 文案不许在这里出现
+    assert app.verify_calls == 2, app.verify_calls
+
+
+def test_j8b_is_not_green_when_the_recheck_names_nothing(tmp_path: Path) -> None:
+    """评审 I-2 的第 ② 面：重算回来的信封里没有 ok / broken_at / reason —— 那不是"检测到了"。
+
+    `second.get("ok")` 为假有**两种**成因：链真的报警，和这个端点答了个空。
+    后者今天会印成 `篡改被点名：broken_at=None reason=None` 并绿 —— 一句话把不知道的事说出来。
+    """
+    client, _app = _j8_ready(tmp_path, verify_after_tamper="shapeless")
+    rows = jh.j8_chain_selftest(client)
+    assert rows[0].status == jh.CHECK_PASS, _blob(rows[0])
+    assert rows[1].status == jh.CHECK_BLOCKED, _blob(rows[1])
+    blob = _blob(rows[1])
+    assert "没有给出可核对的点名" in blob, blob
+    assert "原样读回来是" in blob, blob                   # 被换掉的那句原文要留着，读者能复核
+    assert not rows[1].detail.startswith("篡改被点名"), rows[1].detail
+
+
+def test_j8b_pass_names_the_row_this_run_actually_broke(tmp_path: Path) -> None:
+    """正面那一半：PASS 里点的那一行，必须正是本轮动手那一刻记录下来的那一行（seq 由钩子自己报）。"""
+    client, _app = _j8_ready(tmp_path)
+    rows = jh.j8_chain_selftest(client)
+    assert rows[1].status == jh.CHECK_PASS, _blob(rows[1])
+    assert jh._RUNTIME["tamper_seq"] == 2, jh._RUNTIME["tamper_seq"]
+    assert "broken_at=2" in rows[1].detail, rows[1].detail
+
+
+def test_j8b_is_fail_when_the_server_names_a_different_row_than_we_broke(tmp_path: Path) -> None:
+    """排他的第三面：我们改的是 seq=999（桩自己这么报），服务端点名的是 2 —— 这不是"篡改被点名"。
+
+    用桩钩子而不是真钩子，是因为真钩子永远改它自己记录的那一行，两者天然一致，
+    这个不一致的形状**只能**由一个说谎的钩子供出来 —— 而那正是这条判据要防的东西。
+    """
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    jh._RUNTIME["db"] = _scratch_with_chain_rows(tmp_path)
+
+    def liar() -> str:
+        return "副本库 x.db 的 seq=999 那一行的 payload_json 已被改写（json_patch 加了一个 hush_tamper 键）"
+
+    jh._RUNTIME["tamper_hook"] = liar
+    rows = jh.j8_chain_selftest(_client(_FakeApp()))
+    assert rows[1].status == jh.CHECK_FAIL, _blob(rows[1])
+    assert "点名的却是另一行" in _blob(rows[1]), _blob(rows[1])
+
+
+def test_j8b_a_fence_refusal_is_blocked_not_a_product_failure(tmp_path: Path) -> None:
+    """评审 M5：钩子被栅栏拒做（`SeedRefusalError`）与"没有副本库"是**同一个成因**，
+    今天却一个 BLOCKED 一个 FAIL。前置缺失 = BLOCKED（Task 1 评审 M-2 定的口径，全项目一致）。
+    """
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    jh._RUNTIME["db"] = _scratch_with_chain_rows(tmp_path)
+
+    def refusing() -> str:
+        raise jh.SeedRefusalError("篡改的目标就是原件库 —— HUSH 拒绝动它")
+
+    jh._RUNTIME["tamper_hook"] = refusing
+    rows = jh.j8_chain_selftest(_client(_FakeApp()))
+    assert rows[1].status == jh.CHECK_BLOCKED, _blob(rows[1])
+    blob = _blob(rows[1])
+    assert "原件库" in blob, blob
+    assert "篡改动作本身失败" not in blob, blob             # 那句是"工具炸了"的话，不该盖住"栅栏拒做"
