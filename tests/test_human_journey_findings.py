@@ -529,6 +529,8 @@ class _FakeApp:
                                   headers={"content-type": "text/plain; charset=utf-8"})
         if shape == "server_500":
             return httpx.Response(500, json={"code": 500, "message": "Internal Server Error", "data": None})
+        if shape == "not_found_404":
+            return httpx.Response(404, json={"code": "not_found", "message": "资源不存在", "data": None})
         if shape == "unavailable_503":
             return httpx.Response(503, json={"code": "service_unavailable",
                                              "message": "向量检索暂不可用，请稍后重试",
@@ -3578,3 +3580,213 @@ def test_breadth_unauth_refused_but_unreadably_is_fail() -> None:
     blob = _blob(row)
     assert row.status == jh.CHECK_FAIL, blob
     assert "不是 JSON" in blob, blob
+
+
+# ── 查3（R-H15：spec §6.3 前端数据源）──
+
+
+def _live_routes() -> list[tuple[str, str]]:
+    """产品自己声明的活路由表（`create_app().openapi()`，与真服务同一份，不是抄的清单）。"""
+    from app.main import create_app
+
+    spec = create_app().openapi()
+    out = [(m.upper(), p) for p, ops in (spec.get("paths") or {}).items()
+           for m in ops if m.upper() in {"GET", "POST", "PUT", "PATCH", "DELETE"}]
+    return sorted(out, key=lambda x: (x[1], x[0]))
+
+
+def _is_excluded(path: str) -> bool:
+    return any(path.startswith(prefix) for prefix, _reason in jh.EXCLUDED_PREFIXES)
+
+
+def _has_suffix(names: list[str], suffix: str) -> bool:
+    return any(n.endswith(":" + suffix) for n in names)
+
+
+def test_frontend_api_routes_is_derived_not_transcribed() -> None:
+    """R-H15：**这张表必须派生、不许手抄**（抄一次就烂）。派生面必须非空，而且三条我从
+    `.superpowers/tmp/t6_frontend_paths.txt`（控制器那条命令的工件）里亲眼读到的路径必须在里面 ——
+    只断"非空"的话，一张硬编码三行的假表也能绿。"""
+    paths, refusal = jh.frontend_api_routes()
+    assert refusal == "", refusal
+    assert paths, "前端调用清单派生出来是空的 —— 第三查整段就是装饰"
+    for probe in ("/api/v1/state/current", "/api/v1/cases/stats", "/api/v1/projects/evidence/ai-generate"):
+        assert probe in paths, probe
+    templates = [p for p in paths if "${" in p]
+    assert templates, "含模板路径的那一半被整段丢了 —— 会把『这个域其实有 UI』读成『没 UI』"
+    assert "/api/v1/projects/${id}" in paths, templates[:5]
+
+
+def test_derivation_keeps_template_paths_and_attributes_them_by_static_prefix() -> None:
+    """模板路径（例如 documents 的那条带变量的调用）**不许整条丢弃**：按静态前缀段归域。
+    反证形状：一个域只有模板路径可归时，它仍然拿到 `:ui_source` 行，而不是被读成"没有 UI 入口"。"""
+    routes = [("GET", "/api/v1/documents/"), ("POST", "/api/v1/documents/")]
+    plan = dict(jh.breadth_plan(routes, ui_routes=("/api/v1/documents/${docId}",)))
+    names = list(plan)
+    assert _has_suffix(names, jh.BREADTH_SUFFIX_UI), names
+    assert not _has_suffix(names, jh.BREADTH_SUFFIX_NO_UI), names
+    ui = [n for n in names if n.endswith(":" + jh.BREADTH_SUFFIX_UI)][0]
+    assert plan[ui], "模板路径归域后不许产成一条空用表（那就等于又丢了一次）"
+
+
+def test_ui_path_missing_in_openapi_is_blocked_and_named_not_dropped() -> None:
+    """R-H15：交集为空的条目 → 一行 `breadth:<域>:ui_source` = **BLOCKED**，
+    判词写明"前端调这个路径但活的 openapi 里没有"（那本身就是缺陷线索，不许静默丢弃）。"""
+    routes = [("GET", "/api/v1/projects/"), ("POST", "/api/v1/projects/")]
+    ghost = "/api/v1/never-listed/thing"
+    plan = jh.breadth_plan(routes, ui_routes=("/api/v1/projects/", ghost))
+    names = [n for n, _ in plan]
+    row_name = f"{jh.BREADTH_PREFIX}{jh.BREADTH_SEP}/api/v1/never-listed{jh.BREADTH_SEP}{jh.BREADTH_SUFFIX_UI}"
+    assert row_name in names, names
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    rows = {r.name: r for r in jh.run_breadth(_client(_FakeApp(openapi_routes=routes)), plan=plan)}
+    row = rows[row_name]
+    blob = _blob(row)
+    assert row.status == jh.CHECK_BLOCKED, blob
+    assert ghost in blob, blob
+    assert "openapi" in blob, blob
+
+
+@pytest.mark.parametrize(
+    ("shape", "expect", "own"),
+    (("items_total", jh.CHECK_PASS, "200"), ("not_found_404", jh.CHECK_PASS, "404"),
+     ("server_500", jh.CHECK_FAIL, "500"), ("unavailable_503", jh.CHECK_BLOCKED, "503")),
+    ids=("200 正常", "404 也不算违反", "500 违反", "503 依赖不可用"),
+)
+def test_breadth_ui_source_judges_only_not_500(shape: str, expect: str, own: str) -> None:
+    """第三查的判据**就这么窄**（R-H15 明写"别加戏"）：唯一判据是"不 500"。
+    404 也算这一条成立（判词里照样把真状态码印出来，读者看得见），5xx 违反它，
+    503 另按 spec §7 记 BLOCKED（把环境缺失写成产品缺陷是另一条红线）。"""
+    client, _app = _breadth_client(list_shape=shape)
+    row = jh.breadth_ui_source(client, "/api/v1/projects/")
+    blob = _blob(row)
+    assert row.status == expect, (shape, blob)
+    assert own in blob, blob
+
+
+def test_ui_source_rows_exist_and_nothing_is_dropped_on_the_live_tables() -> None:
+    """R-H15 的三颗钉子，跑在**活的**路由表 + **派生的**前端表上：
+      * `ui_source` 行非空 —— 一张永远为空的表会让第三查整段变成装饰；
+      * 每个参与巡检的域**恰好**拿到一条 UI 侧的行：有 UI 的是 `:ui_source`，没 UI 的是 `:no_ui_entry`；
+      * 前端有、openapi 没有的域也必须出行；行名不许重复（重复会让台账以"重复"再红一次）。
+    """
+    routes = _live_routes()
+    ui_paths, refusal = jh.frontend_api_routes()
+    assert refusal == "", refusal
+    plan = jh.breadth_plan(routes, ui_routes=ui_paths)
+    names = [n for n, _ in plan]
+    assert len(names) == len(set(names)), sorted({n for n in names if names.count(n) > 1})
+    ui_rows = [n for n in names if n.endswith(":" + jh.BREADTH_SUFFIX_UI)]
+    assert ui_rows, "活的 openapi 与派生的前端表求交之后一行 UI 数据源都没有 —— 第三查就是装饰"
+    openapi_domains = {jh._domain_of(p) for _m, p in routes if not _is_excluded(p)}
+    ui_domains = {jh._domain_of(p) for p in ui_paths if not _is_excluded(p)}
+    for domain in sorted(openapi_domains):
+        kinds = [k for k in (jh.BREADTH_SUFFIX_UI, jh.BREADTH_SUFFIX_NO_UI)
+                 if f"{jh.BREADTH_PREFIX}{jh.BREADTH_SEP}{domain}{jh.BREADTH_SEP}{k}" in names]
+        assert len(kinds) == 1, (domain, kinds)
+        expect = jh.BREADTH_SUFFIX_UI if domain in ui_domains else jh.BREADTH_SUFFIX_NO_UI
+        assert kinds == [expect], (domain, kinds, expect)
+    for domain in sorted(ui_domains - openapi_domains):
+        assert f"{jh.BREADTH_PREFIX}{jh.BREADTH_SEP}{domain}{jh.BREADTH_SEP}{jh.BREADTH_SUFFIX_UI}" in names, domain
+
+
+def test_no_ui_entry_rows_are_registered_but_never_judge_the_product_failed() -> None:
+    """openapi 里有、前端派生集合里没有的域 → 逐域一行"无 UI 入口（S 类）"，
+    **计入输出而不判产品失败**（spec §6.3 + §12.1：那几个域的补页是排在 HUSH 之后的独立子项目）。
+    档位用 BLOCKED 而不是 PASS：spec §7 明写不许把 BLOCKED 写成 PASS，而 N85 的
+    `PASS(无对象)` 正是这条要拒绝的读数。"""
+    routes = [("GET", "/api/v1/projects/"), ("POST", "/api/v1/projects/")]
+    plan = jh.breadth_plan(routes, ui_routes=("/api/v1/projects/",))
+    assert not any(n.endswith(":" + jh.BREADTH_SUFFIX_NO_UI) for n, _ in plan), "这一域有 UI，不该产 S 类行"
+    plan = jh.breadth_plan(routes, ui_routes=("/api/v1/workpapers/",))
+    names = [n for n, _ in plan]
+    row_name = (f"{jh.BREADTH_PREFIX}{jh.BREADTH_SEP}/api/v1/projects"
+                f"{jh.BREADTH_SEP}{jh.BREADTH_SUFFIX_NO_UI}")
+    assert row_name in names, names
+    rows = {r.name: r for r in jh.run_breadth(_client(_FakeApp(openapi_routes=routes)), plan=plan)}
+    blob = _blob(rows[row_name])
+    assert rows[row_name].status == jh.CHECK_BLOCKED, blob
+    assert "无 UI 入口" in blob and "S 类" in blob, blob
+    assert "不判产品失败" in blob, blob
+    # 这一行不该为它发任何一个请求（它是集合关系的事实，不是点击的结果）
+    client, app = _breadth_client()
+    jh.breadth_no_ui_entry(client, "/api/v1/projects")
+    assert app.requests == [], [f"{r.method} {r.url.path}" for r in app.requests]
+
+
+def test_breadth_output_never_copies_the_pinned_spec_counts() -> None:
+    """R-H15/R-H24：spec §6 写的"19 页 / 四个零调用域"是 **PINNED 旧数** ——
+    台账与报告只准印本轮实测的数，照抄"四个"就是把没测过的东西当事实。
+    在活的表上把行名与所有不点击的行的判词都过一遍，那两个旧数任何一个字面出现都算交付缺陷。"""
+    routes = _live_routes()
+    ui_paths, _refusal = jh.frontend_api_routes()
+    plan = jh.breadth_plan(routes, ui_routes=ui_paths)
+    produced = _breadth_produced_text(plan)
+    for pinned in ("19 页", "四个零调用域"):
+        assert pinned not in produced, pinned
+
+
+def _breadth_produced_text(plan: list[tuple[str, list[tuple[str, str]]]]) -> str:
+    """整批**会印出去的文本**（行名 + 那些不点击的行的判词），用于红线字面检查。"""
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    parts: list[str] = []
+    for name, requests in plan:
+        parts.append(name)
+        if not requests or any(m == jh.BREADTH_GAP_METHOD for m, _p in requests) \
+                or name.endswith(":" + jh.BREADTH_SUFFIX_NO_UI) \
+                or name.endswith(":" + jh.BREADTH_SUFFIX_SKIPPED):
+            parts.append(_blob(jh._breadth_row(_client(_FakeApp()), name, requests)))
+    return " | ".join(parts)
+
+
+def test_breadth_summary_counts_are_measured_from_the_plan_not_hardcoded() -> None:
+    """小计行里的每一个数都必须**等于从 plan 现算的数**（硬编码任何一个都会在下一轮接线时漂；
+    而"约/≈"在本任务的报告与台账里一处都不许出现 —— R-H24）。"""
+    routes = _breadth_routes()
+    ui_paths = ("/api/v1/projects/", "/api/v1/state/current")
+    plan = jh.breadth_plan(routes, ui_routes=ui_paths)
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    rows = jh.run_breadth(_client(_FakeApp(openapi_routes=routes)), plan=plan)
+    summary = rows[-1]
+    assert summary.name == jh.BREADTH_SUMMARY
+    suffixes = (jh.BREADTH_SUFFIX_READ, jh.BREADTH_SUFFIX_UNAUTH_WRITE, jh.BREADTH_SUFFIX_UI,
+                jh.BREADTH_SUFFIX_NO_UI, jh.BREADTH_SUFFIX_SKIPPED)
+    counts = {s: sum(1 for n, _ in plan if n.endswith(":" + s)) for s in suffixes}
+    blob = _blob(summary)
+    for suffix, value in counts.items():
+        assert f"{suffix}={value}" in blob, (suffix, value, blob)
+    assert "≈" not in blob and "约" not in blob, blob
+
+
+def test_ui_source_row_keeps_the_unauditable_paths_as_a_hint_even_when_it_can_click() -> None:
+    """能点的那条 GET **不豁免**其余条目：同一域里点不动的路径必须留在行里（hint），
+    否则"这一域有 UI"这句话就只覆盖了我挑出来那一条，其余被静默丢掉。"""
+    routes = [("GET", "/api/v1/projects/"), ("POST", "/api/v1/projects/")]
+    plan = jh.breadth_plan(routes, ui_routes=("/api/v1/projects/", "/api/v1/projects/${projectId}"))
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    rows = {r.name: r for r in jh.run_breadth(_client(_FakeApp(openapi_routes=routes)), plan=plan)}
+    row = rows[f"{jh.BREADTH_PREFIX}{jh.BREADTH_SEP}/api/v1/projects{jh.BREADTH_SEP}{jh.BREADTH_SUFFIX_UI}"]
+    blob = _blob(row)
+    assert row.status == jh.CHECK_PASS, blob          # 能点的那条给了真状态码
+    assert "/api/v1/projects/${projectId}" in blob, blob   # 点不动的那条**留在行里**
+    assert "模板路径" in blob, blob
+
+
+def test_ui_plan_accounts_for_every_derived_entry_on_the_live_tables() -> None:
+    """活的表上：每一条 `:ui_source` 行要么**有可点的 GET**、要么**点名**了它为什么点不动
+    （R-H15"不许静默丢弃"的账目式写法：两种都没有 = 这一条从表里掉了）。"""
+    routes = _live_routes()
+    ui_paths, refusal = jh.frontend_api_routes()
+    assert refusal == "", refusal
+    plan = jh.breadth_plan(routes, ui_routes=ui_paths)
+    derived_domains = {jh._domain_of(p) for p in ui_paths if not _is_excluded(p)}
+    clicked = 0
+    for name, requests in plan:
+        if not name.endswith(":" + jh.BREADTH_SUFFIX_UI):
+            continue
+        hits = [p for m, p in requests if m != jh.BREADTH_GAP_METHOD]
+        gaps = [n for m, n in requests if m == jh.BREADTH_GAP_METHOD]
+        assert hits or gaps, name
+        clicked += 1 if hits else 0
+        assert jh._breadth_domain(name) in derived_domains, name
+    assert clicked, "整张 ui_source 表没有一条能真点 —— 第三查就成了只会喊缺口的装饰"

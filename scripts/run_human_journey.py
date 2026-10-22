@@ -2043,13 +2043,150 @@ BREADTH_SEP = ":"
 BREADTH_SUMMARY = "breadth_summary"
 BREADTH_SUFFIX_READ = "read"
 BREADTH_SUFFIX_UNAUTH_WRITE = "unauth_write"
+BREADTH_SUFFIX_UI = "ui_source"
+BREADTH_SUFFIX_NO_UI = "no_ui_entry"
 BREADTH_SUFFIX_SKIPPED = "skipped-no-free-route"
+#: `requests` 里出现它时，第二元素**不是路径而是要点名的那句成因**（"前端调 X 但 openapi 里没有"）。
+#: 它是 `breadth_plan` 与 `run_breadth` 之间唯一的传话形状：第三查的 BLOCKED 分支必须能说出
+#: 是哪一条路径（R-H15："不许静默丢弃"），而行名里装不下它。
+BREADTH_GAP_METHOD = "GAP"
+#: 三查的后缀表 —— 有消费者（`breadth_plan` 产它、`_breadth_summary` 数它、判据按它现算）。
+BREADTH_SUFFIXES: tuple[str, ...] = (BREADTH_SUFFIX_READ, BREADTH_SUFFIX_UNAUTH_WRITE, BREADTH_SUFFIX_UI,
+                                     BREADTH_SUFFIX_NO_UI, BREADTH_SUFFIX_SKIPPED)
 #: 巡检可以点的写方法（与 `hush_client.openapi_paths()` 的白名单同一族，不含 HEAD/OPTIONS）。
 BREADTH_WRITE_METHODS: tuple[str, ...] = ("POST", "PUT", "PATCH", "DELETE")
 #: 每行之后节流 —— **有消费者**（`run_breadth` 的循环），所以保留（R-H20）。
 BREADTH_SLEEP_S = 0.05
-#: 一次行都不派发的哨兵后缀：`breadth_plan` 用它标"这一域没有可点的候选"。
+#: 一次行都不派发的哨兵：`breadth_plan` 用它标"这一域没有可点的候选"。
 _BREADTH_NO_CANDIDATE: tuple[tuple[str, str], ...] = ()
+
+
+# ── 第三查的用表：前端到底调过哪些 /api/v1 路径（R-H15：派生，不许手抄）──
+
+#: 前端 `baseURL`（实测 `frontend/src/api/client.ts` 里那个 `/api/v1`）。
+FRONTEND_API_BASE = "/api/v1"
+FRONTEND_SRC_DIR = Path(hush_server.REPO_ROOT) / "frontend" / "src"
+#: R-H15 那条命令的 Python 等价形（实测：BASE 上 **150 条**去重路径 / **52 条含 `${`** /
+#: **22 个域**；与本文件 §0 报告的 shell 管道输出**逐条相等**，交叉核对见 task-6 报告 §3）。
+#: 口径保持与 shell 版一致：方法白名单 get/post/put/delete/patch、引号后紧跟 `/`、
+#: 字符类只到字母数字与 `/ _ . $ { } -` 为止（查询串里的 `?` 之后不算路径）。
+_FRONTEND_CALL_RE = re.compile(r"\.(?:get|post|put|delete|patch)\(\s*[^a-zA-Z0-9](/[A-Za-z0-9/_.${}-]+)")
+
+
+def frontend_api_routes(src_dir: Path = FRONTEND_SRC_DIR) -> tuple[tuple[str, ...], str]:
+    """派生"前端调过哪些 `/api/v1/...` 路径"。成功 = `(路径元组, "")`；读不到 = `((), 判词)`。
+
+    为什么在**运行时**派生而不是抄一份清单进代码：抄一次就烂（R-H15），而烂掉的那次通常表现为
+    "某个域被读成没有 UI" —— 那正是第三查唯一要说的事。读不到时交回判词，由 `breadth_plan`
+    把它产成每域的 BLOCKED 行（**不崩**、也不静默产一张空表：空表会让第三查整段变成装饰）。
+    """
+    if not src_dir.is_dir():
+        return (), f"前端源码目录读不到：{src_dir} —— 第三查没有用表（这是没得查，不是查过且通过）"
+    found: set[str] = set()
+    try:
+        for file in sorted(src_dir.rglob("*.ts")):
+            found.update(_FRONTEND_CALL_RE.findall(file.read_text(encoding="utf-8", errors="replace")))
+    except OSError as exc:
+        return (), f"前端源码读取出错 {type(exc).__name__}: {exc}"
+    paths = {f"{FRONTEND_API_BASE}{p}" for p in found}
+    return tuple(sorted(paths)), ""
+
+
+def _is_excluded_path(path: str) -> bool:
+    return any(path.startswith(prefix) for prefix, _reason in EXCLUDED_PREFIXES)
+
+
+def _breadth_ui_requests(domain: str, ui_paths: list[str], get_paths: set[str],
+                        live_domains: set[str]) -> list[tuple[str, str]]:
+    """第三查某一域的用表：一条能真点的 GET（前端∩openapi 的字面 GET，取最短=最像列表），
+    外加**必须点名**的成因句子（R-H15：交集为空的条目不许静默丢弃）。
+
+    三种成因分开写，混在一起就会**造出一条没发生过的缺陷**：
+      * 字面路径、域在 openapi 里存在，但 openapi 没有这条 GET → 真缺陷线索（浏览器点它会 404）；
+      * 模板路径（含 `${`）、整个域都不在 openapi 里 → 同样是缺陷线索；
+      * 模板路径、域在 openapi 里存在 → 只是不能直接 GET，**按静态前缀归域保留**，不判产品。
+    """
+    out: list[tuple[str, str]] = []
+    hits = sorted((p for p in ui_paths if "${" not in p and p in get_paths),
+                  key=lambda p: (p.count("/"), p))
+    if hits:
+        out.append(("GET", hits[0]))
+    for path in sorted(ui_paths):
+        template = "${" in path
+        if not template and path in get_paths:
+            continue
+        if template and domain in live_domains:
+            out.append((BREADTH_GAP_METHOD,
+                        f"{path} 是带变量的模板路径：按静态前缀归到 {domain}（不判产品，也**没丢**）"))
+            continue
+        out.append((BREADTH_GAP_METHOD,
+                    f"前端调 {path}，但活的 openapi 里没有这一条 GET —— 缺陷线索（不许静默丢弃）"))
+    return out
+
+
+def breadth_plan(routes: list[tuple[str, str]],
+                 ui_routes: tuple[str, ...] | None = None,
+                 ui_refusal: str = "") -> list[tuple[str, list[tuple[str, str]]]]:
+    """纯函数：活的 openapi（+ 可选的前端派生清单）→ `[(行名, 该行要点哪些请求)]`。
+
+    `ui_routes is None` = 调用方只要前两查（计划原文 Step 1 那条用例的形状）；
+    给了元组（哪怕空）就把第三查的行一起派生出来；`ui_refusal` 非空 = 前端表读不到，
+    此时第三查每一域产一行 BLOCKED 并写明读不到 —— 而不是产一张**永远为空**的表（R-H15）。
+
+    每个域**先声明后产出**：读一行、无鉴权写一行、UI 侧一行（`:ui_source` 或 `:no_ui_entry`）。
+    一行的候选为空时它仍然**出行**，由 `_breadth_row` 产成 BLOCKED 并写明为什么没有候选 ——
+    "这个域没有无路径参数的写端点"是一件**测出来的事实**，不是"没跑"。
+    只有连"域"都构不成（路径不足三段）时才走 `:skipped-no-free-route`（R-H16 那一支）。
+    """
+    grouped: dict[str, list[tuple[str, str]]] = {}
+    shallow: list[str] = []
+    for method, path in routes:
+        if _is_excluded_path(path):
+            continue
+        domain = _domain_of(path)
+        if domain == path and len([p for p in path.split("/") if p]) < 3:
+            if domain not in shallow:
+                shallow.append(domain)
+            continue
+        grouped.setdefault(domain, []).append((method, path))
+    get_paths = {p for m, p in routes if m == "GET"}
+    live_domains = set(grouped)
+    ui_by_domain: dict[str, list[str]] = {}
+    if ui_routes is not None and not ui_refusal:
+        for path in ui_routes:
+            if _is_excluded_path(path):
+                continue
+            ui_by_domain.setdefault(_domain_of(path), []).append(path)
+    out: list[tuple[str, list[tuple[str, str]]]] = []
+    for domain in sorted(grouped):
+        items = sorted(grouped[domain])
+        gets = _free_routes(items, ("GET",))
+        writes = _free_routes(items, BREADTH_WRITE_METHODS)
+        if not gets and not writes:
+            out.append((_breadth_name(domain, BREADTH_SUFFIX_SKIPPED), list(_BREADTH_NO_CANDIDATE)))
+        else:
+            out.append((_breadth_name(domain, BREADTH_SUFFIX_READ), gets[:1]))
+            out.append((_breadth_name(domain, BREADTH_SUFFIX_UNAUTH_WRITE), writes[:1]))
+        if ui_routes is None:
+            continue
+        if ui_refusal:
+            out.append((_breadth_name(domain, BREADTH_SUFFIX_UI),
+                        [(BREADTH_GAP_METHOD, f"前端调用清单派生失败：{ui_refusal}")]))
+            continue
+        if domain in ui_by_domain:
+            requests = _breadth_ui_requests(domain, ui_by_domain[domain], get_paths, live_domains)
+            out.append((_breadth_name(domain, BREADTH_SUFFIX_UI), requests))
+        else:
+            out.append((_breadth_name(domain, BREADTH_SUFFIX_NO_UI), []))
+    if ui_routes is not None and not ui_refusal:
+        # 前端有、openapi 连域都没有：整域都是缺陷线索，必须出行（R-H15 不许静默丢弃）
+        for domain in sorted(set(ui_by_domain) - live_domains):
+            out.append((_breadth_name(domain, BREADTH_SUFFIX_UI),
+                         _breadth_ui_requests(domain, ui_by_domain[domain], get_paths, live_domains)))
+    for domain in sorted(shallow):
+        out.append((_breadth_name(domain, BREADTH_SUFFIX_SKIPPED), []))
+    return out
+
 
 
 def _domain_of(path: str) -> str:
@@ -2092,40 +2229,6 @@ def _free_routes(items: list[tuple[str, str]], methods: tuple[str, ...]) -> list
     return sorted(cands, key=lambda mp: (mp[1].count("/"), mp[1], mp[0]))
 
 
-def breadth_plan(routes: list[tuple[str, str]]) -> list[tuple[str, list[tuple[str, str]]]]:
-    """纯函数：活的 openapi → `[(行名, 该名字要点哪些请求)]`。
-
-    每个域**先声明后产出**：读一行、无鉴权写一行（R-H18 要求这两行的名字在第一个巡检请求之前
-    就进台账期望集）。一行的候选为空时它仍然**出行**，由 `_breadth_row` 产成 BLOCKED 并写明
-    为什么没有候选 —— "这个域没有无路径参数的写端点"是一件**测出来的事实**，不是"没跑"。
-    只有连"域"都构不成（路径不足三段）时才走 `:skipped-no-free-route`（R-H16 那一支）。
-    """
-    grouped: dict[str, list[tuple[str, str]]] = {}
-    shallow: list[str] = []
-    for method, path in routes:
-        if any(path.startswith(prefix) for prefix, _reason in EXCLUDED_PREFIXES):
-            continue
-        domain = _domain_of(path)
-        if domain == path and len([p for p in path.split("/") if p]) < 3:
-            if domain not in shallow:
-                shallow.append(domain)
-            continue
-        grouped.setdefault(domain, []).append((method, path))
-    out: list[tuple[str, list[tuple[str, str]]]] = []
-    for domain in sorted(grouped):
-        items = sorted(grouped[domain])
-        gets = _free_routes(items, ("GET",))
-        writes = _free_routes(items, BREADTH_WRITE_METHODS)
-        if not gets and not writes:
-            # 这个域在 openapi 里只有带路径参数的路由（真人点不到、HUSH 也点不到）—— 出行，别丢
-            out.append((_breadth_name(domain, BREADTH_SUFFIX_SKIPPED), list(_BREADTH_NO_CANDIDATE)))
-            continue
-        out.append((_breadth_name(domain, BREADTH_SUFFIX_READ), gets[:1]))
-        out.append((_breadth_name(domain, BREADTH_SUFFIX_UNAUTH_WRITE), writes[:1]))
-    for domain in sorted(shallow):
-        out.append((_breadth_name(domain, BREADTH_SUFFIX_SKIPPED), []))
-    return out
-
 
 def breadth_routes(client: object) -> tuple[list[tuple[str, str]], str]:
     """读活的 openapi：成功 = `(routes, "")`，失败 = `([], 判词)`，**绝不往外抛**（R-H31）。
@@ -2149,6 +2252,9 @@ def _breadth_row(client: object, name: str, requests: list[tuple[str, str]]) -> 
     """一行巡检派发：按行名的后缀认查次，没有候选就 BLOCKED 并点名为什么。"""
     suffix = _breadth_suffix(name)
     domain = _breadth_domain(name)
+    if suffix == BREADTH_SUFFIX_NO_UI:
+        # 这一行**不发请求**：它是"openapi 有这一域、前端派生表里没有"这个集合关系的事实
+        return breadth_no_ui_entry(client, domain)
     if not requests:
         if suffix == BREADTH_SUFFIX_READ:
             return Check(name, CHECK_BLOCKED,
@@ -2158,12 +2264,76 @@ def _breadth_row(client: object, name: str, requests: list[tuple[str, str]]) -> 
             return Check(name, CHECK_BLOCKED,
                          f"{domain} 没有『无路径参数』的写候选（POST/PUT/PATCH/DELETE 里含路径参数的不算，"
                          f"那要先凑出一个真 id 才点得动）—— 查2 无从点起")
+        if suffix == BREADTH_SUFFIX_UI:
+            return Check(name, CHECK_BLOCKED,
+                         f"{domain}：前端调用清单里没有任何可点的数据源（派生表为空？）")
         return Check(name, CHECK_BLOCKED,
                      f"{domain} 在 openapi 里连『无路径参数』的读/写候选都没有 —— 换不到干净读数")
+    if suffix == BREADTH_SUFFIX_UI:
+        gaps = [note for method, note in requests if method == BREADTH_GAP_METHOD]
+        hits = [(m, p) for m, p in requests if m != BREADTH_GAP_METHOD]
+        if not hits:
+            # 交集为空：BLOCKED 并**逐条点名**是哪条路径（R-H15："不许静默丢弃"）
+            return Check(name, CHECK_BLOCKED,
+                         f"{domain}：第三查点不动 —— " + "；".join(gaps),
+                         hints=["这一行是缺陷线索：前端在调一条活的 openapi 里没有的路径"
+                                "（或它只剩带变量的模板路径，无法直接 GET）"])
+        row = breadth_ui_source(client, hits[0][1])    # type: ignore[arg-type]
+        if gaps:
+            row.hints.append("同一域里前端还调了这些，openapi 里没有对应 GET：" + "；".join(gaps))
+        return row
     method, path = requests[0]
     if suffix == BREADTH_SUFFIX_READ:
         return breadth_read(client, path)     # type: ignore[arg-type]
     return breadth_unauth(client, method, path)   # type: ignore[arg-type]
+
+
+def breadth_no_ui_entry(client: object, domain: str) -> Check:
+    """查3 的另一半（spec §6.3）：这一域在活的 openapi 里、前端调用清单里没有 → "无 UI 入口（S 类）"。
+
+    档位是 **BLOCKED 而不是 PASS**：spec §7 明写"不许把 BLOCKED 写成 PASS"，而 N85 的
+    `PASS(无对象)` 正是那条要拒绝的读数 —— 这一行说的是"这一查在它这里没有对象"，
+    不是"这一检查过了且没问题"。它同时**不是 FAIL**：spec §6.3 原话"不因此判产品失败"，
+    §12.1 已拍板这几个域的补页排在 HUSH 之后做。
+    """
+    return Check(_breadth_name(domain, BREADTH_SUFFIX_NO_UI), CHECK_BLOCKED,
+                 f"{domain}：无 UI 入口（S 类）—— 活的 openapi 里有这一域，"
+                 f"前端调用清单（{FRONTEND_SRC_DIR.name} 派生）里没有它 → 第三查没有对象，"
+                 f"**不判产品失败**",
+                 hints=["spec §12.1：这些域的补页是排在 HUSH 之后的独立子项目，不算本轮验收项",
+                        "这一行计入输出（spec §6.3 原话：禁止『其余通过』）"])
+
+
+def breadth_ui_source(client: hush_client.JourneyClient, path: str) -> Check:
+    """查3 的正身（spec §6.3）：该域页面数据源端点**在真实数据下不 500**。
+
+    判据就这么窄（R-H15："spec 把这一查写得就这么窄，别加戏"）：不 500 = 成立，
+    真状态码原样印进判词，读者看得见 404 与 200 的区别。两处不是"加戏"而是台账口径：
+    没 token = BLOCKED（前置缺失），503 = BLOCKED（spec §7：外部依赖不可用一律 BLOCKED，
+    它恰恰是"用真状态码说自己不可用"而不是 500 那种崩）。
+    """
+    name = _breadth_name(_domain_of(path), BREADTH_SUFFIX_UI)
+    token = str(_RUNTIME.get("admin_token") or "")
+    if not token:
+        return Check(name, CHECK_BLOCKED,
+                     f"{_domain_of(path)}：没有合法 token（见 j1 那一行），页面数据源这一查点不动")
+    try:
+        resp = client.get(path, token=token)
+        resp.read()
+    except Exception as exc:  # noqa: BLE001
+        return _http_outcome(name, exc)
+    status = resp.status_code
+    if status == 503:
+        return Check(name, CHECK_BLOCKED,
+                     f"GET {path} → HTTP {status}：依赖不可用被真状态码说出来（spec §7 → BLOCKED），"
+                     f"它不是 500：{resp.text[:140]}")
+    if status >= 500:
+        return Check(name, CHECK_FAIL,
+                     f"GET {path} → HTTP {status}：页面数据源在真实数据下 5xx，违反 §6.3 那唯一一条"
+                     f"『不 500』（spec §8 的 P 类）：{resp.text[:160]}")
+    return Check(name, CHECK_PASS,
+                 f"GET {path} → HTTP {status}：不 500（§6.3 的唯一判据；真状态码在此，不是『通过』的夸奖）")
+
 
 
 _HTML_PAGE_RE = re.compile(r"<!doctype html|<html[\s>]", re.IGNORECASE)
@@ -2343,20 +2513,26 @@ def _breadth_summary(rows: list[Check], started: float,
                      plan: list[tuple[str, list[tuple[str, str]]]]) -> Check:
     """`breadth_summary`：巡检自己的小计行（R-H24：它**不在** `breadth:` 计数口径里）。
 
-    判词按本轮**实测**的数印：行数、域数、PASS/FAIL/BLOCKED 各几条、用了多少秒。
-    任何"≈/约"都不许出现在这里（R-H24）。
+    判词里的每一个数都是从 `plan`/`rows` **现算**的（硬编码一个数就会在下一轮接线时漂；
+    "≈/约"在本任务的台账与报告里一处都不许出现 —— R-H24）。三查各几行也一起印：
+    第三查有没有对象，读这一行就该看得见（R-H15："一张永远为空的 ui_source 表会让第三查整段
+    变成装饰"）。
     """
     counts = {CHECK_PASS: 0, CHECK_FAIL: 0, CHECK_BLOCKED: 0}
     for row in rows:
         counts[row.status] = counts.get(row.status, 0) + 1
     domains = {_breadth_domain(row.name) for row in rows if row.name != BREADTH_SUMMARY}
+    per_suffix = {suffix: sum(1 for name, _ in plan if name.endswith(BREADTH_SEP + suffix))
+                  for suffix in BREADTH_SUFFIXES}
     status = CHECK_FAIL if counts[CHECK_FAIL] else CHECK_PASS
     budget = TIMEBOX.get("breadth")
     return Check(BREADTH_SUMMARY, status,
                  f"{len(plan)} 行 / {len(domains)} 个域：PASS={counts[CHECK_PASS]} "
-                 f"FAIL={counts[CHECK_FAIL]} BLOCKED={counts[CHECK_BLOCKED]}，"
-                 f"用时 {time.monotonic() - started:.1f}s"
+                 f"FAIL={counts[CHECK_FAIL]} BLOCKED={counts[CHECK_BLOCKED]}；按查次数 = "
+                 + " ".join(f"{suffix}={per_suffix[suffix]}" for suffix in BREADTH_SUFFIXES)
+                 + f"；用时 {time.monotonic() - started:.1f}s"
                  + (f"（预算 {budget / 60:.0f} 分钟）" if budget else "（本轮没有按时间判红的预算）"))
+
 
 
 
