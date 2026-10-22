@@ -1112,7 +1112,8 @@ def _rejection_check(name: str, resp: httpx.Response, *, what: str, finding: str
         return Check(name, CHECK_FAIL,
                      f"{tag}服务端把一次输入错误打成 {resp.status_code}（服务不可用那一类）：{text[:200]}",
                      command=command,
-                     hints=["4xx 才是“你给的东西不对”；503 让运维去找 SRE，而真人只会觉得自己点了个坏按钮"])
+                     hints=[f"4xx 才是“你给的东西不对”；{resp.status_code} 让运维去找 SRE，"
+                            "而真人只会觉得自己点了个坏按钮"])
     try:
         payload = resp.json()
     except ValueError:

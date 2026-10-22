@@ -1773,7 +1773,8 @@ def test_seeding_refuses_the_original_develop_db(tmp_path: Path) -> None:
     row = jh.j6_self_approval_rejected(_client(_FakeApp(findings_rows=[])))
     blob = _blob(row)
     assert row.status == jh.CHECK_BLOCKED, blob
-    assert "拦下" in blob, blob
+    # 断到**是哪一道栅栏拦的**（只断"拦下"会让第二道重复栅栏把第一道的失效掩盖掉 —— 变异 MY-4 实测存活）
+    assert "就是原件库" in blob, blob
 
 
 def test_seeding_refuses_a_data_dir_target(tmp_path: Path) -> None:
@@ -1785,6 +1786,7 @@ def test_seeding_refuses_a_data_dir_target(tmp_path: Path) -> None:
         jh._RUNTIME["db"] = str(inside)
         row = jh.j6_self_approval_rejected(_client(_FakeApp(findings_rows=[])))
         assert row.status == jh.CHECK_BLOCKED, _blob(row)
+        assert "落在" in _blob(row), "这一条要由 data/ 那一道栅栏拦下，不是原件库那一道"
         assert inside.read_bytes() == b"", "栅栏没拦住，真的往 data/ 里写了"
     finally:
         inside.unlink(missing_ok=True)
@@ -1919,7 +1921,8 @@ def test_r_h11_rows_do_not_call_a_broken_server_a_readable_rejection() -> None:
         row = getattr(jh, fn)(_client(_FakeApp(upload_reject="broken")))
         blob = _blob(row)
         assert row.status == jh.CHECK_FAIL, (fn, blob)
-        assert "500" in blob or "JSON" in blob, (fn, blob)
+        assert "500" in blob, (fn, blob)          # 断到状态码本身：只断"读不出信封"会掩盖 5xx 那一支的失效
+        assert "html" in blob.lower() or "JSON" in blob, (fn, blob)   # 裸 HTML 或读不出的 body 都要点名
 
 
 def test_r_h11_overlong_name_fail_names_the_status_and_the_leak() -> None:
