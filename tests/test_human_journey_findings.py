@@ -327,7 +327,7 @@ class _FakeApp:
             "doc_visible_in_project": True,
             "doc_visible_in_bogus_project": False,
             "doc_in_pool": True,
-            "pool_project_id": None,          # None = 回我们写进去的那个 pid；"" = F-5 的硬编码空串
+            "pool_project_id": None,          # None = 回我们写进去的那个 pid；"" = F-20 的硬编码空串
             "me_id_by_token": {"tok-admin": "id-admin", "tok-auditor": "id-auditor"},
             # ── 形状注入（I-3）：None = 走上面那些正常形状；给了值就**原样**当信封的 data 回，
             #    用来造"端点回裸列表/标量"这一族。评审探针 P1/P2 的形状就在这里复现。
@@ -555,7 +555,7 @@ def test_j2_without_token_is_blocked() -> None:
     assert app.requests == [], app.requests
 
 
-# ──────────── Task 3 剧本判据：J3 上传并关联（F-4/F-5/F-6 一族） ────────────
+# ──────────── Task 3 剧本判据：J3 上传并关联（F-4/F-20/F-21 一族） ────────────
 
 
 def _seed_project() -> None:
@@ -567,7 +567,7 @@ def test_j3_upload_and_attach_passes_when_the_association_is_real() -> None:
     """J3 的绿形状（spec §5 的"文档挂到项目上"）：项目侧读得回、**对照组读不回**、列表里归属一致。
 
     这三件事缺一条就不许绿 —— 只看"项目侧读得回"的那版判据在本产品上会**安静地绿**，
-    因为 `GET /documents/project/{id}` 把整个 upload_dir 当兜底搜索目录（F-6），
+    因为 `GET /documents/project/{id}` 把整个 upload_dir 当兜底搜索目录（F-21），
     任何文档在任何项目下都看得见。对照组就是为这个加的。
     """
     _seed_project()
@@ -599,16 +599,16 @@ def test_j3_sends_project_id_the_way_the_ui_does() -> None:
 @pytest.mark.parametrize(
     ("shapes", "expect"),
     (
-        ({"doc_visible_in_bogus_project": True}, "F-6"),
-        ({"pool_project_id": ""}, "F-5"),
-        ({"doc_in_pool": False}, "F-5"),
+        ({"doc_visible_in_bogus_project": True}, "F-21"),
+        ({"pool_project_id": ""}, "F-20"),
+        ({"doc_in_pool": False}, "F-20"),
         ({"doc_visible_in_project": False}, "写后读不一致"),
         ({"upload_status": 400}, "上传 HTTP 400"),
     ),
     ids=("对照组也看得见", "列表里归属为空", "列表里根本没有它", "项目侧读不回", "上传被拒"),
 )
 def test_j3_association_shapes_are_fail_and_named(shapes: dict, expect: str) -> None:
-    """J3 的五种红形状，逐个点名到能直接开单的程度（F-4/F-5/F-6 三条发现都由这里取证）。"""
+    """J3 的五种红形状，逐个点名到能直接开单的程度（F-4/F-20/F-21 三条发现都由这里取证）。"""
     _seed_project()
     app = _FakeApp(**shapes)
     row = jh.j3_upload_and_attach(_client(app))
@@ -765,7 +765,7 @@ def test_a_connect_timeout_is_a_timeout_not_a_refused_connection() -> None:
     ("bogus_status", "expect", "why"),
     (
         (200, jh.CHECK_PASS, "200 且这一页里没有它 = 看不见（产品拆掉兜底扫描后的形状）"),
-        (404, jh.CHECK_PASS, "404 = 产品按最直觉的方式修好 F-6，j3 **必须**能变绿（评审探针 P4 的红是旧的太窄）"),
+        (404, jh.CHECK_PASS, "404 = 产品按最直觉的方式修好 F-21，j3 **必须**能变绿（评审探针 P4 的红是旧的太窄）"),
         (422, jh.CHECK_PASS, "422 = 校验层拒绝未知 project_id，同样满足「不存在的项目看不见它」"),
         (500, jh.CHECK_FAIL, "500 是**没读到证据**，不许当成「看不见」 —— 否则服务端一坏这一步就绿"),
     ),
@@ -773,7 +773,7 @@ def test_a_connect_timeout_is_a_timeout_not_a_refused_connection() -> None:
 )
 def test_the_control_group_accepts_every_way_of_not_showing_it(bogus_status: int, expect: str, why: str) -> None:
     """对照组的判据语义（I-5，**修宽而不是删**）：404/422 与"200 但确实没有它"都算看不见；
-    读不出证据不算。删掉对照组更糟 —— 它是唯一的负对照，也是 F-6 兜底扫描唯一的证伪姿势。
+    读不出证据不算。删掉对照组更糟 —— 它是唯一的负对照，也是 F-21 兜底扫描唯一的证伪姿势。
     """
     _seed_project()
     app = _FakeApp(bogus_status=bogus_status)
@@ -785,7 +785,7 @@ def test_the_control_group_accepts_every_way_of_not_showing_it(bogus_status: int
 
 
 def test_the_control_group_still_fails_when_the_bogus_project_shows_the_doc() -> None:
-    """修宽之后**负对照仍然有牙**：不存在的项目里看得见这份文档 = F-6 成立 = j3 FAIL。
+    """修宽之后**负对照仍然有牙**：不存在的项目里看得见这份文档 = F-21 成立 = j3 FAIL。
 
     这条与上面那条成对：上面断"最好的修法能拿绿"，这条断"病还在时必须还红"。
     少了这一条，"修宽"就等价于"把对照组关掉"。
@@ -1013,7 +1013,7 @@ def test_f2_handle_repr_and_env_keys_cover_exactly_the_injected_secrets() -> Non
     assert "ephemeral_secrets" not in repr(handle), repr(handle)
 
 
-# ─────────── 客户端这一层：信封不是"200 就算成功"（F-9 一族的判据） ───────────
+# ─────────── 客户端这一层：信封不是"200 就算成功"（F-24 一族的判据） ───────────
 #
 # 变异 M18（把 `unwrap` 的 `code != 0` 判据摘掉）第一轮**无人报警** → 下面几条就是补上的牙。
 # 口径来自 `app/api/response.py:15-45`：`{code: 0, message, data}` 才是成功；
@@ -1087,7 +1087,7 @@ def test_unwrap_list_is_the_explicit_list_exit_and_refuses_a_dict() -> None:
         ({"project_list_data": [{"id": _FakeApp.PID, "name": "就在列表里"}]},
          "GET /api/v1/projects/", "list（长度 1）", "写后读不一致"),
         # 探针 P1 的第二条（最坏的那条）：文档**确实在**池里且归属正确，旧代码却顺手写下
-        # "F-5：GET /documents/ 的列表里找不到这份文档（app/api/document.py:646 …）" ——
+        # "F-20：GET /documents/ 的列表里找不到这份文档（app/api/document.py:646 …）" ——
         # 一条没发生过的发现连同 file:line 一起进台账。
         ({"pool_data": [{"id": _FakeApp.DOC, "project_id": _FakeApp.PID}]},
          "GET /api/v1/documents/", "list（长度 1）", "找不到这份文档"),

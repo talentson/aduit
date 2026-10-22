@@ -395,7 +395,7 @@ def j1_login_two_roles(client: hush_client.JourneyClient,
     """J1（spec §5）：两个身份都能登录，且 `/auth/me` 读回的角色与登录身份一致。
 
     "两个角色"必须是**两个人**：admin 与 auditor 是两个不同的 user id，j1 因此也断言 id 不同
-    —— 同一份 token 换个人名读回是 F-8 级的病（本轮实测成立，见报告）。
+    —— 同一份 token 换个人名读回是 F-22 级的病（本轮实测成立，见报告）。
     """
     try:
         return _j1_login_two_roles(client, creds)
@@ -533,7 +533,7 @@ def _j3_upload_and_attach(client: hush_client.JourneyClient) -> Check:
                "李某 2026-04-18 加油发票 3,600.00 元，连号三份\n").encode()
     files = {"file": ("hush-sample.txt", content, "text/plain")}
     # 偏离申报 D-T3-3：brief 的 j3 只上传、不关联，而名字与 spec §5 都写着 "and_attach"。
-    # 这里按前端的真实姿势把 project_id 一起发出去 —— 不带它就测不到 F-4/F-5/F-6。
+    # 这里按前端的真实姿势把 project_id 一起发出去 —— 不带它就测不到 F-4/F-20/F-21。
     # 与 j2 同一姿势：本步不给自己留独立 except，传输族一律冒到唯一出口（I-4）。
     resp = client.post("/api/v1/documents/upload", token=tok, files=files,
                        data={"project_id": str(pid)})
@@ -555,11 +555,11 @@ def _j3_upload_and_attach(client: hush_client.JourneyClient) -> Check:
 
         判据语义（评审 I-5，本轮**修宽而不是删掉**）：`_BOGUS_PROJECT_ID` 不是真人会发出的请求
         （真人只会 GET 真项目 id），它唯一的角色是**负对照** —— "文档挂到了这个项目上"这句话
-        只有在"换一个不存在的项目就看不见它"成立时才成立。它同时也是 F-6 那条兜底扫描
+        只有在"换一个不存在的项目就看不见它"成立时才成立。它同时也是 F-21 那条兜底扫描
         （`app/api/document.py:1177-1180` 把整个 upload_dir 列为兜底搜索目录）唯一的证伪姿势。
 
         "看不见"有三种形状，前两种**都必须算**，第三种不算：
-          1. HTTP 404 / 422 —— 产品按最直觉的方式修 F-6（未知 project_id 直接拒绝），
+          1. HTTP 404 / 422 —— 产品按最直觉的方式修 F-21（未知 project_id 直接拒绝），
              项目侧与池侧全都正确。旧实现把它写成"对照组读不回来"→ j3 永远红，
              于是最好的那种修法拿不到绿（评审探针 P4 的原文），拖着 Task 9 的完成定义，
              最后诱人去放宽判据 —— 那是比假绿更坏的方向。
@@ -606,7 +606,7 @@ def _j3_upload_and_attach(client: hush_client.JourneyClient) -> Check:
     if ctrl_reason:
         problems.append(f"对照组这次**读不出证据**（成因已点名；不许把「没读到」当成「看不见」）：{ctrl_reason}")
     elif not control_invisible:
-        problems.append(f"F-6：同一份文档在**不存在的项目** id（{_BOGUS_PROJECT_ID}）下也看得见 → "
+        problems.append(f"F-21：同一份文档在**不存在的项目** id（{_BOGUS_PROJECT_ID}）下也看得见 → "
                         "项目隔离是假的（app/api/document.py:1177-1180 把整个 upload_dir 列为兜底搜索目录）")
     # 列表端点里这一条的项目归属 —— 前端正是按这个字段过滤的
     pool_items, pool_err = _items("/api/v1/documents/?page_size=100")
@@ -615,10 +615,10 @@ def _j3_upload_and_attach(client: hush_client.JourneyClient) -> Check:
     else:
         mine = [r for r in pool_items if r.get("id") == doc_id]
         if not mine:
-            problems.append("F-5：`GET /documents/` 的列表里找不到这份文档"
+            problems.append("F-20：`GET /documents/` 的列表里找不到这份文档"
                             "（app/api/document.py:646 只扫 upload_dir 顶层，落进子目录的文件在列表里不存在）")
         elif str(mine[0].get("project_id") or "") != str(pid):
-            problems.append(f"F-5：列表里这一条的 project_id={mine[0].get('project_id')!r}，不是写进去的 {pid!r}"
+            problems.append(f"F-20：列表里这一条的 project_id={mine[0].get('project_id')!r}，不是写进去的 {pid!r}"
                             "（app/api/document.py:701 把它硬编码成空串，而 frontend/src/stores/documents.ts:75"
                             " 正是按这个字段过滤 → 真人在项目页刷新就看不见自己刚上传的文件）")
     if problems:

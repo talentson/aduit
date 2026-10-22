@@ -64,7 +64,7 @@ IN_SERVICE_SCRIPTS = [
     "run_human_journey.py",
 ]
 
-#: F-8（HUSH Task 3 发现的空心判据，本轮修）：这一份必须是**手抄的字面量**。
+#: F-23（HUSH Task 3 发现的空心判据，本轮修）：这一份必须是**手抄的字面量**。
 #: 它原来写作 `frozenset(IN_SERVICE_SCRIPTS)` —— 从被测对象自己推出来，于是那条
 #: "清单不许静默缩水"的断言是恒等式：把 `hush_server.py` 从上面那份清单里删掉，
 #: 全文件 0 条红（本轮变异 M19 实测 `11 passed`）。一个写着却不抓的判据比没有判据更危险，
