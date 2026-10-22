@@ -2140,6 +2140,11 @@ BREADTH_UI_LEAD_MARK = "缺陷线索（不许静默丢弃）"
 #: 这一行红的是**HUSH 的选点口径**，不是产品坏了 —— 登记 F-30（R-H39：本轮不修，只把归因写进行）。
 #: 这颗钉子同时是 `breadth_summary` 数"同因族"的分类依据，别在别处另写一个字面。
 BREADTH_SELECTION_MARK = "巡检选点规则"
+#: 读查给 `_rows_of` 的**人类标签**（本轮 Minor 11）。这里过去传的是内部后缀名 `read`，
+#: 于是中文台账里出现「GET /api/v1/health/ 的 **read的响应**里没有 items 这个键」——
+#: 本轮真跑有 6 行是这个形状，读者看到一个不认识的后缀，只能去翻代码才知道 read 是谁。
+#: 标签仍然带方法与路径（由调用方拼），否则"哪一条请求解析不出来"这句话就丢了主语。
+BREADTH_READ_LABEL = "读查（§6.1）"
 #: 429 那一族的**唯一一句**归因（本轮 Important 3 + Minor 5）。写这一颗钉子之前，同一次 429、
 #: 同一个根因在台账里有**三种说法**：查1 只写在 hint 里（机读的 `--json` 读不到）、查3 只写在
 #: hint 里、查2 那 15 行 BLOCKED 连"限流闸"和"HUSH 自己这一趟的压力"都没点名，只说"被别的栅栏拦下"。
@@ -2462,11 +2467,15 @@ def _breadth_row_dispatch(client: object, name: str, requests: list[tuple[str, s
             return Check(name, CHECK_BLOCKED,
                          f"{domain} 没有『无路径参数』的写候选（POST/PUT/PATCH/DELETE 里含路径参数的不算，"
                          f"那要先凑出一个真 id 才点得动）—— 查2 无从点起")
-        if suffix == BREADTH_SUFFIX_UI:
-            return Check(name, CHECK_BLOCKED,
-                         f"{domain}：前端调用清单里没有任何可点的数据源（派生表为空？）")
+        # `:ui_source` 的"空用表"分支本轮**删掉**（Minor 10）：它在 `breadth_plan` 的形状下
+        # 不可达 —— 每个有 UI 的域要么拿到一条可点 GET，要么拿到至少一条缺口点名，
+        # 而这条不变式由 `test_breadth_plan_never_emits_an_empty_ui_row_so_the_deleted_branch_stays_unreachable`
+        # 钉在活的表与合成表上。留一条永远走不到的分支，等于让读者以为"这一行可以什么也不说"，
+        # 而那正是 R-H15 禁的静默丢弃形状。剩下的这一支是 `:skipped-no-free-route` 与
+        # "派生自己失配"的兜底，主语写进行名，不再冒充某一查的判词。
         return Check(name, CHECK_BLOCKED,
-                     f"{domain} 在 openapi 里连『无路径参数』的读/写候选都没有 —— 换不到干净读数")
+                     f"{domain}（行 {name}）的用表是空的：既没有可点的候选，也没有要点名的成因"
+                     f" —— 换不到干净读数，本行没点")
     if suffix == BREADTH_SUFFIX_UI:
         gaps = [note for method, note in requests if method == BREADTH_GAP_METHOD]
         hits = [(m, p) for m, p in requests if m != BREADTH_GAP_METHOD]
@@ -2670,7 +2679,7 @@ def breadth_read(client: hush_client.JourneyClient, path: str) -> Check:
             return Check(name, verdict, detail, hints=hints)
         return _http_outcome(name, exc)
     try:
-        rows = _rows_of(data, f"GET {path} 的 {BREADTH_SUFFIX_READ}")
+        rows = _rows_of(data, f"GET {path} 的{BREADTH_READ_LABEL}")
     except hush_client.EnvelopeError as exc:
         # 归因写进**判词**（不是只写在 hint）：这一族的红说的是巡检挑到了非列表端点，
         # 而 `--json` 的读者过去只看得见"§6.1 第一条不成立"，把它读成一个产品缺陷（本轮 Important 2/3）。
@@ -2743,6 +2752,18 @@ def breadth_unauth(client: hush_client.JourneyClient, method: str, path: str) ->
             return Check(name, verdict, detail, hints=hints)
         return Check(name, CHECK_PASS,
                      f"{tag} 不带鉴权被可读拒绝：HTTP {status} —— §6.2 要的正是这一档")
+    # 3xx 先于共用表判（本轮 Minor 12）：重定向**根本没有拒绝信封可判**，共用表在这里会因为
+    # body 不是 JSON 而给 `not_json` → FAIL「拒绝响应不是 JSON（HTML/裸堆栈）」，
+    # 那是给一次重定向编出一条"产品说不清"的病（与 Item 1 同族：报一条没发生过的缺陷）。
+    # 它属"这一查没有可判的形状"那一族 = BLOCKED；共用表 `_rejection_verdict` 本身一个字不改
+    # （它还有三个比本任务更早的调用方，4xx 的真拒绝仍然必须走它并被判成 FAIL）。
+    if 300 <= status < 400:
+        return Check(name, CHECK_BLOCKED,
+                     f"{tag} 不带鉴权被 HTTP {status} **重定向**（Location 之外 body 是空的）："
+                     f"既不是 401/403（被鉴权拦下），也不是 2xx（真写进去了）"
+                     f" —— 这一查没有可判的形状，不判产品；重定向不是『产品说不清』那种拒绝",
+                     hints=["这一行是 BLOCKED 而不是 FAIL：没有拒绝信封可判 ≠ 拒绝不成形。"
+                            "真要给 3xx 定产品缺陷，得先量到它最终落点说了什么 —— 本轮没有"])
     _verdict, tier, detail, hints = _rejection_verdict(resp, tag=f"{tag}：")
     if tier not in ("ok",):
         return Check(name, CHECK_FAIL, detail, hints=hints)

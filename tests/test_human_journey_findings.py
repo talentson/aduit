@@ -584,6 +584,10 @@ class _FakeApp:
             if 200 <= status < 300:
                 # F-8 那一族：无鉴权却写成 —— 给一个真 2xx + 成功信封
                 return self._ok({"id": self.PID, "written_by": "anonymous"})
+            if 300 <= status < 400:
+                # 3xx 那一族（Minor 12 的真靶）：重定向**没有拒绝信封可判** —— body 是空的，
+                # 只带一个 Location。共用表在这里会给 not_json，而这一查要的是"没有可判的形状"。
+                return httpx.Response(status, headers={"location": "/api/v1/auth/login"})
             return httpx.Response(status, json={"code": status,
                                                 "message": "Missing or invalid authorization header",
                                                 "data": None})
@@ -3792,9 +3796,12 @@ def test_breadth_unauth_uses_the_probe_not_a_tokened_call() -> None:
         (200, jh.CHECK_FAIL, ("不带", "200"), ("既不是 401/403",)),
         (422, jh.CHECK_BLOCKED, ("既不是 401/403",), ("§6.2 要的正是这一档",)),
         (404, jh.CHECK_BLOCKED, ("既不是 401/403",), ("§6.2 要的正是这一档",)),
+        # 本轮 Minor 12：3xx 属"没有可判的形状"那一族，判词要说出**重定向**，
+        # 而且不许再借共用表那句"不是 JSON"给自己贴一个没发生过的成因标签。
+        (307, jh.CHECK_BLOCKED, ("重定向", "没有可判的形状"), ("不是 JSON", "§6.2 要的正是这一档")),
         (500, jh.CHECK_FAIL, ("500",), ("401/403",)),
     ),
-    ids=("403 被拒", "200 写成了", "422 参数栅栏", "404 不存在", "500 服务端炸"),
+    ids=("403 被拒", "200 写成了", "422 参数栅栏", "404 不存在", "307 重定向", "500 服务端炸"),
 )
 def test_breadth_unauth_verdict_per_status(status: int, expect: str, own_words: tuple[str, ...],
                                            absent_words: tuple[str, ...]) -> None:
@@ -4161,12 +4168,22 @@ def test_breadth_floor_verdict_names_the_routes_and_the_derived_rows() -> None:
 
 
 def test_breadth_floor_constant_is_measured_not_guessed() -> None:
-    """地板值必须**先测后定**（R-H18.2 与 R-H24 同一条规矩）：
-    它不许高于本轮实测的派生行数（否则每次真跑都红 = 判据在跟自己吵架），
-    也不许低到抓不住"用表只剩一角"（那才是这条存在的理由）。"""
+    """地板值必须**先测后定**（R-H18.2 与 R-H24 同一条规矩）：它不许高于本轮实测的派生行数，
+    否则每次真跑都红 = 判据在跟自己吵架。
+
+    本轮 Item 4 / R-H38 把这条的**上界那一半摘掉**（原先还夹一句"地板不得低于实测的一半"）。
+    摘的理由不是嫌它烦：那条自证把常数钉死在**今天的测量**上，于是"产品长了一个域"就变成
+    "套件坏了" —— 而 R-H18.2 只要的是一个 measured 的**下界**。R-H38 同时裁定**不做配置位**：
+    地板值继续写死，"一次都没派生出来"那一族仍由 refusal 支走 BLOCKED、由 `_breadth_summary`
+    的地板支走 FAIL。判据语义面（变大不许红、变小必须红）在本文件下面那条
+    `test_breadth_floor_is_a_lower_bound_only_and_a_grown_product_stays_green` 里钉。
+
+    实测锚点（2026-10-22 本轮，工件 .superpowers/tmp/t6_controller_verify2.txt）：
+    活的 openapi 派生 **84 行** = 28 个域 × 3 行，地板值 42 = 当时取的一半；
+    这一句只作为**注释里的历史数**保留，不再是判据。
+    """
     live_plan = jh.breadth_plan(_live_routes(), ui_routes=jh.frontend_api_routes()[0])
     assert jh.BREADTH_MIN_PLAN_ROWS <= len(live_plan), (jh.BREADTH_MIN_PLAN_ROWS, len(live_plan))
-    assert jh.BREADTH_MIN_PLAN_ROWS >= len(live_plan) // 2, (jh.BREADTH_MIN_PLAN_ROWS, len(live_plan))
 
 
 # ── 本轮修复 F1（Important 1）：第三查的"路径存在但没有 GET"不许再并进"缺陷线索"那一句 ──
@@ -4387,3 +4404,102 @@ def test_breadth_rows_carry_the_copy_paste_command_that_produced_them() -> None:
     assert "<token>" in by_name["breadth:/api/v1/projects:read"].command,         by_name["breadth:/api/v1/projects:read"].command
     for row in rows:
         assert "tok-admin" not in row.command, row.command
+
+
+# ── 本轮修复 F4：Item 4（地板只钉下界）+ Minor 10/11/12 ──
+
+
+def _grown_routes(n: int) -> list[tuple[str, str]]:
+    """合成 **n 个域**的路由表（每域 GET+POST 各一条、且都能进第三查）：
+    `breadth_plan` 对每一个域固定产 3 行，所以行数 = 3n。产品"多长出一个域"就是这里的 n+1。"""
+    return [(method, f"/api/v1/mod{index:03d}/")
+            for index in range(n) for method in ("GET", "POST")]
+
+
+def test_breadth_floor_is_a_lower_bound_only_and_a_grown_product_stays_green() -> None:
+    """Item 4 / R-H38：那条常量自证过去把地板**双边**夹住（既 ≤ 本轮实测派生行数、又 ≥ 实测的一半）。
+    今天实测 84 行，于是 42 >= 84//2 正压在边界上 —— 产品只要**新增一个域**（+3 行 → 87），
+    这条常驻判据就红，而红的原因是"夹具常量需要重新锚定"，不是产品坏了。
+    R-H18.2 只要的是"用实测数钉一个**下界**地板"，上界那一半是实现自己加的，
+    效果就是把 R-H19 刚刚结束的那类"每长一次就得回来改一个数"的 chore 搬了回来。三面都钉：
+      * 语义面：87 行的 plan **不许**因为地板而 FAIL；39 行的 plan **必须** FAIL 并被点名（地板仍有牙）；
+      * 形状面：那条常量自证的源码里不许再出现上界那一半的比较；
+      * 下界仍在：地板 ≤ 活的表派生出来的行数，这一句一个字都没松（R-H38：也不做配置位）。
+    """
+    # 只扫**那一条自证自己的函数体**：整份文件里到处是 "len(live_plan)"，
+    # 而且本条判据的断言字面也在文件里 —— 扫整份文件等于自己抓自己（本项目第六次同款空真）。
+    from inspect import getsource
+
+    floor_source = getsource(test_breadth_floor_constant_is_measured_not_guessed)
+    assert ">= len(live_plan)" not in floor_source, "地板又被夹上界了（R-H18.2 只要 measured 下界）"
+    assert "<= len(live_plan)" in floor_source,         "下界那一半被摘掉了 —— 这条自证又变成可以随便调大地板的装饰"
+
+    routes = _grown_routes(29)
+    grown = jh.breadth_plan(routes, ui_routes=tuple(path for _m, path in routes))
+    assert len(grown) == 87, len(grown)
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    rows = jh.run_breadth(_client(_FakeApp(openapi_routes=routes)), plan=grown,
+                          routes_count=len(routes), budget_s=1e9)
+    blob = _blob(rows[-1])
+    assert "地板判定 FAIL" not in blob, blob
+    assert f"派生 {len(grown)} 行" not in blob or "地板判定 FAIL" not in blob, blob
+
+    small = jh.breadth_plan(_grown_routes(13), ui_routes=())
+    assert len(small) == 39, len(small)
+    low = jh.run_breadth(_client(_FakeApp(openapi_routes=_grown_routes(13))), plan=small,
+                         routes_count=len(_grown_routes(13)), budget_s=1e9)
+    low_blob = _blob(low[-1])
+    assert low[-1].status == jh.CHECK_FAIL, low_blob
+    assert "地板判定 FAIL" in low_blob and "派生 39 行" in low_blob, low_blob
+
+
+def test_breadth_read_labels_the_response_in_chinese_not_the_internal_suffix() -> None:
+    """Minor 11：读查过去把**内部后缀名**当人类标签喂给 `_rows_of`，判词于是长成
+    「GET /api/v1/health/ 的 read的响应里没有 items 这个键」—— 中文台账里混进一个英文内部名，
+    本轮真跑有 6 行是这个形状。两面钉：那个拼接字面不许再出现，
+    而标签还得带着方法与路径（读者要能知道是哪一条请求被解析不出来）。"""
+    client, _app = _breadth_client(list_shape="object_no_items")
+    row = jh.breadth_read(client, "/api/v1/health/")
+    blob = _blob(row)
+    assert "read的" not in blob and "的 read" not in blob, blob
+    assert "GET /api/v1/health/" in blob and "items" in blob, blob
+    assert jh.BREADTH_READ_LABEL in blob, blob
+
+
+def test_breadth_unauth_redirect_is_no_judgeable_shape_not_a_product_defect() -> None:
+    """Minor 12：未授权的写被 **3xx** 重定向时，共用表 `_rejection_verdict` 因为 body 不是 JSON
+    给 `not_json` → 这一行变成 FAIL「拒绝响应不是 JSON（HTML/裸堆栈）」。可重定向压根没有拒绝信封可判：
+    这一查**没有可判的形状**，属 BLOCKED 那一族。今天这个形状是给一次重定向编出一条
+    "产品说不清"的病 —— 与本轮 Item 1 同族（报了一条没发生的缺陷），只是换了一扇门。
+    反方向也必须钉住：401 却回 HTML 是**真拒绝、真不成形**，那一支仍然是 FAIL ——
+    把 4xx 一起放宽就是拿修 bug 当遮羞布。共用表本身一个字都不改（它还有三个更早的调用方）。"""
+    client, _app = _breadth_client(unauth_write_status=307)
+    row = jh.breadth_unauth(client, "POST", "/api/v1/projects/")
+    blob = _blob(row)
+    assert row.status == jh.CHECK_BLOCKED, blob
+    assert "重定向" in blob and "没有可判的形状" in blob, blob
+    assert "不是 JSON" not in blob, blob
+
+    html, _app2 = _breadth_client(unauth_write_status=401, unauth_write_shape="html")
+    real_reject = jh.breadth_unauth(html, "POST", "/api/v1/projects/")
+    assert real_reject.status == jh.CHECK_FAIL, _blob(real_reject)
+    assert "不是 JSON" in _blob(real_reject), _blob(real_reject)
+
+
+def test_breadth_plan_never_emits_an_empty_ui_row_so_the_deleted_branch_stays_unreachable() -> None:
+    """Minor 10：`_breadth_row` 里那条 `:ui_source` 空用表分支（判词还带一个问号"派生表为空？"）
+    在 `breadth_plan` 的形状下**不可达** —— 每个有 UI 的域至少产一条可点 GET 或一条缺口点名。
+    死分支留在代码里会让读者以为"这一行有可能是空的"，而它恰恰是 R-H15 不允许的那种状态。
+    这条把不变式钉成活的：在**活的表**与在"只有模板/只有 POST-only"的合成表上都成立 ——
+    于是那条分支被删掉之后，台账仍然不会有"这一行什么也没说"的位置。"""
+    routes = _live_routes()
+    ui_paths, refusal = jh.frontend_api_routes()
+    assert refusal == "", refusal
+    for name, requests in jh.breadth_plan(routes, ui_routes=ui_paths):
+        if name.endswith(jh.BREADTH_SEP + jh.BREADTH_SUFFIX_UI):
+            assert requests, (name, "第三查的这一行既没有可点的 GET，也没有要点名的缺口 —— 静默丢弃")
+    post_only = jh.breadth_plan([("GET", "/api/v1/documents/"), ("POST", "/api/v1/documents/parse")],
+                                ui_routes=("/api/v1/documents/parse",))
+    for name, requests in post_only:
+        if name.endswith(jh.BREADTH_SEP + jh.BREADTH_SUFFIX_UI):
+            assert requests, name
