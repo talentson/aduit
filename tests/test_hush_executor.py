@@ -665,3 +665,54 @@ def test_port_file_guard_admits_runtime_root_and_outside_repo() -> None:
         Path(hs.REPO_ROOT) / ".superpowers" / "sdd" / "port",
     ):
         assert jh.port_file_refusal(blocked) is not None, blocked
+
+
+# ───────────── 复审轮 1 结转：N-1 并集回填 / N-4 单用 --port-file ─────────────
+
+
+def test_main_refuses_to_absorb_an_undeclared_row(
+    monkeypatch, tmp_path, capsys, synthetic_dev_db
+) -> None:
+    """N-1（复审轮 1 实测存活的那条变异）：`expected = 计划 + 实发` 这种**并集回填**能躲过上面两把牙。
+
+    计划不丢，所以"没跑到"那一面还在；但它把未登记的实发行吸进期望集，于是"旅程函数自造一个
+    判据名却不登记"这条通道又通了 —— 而 `test_undeclared_emitted_row_is_named_not_absorbed`
+    测的是 `assemble_ledger()` 这个**纯函数**，它看不见 `main()` 传进去的期望集是怎么算出来的。
+    所以这里从外面打：塞一个没登记过的名字进实发，断台账仍然点名"未登记"、仍然判红，
+    且期望数**还是计划那个数**（4 = boot_server + 拆场三判），不是被吸收后的 5。
+    """
+    client = _RecordingClient()
+    client.install(monkeypatch, tmp_path)
+    real_boot = jh.boot_checks
+
+    def boot_with_extra(**kwargs):
+        rows = list(real_boot(**kwargs))
+        rows.append(jh.Check("j9_row_nobody_declared", jh.CHECK_PASS, "某个新加的旅程函数自造的判据名"))
+        return rows
+
+    monkeypatch.setattr(jh, "boot_checks", boot_with_extra)
+    code = jh.main([])
+    out = capsys.readouterr().out
+    assert client.stdin_waits == 0, "没进 serve-only 却去等 stdin（前置自证：这一轮走的是普通路径）"
+    assert code == jh.EXIT_FAIL, out
+    assert "未登记 ['j9_row_nobody_declared']" in out, out
+    assert "期望 4 项" in out, out
+    assert "期望 5 项" not in out, "实发行的名字被并进期望集了 —— 那等于把未登记吸收成登记"
+
+
+def test_port_file_without_serve_only_is_a_usage_error(
+    monkeypatch, tmp_path, synthetic_dev_db
+) -> None:
+    """N-4：`--port-file` 单独用今天是**静默忽略**（不写文件、也不报错），使用者以为写了。
+
+    与 `--serve-only/--base-url` 互斥同一族：参数之间的这种搭配是用法错，走 argparse 的 2，
+    不是一种结论态。（`_serve_only` 里 `args.port_file or scratch/port` 那条兜底留着 ——
+    加了这条栅栏之后，它只在 serve-only 下可达。）
+    """
+    client = _RecordingClient()
+    client.install(monkeypatch, tmp_path)
+    with pytest.raises(SystemExit) as excinfo:
+        jh.main(["--port-file", str(tmp_path / "port")])
+    assert excinfo.value.code == 2, excinfo.value.code
+    assert not (tmp_path / "port").exists(), "--port-file 在非 serve-only 模式下却写了文件"
+    assert client.stdin_waits == 0, "用法错却已经进到 serve-only 的等待里"

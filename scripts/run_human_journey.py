@@ -70,6 +70,9 @@ TEARDOWN_CHECKS: tuple[str, ...] = (
 #: 声明面全集 = 判据的锚。Task 3–6 加步骤必须先加进这里（`test_hush_executor.py` 钉住项数，
 #: 摘项与加项都会先在那条判据上显形，而不是静默改变台账口径）。
 DECLARED_CHECKS: tuple[str, ...] = tuple(dict.fromkeys(JOURNEY_CHECKS + TEARDOWN_CHECKS))
+#: 预算是**显示用**的对照，不是判据：本文件里没有任何一处因超时而判红。看门狗要等 Task 6
+#: 的 breadth 与 `main()` 的计时分支一起落地（届时这条也得跟着变成"改坏必红"的判据）。
+#: 复审 N-3 就是盯这个：与其留一句"总预算 30 分钟"让人以为是量过的数，不如在文案里写明白没量。
 TIMEBOX = {"journey": 6 * 60.0, "breadth": 20 * 60.0, "total": 30 * 60.0}
 #: `teardown_clean` 的边界提示（R-H7）：结论只覆盖它拿到的那个 child，不覆盖进程树。
 R_H7_HINT = (
@@ -508,6 +511,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.serve_only and args.base_url:
         parser.error("--serve-only 与 --base-url 互斥")
+    if args.port_file is not None and not args.serve_only:
+        parser.error("--port-file 只在 --serve-only 下有意义（普通模式的 base_url 在台账里，不写文件）")
     if args.port_file is not None:
         refusal = port_file_refusal(args.port_file)
         if refusal is not None:
