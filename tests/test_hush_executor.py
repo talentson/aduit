@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import socket
 import sqlite3
 import sys
 from pathlib import Path
@@ -1661,3 +1662,112 @@ def test_breadth_rows_are_printed_in_the_order_they_were_clicked(
                "breadth:/api/v1/zeta:ui_source")
     got = jh.planned_names(own_service=False, only="", breadth_ran=ordered)
     assert [n for n in got if n.startswith("breadth")] == list(ordered), got
+
+
+# ─────────── Task 7 WI-1（R-H25）：--port 钉靶，被占就响亮失败、绝不顺延 ───────────
+
+
+def test_port_flag_is_not_swallowed_by_argparse_abbreviation() -> None:
+    """red-before 实测（2026-10-23，.superpowers/tmp/t7/red_before_port.txt）：
+
+    没有 `--port` 的当天，`--serve-only --port 8123 --port-file X` 会被 argparse 的**前缀匹配**
+    静默当成 `--port-file 8123`，于是服务照起、起在随机空闲端口 6713、port-file 写了、退出码 0。
+    那就是 R-H25 说的假门禁形状（浏览器按钉死的 :8000 走，连的却是别的靶）。
+    这一条只断"现在 `--port` 是一个真参数，并且与 `--port-file` 各归各"。
+    """
+    args = jh._build_parser().parse_args(["--serve-only", "--port", "8123", "--port-file", "sub/port"])
+    assert args.port == 8123, args
+    assert args.port_file.as_posix() == "sub/port", args
+    assert jh._build_parser().parse_args(["--serve-only"]).port is None, "默认值不再是 None = 现有行为被动过"
+
+
+def test_serve_only_refuses_an_occupied_port_without_writing_the_port_file(
+    monkeypatch, tmp_path, capsys, synthetic_dev_db
+) -> None:
+    """R-H25 的负例：**被占就非零退出，且不写 port-file**（Playwright 侧靠这一句不静默）。
+
+    占用者是用例自己起的真监听套接字（不是桩），所以"端口被占"这句话是现场量出来的。
+    三个面一起断才抓得住偷懒实现：退出码非 0 / port-file 不存在 / `spawn_server` 一次都没被调
+    （"照样起在别的端口、只是把红写在台账里"那种顺延实现会在这里红）。
+    """
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    occupied = listener.getsockname()[1]
+    try:
+        client = _RecordingClient()
+        client.install(monkeypatch, tmp_path)
+        port_file = tmp_path / "port"
+        code = jh.main(["--serve-only", "--port-file", str(port_file), "--port", str(occupied)])
+        out = capsys.readouterr().out
+    finally:
+        listener.close()
+
+    assert code == jh.EXIT_BLOCKED, f"被占的靶必须是结论态非 0，实得 rc={code}：{out}"
+    assert not port_file.exists(), f"端口被占却写了 port-file（使用者会连上一个不是我们起的靶）：{out}"
+    assert client.spawn_calls == [], "被占还去 spawn = 顺延，R-H25 明令禁止的形状"
+    assert client.stdin_waits == 0, "没起成服务却去等 stdin（Playwright 会永远挂着）"
+    assert "监听" in out and str(occupied) in out, out
+    assert "**不**顺延" in out, f"结论必须把「绝不顺延」这句话本身念出来，否则读者会以为换个端口就行：{out}"
+
+
+def test_explicit_port_is_the_one_bound_and_the_one_written(
+    monkeypatch, tmp_path, capsys, synthetic_dev_db
+) -> None:
+    """R-H25 的正例（"使用指定端口"不许是装饰）：**两侧**一起断。
+
+    只断 port-file 里那个数，抓不住"挑了个空闲端口却把 P 打印出去"的实现；
+    只断 spawn 收到的 port，抓不住"spawn 用 P、写文件时却写 handle 之外的值"的实现。
+    所以这里让假 spawn **按它收到的 port** 造 base_url（诚实的桩），再断：
+      * spawn 收到的 port == P；
+      * port-file 内容 == 那个真被 spawn 的端口推出来的 base_url；
+      * `pick_free_port()` 一次都没被调用（调了就是顺延）。
+    """
+    client = _RecordingClient()
+    client.install(monkeypatch, tmp_path)
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    wanted = probe.getsockname()[1]
+    probe.close()
+
+    bound: list[int] = []
+
+    def fake_spawn(*, db_path, port, log_path, admin_password, **kw):
+        bound.append(port)
+        return hs.ServerHandle(
+            base_url=f"http://127.0.0.1:{port}", port=port,
+            db_path=Path(db_path), log_path=Path(log_path),
+            proc=_FakeProc(alive=False),  # type: ignore[arg-type]
+        )
+
+    monkeypatch.setattr(jh.hush_server, "spawn_server", fake_spawn)
+    picked: list[int] = []
+    monkeypatch.setattr(jh.hush_server, "pick_free_port",
+                        lambda: (picked.append(1), 59998)[1])
+
+    port_file = tmp_path / "port"
+    code = jh.main(["--serve-only", "--port-file", str(port_file), "--port", str(wanted)])
+    out = capsys.readouterr().out
+
+    assert code == jh.EXIT_ALL_PASS, out
+    assert bound == [wanted], f"spawn 收到的端口不是 --port 给的那个：bound={bound}, wanted={wanted}"
+    assert picked == [], f"给了 --port 却还去挑空闲端口（顺延）：pick_free_port 被调 {len(picked)} 次"
+    written = port_file.read_text(encoding="utf-8")
+    assert written == f"http://127.0.0.1:{wanted}", written
+    assert written == f"http://127.0.0.1:{bound[0]}", "port-file 与真绑上去的端口不是同一个数 = 换靶"
+
+
+@pytest.mark.parametrize("argv", (["--port", "0"], ["--port", "65536"], ["--port", "-1"],
+                                 ["--port", "8000", "--base-url", "http://127.0.0.1:8000"]))
+def test_bad_port_usage_exits_with_argcodes_two_before_any_side_effect(
+    argv: list[str], tmp_path, capsys, monkeypatch
+) -> None:
+    """用法错走 argparse 的 2（全族一致），而且必须在**建 scratch 目录之前**就停下。"""
+    made: list[str] = []
+    monkeypatch.setattr(jh.hush_server, "make_scratch_dir",
+                        lambda run_id: (made.append(run_id), tmp_path)[1])
+    with pytest.raises(SystemExit) as excinfo:
+        jh.main(argv)
+    assert excinfo.value.code == 2, excinfo.value.code
+    assert made == [], f"用法错却走到了建 scratch 目录（= 已经在动仓库/进程）：{made}"
+    assert "boot_server" not in capsys.readouterr().out

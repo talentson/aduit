@@ -18,9 +18,11 @@ J1–J3 的步骤表是 `JOURNEY_STEPS`：**期望集**由 `main()` 把 `planned
 
 三条来自 Task 1 评审的下游约束（不是建议，是本文件的判据，见 tests/test_hush_executor.py）：
   * R-H6 `remove_scratch_dir` 不幂等 → 全文件只允许一个调用点，就在 `_teardown_checks()` 里；
-  * R-H7 `shutdown()` 只收割它拿到的那个直接子进程（真服务是两层进程、监听套接字在孩子手上，
-    今天拆得干净靠 job object 不是靠它）→ `teardown_clean` 只断"那个 child 没了"，
-    结论文本里不许出现"进程树"这种它做不到的承诺（树收割是 Task 7/8 的前置）；
+  * R-H7 `shutdown()` 拆的是它拿到的那个直接 child；Task 7 起它还会**趁孩子活着时登记后代**、
+    拆完再复核 `netstat` 上那个端口真的没人 LISTENING（残留就抛，PID 点名）——
+    但 `teardown_clean` 那一行的**结论**仍然只断"给它的 child 没了"，因为这一行拿到的是
+    `shutdown` 有没有抛，不是"端口空了"这句话本身（端口那一半由 `server_session`/globalTeardown
+    各自复核，见 tests/test_hush_server.py 的 R-H29 那组）；
   * I-6 `worktree_snapshot` 只看得见 tracked/未跟踪面，gitignored 的写动作一律看不见 →
     "没把仓库弄脏"由**两面**证据各判一次：git 新增行 + 原件库家族指纹漂移（与 conftest 的
     N71 整轮守卫同源）。scratch 一律落 `.superpowers/tmp/`，往仓库 `data/` 写东西会让全量套件变红。
@@ -35,6 +37,7 @@ import argparse
 import json
 import os
 import re
+import socket
 import sqlite3
 import sys
 import time
@@ -92,10 +95,11 @@ DECLARED_CHECKS: tuple[str, ...] = tuple(dict.fromkeys(JOURNEY_CHECKS + TEARDOWN
 #: `test_timebox_journey_key_is_actually_consumed` 与 `test_timebox_breadth_key_is_actually_consumed`
 #: 各把这两个键改成一个不可能的数，看执行器是否真的停下来。数取自 spec §7（逐字）。
 TIMEBOX = {"total": 30 * 60.0, "journey": 6 * 60.0, "breadth": 20 * 60.0}
-#: `teardown_clean` 的边界提示（R-H7）：结论只覆盖它拿到的那个 child，不覆盖进程树。
+#: `teardown_clean` 的边界提示（R-H7 → Task 7 的 R-H29）：结论只覆盖它拿到的那个 child。
 R_H7_HINT = (
-    "这一行只断 `shutdown()` 拿到的那个直接 child；两层进程与进程树收割的边界见 "
-    "scripts/hush_server.py 模块 docstring（R-H7）—— 树收割是 Task 7/8 的前置，不是这里的保证。"
+    "这一行只断 `shutdown()` 拿到的那个直接 child；后代收割与「拆完端口真的没人听」的复核在 "
+    "scripts/hush_server.py 的 `shutdown()` 里做（R-H29），它抛出来时这一行才红 —— "
+    "两层进程的形状见该模块 docstring（监听套接字在真解释器手上，不在重定向器手上）。"
 )
 #: j3 的**对照组** id：一个刻意不存在的项目。真人永远不会去 GET 这种 id，
 #: 但"文档挂到了这个项目上"这句话，只有它在对照组里**读不回**时才成立。
@@ -201,15 +205,50 @@ def _boot_scrub_secrets(password: str, handle: hush_server.ServerHandle | None) 
     return tuple(dict.fromkeys((password, *extra)))
 
 
+def port_occupant(port: int) -> str:
+    """R-H25：这个端口现在有没有人在**监听**（有就说清是谁，没有就空串）。
+
+    为什么用 connect 探测而不是 bind 探测：bind 试探要抢 `SO_REUSEADDR`，Windows 与 POSIX 语义
+    不同，会把"已被占用"读成"可用"（这正是 R-H25 要防的假绿）；connect 只问"有没有人 accept"，
+    两平台同一个答案。这里只给"有没有人"，PID 由 `hush_server.port_listener_pids()` 给
+    （netstat 那一行），两侧共用同一个口径。
+
+    存在的理由（实测，Task 7 的 red-before）：今天没有 `--port`，`--serve-only --port 8123`
+    会被 argparse 的前缀匹配**静默**当成 `--port-file 8123`，然后服务起在随机空闲端口 6713、
+    写 port-file、退出码 0。浏览器按钉死的 `:8000` 走的话，连的就是别人的后端。
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(0.5)
+        if sock.connect_ex(("127.0.0.1", port)) != 0:
+            return ""
+    pids = hush_server.port_listener_pids(port)
+    return (f"127.0.0.1:{port} 上已有进程在监听（netstat PID {pids}）"
+            if pids else f"127.0.0.1:{port} 已有人在 accept（PID 取不到，netstat 现场核）")
+
+
 def boot_checks(*, port: int, scratch: Path, admin_password: str | None = None) -> list[Check]:
     """起服务这一步自己也要进台账：起不来 = BLOCKED（不是 FAIL，不是绿灯）。
 
     `handle` 在 `Popen` 成功之后就登记进 `_RUNTIME`（不是"就绪之后"）—— 否则
     `wait_ready()` 超时/提前退出这条路径会留下一个没人收的活 uvicorn（Task 1 评审 M-2 的下游形态）。
+
+    R-H25：先查"这个端口有没有人"。占了就**当场 BLOCKED 并且不去起**，绝不顺延到下一个空闲端口 ——
+    顺延 = 悄悄换靶，而靶换了结论没换就是假门禁。这一条对 `--port` 给的固定端口与
+    `pick_free_port()` 给的临时端口同一口径（后者真被抢了同样是"这台机器上起不来"）。
     """
     anchored = original_db_anchor_check()
     if anchored is not None:
         return [anchored]
+    occupied = port_occupant(port)
+    if occupied:
+        return [Check(
+            "boot_server", CHECK_BLOCKED, f"{occupied} —— HUSH **不**顺延到别的空闲端口（顺延就是换靶）",
+            command=f"uvicorn app.main:app --port {port}",
+            hints=[f"要么把 {port} 腾出来，要么显式换一个没人用的 --port / HUSH_API_PORT（R-H25）",
+                   "port-file 因此不会被写：使用者读到旧值或读不到，都比读到另一个靶好",
+                   f"netstat -ano | findstr LISTENING | findstr :{port} 自己现量一次，别引用本行当证据",
+                   "这一行归工具不归产品：它说的是本机端口，不是接口坏了"],
+        )]
     password = session_admin_password(admin_password)
     handle: hush_server.ServerHandle | None = None
     try:
@@ -3062,6 +3101,10 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="只起服务并把 base_url/port 写进 --port-file，等 SIGINT/stdin 关闭（Playwright 用）")
     parser.add_argument("--port-file", type=Path, default=None,
                         help="--serve-only 时写 base_url 的文件（仓库内一律拒绝，除 .superpowers/tmp/ 之下）")
+    parser.add_argument("--port", type=int, default=None, metavar="P",
+                        help="把服务钉在端口 P 上（默认 0=自动挑空闲端口，即现有行为）。"
+                             "P 被占用就响亮失败，**不**顺延 —— 顺延等于悄悄换靶（R-H25）。"
+                             "Playwright 的 globalSetup 与 vite 的 /api 代理必须共用同一个 P")
     parser.add_argument("--base-url", default=None, help="连一个**已经在跑**的服务（不自己起，便于复现）")
     parser.add_argument("--json", action="store_true", help="输出机器可读结果（不含任何口令）")
     parser.add_argument("--only", default="",
@@ -3208,6 +3251,10 @@ def main(argv: list[str] | None = None) -> int:
         refusal = port_file_refusal(args.port_file)
         if refusal is not None:
             parser.error(f"--port-file 的落点被拒绝：{refusal}")
+    if args.port is not None and not 1 <= args.port <= 65535:
+        parser.error(f"--port 必须是 1-65535 的整数，收到 {args.port}")
+    if args.port is not None and args.base_url:
+        parser.error("--port 与 --base-url 互斥（--base-url 连的是别人起的服务，端口不归 HUSH 定）")
 
     started = time.monotonic()
     own_service = args.base_url is None
@@ -3242,7 +3289,8 @@ def main(argv: list[str] | None = None) -> int:
                                     hints=["运行期产物只准落 .superpowers/tmp —— 仓库 data/ 里写东西会让全量套件变红"]))
             else:
                 checks.extend(boot_checks(
-                    port=hush_server.pick_free_port(), scratch=scratch,
+                    port=(args.port if args.port is not None else hush_server.pick_free_port()),
+                    scratch=scratch,
                     admin_password=session_admin_password(),
                 ))
         else:
