@@ -7,10 +7,15 @@
 形状也是**显式**的：`unwrap()` 只认 dict、`unwrap_list()` 只认 list，认不出来就当场点名实际形状。
 "两种形状都试一下"的兜底会被下游读成空列表，于是剧本把形状问题印成产品缺陷（评审 I-3）。
 
-两种失败**必须**分得开（Task 2 的 BLOCKED/FAIL 口径在 HTTP 层的投影）：
-  * `TransportError` = 连不上/超时 —— "这台机器上没人在答话"是**前置缺失**，不是产品结论；
+三种失败**必须**分得开（Task 2 的 BLOCKED/FAIL 口径在 HTTP 层的投影；评审 I-4）：
+  * `TransportError` = 连不上（拒绝连接/DNS）—— "这台机器上没人在答话"是**前置缺失**，不是产品结论；
+  * `TimeoutExceeded` = 连上了但太慢 —— spec §7 明写"**超时 = FAIL** 且点名端点与已耗时"，
+    把卡 30s 记成 BLOCKED 就是把产品的病写成环境的问题（Task 4 的 j4/j5 全走慢端点这一族）；
   * `EnvelopeError` / `AssertionError` = 服务答了话，但答的不是人期望的东西 —— 产品缺陷。
-把前者也当成 FAIL，就会把环境问题记成产品缺陷（Task 1 评审 M-2 的同族病）。
+后两者都是 FAIL、第一个是 BLOCKED，而**判词只由异常类型决定**：前两者同属 `HttpFailure`，
+剧本里每个内层读回点遇到 `HttpFailure` 一律原样上抛，语义只在 `_http_outcome()` 一处翻译
+（"同一个 `ConnectError` 在步内第一次调用上是 BLOCKED、第二次上是 FAIL"就是没这条规矩的结果）。
+把连不上也当成 FAIL，就会把环境问题记成产品缺陷（Task 1 评审 M-2 的同族病）。
 
 `transport` 参数（偏离申报 D-T3-1）：brief 的构造函数没有它，本任务加一个默认为 None 的
 关键字参数 —— 常驻回归因此能用 `httpx.MockTransport` 造出"登录 401 / 信封缺 code"这些
@@ -19,6 +24,7 @@
 """
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import httpx
@@ -28,8 +34,29 @@ class EnvelopeError(AssertionError):
     """响应不是可判读的成功信封。"""
 
 
-class TransportError(AssertionError):
-    """连接层失败（拒绝连接/超时/DNS）：前置缺失，不是产品结论。"""
+class HttpFailure(AssertionError):
+    """**没拿到响应**那一族的基类（评审 I-4）。
+
+    它存在的全部理由：判词必须由**异常类型**决定，不许由"它是本步第几次 HTTP 调用"决定。
+    剧本内部的每一个读回点都把它当"必须原样上抛"的信号（见 `run_human_journey._read_back_reason`），
+    于是连接层失败的语义只在 `_http_outcome()` 一处翻译成语义行。
+    """
+
+
+class TransportError(HttpFailure):
+    """连不上（拒绝连接 / DNS / 连不到那个地址）：**前置缺失**，不是产品结论 → BLOCKED。"""
+
+
+class TimeoutExceeded(HttpFailure):
+    """连上了（或至少试图连）但**太慢**：spec §7 明写"超时 = FAIL 且点名端点与已耗时"。
+
+    卡 30s 是产品的病（Task 4 的 j4/j5 走的正是 mock 分析这类慢端点），把它收成 BLOCKED
+    等于把产品缺陷写成"这台机器不行"（评审探针 P3 的原文形状）。
+    """
+
+
+#: 传输族：内层读回点**不许**自己判 FAIL/BLOCKED，一律原样上抛给步级出口（I-4 的机制）。
+HTTP_FAILURES: tuple[type[BaseException], ...] = (TransportError, TimeoutExceeded)
 
 
 def shape_of(value: Any) -> str:
@@ -62,6 +89,9 @@ def _envelope_data(resp: httpx.Response) -> Any:
 class JourneyClient:
     def __init__(self, base_url: str, *, timeout_s: float = 30.0, transport: httpx.BaseTransport | None = None) -> None:
         self.base_url = base_url.rstrip("/")
+        #: 显式上限（spec §7"每个 HTTP 调用带显式 timeout"）。留着是为了超时的判词能报出它，
+        #: 读的人才能把"已耗时 30.0s / 上限 30s"与"已耗时 0.4s / 上限 30s"分清楚。
+        self.timeout_s = timeout_s
         self._client = httpx.Client(timeout=timeout_s, transport=transport)
 
     def close(self) -> None:
@@ -77,10 +107,19 @@ class JourneyClient:
         headers = dict(kw.pop("headers", None) or {})
         if token:
             headers["Authorization"] = f"Bearer {token}"
+        started = time.monotonic()
         try:
             return self._client.request(method, f"{self.base_url}{path}", headers=headers, **kw)
+        except httpx.TimeoutException as exc:
+            # 顺序要紧：`ConnectTimeout` 同时是 `TimeoutException` 与 `ConnectError` 的子类，
+            # 先认超时这一族，"太慢"才是 FAIL（spec §7），否则它会被下面那支收成 BLOCKED。
+            # 只带方法/路径/耗时/异常类型：httpx 的异常文本里不会出现请求体，口令没有顺风车。
+            elapsed = time.monotonic() - started
+            raise TimeoutExceeded(
+                f"{method} {path} 超时：已耗时 {elapsed:.1f}s（本剧本的显式上限 {self.timeout_s:.0f}s）"
+                f"：{type(exc).__name__}"
+            ) from exc
         except httpx.RequestError as exc:
-            # 只带方法/路径/异常类型：httpx 的异常文本里不会出现请求体，口令因此没有顺风车。
             raise TransportError(f"{method} {path} 连接失败：{type(exc).__name__}: {exc}") from exc
 
     def get(self, path: str, *, token: str | None = None, **params: Any) -> httpx.Response:

@@ -178,6 +178,10 @@ class _FakeApp:
             "project_list_data": None,   # GET /projects/
             "upload_data": None,         # POST /documents/upload
             "pool_data": None,           # GET /documents/
+            # 传输族注入（I-4）：`boom` 给了就抛，`boom_when` 决定**在哪一次调用上**抛。
+            # 评审探针 P6 量的就是"同一个故障在第 1 次与第 2 次调用上拿到两种判词"，
+            # 所以这里必须能把故障精确放到后续调用上。
+            "boom_when": None,           # None = 每次调用都抛；(METHOD, 路径子串) = 只在那次调用上抛
         }
         self.shapes.update(shapes)
         self.requests: list[httpx.Request] = []
@@ -192,7 +196,9 @@ class _FakeApp:
         self.requests.append(request)
         path, method = request.url.path, request.method
         if self.shapes.get("boom") is not None:
-            raise self.shapes["boom"]  # type: ignore[misc]
+            when = self.shapes.get("boom_when")
+            if when is None or (when[0] == method and when[1] in str(request.url)):
+                raise self.shapes["boom"]  # type: ignore[misc]
         if (path, method) == ("/api/v1/auth/login", "POST"):
             body = json.loads(request.content)
             self.logins.append((str(body.get("username")), str(body.get("password"))))
@@ -474,7 +480,138 @@ def test_j3_without_project_is_blocked() -> None:
     assert app.requests == [], app.requests
 
 
+# ───────── I-4：超时/连接失败的判词只由异常类型决定，不由"第几次调用"决定 ─────────
+
+_READ_TIMEOUT = httpx.ReadTimeout("模拟 30s 读超时")
+_CONNECT_REFUSED = httpx.ConnectError("由于目标计算机积极拒绝，无法连接。")
+
+
+def test_a_timeout_is_fail_and_names_the_endpoint_and_the_elapsed_time() -> None:
+    """spec §7 原文："每个 HTTP 调用带显式 timeout… **超时 = FAIL 且点名端点与已耗时**"。
+
+    评审探针 P3 量的原文形状是 `j1 timeout: BLOCKED | 服务不应答：… ReadTimeout: 模拟 30s 读超时`
+    —— 既不是 FAIL，也没有"已耗时"。Task 4 的 j4/j5 走的正是 mock 分析这类慢端点：
+    卡 30s 是产品的病，记成 BLOCKED 就把它写成了"这台机器不行"。
+    """
+    app = _FakeApp(boom=_READ_TIMEOUT)
+    row = jh.j1_login_two_roles(_client(app), ("admin", SENTINEL_PW, "auditor", AUDITOR_PW))
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, blob
+    assert "超时" in blob, blob
+    assert "POST" in blob and "/api/v1/auth/login" in blob, blob        # 点名端点
+    assert "已耗时" in blob, blob                                        # 点名已耗时
+    assert "30" in blob, blob                                            # 点名显式上限（读的人才分得清 0.4s 与 30s）
+    assert SENTINEL_PW not in blob, blob
+
+
+@pytest.mark.parametrize(
+    ("row_name", "shapes", "seed", "call_label"),
+    (
+        ("j1_login_two_roles", {"boom": _READ_TIMEOUT, "boom_when": ("GET", "/api/v1/auth/me")},
+         None, "第 2 次调用（/auth/me）"),
+        ("j2_project_write_then_read", {"boom": _READ_TIMEOUT, "boom_when": ("GET", "/api/v1/projects/?page_size")},
+         "token", "第 2 次调用（列表读回）"),
+        ("j3_upload_and_attach", {"boom": _READ_TIMEOUT, "boom_when": ("GET", f"/api/v1/documents/project/{_FakeApp.PID}")},
+         "project", "第 2 次调用（项目侧读回）"),
+    ),
+    ids=("j1 上的超时", "j2 上的超时", "j3 上的超时"),
+)
+def test_a_timeout_on_a_non_first_call_is_still_a_fail(row_name: str, shapes: dict, seed: str,
+                                                       call_label: str) -> None:
+    """同一步的**后续**调用上超时也必须是 FAIL + 已耗时（I-4 缺的就是这一面）。
+
+    旧形状里只有每步**第一个**调用有独立 `except TransportError`，后面的靠
+    `except (AssertionError, EnvelopeError)` 兜 —— 于是同一个故障在第 1 次与第 2 次调用上
+    拿到两种判词（评审探针 P6），且 `_http_outcome` 的 BLOCKED 支成了不可达死码（变异 MY-8 零红）。
+    """
+    _seed_runtime(seed)
+    app = _FakeApp(**shapes)
+    row = _run_step(row_name, app)
+    blob = _blob(row)
+    assert row.name == row_name, row
+    assert row.status == jh.CHECK_FAIL, f"{call_label}：{blob}"
+    assert "超时" in blob and "已耗时" in blob, f"{call_label}：{blob}"
+
+
+@pytest.mark.parametrize(
+    ("row_name", "shapes", "seed", "call_label"),
+    (
+        ("j1_login_two_roles", {"boom": _CONNECT_REFUSED, "boom_when": ("GET", "/api/v1/auth/me")},
+         None, "第 2 次调用（/auth/me）"),
+        ("j2_project_write_then_read", {"boom": _CONNECT_REFUSED, "boom_when": ("GET", "/api/v1/projects/?page_size")},
+         "token", "第 2 次调用（列表读回）"),
+        ("j2_project_write_then_read", {"boom": _CONNECT_REFUSED, "boom_when": ("GET", f"/api/v1/projects/{_FakeApp.PID}")},
+         "token", "第 3 次调用（详情读回）"),
+        ("j3_upload_and_attach", {"boom": _CONNECT_REFUSED, "boom_when": ("GET", "/api/v1/documents/?page_size=100")},
+         "project", "第 4 次调用（池侧读回）"),
+    ),
+    ids=("j1 上连不上", "j2 列表上连不上", "j2 详情上连不上", "j3 池侧连不上"),
+)
+def test_a_connect_failure_on_a_non_first_call_is_still_blocked(row_name: str, shapes: dict, seed: str,
+                                                                call_label: str) -> None:
+    """**这一条是 `_http_outcome` 的 BLOCKED 支的可达性证明**（评审 MY-8 存活的那块）。
+
+    把那一支改成 `CHECK_FAIL`（MY-8 的原变异），本组四条参数化里至少 j2/j3 那两条必须红 ——
+    不是靠评审沙箱里的临时用例。连不上（拒绝连接/DNS）无论落在本步第几次调用上都是前置缺失。
+    """
+    _seed_runtime(seed)
+    app = _FakeApp(**shapes)
+    row = _run_step(row_name, app)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_BLOCKED, f"{call_label}：{blob}"
+    assert "不应答" in blob, f"{call_label}：{blob}"
+    assert "超时" not in blob, f"{call_label}：连不上不该被说成超时：{blob}"
+    assert SENTINEL_PW not in blob, blob
+
+
+def test_the_same_fault_gets_the_same_verdict_on_the_first_and_the_later_call() -> None:
+    """评审探针 P6 的自相矛盾必须不再成立：同一个 `ConnectError`，第 1 次与第 2 次调用**同判**。
+
+    旧实现：`j2 POST 上连接失败 -> BLOCKED`、`j2 GET 上连接失败 -> FAIL`。
+    这一条把两句判词的**状态**与**开头**都对齐，判据只认异常类型。
+    """
+    _seed_runtime("token")
+    first = _run_step("j2_project_write_then_read",
+                      _FakeApp(boom=_CONNECT_REFUSED))                      # 落在 POST 上（第 1 次）
+    _seed_runtime("token")
+    later = _run_step("j2_project_write_then_read",
+                      _FakeApp(boom=_CONNECT_REFUSED, boom_when=("GET", "/api/v1/projects/")))  # 第 2 次
+    assert first.status == later.status == jh.CHECK_BLOCKED, (_blob(first), _blob(later))
+    assert first.detail.split("：")[0] == later.detail.split("：")[0], (first.detail, later.detail)
+
+
+def test_a_connect_timeout_is_a_timeout_not_a_refused_connection() -> None:
+    """`httpx.ConnectTimeout` **同时**是 `TimeoutException` 与 `ConnectError` 的子类。
+
+    except 的顺序因此是承重的：先认超时这一族 → FAIL（"太慢"）；写反了它就会被
+    `except httpx.RequestError` 收成 TransportError → BLOCKED，于是"握手慢"这种产品病
+    又被写成环境问题（与 I-4 同族，只是换了异常类型）。
+    """
+    app = _FakeApp(boom=httpx.ConnectTimeout("模拟握手超时"))
+    row = jh.j1_login_two_roles(_client(app), ("admin", SENTINEL_PW, "auditor", AUDITOR_PW))
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, blob
+    assert "超时" in blob and "ConnectTimeout" in blob, blob
+
+
 # ───────────── 步骤表：期望集与产出集同源、预算真的被消费 ─────────────
+
+
+def _seed_runtime(kind: str | None) -> None:
+    """按步骤需要注前置：None = 什么都不注（j1 自己登录），"token" = j2 的前置，"project" = j3 的前置。"""
+    if kind in ("token", "project"):
+        jh._RUNTIME["admin_token"] = "tok-admin"
+    if kind == "project":
+        jh._RUNTIME["project_id"] = _FakeApp.PID
+
+
+def _run_step(name: str, app: _FakeApp):
+    """按名字跑那一步的真码（同一个入口、同一套异常出口），返回那一行 Check。"""
+    if name == "j1_login_two_roles":
+        return jh.j1_login_two_roles(_client(app), ("admin", SENTINEL_PW, "auditor", AUDITOR_PW))
+    if name == "j2_project_write_then_read":
+        return jh.j2_project_write_then_read(_client(app))
+    return jh.j3_upload_and_attach(_client(app))
 
 
 def test_run_journey_emits_each_wired_step_exactly_once() -> None:

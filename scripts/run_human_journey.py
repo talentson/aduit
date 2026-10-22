@@ -325,21 +325,47 @@ def _creds(overrides: tuple[str, str, str, str] | None = None) -> tuple[str, str
 
 
 def _http_outcome(name: str, exc: BaseException) -> Check:
-    """把 HTTP 层抛出的异常收成语义行 —— 两种红**必须**分得开。
+    """HTTP 层异常 → 语义行的**唯一**出口（评审 I-4：判词只由异常类型决定）。
 
-      * `TransportError`（连不上/超时）→ BLOCKED：这是**前置缺失**，不是产品缺陷（Task 1 评审 M-2）；
+      * `TransportError`（连不上：拒绝连接/DNS）→ BLOCKED：这是**前置缺失**，不是产品缺陷（Task 1 评审 M-2）；
+      * `TimeoutExceeded`（连上了但太慢）→ **FAIL**，按 spec §7 点名端点与**已耗时**；
       * 其它 `AssertionError`（含 `EnvelopeError`：HTTP 200 而 `code != 0`、响应不是 JSON、
-        登录没给 token）→ FAIL：服务答了话，答的东西不成形，那是产品的病。
+        登录没给 token、`data` 形状认不出来）→ FAIL：服务答了话，答的东西不成形，那是产品的病。
 
     为什么每个 `j*` 自己包一层而不是全靠 `_run_journey_phase` 的崩溃兜底：兜底那行是
     "执行器自己炸了"，它会把**产品**的响应缺陷写成**执行器**的事故，还会顺手停掉后面所有步骤
     （常驻回归 `test_j2_treats_a_200_business_failure_as_fail_not_blocked` 抓的就是这个，
     它是先红后修的：第一版 j2 直接把 `EnvelopeError` 冒了出去）。
+
+    反过来，**步内每一次调用**都必须落到这里：`_rethrow_http_failure()` 负责把内层读回点上的
+    `HttpFailure` 原样上抛。评审探针 P6 量到的自相矛盾（同一个 `ConnectError` 在 j2 的 POST 上
+    是 BLOCKED、在 j2 的 GET 上是 FAIL）就是"只有第一次调用有独立 except"的形状；
+    那种写法也让本函数的 BLOCKED 支变成不可达死码（评审变异 MY-8 十条用例一条都不红）。
     """
     if isinstance(exc, hush_client.TransportError):
         return Check(name, CHECK_BLOCKED, f"服务不应答：{exc}",
-                     hints=["连不上/超时是前置缺失，不是产品缺陷；先确认服务真的在跑（boot_server 那一行）"])
+                     hints=["连不上（拒绝连接/DNS）是前置缺失，不是产品缺陷；先确认服务真的在跑（boot_server 那一行）"])
+    if isinstance(exc, hush_client.TimeoutExceeded):
+        return Check(name, CHECK_FAIL, f"服务答得太慢：{exc}",
+                     hints=["spec §7：超时 = FAIL 且点名端点与已耗时 —— 卡住的是产品，不是这台机器",
+                            "显式上限由 JourneyClient(timeout_s=…) 给；要放宽就改那里，别改这里的判词"])
     return Check(name, CHECK_FAIL, f"响应读不成成功信封：{exc}")
+
+
+def _rethrow_http_failure(exc: BaseException) -> None:
+    """内层"读回"点的唯一姿势：传输族**原样上抛**，其余折成一句成因。
+
+    判据语义：`_http_outcome` 是唯一的分类出口，异常类型是唯一的判据来源。
+    这里若自己把 `TransportError`/`TimeoutExceeded` 写成"读不回来 = FAIL"，同一步里
+    第一次调用与后续调用就会对同一个故障给出两种判词（评审 I-4 / 探针 P6）。
+
+    变异自证：`_http_outcome` 的 BLOCKED 支改成 FAIL 时，
+    `test_a_connect_failure_on_a_non_first_call_is_still_blocked` 必须红（评审 MY-8 今天能存活，
+    就是因为后续调用上没人走这条路）。
+    """
+    if isinstance(exc, hush_client.HTTP_FAILURES):
+        raise exc
+    return f"{type(exc).__name__}: {exc}"
 
 
 def _rows_of(data: dict, label: str) -> list[dict]:
@@ -389,10 +415,10 @@ def _j1_login_two_roles(client: hush_client.JourneyClient,
     try:
         for label in ("admin", "auditor"):
             tokens[label] = client.login(names[label], passwords[names[label]])
-    except hush_client.TransportError as exc:
-        return Check("j1_login_two_roles", CHECK_BLOCKED, f"服务不应答：{exc}",
-                     hints=["连不上是**前置缺失**，不是产品缺陷（Task 1 评审 M-2 的口径）"])
     except AssertionError as exc:
+        # 连不上/太慢这两族必须原样上抛给 `_http_outcome`（I-4）：本步**每一次** HTTP 调用
+        # 都走同一个分类出口，判词只由异常类型决定，不由"它是第几次调用"决定。
+        _rethrow_http_failure(exc)
         # 异常文本来自 hush_client.login()，它的消息里只有 HTTP 状态与响应体，没有口令。
         return Check("j1_login_two_roles", CHECK_FAIL, f"登录失败：{exc}",
                      command=f"POST {client.base_url}/api/v1/auth/login",
@@ -402,7 +428,8 @@ def _j1_login_two_roles(client: hush_client.JourneyClient,
     for label, tok in tokens.items():
         try:
             me = client.unwrap(client.get("/api/v1/auth/me", token=tok))
-        except (AssertionError, hush_client.EnvelopeError) as exc:
+        except AssertionError as exc:
+            _rethrow_http_failure(exc)
             return Check("j1_login_two_roles", CHECK_FAIL, f"{label} 的 /me 读不回来：{exc}",
                          command=f"GET {client.base_url}/api/v1/auth/me")
         if me.get("role") != label:
@@ -432,10 +459,10 @@ def _j2_project_write_then_read(client: hush_client.JourneyClient) -> Check:
     body = {"name": name, "description": "HUSH 自动建的一次性项目，跑完即弃",
             "audit_object": "HUSH 目标单位", "audit_period": "2026-01-01~2026-12-31",
             "auto_scaffold": True}
-    try:
-        resp = client.post("/api/v1/projects/", token=tok, json_body=body)
-    except hush_client.TransportError as exc:
-        return Check("j2_project_write_then_read", CHECK_BLOCKED, f"服务不应答：{exc}")
+    # 本步的每一次 HTTP 调用都不带自己的 except：连不上/太慢一律冒到步级唯一出口
+    # `_http_outcome`，判词只由异常类型决定（I-4；旧写法只有"第一次调用"有独立分支，
+    # 于是同一个 ConnectError 在 POST 上是 BLOCKED、在 GET 上是 FAIL —— 评审探针 P6）。
+    resp = client.post("/api/v1/projects/", token=tok, json_body=body)
     if resp.status_code not in (200, 201):
         return Check("j2_project_write_then_read", CHECK_FAIL, f"建项目 HTTP {resp.status_code}: {resp.text[:200]}",
                      command=f"POST {client.base_url}/api/v1/projects/")
@@ -449,7 +476,8 @@ def _j2_project_write_then_read(client: hush_client.JourneyClient) -> Check:
         # 于是"读回"只看默认 20 条，副本库一旦攒出更多项目，这一步会红在分页上而不是红在行为上。
         listed = client.unwrap(client.get("/api/v1/projects/", token=tok, page_size=50))
         rows = _rows_of(listed, "项目列表")
-    except (AssertionError, hush_client.EnvelopeError) as exc:
+    except AssertionError as exc:
+        _rethrow_http_failure(exc)
         return Check("j2_project_write_then_read", CHECK_FAIL, f"项目列表读不回来：{exc}",
                      command=f"GET {client.base_url}/api/v1/projects/?page_size=50")
     hit = [r for r in rows if r.get("id") == pid]
@@ -459,7 +487,8 @@ def _j2_project_write_then_read(client: hush_client.JourneyClient) -> Check:
                      command=f"GET {client.base_url}/api/v1/projects/?page_size=50")
     try:
         detail = client.unwrap(client.get(f"/api/v1/projects/{pid}", token=tok))
-    except (AssertionError, hush_client.EnvelopeError) as exc:
+    except AssertionError as exc:
+        _rethrow_http_failure(exc)
         return Check("j2_project_write_then_read", CHECK_FAIL, f"列表有它但详情读不回来：{exc}",
                      command=f"GET {client.base_url}/api/v1/projects/{pid}")
     if detail.get("name") != name:
@@ -500,20 +529,18 @@ def _j3_upload_and_attach(client: hush_client.JourneyClient) -> Check:
                "张某 2026-03-02 火车票 1,200.00 元，事由：暂付工程款\n"
                "李某 2026-04-18 加油发票 3,600.00 元，连号三份\n").encode()
     files = {"file": ("hush-sample.txt", content, "text/plain")}
-    try:
-        # 偏离申报 D-T3-3：brief 的 j3 只上传、不关联，而名字与 spec §5 都写着 "and_attach"。
-        # 这里按前端的真实姿势把 project_id 一起发出去 —— 不带它就测不到 F-4/F-5/F-6。
-        resp = client.post("/api/v1/documents/upload", token=tok, files=files,
-                           data={"project_id": str(pid)})
-    except hush_client.TransportError as exc:
-        return Check("j3_upload_and_attach", CHECK_BLOCKED, f"服务不应答：{exc}")
+    # 偏离申报 D-T3-3：brief 的 j3 只上传、不关联，而名字与 spec §5 都写着 "and_attach"。
+    # 这里按前端的真实姿势把 project_id 一起发出去 —— 不带它就测不到 F-4/F-5/F-6。
+    # 与 j2 同一姿势：本步不给自己留独立 except，传输族一律冒到唯一出口（I-4）。
+    resp = client.post("/api/v1/documents/upload", token=tok, files=files,
+                       data={"project_id": str(pid)})
     if resp.status_code not in (200, 201):
         return Check("j3_upload_and_attach", CHECK_FAIL, f"上传 HTTP {resp.status_code}: {resp.text[:200]}",
                      command=f"POST {client.base_url}/api/v1/documents/upload (multipart, text/plain)",
                      hints=["扩展名白名单在 app/api/document.py:46 ALLOWED_DOCUMENT_EXTENSIONS；"
                             "实测（本轮）`.txt` **在**白名单里，所以真人第一份 .txt 材料不会因白名单被挡 —— "
                             "brief 预登记的 F-4 假设不成立，已按实测撤回"])
-    info = client.unwrap(resp)
+    info = client.unwrap(resp)   # 形状认不出 = EnvelopeError → 步级出口；不猜、不兜底
     doc_id = info.get("id")
     if not doc_id:
         return Check("j3_upload_and_attach", CHECK_FAIL, f"上传响应里没有文档 id：{sorted(info)[:10]}")
@@ -524,7 +551,8 @@ def _j3_upload_and_attach(client: hush_client.JourneyClient) -> Check:
         """(这一页的行, 读不回来时的成因)。空列表 + 空成因 = 真的读到了"这里没有东西"。"""
         try:
             data = client.unwrap(client.get(path, token=tok))
-        except (AssertionError, hush_client.EnvelopeError) as exc:
+        except AssertionError as exc:
+            _rethrow_http_failure(exc)   # 同一个故障在本步任何一次调用上都是同一句判词
             return [], f"{type(exc).__name__}: {exc}"
         rows = _rows_of(data, "文档列表")
         return rows, ""
