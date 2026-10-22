@@ -97,6 +97,48 @@ def _isolated_runtime():
 _SYNTH_SIDECARS = ("audit.db-journal", "audit.db-shm", "audit.db.backup_before_cleanup")
 
 
+def _journey_tables_sql() -> tuple[str, ...]:
+    """副本库里旅程真要吃下的两张表（列名按 `app/infrastructure/audit_models.py` 实测）。
+
+    为什么在这里建表：Task 5 之后 j7 的中间一步是 `seed_reviewed_finding` 的 UPDATE、j8b 的
+    tamper_hook 也是一条 UPDATE，两者都**真连库**。合成库里没有这两张表时，那两步会 BLOCKED/FAIL，
+    于是"理想服务端 main() 全绿"这条判据就再也跑不起来（评审 I-3 的 hermetic 口径：
+    要么整条路真跑，要么整条路不许跑，没有"假装跑过"这一档）。
+    """
+    return (
+        "CREATE TABLE audit_findings (id varchar(36) primary key, project_id varchar(36) not null,"
+        " module varchar(40) not null, kind varchar(40), title varchar(300) not null,"
+        " severity varchar(10), detail_json text, source varchar(20), llm_provider varchar(20),"
+        " reviewed boolean, created_by varchar(36), created_at datetime,"
+        " reviewed_by varchar(36), reviewed_at datetime)",
+        "CREATE TABLE audit_events (seq integer primary key, ts datetime, action varchar(60),"
+        " user_id varchar(36), username varchar(100), resource varchar(200), path varchar(300),"
+        " method varchar(10), status_code integer, payload_json text, prev_hash varchar(64),"
+        " hash varchar(64))",
+    )
+
+
+def _materialize_journey_tables(db: Path) -> None:
+    """建两张表并放一行"未复核的高危结论" + 三行留痕（j7 的对象、j8b 的篡改靶）。"""
+    con = sqlite3.connect(db)
+    try:
+        with con:
+            for statement in _journey_tables_sql():
+                con.execute(statement)
+            con.execute(
+                "insert or replace into audit_findings (id, project_id, module, kind, title, severity,"
+                " detail_json, source, llm_provider, reviewed, created_by) values (?,?,?,?,?,?,?,?,?,?,?)",
+                (_JourneyFakeServer.FID, _JourneyFakeServer.PROJECT_ID, "bid_review", "issue",
+                 _JourneyFakeServer.FINDING_TITLE, "high", "{}", "rule_engine", "mock", 0, "user-admin"))
+            for seq in (1, 2, 3):
+                con.execute(
+                    "insert or replace into audit_events (seq, action, payload_json, prev_hash, hash)"
+                    " values (?,?,?,?,?)",
+                    (seq, "login", f'{{"entry_id": "e-{seq}"}}', f"h{seq - 1}", f"h{seq}"))
+    finally:
+        con.close()
+
+
 def _synth_make_scratch_db(scratch_dir: Path, **kwargs) -> Path:
     """把副本来源也换成合成靶（`make_scratch_db` 的 `source` 默认值是**定义时**绑定的真路径，
     光换 `hs.DEV_DB` 换不动它 —— 这正是 I-3 在 CI 里会红的第二条路）。"""
@@ -107,6 +149,7 @@ def _synth_make_scratch_db(scratch_dir: Path, **kwargs) -> Path:
         side = Path(str(source) + suffix)
         if side.exists():
             Path(str(dest) + suffix).write_bytes(side.read_bytes())
+    _materialize_journey_tables(dest)
     return dest
 
 
@@ -382,19 +425,52 @@ class _JourneyFakeServer:
     PROJECT_ID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
     DOC_ID = "11111111-2222-3333-4444-555555555555"
     FID = "ffffffff-0000-1111-2222-333333333333"
+    RID = "99999999-8765-4321-fedc-baaaaaaaaaaa"
+    #: j7 拿去文书正文里找的那条结论的标题（与 `_materialize_journey_tables` 种进行同一个串）
+    FINDING_TITLE = "连号发票疑似重复报销"
 
     def __init__(self) -> None:
         self.logins: list[tuple[str, str]] = []
         self.project_name: str | None = None
         self.registrations: list[dict] = []
+        self.report_requests: list[str] = []
+        self.verify_calls = 0
 
     @staticmethod
     def _ok(data: object) -> httpx.Response:
         # 抄 app/api/response.py:api_success 的形状：{code: 0, message, data}
         return httpx.Response(200, json={"code": 0, "message": "success", "data": data})
 
+    @staticmethod
+    def _reject(status: int, message: str, *, code: object = None) -> httpx.Response:
+        """理想服务端的"可读拒绝"：真状态码 + `code != 0` + 一句人看得懂的 message（app/api/error_handler.py）。"""
+        return httpx.Response(status, json={"code": code if code is not None else status,
+                                            "message": message, "data": None})
+
+    def _j9_case(self, request: httpx.Request) -> httpx.Response | None:
+        """J9 的六类真人误操作（理想服务端 = 每条都给真状态码的可读信封，实测形状见 findings 那组用例）。"""
+        path, method = request.url.path, request.method
+        auth = request.headers.get("Authorization") or ""
+        if path.startswith("/api/v1/projects") and not auth:
+            return self._reject(401, "Missing or invalid authorization header")
+        if path.startswith("/api/v1/projects") and auth.endswith("not-a-real-token"):
+            return self._reject(401, "Invalid credentials")
+        if path == "/api/v1/projects/" and request.url.params.get("page_size") not in (None, "", "50"):
+            if request.url.params.get("page_size") == "0":
+                return self._reject(422, "请求参数验证失败")
+        if (path, method) == ("/api/v1/projects/", "POST"):
+            name = str(json.loads(request.content or b"{}").get("name") or "")
+            if len(name) <= 1:
+                return self._reject(422, "请求参数验证失败")
+            if len(name) > 200:
+                return self._reject(422, "请求参数验证失败")
+        return None
+
     def handle(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        j9 = self._j9_case(request)
+        if j9 is not None:
+            return j9
         # 只有 JSON 请求才解 body：真上传走的是 multipart，无条件 json.loads 会在这里炸
         # （执行器把它记成 journey_crashed 行 —— 那正是"执行器不许把崩溃咽下去"的形状，但不是本用例想测的）。
         body: dict = {}
@@ -446,7 +522,7 @@ class _JourneyFakeServer:
         if path == "/api/v1/findings":
             return self._ok({"items": [{"id": self.FID, "project_id": self.PROJECT_ID,
                                         "module": "bid_review", "kind": "detection", "severity": "high",
-                                        "title": "合成结论", "source": "rule_engine", "llm_provider": "mock",
+                                        "title": self.FINDING_TITLE, "source": "rule_engine", "llm_provider": "mock",
                                         "reviewed": False, "reviewed_by": None, "reviewed_at": None,
                                         "created_by": "user-admin", "created_at": None, "detail": {}}],
                              "total": 1})
@@ -471,6 +547,31 @@ class _JourneyFakeServer:
             return self._ok({"items": [{"id": self.DOC_ID, "filename": "hush-sample.txt",
                                        "project_id": self.PROJECT_ID}],
                              "total": 1, "page": 1, "page_size": 100})
+        # ── Task 5：J7 报告两态 / J8 链自证（理想服务端 = 两态都对、篡改必被点名）──
+        if path.startswith("/api/v1/reports/from-project/"):
+            self.report_requests.append(path)
+            if len(self.report_requests) == 1:
+                return self._reject(409, "存在 1 条高危结论未经复核，不能生成正式报告", code="conflict")
+            return self._ok({"id": self.RID, "project_id": self.PROJECT_ID,
+                             "title": "HUSH 主旅程 审计报告", "format": "markdown", "byte_size": 2986})
+        if path.startswith("/api/v1/reports/") and path.endswith("/download"):
+            body = ("# HUSH 主旅程 审计报告\n\n## 四、问题详情\n\n- "
+                    + self.FINDING_TITLE + "（重大）\n\n"
+                    "## 文书依据与局限（系统自动生成）\n\n"
+                    "- **正文条目来自哪里**：evidences + work_papers\n"
+                    "- **本次分析结论来源(source)**：未知\n- **报告门禁**：本次生成前已运行并通过\n")
+            return httpx.Response(200, text=body, headers={"content-type": "text/markdown; charset=utf-8"})
+        if path == "/api/v1/audit-events/verify":
+            self.verify_calls += 1
+            if self.verify_calls == 1:
+                return self._ok({"ok": True, "broken_at": None, "total": 3, "empty": False, "reason": None})
+            # 第二次是**篡改之后**：真链会点名（探针实测 reason=hash_mismatch、broken_at=被改那一行的 seq）。
+            # 这里刻意不再返回 ok —— 否则 j8b 永远验不到"防篡改是装饰品"那一带的形状。
+            return self._ok({"ok": False, "broken_at": 2, "total": 3, "empty": False,
+                             "reason": "hash_mismatch"})
+        if path == "/api/v1/audit-events":
+            return self._ok({"items": [{"seq": seq, "action": "login"} for seq in (3, 2, 1)],
+                             "total": 3, "offset": 0, "limit": 200})
         return httpx.Response(404, json={"code": 404, "message": f"虚拟服务不认识 {path}", "data": None})
 
 
@@ -671,10 +772,11 @@ def test_main_expectation_comes_from_the_plan_not_from_the_rows(
     名字换成 j4 不是放宽断言 —— 判据断的还是"计划过却没产出的那一项必须点名"。
 
     Task 4 把 j4/j5/j6/j6b 都接线了，同一个名字因此不再成立 → 换成 `j7_report_gate_two_states`
-    （Task 5 才接线）。**换名字不是放宽断言**：期望数 5、实发数 4、"没跑到 ['…']"、
-    "期望 4 项不许出现"这四句一条都没动，判的还是同一件事。）
+    （Task 5 才接线）。Task 5 把 J7–J9 接线之后那个名字又不再成立 → 换成 `breadth_summary`
+    （声明面里有、Task 6 才接线）。**换名字不是放宽断言**：期望数 5、实发数 4、
+    "没跑到 ['…']"、"期望 4 项不许出现"这四句一条都没动，判的还是同一件事。）
     """
-    never_wired = "j7_report_gate_two_states"
+    never_wired = "breadth_summary"
     planned = jh.planned_names(own_service=True, only=never_wired)
     assert len(planned) == 5, planned              # 声明面加项时这条要显式跟着改，不许静默
     assert never_wired in planned, planned
