@@ -426,8 +426,6 @@ class _FakeApp:
         """这一次请求是不是 j9 的六类误操作之一（按 j9 真会发出去的姿势认，不按名字猜）。"""
         path, method = request.url.path, request.method
         auth = request.headers.get("Authorization") or ""
-        if path == "/api/v1/reports/" and method == "POST":
-            return None                      # j7 的空体探测走 j7 自己的分支，不算 j9 的 case
         if (path, method) == ("/api/v1/projects/", "GET") and not auth:
             return "no-token"
         if (path, method) == ("/api/v1/projects/", "GET") and auth.endswith("not-a-real-token"):
@@ -1199,6 +1197,7 @@ _STEP_FUNCS = {
     "j3b_upload_overlong_name_rejected": "j3b_upload_overlong_name_rejected",
     "j3b_upload_illegal_type_rejected": "j3b_upload_illegal_type_rejected",
     "j7_report_gate_two_states": "j7_report_gate_two_states",
+    "j9_error_envelopes_readable": "j9_error_envelopes_readable",
 }
 
 
@@ -2289,13 +2288,19 @@ def test_the_three_bad_upload_rows_are_actually_three_separate_steps(tmp_path: P
         ("j3b_upload_zero_byte_rejected", _CONNECT_REFUSED, jh.CHECK_BLOCKED),
         ("j7_report_gate_two_states", _READ_TIMEOUT, jh.CHECK_FAIL),
         ("j7_report_gate_two_states", _CONNECT_REFUSED, jh.CHECK_BLOCKED),
+        ("j9_error_envelopes_readable", _READ_TIMEOUT, jh.CHECK_FAIL),
+        ("j9_error_envelopes_readable", _CONNECT_REFUSED, jh.CHECK_BLOCKED),
     ),
     ids=("j4 超时", "j4 连不上", "j5 超时", "j5 连不上", "j6 超时", "j6b 连不上", "j3b 超时", "j3b 连不上",
-         "j7 超时", "j7 连不上"),
+         "j7 超时", "j7 连不上", "j9 超时", "j9 连不上"),
 )
 def test_the_new_rows_keep_the_i4_verdict_table(name: str, boom: Exception, want: str) -> None:
     """I-4 的口径延伸到本轮新行：超时=FAIL（点名端点与已耗时）、连不上=BLOCKED，与调用次序无关。"""
     _seed_full_run()
+    if name == "j9_error_envelopes_readable":
+        # j9 的第一道前置就是 token（没 token 它一个请求都不发，那面另有专门用例）。
+        # 这里必须让它带着 token 走到"真发请求"那一步，否则故障注入根本没被消费。
+        jh._RUNTIME["admin_token"] = "tok-admin"
     c = _client(_FakeApp())
     jh.j5_findings_persisted(c)                        # 给 j6/j6b 一个对象（故障注入在下一个 app 上）
     row = _run_step(name, _FakeApp(boom=boom))
@@ -2862,3 +2867,133 @@ def test_j8_and_j8b_keep_the_i4_verdict_table(tmp_path: Path) -> None:
     assert [r.status for r in rows] == [jh.CHECK_BLOCKED, jh.CHECK_BLOCKED], [r.detail for r in rows]
     rows = jh.j8_chain_selftest(_client(_FakeApp(boom=_READ_TIMEOUT)))
     assert rows[0].status == jh.CHECK_FAIL and "超时" in rows[0].detail, rows[0].detail
+
+
+# ═════════════════ Task 5 修复轮 WI-1（评审 C-1）：J9 的常驻判据 ═════════════════
+#
+# 评审抓到的那件事必须写在这儿，免得下一个读者以为它一直在：`_j9_error_envelopes_readable`
+# 的 docstring 之前指着 `test_j9_shares_the_rejection_verdict_table` 说"各支各红一次"，
+# 而**全仓没有那条用例**；它又写"常驻判据把'恰好一次请求没有该头'钉住了"，而
+# `_FakeApp.error_requests` 记录了一整天、从没被断过。整族判据是这次补的，不是本来就有的。
+
+J9_LABELS = ("no-token", "bad-token", "garbage-pagination", "unknown-id", "empty-name", "oversize-name")
+
+
+def _j9_ready(**shapes: object) -> tuple[object, _FakeApp]:
+    """j9 的前置 = j1/j2 已经把 token 交下来（它自己不登录）。没有 token 那一面是另一条用例。"""
+    _seed_full_run()
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    app = _FakeApp(**shapes)
+    return _client(app), app
+
+
+def test_j9_asks_every_case_once_and_passes_on_the_measured_envelopes() -> None:
+    """今天真跑的那一行绿（`cli_t5_close3.txt`：6 类全给了真状态码）必须有一条常驻形状兜着。
+
+    断的是**六类都问了、各问一次**，不是"某一行的状态是 PASS"—— 后者用一个空转的实现也能满足。
+    """
+    client, app = _j9_ready()
+    row = jh.j9_error_envelopes_readable(client)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_PASS, blob
+    assert sorted(app.error_requests) == sorted(J9_LABELS), app.error_requests
+    assert len(app.error_requests) == len(set(app.error_requests)) == 6, app.error_requests
+
+
+def test_j9_the_no_token_case_really_carries_no_authorization_header() -> None:
+    """判据必须抓**真发出去的请求头**：docstring 承诺"带着 token 测无鉴权是自欺"，
+    而这句话在补上这一条之前只是承诺（`app.error_requests` 从没被读过）。
+    """
+    client, app = _j9_ready()
+    row = jh.j9_error_envelopes_readable(client)
+    assert row.status == jh.CHECK_PASS, _blob(row)
+    anonymous = [r for r in app.requests if "Authorization" not in r.headers]
+    assert len(anonymous) == 1, [f"{r.method} {r.url.path} headers={sorted(r.headers)}" for r in anonymous]
+    # 那唯一一次无鉴权的请求必须正是 no-token 那一类（GET /projects/），不是"顺手少带了一个头"
+    assert (anonymous[0].method, anonymous[0].url.path) == ("GET", "/api/v1/projects/")
+    assert app.error_requests[0] == "no-token", app.error_requests
+
+
+@pytest.mark.parametrize(
+    ("shape", "own_branch", "absent_branches"),
+    (
+        ("broken_500", "把一次输入错误打成", ("拒绝响应不是 JSON", "回的不是失败信封", "没有 message 文本")),
+        ("html", "拒绝响应不是 JSON", ("把一次输入错误打成", "回的不是失败信封")),
+        ("empty_message", "没有 message 文本", ("拒绝响应不是 JSON", "把一次输入错误打成")),
+        ("code_zero", "回的不是失败信封", ("没有 message 文本", "拒绝响应不是 JSON")),
+        ("leak", "回显了服务端绝对路径", ("拒绝响应不是 JSON", "把一次输入错误打成")),
+        ("wrapped", "拒绝被**包成接受**", ("坏输入被**静默接受**", "回的不是失败信封")),
+    ),
+    ids=("5xx 打成不可用", "HTML 错误页", "message 空白", "4xx 却 code=0", "回显内部路径", "拒绝包成接受"),
+)
+def test_j9_each_bad_reply_reddens_its_own_branch_and_only_that_branch(
+    shape: str, own_branch: str, absent_branches: tuple[str, ...]
+) -> None:
+    """B-4 那张共用分档表在 j9 这一侧**各支单独可摘、单独会红**（评审 C-1 补的第二颗钉子）。
+
+    `absent_branches` 是这条用例的排他面：只断"红了一次"抓不到"六支其实挤在同一句话里"，
+    于是摘掉 `empty_message` 那一支也可能被别的支顺手满足（本项目已经吃过一次
+    "拦下了被两个重叠栅栏里随便哪一个满足"的教训）。
+    """
+    client, app = _j9_ready(error_shape=shape)
+    row = jh.j9_error_envelopes_readable(client)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, (shape, blob)
+    assert own_branch in blob, (shape, blob)
+    for other in absent_branches:
+        assert other not in blob, (shape, other, blob)
+    assert sorted(app.error_requests) == sorted(J9_LABELS), app.error_requests
+
+
+def test_j9_is_blocked_and_sends_nothing_without_the_j1_token() -> None:
+    """没有 token 时**四类问不出来** → 整行 BLOCKED 且一个请求都不发。
+
+    这一条同时也是"绿得有意义"的另一半：拿 401 去冒充"422 有没有可读信封"就是说谎，
+    而说谎的形状是"发出去、读到 401、判成 PASS"。所以这里必须断 `app.requests == []`。
+    """
+    _seed_full_run()                                  # 项目有、token 没有
+    jh._RUNTIME.pop("admin_token", None)
+    app = _FakeApp()
+    row = jh.j9_error_envelopes_readable(_client(app))
+    blob = _blob(row)
+    assert row.status == jh.CHECK_BLOCKED, blob
+    assert app.requests == [], [f"{r.method} {r.url}" for r in app.requests]
+    assert "没拿到 token" in blob, blob
+    assert "F-" not in blob, blob                     # 前置缺失不许顺手报成产品缺陷
+
+
+def test_j9_the_auth_case_answered_with_404_is_named_as_wrong_attribution() -> None:
+    """鉴权失败被答成"不存在"（404）时，那一支必须单独点名归因错误 —— 它是档位表**之外**的一支。
+
+    表外那一支最容易成为"写了但从没红过"的装饰，所以这里当场把 no-token 的响应换成 404
+    （只换这一个实例的表，不改类属性，`finally` 里不需要还原全局）。
+    """
+    client, app = _j9_ready()
+    app._MEASURED_ERRORS = {**app._MEASURED_ERRORS,
+                            "no-token": (404, {"code": "not_found", "message": "资源不存在", "data": None})}
+    row = jh.j9_error_envelopes_readable(client)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, blob
+    assert "拿到 404 而不是 401/403" in blob, blob
+    assert "归因" in blob, blob
+
+
+def test_j9_leak_detection_comes_from_the_shared_helper_not_its_own_copy() -> None:
+    """B-4 的结构性证据：j9 没有另写一张表 —— 把共用表里那颗牙摘掉，j9 也跟着失能。
+
+    两面都断才算数：
+      * 未摘时 `leak` 形状必红（上一条用例已经红过一次）；
+      * 摘掉 `_leak_note`（`_rejection_verdict` 内部按模块名解析它）之后，同一个形状**变成 PASS** ——
+        这证明 j9 的红来自那张共用表，而不是来自它自己抄的一份判定。
+        反过来，若 j9 里另藏一份路径判定，摘掉共用那颗牙它仍会红，这条用例就红。
+    """
+    client, _app = _j9_ready(error_shape="leak")
+    assert jh.j9_error_envelopes_readable(client).status == jh.CHECK_FAIL
+
+    original = jh._leak_note
+    jh._leak_note = lambda text: ""                   # type: ignore[assignment]
+    try:
+        row = jh.j9_error_envelopes_readable(_client(_FakeApp(error_shape="leak")))
+        assert row.status == jh.CHECK_PASS, _blob(row)
+    finally:
+        jh._leak_note = original                      # type: ignore[assignment]

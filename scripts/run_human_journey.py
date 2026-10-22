@@ -1655,14 +1655,19 @@ def _j9_error_envelopes_readable(client: hush_client.JourneyClient) -> Check:
 
     判据复用 `_rejection_verdict` 那张分档表（控制器追加 B-4）：`>=500`、不是 JSON、
     `code == 0`、message 空白、回显内部路径 —— 各说各的判词，各支单独可摘、单独会红。
-    这一族今天**全绿**（探针实测），而它绿得有意义的前提是判表有牙：`error_shape` 的六种坏形状
-    在常驻用例里各红一次（`test_j9_shares_the_rejection_verdict_table`）。
+    这一族今天**全绿**（探针实测），而它绿得有意义的前提是判表有牙：
+    `test_j9_each_bad_reply_reddens_its_own_branch_and_only_that_branch` 把六种坏形状各喂一次，
+    每支只认自己那句判词（其余档位的判词必须不出现 —— 否则摘掉一支会被别支顺手满足）。
+    本轮修复前的申报（评审 C-1）：**这一组判据是补出来的，原来没有。** 这一族的 docstring
+    之前指着一条全仓不存在的用例、还写"常驻判据把'恰好一次请求没有该头'钉住了"，
+    而 `_FakeApp.error_requests` 记了一整天从没被读过 —— 那是文案比代码大，不是代码在守规矩。
 
     两条姿势上的硬规矩：
       * `no-token` 那一支**不带** `Authorization` 头（带着 token 去测"没鉴权会怎样"是自欺 ——
-        常驻判据把"恰好一次请求没有该头"钉住了）；
+        现在由 `test_j9_the_no_token_case_really_carries_no_authorization_header` 抓真请求头钉住）；
       * 缺 admin token 时**四类问不出来**（bad-token/no-token 仍然可问，但拿 401 去冒充
-        "422 有没有可读信封"就是说谎）→ 整行 BLOCKED，不发任何请求。
+        "422 有没有可读信封"就是说谎）→ 整行 BLOCKED，不发任何请求
+        （`test_j9_is_blocked_and_sends_nothing_without_the_j1_token`）。
     """
     name = "j9_error_envelopes_readable"
     tok = _RUNTIME.get("admin_token")
