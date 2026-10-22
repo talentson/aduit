@@ -10,10 +10,11 @@
   * 期望项从**输入**派生（本轮模式 + 打算跑哪些步骤），**不许**从已产出的行回填 —— 否则少产出
     一行时台账会自报"完整"（R37/WI2 与终审 C-1 两次都是这个病）。
 
-本文件当前是 Task 2 的骨架：`Check`/台账/退出码/CLI/`--serve-only`/`--json`/`--base-url` 加
-"起服务 → 拆场"这条最小闭环。`run_journey()`（J1–J9）与 `run_breadth()`（全域三查）在
-Task 3–6 填实，接线点就是 `planned_names()` 期望集与 `main()` 里那句注释 —— 骨架阶段的运行
-**不产出**任何旅程行，因此也不声称跑过旅程（要跑会由台账按期望集补"本轮没跑到"并判红）。
+本文件当前是 Task 3 的形状：`Check`/台账/退出码/CLI/`--serve-only`/`--json`/`--base-url` +
+"起服务 → 跑主旅程 J1–J3 → 拆场"这条闭环。`run_breadth()`（全域三查）仍在 Task 6 接线。
+J1–J3 的步骤表是 `JOURNEY_STEPS`：**期望集**由 `main()` 把 `planned_steps()` 的结果喂给
+`planned_names(only=…)`（从输入派生），**产出集**由 `run_journey()` 逐个调用同一张表 ——
+同源、两处各写一次：摘掉任何一处，台账都会在"没跑到/未登记"上点名，而不是安静地少一行。
 
 三条来自 Task 1 评审的下游约束（不是建议，是本文件的判据，见 tests/test_hush_executor.py）：
   * R-H6 `remove_scratch_dir` 不幂等 → 全文件只允许一个调用点，就在 `_teardown_checks()` 里；
@@ -23,6 +24,10 @@ Task 3–6 填实，接线点就是 `planned_names()` 期望集与 `main()` 里�
   * I-6 `worktree_snapshot` 只看得见 tracked/未跟踪面，gitignored 的写动作一律看不见 →
     "没把仓库弄脏"由**两面**证据各判一次：git 新增行 + 原件库家族指纹漂移（与 conftest 的
     N71 整轮守卫同源）。scratch 一律落 `.superpowers/tmp/`，往仓库 `data/` 写东西会让全量套件变红。
+
+第三条硬线是 Task 2 复审 N-2 的结转（Task 3 落地）：BLOCKED 的 `boot_server` 行内联日志尾部时，
+脱敏表**不止**本轮口令 —— `ServerHandle.ephemeral_secrets` 带着 `spawn_server` 注进孩子的
+一次性 `SECRET_KEY`，父进程因此看得见它，也就抹得掉它。
 """
 from __future__ import annotations
 
@@ -31,10 +36,12 @@ import json
 import os
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hush_client  # noqa: E402  （scripts/ 不是包；与 hush_server 同一姿势）
 import hush_server  # noqa: E402  （scripts/ 不是包；与 tests/test_scripts_importable.py 同一姿势）
 
 CHECK_PASS, CHECK_FAIL, CHECK_BLOCKED = "PASS", "FAIL", "BLOCKED"
@@ -73,14 +80,19 @@ DECLARED_CHECKS: tuple[str, ...] = tuple(dict.fromkeys(JOURNEY_CHECKS + TEARDOWN
 #: 预算是**显示用**的对照，不是判据：本文件里没有任何一处因超时而判红。看门狗要等 Task 6
 #: 的 breadth 与 `main()` 的计时分支一起落地（届时这条也得跟着变成"改坏必红"的判据）。
 #: 复审 N-3 就是盯这个：与其留一句"总预算 30 分钟"让人以为是量过的数，不如在文案里写明白没量。
-#: 只剩 `total` 一个键有消费者（`_emit` 那句对照）；`journey`/`breadth` 是零消费者的死数据，
-#: 等 Task 6 真按它们判红时再随看门狗一起加回来。
-TIMEBOX = {"total": 30 * 60.0}
+#: Task 3 起 `journey` 有了**第一个消费者**（`run_journey()` 在步骤之间查它，超了就停下把剩下的
+#: 步骤记 BLOCKED）；它仍然**不是**看门狗 —— 杀不掉卡死的单步（那件事按计划留给 Task 6），
+#: 本文件也没有任何一处"用时超过预算就判红"。`breadth` 仍然是零消费者的死数据。
+TIMEBOX = {"total": 30 * 60.0, "journey": 6 * 60.0}
 #: `teardown_clean` 的边界提示（R-H7）：结论只覆盖它拿到的那个 child，不覆盖进程树。
 R_H7_HINT = (
     "这一行只断 `shutdown()` 拿到的那个直接 child；两层进程与进程树收割的边界见 "
     "scripts/hush_server.py 模块 docstring（R-H7）—— 树收割是 Task 7/8 的前置，不是这里的保证。"
 )
+#: j3 的**对照组** id：一个刻意不存在的项目。真人永远不会去 GET 这种 id，
+#: 但"文档挂到了这个项目上"这句话，只有它在对照组里**读不回**时才成立。
+_BOGUS_PROJECT_ID = "hush-nonexistent-project"
+
 
 #: 运行期上下文（句柄、base_url、口令）。只在本进程内存里活；口令**绝不**进输出/日志/JSON。
 _RUNTIME: dict[str, object] = {}
@@ -170,6 +182,17 @@ def original_db_anchor_check() -> Check | None:
     return None
 
 
+def _boot_scrub_secrets(password: str, handle: hush_server.ServerHandle | None) -> tuple[str, ...]:
+    """N-2：BLOCKED 行的脱敏表 = 本轮口令 **+ 注进孩子的那一次性 `SECRET_KEY`**。
+
+    Task 2 时父进程只知道自己那个口令，孩子的一次性密钥生成在 `build_server_env` 内部、拿不回来，
+    于是内联日志尾部对密钥是**裸奔**的。现在 `ServerHandle.ephemeral_secrets` 把它带回来。
+    去重 + 保序（`dict.fromkeys`）：同一个值出现两次只该算一次命中，否则 `masked` 会把读者引偏。
+    """
+    extra: tuple[str, ...] = handle.ephemeral_secrets if handle is not None else ()
+    return tuple(dict.fromkeys((password, *extra)))
+
+
 def boot_checks(*, port: int, scratch: Path, admin_password: str | None = None) -> list[Check]:
     """起服务这一步自己也要进台账：起不来 = BLOCKED（不是 FAIL，不是绿灯）。
 
@@ -180,6 +203,7 @@ def boot_checks(*, port: int, scratch: Path, admin_password: str | None = None) 
     if anchored is not None:
         return [anchored]
     password = session_admin_password(admin_password)
+    handle: hush_server.ServerHandle | None = None
     try:
         db = hush_server.make_scratch_db(scratch)
         handle = hush_server.spawn_server(
@@ -191,13 +215,13 @@ def boot_checks(*, port: int, scratch: Path, admin_password: str | None = None) 
     except hush_server.ServerLifecycleError as exc:
         hints = ["先手跑同样命令看日志；HUSH 不许把环境问题记成产品缺陷"]
         log_path = scratch / "server.log"
-        tail, masked = _log_tail(log_path, (password,))
+        tail, masked = _log_tail(log_path, _boot_scrub_secrets(password, handle))
         if tail:
             hints.insert(
                 0,
                 f"{log_path.name} 尾部已内联留证（上限 {LOG_TAIL_LINES} 行；scratch 连同日志会被拆场删掉，"
                 f"路径留着也读不回来）"
-                + (f"，命中口令 {masked} 处、已脱敏" if masked else "，未发现口令")
+                + (f"，命中口令/密钥 {masked} 处、已脱敏" if masked else "，未发现口令/密钥")
                 + f"：{tail}",
             )
         else:
@@ -283,8 +307,323 @@ def exit_code(checks: list[Check]) -> int:
 # 那个类在 Task 3 才出生，而本文件不是包 —— ruff 的 UP037 要求去掉引号、去掉引号后 F821
 # 立刻报"未定义名"，两条规则合力让前向引用在这台门禁上无法表达。名字与 arity 一字未改，
 # Task 3 落地 JourneyClient 后把注解换上即可（运行期不求值，不影响任何判据）。
-def run_journey(client: object, *, tamper_hook: object = None) -> list[Check]:  # Task 3–5 填实
-    raise NotImplementedError("主旅程 J1–J9 在 Task 3–5 接线；本任务不产出任何旅程行")
+# ↓ Task 3 落地：注解已换成 `hush_client.JourneyClient`，`tamper_hook` 仍留给 Task 5 的 j8b。
+
+
+def _creds(overrides: tuple[str, str, str, str] | None = None) -> tuple[str, str, str, str]:
+    """admin 口令取自 `_RUNTIME["admin_password"]`（R-H1：父进程内存，绝不落文件/日志）；
+    auditor 是 bootstrap 的演示账号，口令是源码字面量 `Auditor@2026!`
+    （`app/scripts/bootstrap.py:101`）—— 这条本身是发现，登记为 **F-3**。
+
+    `overrides` 给常驻回归注入四元组（真实运行时恒为 None）：**任何**分支都不许把口令
+    拼进返回值之外的地方，j1 的结论文本也因此只可能含用户名。
+    """
+    if overrides is not None:
+        return overrides
+    admin_user = os.environ.get("DEFAULT_ADMIN_USERNAME", "admin")
+    return admin_user, str(_RUNTIME.get("admin_password") or ""), "auditor", AUDITOR_DEMO_PASSWORD
+
+
+def _http_outcome(name: str, exc: BaseException) -> Check:
+    """把 HTTP 层抛出的异常收成语义行 —— 两种红**必须**分得开。
+
+      * `TransportError`（连不上/超时）→ BLOCKED：这是**前置缺失**，不是产品缺陷（Task 1 评审 M-2）；
+      * 其它 `AssertionError`（含 `EnvelopeError`：HTTP 200 而 `code != 0`、响应不是 JSON、
+        登录没给 token）→ FAIL：服务答了话，答的东西不成形，那是产品的病。
+
+    为什么每个 `j*` 自己包一层而不是全靠 `_run_journey_phase` 的崩溃兜底：兜底那行是
+    "执行器自己炸了"，它会把**产品**的响应缺陷写成**执行器**的事故，还会顺手停掉后面所有步骤
+    （常驻回归 `test_j2_treats_a_200_business_failure_as_fail_not_blocked` 抓的就是这个，
+    它是先红后修的：第一版 j2 直接把 `EnvelopeError` 冒了出去）。
+    """
+    if isinstance(exc, hush_client.TransportError):
+        return Check(name, CHECK_BLOCKED, f"服务不应答：{exc}",
+                     hints=["连不上/超时是前置缺失，不是产品缺陷；先确认服务真的在跑（boot_server 那一行）"])
+    return Check(name, CHECK_FAIL, f"响应读不成成功信封：{exc}")
+
+
+def j1_login_two_roles(client: hush_client.JourneyClient,
+                        creds: tuple[str, str, str, str] | None = None) -> Check:
+    """J1（spec §5）：两个身份都能登录，且 `/auth/me` 读回的角色与登录身份一致。
+
+    "两个角色"必须是**两个人**：admin 与 auditor 是两个不同的 user id，j1 因此也断言 id 不同
+    —— 同一份 token 换个人名读回是 F-8 级的病（本轮实测成立，见报告）。
+    """
+    try:
+        return _j1_login_two_roles(client, creds)
+    except AssertionError as exc:
+        return _http_outcome("j1_login_two_roles", exc)
+
+
+def _j1_login_two_roles(client: hush_client.JourneyClient,
+                        creds: tuple[str, str, str, str] | None) -> Check:
+    admin_user, admin_pw, aud_user, aud_pw = _creds(creds)
+    if not admin_pw:
+        return Check("j1_login_two_roles", CHECK_BLOCKED, "没拿到 admin 口令（HUSH_ADMIN_PASSWORD 未注入）",
+                     hints=["HUSH 只经环境变量给口令，绝不写文件"])
+    names = {"admin": admin_user, "auditor": aud_user}
+    passwords = {admin_user: admin_pw, aud_user: aud_pw}
+    tokens: dict[str, str] = {}
+    try:
+        for label in ("admin", "auditor"):
+            tokens[label] = client.login(names[label], passwords[names[label]])
+    except hush_client.TransportError as exc:
+        return Check("j1_login_two_roles", CHECK_BLOCKED, f"服务不应答：{exc}",
+                     hints=["连不上是**前置缺失**，不是产品缺陷（Task 1 评审 M-2 的口径）"])
+    except AssertionError as exc:
+        # 异常文本来自 hush_client.login()，它的消息里只有 HTTP 状态与响应体，没有口令。
+        return Check("j1_login_two_roles", CHECK_FAIL, f"登录失败：{exc}",
+                     command=f"POST {client.base_url}/api/v1/auth/login",
+                     hints=["口令只从进程环境来（R-H1）。真人今天登不进去的那条根因是 F-1（N62）："
+                            "非生产每次构造 Settings 都重新随机并覆写 data/.generated_admin_password"])
+    ids: dict[str, str] = {}
+    for label, tok in tokens.items():
+        try:
+            me = client.unwrap(client.get("/api/v1/auth/me", token=tok))
+        except (AssertionError, hush_client.EnvelopeError) as exc:
+            return Check("j1_login_two_roles", CHECK_FAIL, f"{label} 的 /me 读不回来：{exc}",
+                         command=f"GET {client.base_url}/api/v1/auth/me")
+        if me.get("role") != label:
+            return Check("j1_login_two_roles", CHECK_FAIL,
+                         f"{label} 的 /me 角色是 {me.get('role')!r}（登录拿到了 token 却读回别人的角色）")
+        ids[label] = str(me.get("id") or "")
+        _RUNTIME[f"{label}_token"] = tok
+    if len(set(ids.values())) != 2 or not all(ids.values()):
+        return Check("j1_login_two_roles", CHECK_FAIL, f"两个身份的 user id 不是两个人：{ids}")
+    return Check("j1_login_two_roles", CHECK_PASS,
+                 f"两个身份都登录并读回角色：{admin_user}(admin) / {aud_user}(auditor)，id 分属两人")
+
+
+def j2_project_write_then_read(client: hush_client.JourneyClient) -> Check:
+    """J2（spec §5）：建项目 → 列表与详情都读得回来。写了读不回 = 这一步红。"""
+    try:
+        return _j2_project_write_then_read(client)
+    except AssertionError as exc:
+        return _http_outcome("j2_project_write_then_read", exc)
+
+
+def _j2_project_write_then_read(client: hush_client.JourneyClient) -> Check:
+    tok = _RUNTIME.get("admin_token")
+    if not tok:
+        return Check("j2_project_write_then_read", CHECK_BLOCKED, "j1 没拿到 token")
+    name = f"HUSH 主旅程 {time.strftime('%m%d-%H%M%S')}"
+    body = {"name": name, "description": "HUSH 自动建的一次性项目，跑完即弃",
+            "audit_object": "HUSH 目标单位", "audit_period": "2026-01-01~2026-12-31",
+            "auto_scaffold": True}
+    try:
+        resp = client.post("/api/v1/projects/", token=tok, json_body=body)
+    except hush_client.TransportError as exc:
+        return Check("j2_project_write_then_read", CHECK_BLOCKED, f"服务不应答：{exc}")
+    if resp.status_code not in (200, 201):
+        return Check("j2_project_write_then_read", CHECK_FAIL, f"建项目 HTTP {resp.status_code}: {resp.text[:200]}",
+                     command=f"POST {client.base_url}/api/v1/projects/")
+    created = client.unwrap(resp)
+    pid = created.get("id") or (created.get("value") or {}).get("id")
+    if not pid:
+        return Check("j2_project_write_then_read", CHECK_FAIL, f"建项目返回里没有 id：{sorted(created)[:10]}")
+    try:
+        # 偏离申报 D-T3-2：brief 写的是 `limit=50`，而 `GET /api/v1/projects/` 的真参数是
+        # `page`/`page_size`（app/api/audit.py:390-404）—— 传 limit 会被 FastAPI **静默丢掉**，
+        # 于是"读回"只看默认 20 条，副本库一旦攒出更多项目，这一步会红在分页上而不是红在行为上。
+        listed = client.unwrap(client.get("/api/v1/projects/", token=tok, page_size=50))
+    except (AssertionError, hush_client.EnvelopeError) as exc:
+        return Check("j2_project_write_then_read", CHECK_FAIL, f"项目列表读不回来：{exc}",
+                     command=f"GET {client.base_url}/api/v1/projects/?page_size=50")
+    rows = (listed.get("items") if isinstance(listed, dict) else listed) or []
+    hit = [r for r in rows if isinstance(r, dict) and r.get("id") == pid]
+    if not hit:
+        return Check("j2_project_write_then_read", CHECK_FAIL,
+                     f"POST 建出来了但列表里读不到（写后读不一致）：id={pid}",
+                     command=f"GET {client.base_url}/api/v1/projects/?page_size=50")
+    try:
+        detail = client.unwrap(client.get(f"/api/v1/projects/{pid}", token=tok))
+    except (AssertionError, hush_client.EnvelopeError) as exc:
+        return Check("j2_project_write_then_read", CHECK_FAIL, f"列表有它但详情读不回来：{exc}",
+                     command=f"GET {client.base_url}/api/v1/projects/{pid}")
+    if detail.get("name") != name:
+        return Check("j2_project_write_then_read", CHECK_FAIL,
+                     f"详情读回的名字是 {detail.get('name')!r}，不是写进去的 {name!r}")
+    _RUNTIME["project_id"] = pid
+    scaffolded = detail.get("audit_type")
+    return Check("j2_project_write_then_read", CHECK_PASS,
+                 f"建项目并读回（列表+详情一致），id={str(pid)[:8]}…，自动识别类型={scaffolded!r}")
+
+
+def j3_upload_and_attach(client: hush_client.JourneyClient) -> Check:
+    """J3（spec §5）：上传证据文档**并关联到项目**，再从项目侧读回。
+
+    真人怎么点（抄前端，不是抄接口表）：`frontend/src/stores/documents.ts:85-95` 在上传时
+    把 `project_id` 塞进 FormData，列表侧再用 `d.project_id === pid` 过滤（同文件 :75）。
+    所以这一步断的是**关联**这件事，不是"上传返回 200"：
+      1. `POST /documents/upload`（带 project_id 表单字段，与 UI 完全一致）；
+      2. `GET /documents/project/{pid}` 里必须看得见这份文档；
+      3. **对照组**：`GET /documents/project/<一个不存在的项目 id>` 里必须**看不见**它
+         —— 看不见才叫"挂在这个项目上"，看得见就是"所有项目共享同一堆文件"；
+      4. `GET /documents/` 列表里这一条的 `project_id` 必须是我们写进去的那个。
+    """
+    try:
+        return _j3_upload_and_attach(client)
+    except AssertionError as exc:
+        return _http_outcome("j3_upload_and_attach", exc)
+
+
+def _j3_upload_and_attach(client: hush_client.JourneyClient) -> Check:
+    tok = _RUNTIME.get("admin_token")
+    pid = _RUNTIME.get("project_id")
+    if not tok:
+        return Check("j3_upload_and_attach", CHECK_BLOCKED, "j1 没拿到 token")
+    if not pid:
+        return Check("j3_upload_and_attach", CHECK_BLOCKED, "j2 没产出 project_id")
+    content = ("被审计单位 2026 年差旅费报销明细（HUSH 一次性样本）\n"
+               "张某 2026-03-02 火车票 1,200.00 元，事由：暂付工程款\n"
+               "李某 2026-04-18 加油发票 3,600.00 元，连号三份\n").encode()
+    files = {"file": ("hush-sample.txt", content, "text/plain")}
+    try:
+        # 偏离申报 D-T3-3：brief 的 j3 只上传、不关联，而名字与 spec §5 都写着 "and_attach"。
+        # 这里按前端的真实姿势把 project_id 一起发出去 —— 不带它就测不到 F-4/F-5/F-6。
+        resp = client.post("/api/v1/documents/upload", token=tok, files=files,
+                           data={"project_id": str(pid)})
+    except hush_client.TransportError as exc:
+        return Check("j3_upload_and_attach", CHECK_BLOCKED, f"服务不应答：{exc}")
+    if resp.status_code not in (200, 201):
+        return Check("j3_upload_and_attach", CHECK_FAIL, f"上传 HTTP {resp.status_code}: {resp.text[:200]}",
+                     command=f"POST {client.base_url}/api/v1/documents/upload (multipart, text/plain)",
+                     hints=["扩展名白名单在 app/api/document.py:46 ALLOWED_DOCUMENT_EXTENSIONS；"
+                            "实测（本轮）`.txt` **在**白名单里，所以真人第一份 .txt 材料不会因白名单被挡 —— "
+                            "brief 预登记的 F-4 假设不成立，已按实测撤回"])
+    info = client.unwrap(resp)
+    doc_id = info.get("id") or (info.get("value") or {}).get("id")
+    if not doc_id:
+        return Check("j3_upload_and_attach", CHECK_FAIL, f"上传响应里没有文档 id：{sorted(info)[:10]}")
+    _RUNTIME["document_id"] = doc_id
+    file_path = str(info.get("file_path") or "")
+
+    def _items(path: str) -> tuple[list[dict], str]:
+        """(这一页的行, 读不回来时的成因)。空列表 + 空成因 = 真的读到了"这里没有东西"。"""
+        try:
+            data = client.unwrap(client.get(path, token=tok))
+        except (AssertionError, hush_client.EnvelopeError) as exc:
+            return [], f"{type(exc).__name__}: {exc}"
+        rows = (data.get("items") if isinstance(data, dict) else data) or []
+        return [r for r in rows if isinstance(r, dict)], ""
+
+    problems: list[str] = []
+    project_items, err = _items(f"/api/v1/documents/project/{pid}")
+    if err:
+        return Check("j3_upload_and_attach", CHECK_FAIL, f"项目文档列表读不回来：{err}",
+                     command=f"GET {client.base_url}/api/v1/documents/project/{pid}")
+    if not any(r.get("id") == doc_id for r in project_items):
+        problems.append(f"上传成功但 `GET /documents/project/{str(pid)[:8]}…` 里看不见它（写后读不一致）")
+    # 对照组：**不存在**的项目 id 也看得见同一份文件 → "关联"没有真的发生
+    control_items, ctrl_err = _items(f"/api/v1/documents/project/{_BOGUS_PROJECT_ID}")
+    if ctrl_err:
+        problems.append(f"对照组（{_BOGUS_PROJECT_ID}）读不回来：{ctrl_err}")
+    elif any(r.get("id") == doc_id for r in control_items):
+        problems.append(f"F-6：同一份文档在**不存在的项目** id（{_BOGUS_PROJECT_ID}）下也看得见 → "
+                        "项目隔离是假的（app/api/document.py:1172-1177 把整个 upload_dir 列为兜底搜索目录）")
+    # 列表端点里这一条的项目归属 —— 前端正是按这个字段过滤的
+    pool_items, pool_err = _items("/api/v1/documents/?page_size=100")
+    if pool_err:
+        problems.append(f"文档列表读不回来：{pool_err}")
+    else:
+        mine = [r for r in pool_items if r.get("id") == doc_id]
+        if not mine:
+            problems.append("F-5：`GET /documents/` 的列表里找不到这份文档"
+                            "（app/api/document.py:646 只扫 upload_dir 顶层，落进子目录的文件在列表里不存在）")
+        elif str(mine[0].get("project_id") or "") != str(pid):
+            problems.append(f"F-5：列表里这一条的 project_id={mine[0].get('project_id')!r}，不是写进去的 {pid!r}"
+                            "（app/api/document.py:701 把它硬编码成空串，而 frontend/src/stores/documents.ts:75"
+                            " 正是按这个字段过滤 → 真人在项目页刷新就看不见自己刚上传的文件）")
+    if problems:
+        return Check("j3_upload_and_attach", CHECK_FAIL,
+                     f"上传成功 id={str(doc_id)[:8]}…（副本库，跑完即弃），但**关联**这一半不成立："
+                     + "；".join(problems),
+                     command=f"POST {client.base_url}/api/v1/documents/upload + "
+                             f"GET {client.base_url}/api/v1/documents/project/{pid}",
+                     hints=["F-4：`POST /documents/upload` 根本没有 project_id 形参"
+                            "（app/api/document.py:226-231 只收 file），前端 documents.ts:94 发的表单字段被丢掉，"
+                            "文件因此永远进不了 project_{id}/ 目录（而 j2 的 auto_scaffold 已经把该目录建好了）",
+                            "修它 = 同时改产品行为（上传归属 + 列表过滤 + 兜底扫描三处），已超本任务预算 → 只登记不修",
+                            f"落盘路径实测：{file_path or '(响应里没有 file_path)'}"])
+    _RUNTIME["document_project_path"] = file_path
+    return Check("j3_upload_and_attach", CHECK_PASS,
+                 f"上传并挂到项目上：id={str(doc_id)[:8]}…，项目目录读得回、对照组读不回、"
+                 f"列表里 project_id 一致")
+
+
+#: 演示账号口令是**源码字面量**（F-3 的证据；只在这里出现一次，绝不进任何输出/日志）。
+AUDITOR_DEMO_PASSWORD = "Auditor@2026!"
+
+#: 本轮（Task 3）**真的接线**的旅程步骤：期望集（`main()` 喂给 `planned_names(only=…)`）
+#: 与产出集（`run_journey()` 逐个调用）都从这张表来，但两处各写一次 —— 摘掉任何一处都会
+#: 让台账在"没跑到/未登记"上点名（Task 2 复审 N-7/N-8 的口径）。Task 4/5 往这里加 j4…j9。
+JOURNEY_STEPS: tuple[tuple[str, Callable[[hush_client.JourneyClient], Check]], ...] = (
+    ("j1_login_two_roles", j1_login_two_roles),
+    ("j2_project_write_then_read", j2_project_write_then_read),
+    ("j3_upload_and_attach", j3_upload_and_attach),
+)
+
+
+def _client_for(base_url: str) -> hush_client.JourneyClient:
+    """JourneyClient 的**唯一**创建点。
+
+    常驻回归用 `transport=httpx.MockTransport(...)` 在这里换掉套接字（不是把整个客户端换成桩），
+    所以 j1–j3 里"发什么请求、怎么解信封"这段真码在测试里也是真跑的。
+    """
+    return hush_client.JourneyClient(base_url)
+
+
+def planned_steps(only: str) -> tuple[str, ...]:
+    """本轮输入打算**跑**哪些已接线的步骤（`--only` 是过滤器，不是追加器）。"""
+    wanted = {part.strip() for part in only.split(",") if part.strip()}
+    if not wanted:
+        return tuple(name for name, _ in JOURNEY_STEPS)
+    return tuple(name for name, _ in JOURNEY_STEPS if name in wanted)
+
+
+def expectation_input(only: str, *, serve_only: bool) -> str:
+    """把本轮**输入**折成 `planned_names(only=…)` 那一个参数（期望集唯一的喂法）。
+
+    三段都在里面，缺一就说谎：
+      * `planned_steps(only)` —— 已接线且被 `--only` 选中的步骤；`--serve-only` 时**整段为空**：
+        那条路上使用者是 Playwright，HUSH 只把服务留着、自己一步都不跑，所以连"打算跑"都不许声明；
+      * `only` 里写了的**原始**名字 —— 含没登记过的拼写。它们照收（`--serve-only` 时同样不收，
+        因为那条路连 `--only` 都不适用），于是"拼错的步骤名"以"没跑到"点名而不是静默消失；
+      * 去重保序（`dict.fromkeys`），否则 `--only j1,j1` 会喂出两个 j1。
+    """
+    if serve_only:
+        return ""
+    requested = tuple(part.strip() for part in only.split(",") if part.strip())
+    return ",".join(dict.fromkeys(planned_steps(only) + requested))
+
+
+def run_journey(client: hush_client.JourneyClient, *, tamper_hook: object = None,
+                steps: tuple[str, ...] | None = None, budget_s: float | None = None) -> list[Check]:
+    """按序跑 `steps`（默认 = 全部已接线步骤）；**超预算就停**（spec §5：主旅程 ≤ 6 分钟）。
+
+    这里的"停"是**步骤之间**的闸门：单步里挂死的 HTTP 调用由 `JourneyClient` 的 30s 超时兜着，
+    真正的看门狗（能把卡死的那一步杀掉）仍按计划留在 Task 6，本文件没有任何一处按时间判红。
+    剩下没跑的步骤**照样产出行**（BLOCKED 并写明预算耗尽），否则台账会以"没跑到"点名 ——
+    那是对的，但成因必须有名有姓，不能让人去猜是执行器漏了还是产品坏了。
+    `steps`/`budget_s` 两个关键字参数是偏离申报 D-T3-5（brief 原文只有 `tamper_hook`）：
+    期望集与产出集要靠**同一个** `planned_steps()` 结果对上，而预算要能在常驻回归里被钉住。
+    `tamper_hook` 是 Task 5 的 j8b 接线位，本轮不消费。
+    """
+    chosen = planned_steps("") if steps is None else tuple(steps)
+    by_name = dict(JOURNEY_STEPS)
+    out: list[Check] = []
+    started = time.monotonic()
+    budget = TIMEBOX["journey"] if budget_s is None else budget_s
+    for index, name in enumerate(chosen):
+        elapsed = time.monotonic() - started
+        if elapsed > budget:
+            for skipped in chosen[index:]:
+                out.append(Check(skipped, CHECK_BLOCKED,
+                                 f"主旅程预算 {budget:.0f}s 在第 {index + 1} 步前耗尽（已用 {elapsed:.1f}s），本步未跑",
+                                 hints=["这一步没跑 ≠ 这一步通过；预算是 spec §5 的数，不是这里量出来的"]))
+            break
+        out.append(by_name[name](client))
+    return out
 
 
 def run_breadth(client: object) -> list[Check]:  # Task 6 填实
@@ -412,7 +751,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--base-url", default=None, help="连一个**已经在跑**的服务（不自己起，便于复现）")
     parser.add_argument("--json", action="store_true", help="输出机器可读结果（不含任何口令）")
     parser.add_argument("--only", default="",
-                        help="只跑这些步骤名，逗号分隔（调试用；Task 3–6 接线前它只会得到“本轮没跑到”）")
+                        help="只跑这些步骤名，逗号分隔（调试用；过滤的是**已接线**的步骤，"
+                             "写了没接线的名字会得到台账一句「没跑到」）")
     return parser
 
 
@@ -455,6 +795,30 @@ def _serve_only(*, args: argparse.Namespace, scratch: Path | None) -> bool:
         port_file.write_text(handle.base_url, encoding="utf-8", newline="\n")
     _wait_for_stdin_close()
     return True
+
+
+def _run_journey_phase(steps: tuple[str, ...], *, skip: bool) -> list[Check]:
+    """有可连的服务就跑旅程，没有就**一行都不产**（台账会按期望集补"没跑到"并判红）。
+
+    `skip` = `--serve-only`：那条路上 Playwright 才是使用者，HUSH 替它把服务留着、自己不动它
+    （stdout 契约也只有"ready 行 + 拆场结论行"两行，见 `_serve_only` 的 docstring）。
+
+    执行器自己在这里炸掉时绝不许把整本台账一起带走（R-H5 的那个形状）：产**一行故意没登记过**的
+    响亮行，于是台账同时以"未登记"与"没跑到"两处点名它 —— 崩溃不会变成一个安静的 0。
+    """
+    base_url = _RUNTIME.get("base_url")
+    if skip or not base_url or not steps:
+        return []
+    client = _client_for(str(base_url))
+    try:
+        return run_journey(client, steps=steps)
+    except Exception as exc:  # noqa: BLE001 - 这里要的就是"什么都不放过"
+        return [Check("journey_crashed(执行器自己炸了)", CHECK_FAIL,
+                      f"{type(exc).__name__}: {exc}",
+                      hints=["这一行**故意**不在声明面里：执行器炸了必须让台账红两次（未登记 + 少产出），"
+                             "而不是留一个没人解释的空档。剧本里每一步自己就该把异常收成语义行。"])]
+    finally:
+        client.close()
 
 
 def _emit_serve_only_verdict(checks: list[Check]) -> int:
@@ -523,7 +887,15 @@ def main(argv: list[str] | None = None) -> int:
 
     started = time.monotonic()
     own_service = args.base_url is None
-    expected = planned_names(own_service=own_service, only=args.only)
+    # 期望集与产出集**同源两处写**（Task 2 复审 N-7/N-8）：`expectation_input()` 从本轮**输入**
+    # （`--only` + `--serve-only`）算出打算跑哪些步骤并喂给 `planned_names()`；下面
+    # `_run_journey_phase()` 只可能产出同一张表（`planned_steps()`）选中的那些行。
+    # 两处任何一处被改成"看已产出的行"，`test_no_argv_shape_may_absorb_an_undeclared_row` 就会红。
+    steps = planned_steps(args.only)
+    expected = planned_names(
+        own_service=own_service,
+        only=expectation_input(args.only, serve_only=args.serve_only),
+    )
     before = snapshot_repo_evidence() if own_service else None
     checks: list[Check] = []
     teardown: list[Check] = []
@@ -546,8 +918,10 @@ def main(argv: list[str] | None = None) -> int:
             base_url = str(args.base_url).rstrip("/")
             _RUNTIME["base_url"] = base_url
             checks.append(reuse_base_url_check(base_url))
-        # Task 3–6 从这里接线：client = JourneyClient(_RUNTIME["base_url"], ...) → run_journey/run_breadth，
-        # 并把步骤名同时喂给上面的 planned_names()（期望集与产出集必须同源不同笔）。
+        # Task 3 接线处：`JourneyClient(_RUNTIME["base_url"])` → `run_journey()`（J1–J3）。
+        # 服务没起来 → `_RUNTIME` 里没有 base_url → 一行旅程都不产，由台账按期望集补"没跑到"（R-H3）。
+        # `run_breadth()`（全域三查）仍是 Task 6 的活，它产的名字要另外并进 `planned_names(breadth_ran=…)`。
+        checks.extend(_run_journey_phase(steps, skip=args.serve_only))
         served = _serve_only(args=args, scratch=scratch)
     finally:
         # R-H3：声明过的项必须有人产出（缺的由 assemble_ledger 补 BLOCKED 行）；

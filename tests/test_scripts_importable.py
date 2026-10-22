@@ -47,6 +47,8 @@ SCRIPTS_DIR = REPO_ROOT / "scripts"
 #   verify_backup.py         —— 备份可验证性的唯一判据（Phase 3 Task 6 / N22，OPERATIONS §11 记录的运维入口）
 #   hush_server.py           —— HUSH 服务生命周期（计划 Task 1）：被 scripts/run_human_journey.py 与
 #                              frontend/e2e/global-setup.ts 同一份复用，模块层只有常量与函数定义
+#   hush_client.py           —— HUSH 的 HTTP 客户端（计划 Task 3）：被 run_human_journey.py 唯一消费；
+#                              `httpx.Client(...)` 在 `__init__` 里，模块层只有 import 与类定义
 #   run_human_journey.py     —— HUSH 旅程执行器（计划 Task 2）：被 `python -X utf8 scripts/…` 与
 #                              Playwright globalSetup（--serve-only）跑；模块层同样只有
 #                              sys.path.insert + 常量 + Check 定义，起服务/发 HTTP 全在函数体内
@@ -58,12 +60,28 @@ IN_SERVICE_SCRIPTS = [
     "verify_audit_chain.py",
     "verify_backup.py",
     "hush_server.py",
+    "hush_client.py",
     "run_human_journey.py",
 ]
 
-# R35-4：清单本身不许静默缩水。以前"少一项"不会让任何测试变红 ——
-# 而这条判据的全部价值就在于"每一项都有人跑"。加项也走红同一条断言，逼人来这里改注释。
-EXPECTED_IN_SERVICE_SCRIPTS = frozenset(IN_SERVICE_SCRIPTS)
+#: F-8（HUSH Task 3 发现的空心判据，本轮修）：这一份必须是**手抄的字面量**。
+#: 它原来写作 `frozenset(IN_SERVICE_SCRIPTS)` —— 从被测对象自己推出来，于是那条
+#: "清单不许静默缩水"的断言是恒等式：把 `hush_server.py` 从上面那份清单里删掉，
+#: 全文件 0 条红（本轮变异 M19 实测 `11 passed`）。一个写着却不抓的判据比没有判据更危险，
+#: 这条正是 `test_the_detector_itself_catches_every_registered_shape` 那份"死配置"病的同族。
+#: 摘项/加项现在都会在这里显形，逼人来把上面的注释一起改掉。
+EXPECTED_IN_SERVICE_SCRIPTS = frozenset({
+    "ci_local.py",
+    "prove_migration_paths.py",
+    "prove_pg_readiness.py",
+    "check_hooks.py",
+    "verify_audit_chain.py",
+    "verify_backup.py",
+    "hush_server.py",
+    "hush_client.py",
+    "run_human_journey.py",
+})
+
 
 
 def _load_script(script_name: str) -> object:

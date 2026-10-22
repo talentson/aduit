@@ -25,10 +25,12 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sqlite3
 import sys
 from pathlib import Path
 
+import httpx
 import pytest
 
 REPO = Path(__file__).resolve().parent.parent
@@ -52,16 +54,19 @@ def _load(name: str, rel: str):
 # 与生产姿势一致。三条计划点名的用例正文一字未改。
 #
 # 但"以真名登记"= 把 `sys.modules["hush_server"]` 留给同一会话的后续 import（评审 Min-7）。
+# Task 3 起执行器还 `import hush_client`（同一个 scripts/ 目录、同一份污染面），名字一并进还原表。
 # 下面成对的 `_PRIOR_MODULES` + 模块级 autouse 用例负责在会话收尾还原，姿势对齐
 # tests/test_scripts_importable.py:86 的 `sys.modules.pop(module_name, None)`；
 # 实测判据见 .superpowers/tmp/ 里的探针跑法（修复轮 1 报告"小账 3"）。
-_LOADED_NAMES = ("hush_server", "jh_under_test")
+_LOADED_NAMES = ("hush_server", "hush_client", "jh_under_test")
 _PRIOR_MODULES = {name: sys.modules[name] for name in _LOADED_NAMES if name in sys.modules}
 
 hs = _load("hush_server", "scripts/hush_server.py")
 jh = _load("jh_under_test", "scripts/run_human_journey.py")
 
 assert jh.hush_server is hs, "执行器与测试必须用同一份 hush_server 模块对象（见上面 D-T1）"
+assert jh.hush_client is sys.modules["hush_client"], "同上：hush_client 也必须是同一份对象（Task 3）"
+
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -357,20 +362,97 @@ def test_scratch_is_removed_exactly_once_and_leftovers_are_loud(monkeypatch, tmp
 # ──────────────────────────── 输出面红线 ────────────────────────────
 
 
+class _JourneyFakeServer:
+    """Task 3 之后执行器会真的跑 J1–J3，所以"台账不说谎"那几条用例需要一个**会答话的靶子**。
+
+    姿势是把 `jh._client_for` 换成带 `httpx.MockTransport` 的**真 `JourneyClient`** ——
+    只换掉套接字，`login/unwrap/j1/j2/j3` 的真码照跑（把客户端整个换成桩的话，
+    这一层"改坏不红"的病就又回来了）。剧本自己的判据在 `tests/test_human_journey_findings.py`，
+    这里只保证"执行器不会因为跑出真行而说谎"。
+
+    `logins` 记的是**送进 login 的凭据**：口令泄漏那条判据因此有前置自证
+    （不记的话，`sentinel not in out` 可能是空真 —— 口令压根没走过这条路）。
+    """
+
+    PROJECT_ID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    DOC_ID = "11111111-2222-3333-4444-555555555555"
+
+    def __init__(self) -> None:
+        self.logins: list[tuple[str, str]] = []
+        self.project_name: str | None = None
+
+    @staticmethod
+    def _ok(data: object) -> httpx.Response:
+        # 抄 app/api/response.py:api_success 的形状：{code: 0, message, data}
+        return httpx.Response(200, json={"code": 0, "message": "success", "data": data})
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        # 只有 JSON 请求才解 body：真上传走的是 multipart，无条件 json.loads 会在这里炸
+        # （执行器把它记成 journey_crashed 行 —— 那正是"执行器不许把崩溃咽下去"的形状，但不是本用例想测的）。
+        body: dict = {}
+        if request.content and "json" in (request.headers.get("content-type") or "").lower():
+            body = json.loads(request.content)
+        if path == "/api/v1/auth/login":
+            self.logins.append((str(body.get("username")), str(body.get("password"))))
+            username = str(body.get("username"))
+            role = "admin" if username == "admin" else "auditor"
+            return self._ok({
+                "access_token": f"tok-{role}", "token_type": "bearer", "refresh_token": "r",
+                "expires_in": 3600, "mfa_required": False,
+                "user": {"id": f"user-{role}", "username": username, "role": role},
+            })
+        if path == "/api/v1/auth/me":
+            token = (request.headers.get("Authorization") or "").replace("Bearer ", "")
+            role = token.removeprefix("tok-") or "anonymous"
+            return self._ok({"id": f"user-{role}", "username": role, "email": f"{role}@x",
+                             "role": role, "is_active": True, "mfa_enabled": False,
+                             "last_login": None, "created_at": None})
+        if path == "/api/v1/projects/" and request.method == "POST":
+            self.project_name = str(body.get("name"))
+            return self._ok({"id": self.PROJECT_ID, "name": self.project_name, "audit_type": "financial"})
+        if path == "/api/v1/projects/" and request.method == "GET":
+            return self._ok({"items": [{"id": self.PROJECT_ID, "name": self.project_name}],
+                             "total": 1, "page": 1, "page_size": 50, "total_pages": 1})
+        if path.startswith("/api/v1/projects/"):
+            if path.rsplit("/", 1)[-1] != self.PROJECT_ID:
+                return httpx.Response(404, json={"code": 404, "message": "项目不存在", "data": None})
+            return self._ok({"id": self.PROJECT_ID, "name": self.project_name, "audit_type": "financial"})
+        if path == "/api/v1/documents/upload":
+            # 真上传是 multipart；这里不重新解析表单，只证明"带 project_id 也收得住"
+            return self._ok({"id": self.DOC_ID, "filename": "hush-sample.txt",
+                             "file_path": f"uploads/project_{self.PROJECT_ID}/hush-sample.txt"})
+        if path.startswith("/api/v1/documents/project/"):
+            pid = path.rsplit("/", 1)[-1]
+            items = [{"id": self.DOC_ID, "project_id": pid}] if pid == self.PROJECT_ID else []
+            return self._ok({"items": items, "total": len(items), "page": 1, "page_size": 50})
+        if path == "/api/v1/documents/":
+            return self._ok({"items": [{"id": self.DOC_ID, "filename": "hush-sample.txt",
+                                       "project_id": self.PROJECT_ID}],
+                             "total": 1, "page": 1, "page_size": 100})
+        return httpx.Response(404, json={"code": 404, "message": f"虚拟服务不认识 {path}", "data": None})
+
+
 class _RecordingClient:
     """替 main() 把"起服务/等就绪/拆场"这几件事换成假动作，好让整条最小闭环
     在没有真子进程的情况下被跑一遍（真跑另见报告的 Step 4 原样输出）。
 
     `make_scratch_db` 不在这里换 —— 由 `synthetic_dev_db` 换成"从合成靶复制一份"（I-3），
     所以用这个类的用例**必须**带上那个 fixture，否则副本会去读真 `data/audit.db`。
+
+    Task 3 起还多一件事：`_client_for` 换成"虚拟套接字的真 JourneyClient"（`_JourneyFakeServer`），
+    否则 j1 会对假句柄那个不存在的端口发真连接、整本台账永远 BLOCKED。
+    `journey=False` 时**不**换 —— 用于"服务在跑但没人答话"这一类形状。
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, journey: bool = True) -> None:
         self.spawned_password: str | None = None
         self.spawn_calls: list[Path] = []
         self.shutdowns = 0
         self.removes = 0
         self.stdin_waits = 0
+        self.server = _JourneyFakeServer() if journey else None
+        self.base_url_seen: list[str] = []
 
     def install(self, monkeypatch, tmp_path: Path) -> None:
         monkeypatch.setattr(jh.hush_server, "make_scratch_dir", lambda run_id: tmp_path)
@@ -394,6 +476,15 @@ class _RecordingClient:
         # 于是"原件库家族纹丝不动"这句话在测试里也是算出来的，不是桩给的。
         # `--serve-only` 的等 stdin 必须假动作化，否则用例会挂在真实 stdin 上；次数由用例断。
         monkeypatch.setattr(jh, "_wait_for_stdin_close", lambda: setattr(self, "stdin_waits", self.stdin_waits + 1))
+        if self.server is not None:
+            def fake_client_for(base_url: str):
+                self.base_url_seen.append(base_url)
+                return jh.hush_client.JourneyClient(
+                    base_url, transport=httpx.MockTransport(self.server.handle)  # type: ignore[union-attr]
+                )
+
+            monkeypatch.setattr(jh, "_client_for", fake_client_for)
+
 
 
 def test_main_run_carries_no_password_and_self_checks_its_ledger(
@@ -416,9 +507,18 @@ def test_main_run_carries_no_password_and_self_checks_its_ledger(
     assert client.spawned_password == sentinel, client.spawned_password
     assert client.spawn_calls == [tmp_path / "hush-audit.db"], client.spawn_calls
     assert client.removes == 1, client.removes
+    # Task 3 起这一趟**真的跑了 J1–J3**：口令因此还多走了一条路 —— login()。
+    # 这条前置自证是"not in out"有牙齿的关键：不记 login 的入参，泄漏判据就只看 env→子进程那一段。
+    assert client.server is not None and client.server.logins == [
+        ("admin", sentinel), ("auditor", jh.AUDITOR_DEMO_PASSWORD)
+    ], client.server.logins if client.server else None
     assert sentinel not in out, "口令漏进 stdout 了"
+    assert jh.AUDITOR_DEMO_PASSWORD not in out, "演示账号口令（F-3，源码字面量）漏进 stdout 了"
     assert "HUSH_ADMIN_PASSWORD" not in out and "SECRET_KEY" not in out, out
     assert "小计" in out and jh.LEDGER_CHECK_NAME in out, out
+    # 三行旅程都产出了、且台账自检 PASS（自检行 PASS 才等于"名字与项数都对上了"，不是"印过就算"）
+    for step in jh.planned_steps(""):
+        assert f"PASS    {step}" in out, (step, out)
     assert code == jh.EXIT_ALL_PASS, out
 
 
@@ -426,8 +526,6 @@ def test_main_json_output_is_machine_readable_and_secret_free(
     monkeypatch, tmp_path, capsys, synthetic_dev_db
 ) -> None:
     """`--json` 是别的工具要吃的：形状（checks/counts/exit_code）与"不含口令"同时成立（I-3 同上一条）。"""
-    import json
-
     sentinel = "SENTINEL-HUSH-PASSWD-not-real"
     client = _RecordingClient()
     client.install(monkeypatch, tmp_path)
@@ -437,11 +535,18 @@ def test_main_json_output_is_machine_readable_and_secret_free(
     raw = capsys.readouterr().out
     payload = json.loads(raw)
     assert client.spawned_password == sentinel  # 前置自证
+    assert client.server is not None and [u for u, _ in client.server.logins] == ["admin", "auditor"]
     assert payload["exit_code"] == code == jh.EXIT_ALL_PASS
     names = [c["name"] for c in payload["checks"]]
     assert jh.LEDGER_CHECK_NAME in names and "boot_server" in names, names
+    # Task 3 起 JSON 里必须看得见三行旅程 —— 看不见就是"跑没跑过"这件事又只能靠信执行器自己
+    for step in jh.planned_steps(""):
+        assert step in names, (step, names)
     assert payload["counts"][jh.CHECK_PASS] == len(payload["checks"])
     assert sentinel not in raw and "SENTINEL" not in raw, raw
+    assert jh.AUDITOR_DEMO_PASSWORD not in raw, raw
+    # detail 也只准有语义，不准有 token（access_token 是凭据，跟口令同一条红线）
+    assert "tok-admin" not in raw and "access_token" not in raw, raw
 
 
 def test_reusing_a_dead_base_url_is_blocked_never_green(monkeypatch) -> None:
@@ -506,23 +611,30 @@ def test_main_expectation_comes_from_the_plan_not_from_the_rows(
 ) -> None:
     """C-1（评审 MY-1 那条存活变异）：期望集必须**先于**实发行定下来，回填在这里必须先红。
 
-    形状是 brief 给的 (a)+(c)：计划里点名 `j1_login_two_roles`、实发里没有它 →
-    台账必须报 `没跑到 [...]` 且退出码 1，而"期望 N 项"这个数必须等于**计划**数（5）、
-    不等于实发数（4）。回填的实现会算出"期望 4 项；实发 4 项"并把那一行凭空抹掉 ——
-    那正是评审测到的 `EXIT=1 → EXIT=0` 退化。
+    形状是 brief 给的 (a)+(c)：计划里点名 `j4_mock_provenance_honest`（Task 4 的步骤，声明过但
+    本轮**还没接线**，所以永远不会被产出）、实发里没有它 → 台账必须报 `没跑到 [...]` 且退出码 1，
+    而"期望 N 项"这个数必须等于**计划**数（5）、不等于实发数（4）。回填的实现会算出
+    "期望 4 项；实发 4 项"并把那一行凭空抹掉 —— 那正是评审测到的 `EXIT=1 → EXIT=0` 退化。
+
+    （Task 3 偏离申报：原用例点的是 `j1_login_two_roles`，那是骨架时代"声明了但没人产出"的
+    现成名字；J1 接线之后它会被真的跑出来，这个形状必须换成一个本轮确实没接线的名字才成立。
+    名字换成 j4 不是放宽断言 —— 判据断的还是"计划过却没产出的那一项必须点名"。）
     """
-    planned = jh.planned_names(own_service=True, only="j1_login_two_roles")
+    never_wired = "j4_mock_provenance_honest"
+    planned = jh.planned_names(own_service=True, only=never_wired)
     assert len(planned) == 5, planned              # 声明面加项时这条要显式跟着改，不许静默
-    assert "j1_login_two_roles" in planned, planned
+    assert never_wired in planned, planned
 
     client = _RecordingClient()
     client.install(monkeypatch, tmp_path)
-    code = jh.main(["--only", "j1_login_two_roles"])
+    code = jh.main(["--only", never_wired])
     out = capsys.readouterr().out
 
     assert client.spawn_calls, "前置自证：这一轮真的走到了 spawn_server"
+    assert client.server is not None and client.server.logins == [], \
+        f"--only {never_wired} 却把已接线的 J1–J3 也跑了：{client.server.logins}"
     assert code == jh.EXIT_FAIL, out
-    assert "没跑到 ['j1_login_two_roles']" in out, out
+    assert f"没跑到 ['{never_wired}']" in out, out
     assert f"期望 {len(planned)} 项（从输入派生）" in out, out
     assert "实发 4 项" in out, out
     assert f"期望 {len(planned) - 1} 项" not in out, "回填算出来的那个期望数不许出现在台账里"
@@ -553,10 +665,15 @@ def test_main_asks_planned_names_for_the_expectation(monkeypatch, tmp_path, caps
     code = jh.main([])
     out = capsys.readouterr().out
 
-    assert seen == [(True, "")], f"main() 没有用本轮输入去向 planned_names() 要期望集：{seen}"
+    # Task 3：main() 喂给 planned_names 的不再是"原样 argv"，而是 `expectation_input()` 从输入
+    # 算出的那份步骤名（`--only` 为空 = 全部已接线步骤）。这里**独立重算**一遍拼起来的字符串，
+    # 不抄 `expectation_input` 本身 —— 抄了就等于用被测函数验被测函数。
+    assert seen == [(True, ",".join(jh.planned_steps("")))], \
+        f"main() 没有用本轮输入去向 planned_names() 要期望集：{seen}"
     assert code == jh.EXIT_FAIL, out
     assert "没跑到 ['j9_plan_only_step_never_emitted']" in out, out
-    assert "期望 5 项" in out and "实发 4 项" in out, out
+    emitted = 1 + len(jh.planned_steps("")) + len(jh.TEARDOWN_CHECKS)  # boot + J1–J3 + 拆场三判
+    assert f"期望 {len(plan)} 项" in out and f"实发 {emitted} 项" in out, (out, emitted)
 
 
 # ───────────── I-1：--serve-only 的退出码必须跟着拆场结论走 ─────────────
@@ -598,6 +715,59 @@ def test_serve_only_exit_code_follows_the_teardown_verdict(
 
 
 # ───────────── 小账：BLOCKED 的取证线索 / --port-file 的落点栅栏 ─────────────
+
+
+def test_serve_only_never_drives_the_service_it_just_started(
+    monkeypatch, tmp_path, capsys, synthetic_dev_db
+) -> None:
+    """Task 3 的新边界：`--serve-only` 那条路上 HUSH **一步都不跑**（使用者是 Playwright）。
+
+    两个面都要断，缺一个就能糊过去：
+      * 不产旅程行（`_client_for` 一次都不许被调用）—— 否则 ready 行了还在替人点界面；
+      * 期望集里也不许有旅程名（`expectation_input(..., serve_only=True)` 必须是空串）——
+        否则台账会一边印"没跑到 j1…"一边把这一轮说成完整。
+    """
+    client = _RecordingClient()
+    client.install(monkeypatch, tmp_path)
+    code = jh.main(["--serve-only", "--port-file", str(tmp_path / "port")])
+    out = capsys.readouterr().out
+    assert client.stdin_waits == 1, client.stdin_waits
+    assert client.base_url_seen == [], f"--serve-only 却去驱动服务了：{client.base_url_seen}"
+    assert jh.expectation_input("", serve_only=True) == ""
+    assert jh.planned_names(own_service=True, only=jh.expectation_input("", serve_only=True)) == (
+        "boot_server", "teardown_clean", "teardown_scratch_removed", "teardown_no_repo_writes",
+    )
+    assert code == jh.EXIT_ALL_PASS, out
+    assert "j1_login_two_roles" not in out, out
+
+
+def test_run_journey_crash_still_prints_a_loud_ledger(monkeypatch, tmp_path, capsys, synthetic_dev_db) -> None:
+    """执行器自己炸了不许把台账带走（R-H5 那个形状），也不许把炸点咽成安静的一行。
+
+    做法：让 `run_journey` 抛非预期异常 → `_run_journey_phase` 产一行**故意没登记**的
+    `journey_crashed(…)`，于是台账同时报"未登记"与"没跑到"，退出码 1（不是 0、不是崩溃）。
+    """
+    client = _RecordingClient()
+    client.install(monkeypatch, tmp_path)
+    real = jh.run_journey
+
+    def explode(*a, **kw):
+        raise RuntimeError("执行器自己炸了：测试用")
+
+    monkeypatch.setattr(jh, "run_journey", explode)
+    try:
+        code = jh.main([])
+    finally:
+        monkeypatch.setattr(jh, "run_journey", real)
+    out = capsys.readouterr().out
+    assert code == jh.EXIT_FAIL, out
+    assert "journey_crashed" in out, out
+    assert "执行器自己炸了：测试用" in out, out
+    ledger_line = next((ln for ln in out.splitlines() if "check_ledger_complete" in ln), out)
+    assert "未登记" in ledger_line and "没跑到" in ledger_line, ledger_line
+    for step in jh.planned_steps(""):
+        assert step in ledger_line, (step, ledger_line)  # 少产出的三步逐个点名，不是含糊一句"少了几行"
+    assert client.removes == 1, "炸了却没拆场（R-H6 的调用点仍在 finally 上）"
 
 
 def test_blocked_boot_inlines_a_scrubbed_log_tail(monkeypatch, tmp_path, synthetic_dev_db) -> None:
@@ -715,7 +885,9 @@ def test_no_argv_shape_may_absorb_an_undeclared_row(
     client = _RecordingClient()
     client.install(monkeypatch, tmp_path)
     undeclared = "j9_row_nobody_declared"
-    declared_not_planned = "j3_upload_and_attach"  # 声明面有它，本轮计划里没有它
+    # Task 3 之后 j3 会被**真的产出**，所以"声明过、本轮没计划"这个名字换成还没接线的 j4
+    # （声明面 JOURNEY_CHECKS 里有它，`JOURNEY_STEPS` 里还没有 → 计划不到它也产不出它）。
+    declared_not_planned = "j4_mock_provenance_honest"
     own_service = "--base-url" not in argv
 
     if own_service:
@@ -737,7 +909,13 @@ def test_no_argv_shape_may_absorb_an_undeclared_row(
             lambda base_url: jh.Check(undeclared, jh.CHECK_PASS, "复用桩：这一行没人登记过"),
         )
 
-    planned = jh.planned_names(own_service=own_service, only=_only_of(argv))
+    # 判据**自己重算一遍**"本轮输入 → 喂给 planned_names 的那份步骤名"（不抄 expectation_input，
+    # 抄了就是用被测函数验被测函数）：已接线且被 --only 选中的 + argv 里写了的原始名字。
+    only_input = _only_of(argv)
+    fed_into_plan = ",".join(dict.fromkeys(
+        jh.planned_steps(only_input) + tuple(p.strip() for p in only_input.split(",") if p.strip())
+    ))
+    planned = jh.planned_names(own_service=own_service, only=fed_into_plan)
     code = jh.main(argv)
     out = capsys.readouterr().out
     assert client.stdin_waits == 0, "这条判据必须走普通路径（serve-only 的 stdout 是另一套契约）"
@@ -751,6 +929,11 @@ def test_no_argv_shape_may_absorb_an_undeclared_row(
         assert declared_not_planned in ledger_line, ledger_line
     assert f"期望 {len(planned)} 项" in ledger_line, ledger_line  # N-10：数从计划算出来，不硬编码
     assert f"期望 {len(planned) + 1} 项" not in ledger_line, "实发行的名字被并进期望集了"
+    # Task 3 的另一面：**已接线又被计划**的步骤必须真被产出 —— 少产出一行时，吸收型实现
+    # （`expected |= emitted`）会把那一行读成"完整"，台账自检于是自己给自己发合格证。
+    missing_part = ledger_line.split("没跑到")[1].split("；")[0] if "没跑到" in ledger_line else ""
+    for step in jh.planned_steps(only_input):
+        assert step not in missing_part, f"{step} 计划过、也接了线，却被台账报成没跑到：{ledger_line}"
 
 
 def _only_of(argv: list[str]) -> str:

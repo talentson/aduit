@@ -47,7 +47,7 @@ import subprocess
 import sys
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field as dataclass_field
 from pathlib import Path
 
 import httpx
@@ -89,6 +89,17 @@ class ServerHandle:
     db_path: Path
     log_path: Path
     proc: subprocess.Popen[str]
+    #: N-2（Task 2 复审结转）：`spawn_server` 注进这个孩子的**一次性秘密**（口令 + 临时 SECRET_KEY）。
+    #: 以前父进程拿不到 SECRET_KEY（它生成在 `build_server_env` 内部），于是 BLOCKED 行内联日志尾部时
+    #: 只抹得掉口令、抹不掉密钥。句柄把这份表带回来，脱敏表就与"我们到底注入了什么"对齐。
+    #: `repr=False`：`repr(handle)` 不该在任何一个日志/台账里把口令或密钥吐出来。
+    ephemeral_secrets: tuple[str, ...] = dataclass_field(default=(), repr=False)
+
+
+#: 会被写进子进程环境、且**必须**在日志尾部里抹掉的键名（N-2 的口径：按"注进去的秘密"算，
+#: 不是按"父进程知道哪个口令"算）。
+SECRET_ENV_KEYS = ("DEFAULT_ADMIN_PASSWORD", "SECRET_KEY")
+
 
 
 def file_md5(path: Path) -> str:
@@ -277,7 +288,9 @@ def spawn_server(
     finally:
         fh.close()  # M-3：句柄已交给子进程，父进程这一侧无论成败都要关掉（成功时握着也没法靠关闭判退出）
     return ServerHandle(
-        base_url=f"http://127.0.0.1:{port}", port=port, db_path=db_path, log_path=log_path, proc=proc
+        base_url=f"http://127.0.0.1:{port}", port=port, db_path=db_path, log_path=log_path, proc=proc,
+        # N-2：秘密是在这里注进去的，所以只有这里能把它交回父进程（供日志尾部脱敏）。
+        ephemeral_secrets=tuple(env[k] for k in SECRET_ENV_KEYS if k in env),
     )
 
 

@@ -1,0 +1,802 @@
+"""HUSH 发现的缺陷登记册：每条一个**改前能红**的常驻回归（规格 §8）。
+
+命名约定 `test_f<n>_<现象>`。每条的 docstring 就是六段格式里的"现象/根因"两段，
+`Run:` 行贴的是可复制的复现命令。新增一条就顺手在 docs/KNOWN_GAPS.md 里编号，别攒着。
+
+`test_j*_*` 那一组不是"发现"，是 **Task 3 剧本自己的判据**：j1/j2/j3 每一步的形状（谁的 token、
+用哪个查询参数、"关联"到底有没有成立）。它们与执行器台账的判据（tests/test_hush_executor.py）
+分工不同 —— 那边管"执行器会不会说谎"，这边管"剧本会不会把产品读错"。
+
+口径（评审结转的三条）：
+  * **hermetic**：一组用例都不碰 `data/audit.db`，也不起真子进程；HTTP 一律走
+    `httpx.MockTransport`（换掉套接字，`JourneyClient` 与 j1–j3 的真码照跑），锚点那一条
+    用 `synthetic_dev_db` 那份"在本用例自己的 tmp_path 里造合成靶"的姿势；
+  * 每条都要能红：报告的变异表逐条列"改坏 → 哪几条红"；
+  * 不硬编码项数：凡是要跟"本轮接了几步"挂钩的数，一律从 `planned_steps()` / `TIMEBOX` 现算。
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+import httpx
+import pytest
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+def _load_run_human_journey():
+    """按文件路径加载执行器（scripts/ 不是包；先登记 sys.modules 再 exec，同 test_scripts_importable）。
+
+    姿势与 tests/test_hush_executor.py:46 的 D-T1 一致：`hush_server` 必须**先以真名**登记，
+    否则执行器里 `except hush_server.ServerLifecycleError` 接不住测试抛的那个异常
+    （两份模块对象 = 两个不同的类）。`hush_client`（Task 3 起执行器也 import 它）同理。
+    """
+    for name, rel in (("hush_server", "scripts/hush_server.py"), ("hush_client", "scripts/hush_client.py")):
+        if name not in sys.modules:
+            _load_module(name, rel)
+    return _load_module("jh_for_findings", "scripts/run_human_journey.py")
+
+
+def _load_module(name: str, rel: str):
+    spec = importlib.util.spec_from_file_location(name, REPO / rel)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _config_module():
+    spec = importlib.util.spec_from_file_location("cfg_under_test", REPO / "app/core/config.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["cfg_under_test"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_LOADED_NAMES = ("hush_server", "hush_client", "jh_for_findings", "cfg_under_test")
+_PRIOR_MODULES = {name: sys.modules[name] for name in _LOADED_NAMES if name in sys.modules}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _restore_sys_modules_when_this_module_finishes():
+    """Min-7 的同一条规矩：本文件为了 D-T1 必须把 scripts/ 的模块以真名登记，
+    但跑完要还原，不让同会话后面任何 `import hush_server` 拿到这份手工 exec 出来的对象。"""
+    yield
+    for name in _LOADED_NAMES:
+        if name in _PRIOR_MODULES:
+            sys.modules[name] = _PRIOR_MODULES[name]
+        else:
+            sys.modules.pop(name, None)
+
+
+jh = _load_run_human_journey()
+hs = sys.modules["hush_server"]
+
+#: 用例里当哨兵用的一串口令。**任何**一条用例的产物（stdout/JSON/detail/hint）里出现它都是缺陷。
+SENTINEL_PW = "SENTINEL-HUSH-PASSWD-not-real"
+#: 演示账号口令（F-3）：源码字面量，不是秘密，但同样不许被回显进台账。
+AUDITOR_PW = jh.AUDITOR_DEMO_PASSWORD
+
+
+@pytest.fixture(autouse=True)
+def _isolated_runtime():
+    """执行器用模块级 `_RUNTIME` 传 token 与 id；用例之间必须清零，
+    否则上一条用例的 admin_token 会让下一条"该 BLOCKED 的那一步"悄悄跑起来。"""
+    jh._RUNTIME.clear()
+    yield
+    jh._RUNTIME.clear()
+
+
+# ───────────────────── F-1（N62）：口令每构造一次就换一个 ─────────────────────
+
+
+def test_f1_default_admin_password_is_not_regenerated_every_construction(tmp_path: Path, monkeypatch) -> None:
+    """F-1（P 类，N62）：没给 DEFAULT_ADMIN_PASSWORD 时，构造 Settings 会**每次重新随机**并覆写
+    `data/.generated_admin_password` —— HUSH 探针实测：只调一次 get_settings()，该文件 md5 就变了。
+    后果是真人不知道口令，主旅程第一步就卡死。
+
+    修法：非生产缺省时"生成一次并持久复用"，且把该文件当成本机状态而非凭据（口径不变），
+    但同一份内容必须稳定；生产仍然拒绝静默降级。
+
+    Run: `.venv/Scripts/python.exe -X utf8 -m pytest tests/test_human_journey_findings.py -q -p no:cacheprovider`
+    """
+    cfg = _config_module()
+    pointer = tmp_path / ".generated_admin_password"
+    monkeypatch.setattr(cfg, "GENERATED_PASSWORD_FILE", pointer, raising=False)
+    for key in ("DEFAULT_ADMIN_PASSWORD", "SECRET_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("ENV", "development")
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path/'x.db'}")
+    cfg.get_settings.cache_clear()
+    first = cfg.Settings().default_admin_password
+    second = cfg.Settings().default_admin_password
+    cfg.get_settings.cache_clear()
+    assert first == second, "两次构造拿到不同口令 —— 真人无法登录，且每次都把文件刷掉"
+    assert pointer.read_text(encoding="utf-8").strip() == first, "持久化的必须是生效的那个原值，不是哈希"
+    cfg.get_settings.cache_clear()
+    # 第三次仍要同值：轮转是"每一次构造"都发生的，只比两次会漏掉缓存失效后的那一支
+    assert cfg.Settings().default_admin_password == first
+
+
+def test_f1_production_still_refuses_a_missing_admin_password(tmp_path: Path, monkeypatch) -> None:
+    """F-1 的另一面：修"生成一次并复用"绝不许把生产那条硬线一起松掉 ——
+    `ENV=production` 且没给 `DEFAULT_ADMIN_PASSWORD` 仍然必须**拒绝启动**（口径不变）。
+
+    这条是给"顺手把 if 删了省事"那种修法准备的：上一条只断非生产，本条断生产。
+    """
+    cfg = _config_module()
+    monkeypatch.setattr(cfg, "GENERATED_PASSWORD_FILE", tmp_path / ".generated_admin_password", raising=False)
+    monkeypatch.delenv("DEFAULT_ADMIN_PASSWORD", raising=False)
+    monkeypatch.setenv("ENV", "production")
+    monkeypatch.setenv("DEBUG", "false")
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path/'x.db'}")
+    monkeypatch.setenv("SECRET_KEY", "a-strong-non-production-key-long-enough-3233")
+    monkeypatch.setenv("CORS_ORIGINS", "https://audit.example.gov.cn")
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
+    cfg.get_settings.cache_clear()
+    with pytest.raises(Exception) as excinfo:  # pydantic 会把 ValueError 包一层 ValidationError
+        cfg.Settings()
+    assert "DEFAULT_ADMIN_PASSWORD" in str(excinfo.value), excinfo.value
+    assert not (tmp_path / ".generated_admin_password").exists(), \
+        "生产分支却去生成/落盘了口令：那条「必须显式设置」的硬线被绕开了"
+    cfg.get_settings.cache_clear()
+
+
+# ─────────────────── Task 3 剧本判据：J1 两个身份 ───────────────────
+
+
+class _FakeApp:
+    """可控的虚拟服务端：**只换套接字**（`httpx.MockTransport`），`JourneyClient` 与 j1–j3 的真码照跑。
+
+    每个开关复现一个"真跑里量到过"或"真跑迟早会撞上"的形状；开关的名字就是那条判据读得出的东西。
+    把客户端整个换成桩的话，"发错查询参数 / 解错信封 / 把口令拼进结论"这三类病就没人管了 ——
+    这里刻意不用桩，就是为了那三段真码在常驻回归里也是真跑的。
+    """
+
+    PID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    DOC = "11111111-2222-3333-4444-555555555555"
+
+    def __init__(self, **shapes: object) -> None:
+        self.shapes: dict[str, object] = {
+            "login_status": 200,
+            "upload_status": 200,
+            "project_in_list": True,
+            "project_name_ok": True,
+            "doc_visible_in_project": True,
+            "doc_visible_in_bogus_project": False,
+            "doc_in_pool": True,
+            "pool_project_id": None,          # None = 回我们写进去的那个 pid；"" = F-5 的硬编码空串
+            "me_id_by_token": {"tok-admin": "id-admin", "tok-auditor": "id-auditor"},
+        }
+        self.shapes.update(shapes)
+        self.requests: list[httpx.Request] = []
+        self.logins: list[tuple[str, str]] = []
+        self.project_name: str | None = None
+        self.upload_form: str = ""
+
+    def _ok(self, data: object) -> httpx.Response:
+        return httpx.Response(200, json={"code": 0, "message": "success", "data": data})
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        path, method = request.url.path, request.method
+        if self.shapes.get("boom") is not None:
+            raise self.shapes["boom"]  # type: ignore[misc]
+        if (path, method) == ("/api/v1/auth/login", "POST"):
+            body = json.loads(request.content)
+            self.logins.append((str(body.get("username")), str(body.get("password"))))
+            status = int(str(self.shapes["login_status"]))
+            if status != 200:
+                return httpx.Response(status, json={"code": status, "message": "用户名或密码错误", "data": None})
+            username = str(body.get("username"))
+            role = "admin" if username == "admin" else "auditor"
+            ids = self.shapes["me_id_by_token"]
+            return self._ok({"access_token": f"tok-{role}", "token_type": "bearer", "refresh_token": "r",
+                             "expires_in": 3600, "mfa_required": False,
+                             "user": {"id": ids[f"tok-{role}"], "username": username, "role": role}})  # type: ignore[index]
+        if (path, method) == ("/api/v1/auth/me", "GET"):
+            token = (request.headers.get("Authorization") or "").replace("Bearer ", "")
+            ids = self.shapes["me_id_by_token"]
+            return self._ok({"id": ids[token], "username": token.removeprefix("tok-"),  # type: ignore[index]
+                             "email": "x@y", "role": token.removeprefix("tok-"),
+                             "is_active": True, "mfa_enabled": False,
+                             "last_login": None, "created_at": None})
+        if (path, method) == ("/api/v1/projects/", "POST"):
+            body = json.loads(request.content)
+            self.project_name = str(body.get("name"))
+            return self._ok({"id": self.PID, "name": self.project_name, "audit_type": "financial"})
+        if (path, method) == ("/api/v1/projects/", "GET"):
+            items = [{"id": self.PID, "name": self.project_name}] if self.shapes["project_in_list"] else []
+            return self._ok({"items": items, "total": len(items), "page": 1, "page_size": 50})
+        if path.startswith("/api/v1/projects/") and method == "GET":
+            name = self.project_name if self.shapes["project_name_ok"] else "别人建的项目"
+            return self._ok({"id": self.PID, "name": name, "audit_type": "financial"})
+        if (path, method) == ("/api/v1/documents/upload", "POST"):
+            self.upload_form = request.content.decode("utf-8", errors="replace")
+            status = int(str(self.shapes["upload_status"]))
+            if status != 200:
+                return httpx.Response(status, json={"code": status, "message": "不支持的文件类型", "data": None})
+            return self._ok({"id": self.DOC, "filename": "hush-sample.txt",
+                             "file_path": f"uploads/project_{self.PID}/hush-sample.txt"})
+        if path.startswith("/api/v1/documents/project/"):
+            pid = path.rsplit("/", 1)[-1]
+            show = bool(self.shapes["doc_visible_in_project"]) if pid == self.PID else \
+                bool(self.shapes["doc_visible_in_bogus_project"])
+            items = [{"id": self.DOC, "project_id": pid}] if show else []
+            return self._ok({"items": items, "total": len(items), "page": 1, "page_size": 50})
+        if path == "/api/v1/documents/":
+            if not self.shapes["doc_in_pool"]:
+                return self._ok({"items": [], "total": 0, "page": 1, "page_size": 100})
+            pool_pid = self.PID if self.shapes["pool_project_id"] is None else str(self.shapes["pool_project_id"])
+            return self._ok({"items": [{"id": self.DOC, "filename": "hush-sample.txt", "project_id": pool_pid}],
+                             "total": 1, "page": 1, "page_size": 100})
+        return httpx.Response(404, json={"code": 404, "message": f"虚拟服务不认识 {path}", "data": None})
+
+    def urls(self) -> list[str]:
+        return [f"{r.method} {r.url}" for r in self.requests]
+
+
+def _client(app: _FakeApp):
+    """指向虚拟套接字的**真** JourneyClient（base_url 只是个名字，不会有人去连它）。"""
+    return jh.hush_client.JourneyClient("http://fake-hush.test", transport=httpx.MockTransport(app.handle))
+
+
+def _blob(check) -> str:
+    """一行结论的全部对外文本：detail + command + 所有 hint。口令红线按这个整体判。"""
+    return " | ".join([check.detail, check.command, *check.hints])
+
+
+# ── J1 ──
+
+
+def test_j1_two_roles_login_passes_and_stores_tokens() -> None:
+    """J1 的绿形状：两个身份都登录、`/auth/me` 读回各自的角色与**各自的人**，token 进 `_RUNTIME`。"""
+    app = _FakeApp()
+    creds = ("admin", SENTINEL_PW, "auditor", AUDITOR_PW)
+    row = jh.j1_login_two_roles(_client(app), creds)
+    assert row.status == jh.CHECK_PASS, _blob(row)
+    assert jh._RUNTIME.get("admin_token") == "tok-admin", jh._RUNTIME
+    assert jh._RUNTIME.get("auditor_token") == "tok-auditor", jh._RUNTIME
+    assert [u for u, _ in app.logins] == ["admin", "auditor"], app.logins
+    assert "admin" in row.detail and "auditor" in row.detail, row.detail
+
+
+def test_j1_login_rejected_is_fail_and_never_echoes_the_password() -> None:
+    """J1 的红形状：登录被拒（401）→ FAIL，且这一行的**任何**字段都不许出现口令。
+
+    这是"改坏必红"最直白的一条：把失败文案写成 `f"登录 {user}/{pw} 失败"` 是再常见不过的手法，
+    而 spec §3 的硬线是口令绝不进 stdout/JSON/报告。这里连 F-3 那个源码字面量一起断 ——
+    演示账号口令同样不许回显（它在源码里已经是公开的，但回显就是第二次泄漏）。
+    """
+    app = _FakeApp(login_status=401)
+    row = jh.j1_login_two_roles(_client(app), ("admin", SENTINEL_PW, "auditor", AUDITOR_PW))
+    assert row.status == jh.CHECK_FAIL, _blob(row)
+    blob = _blob(row)
+    assert SENTINEL_PW not in blob and AUDITOR_PW not in blob, blob
+    assert "401" in blob, blob                                # 状态码要看得见，不然 FAIL 说不成成因
+    assert not jh._RUNTIME.get("admin_token"), jh._RUNTIME    # 失败的登录不许留下 token
+
+
+def test_j1_silent_service_is_blocked_not_fail() -> None:
+    """连不上 = **前置缺失**（BLOCKED），不许记成产品 FAIL（Task 1 评审 M-2 的下游口径）。
+
+    变异形状：去掉 `except TransportError` → 异常冒出去、用例炸；把它并进 FAIL → 这条红。
+    """
+    app = _FakeApp(boom=httpx.ConnectError("由于目标计算机积极拒绝，无法连接。"))
+    row = jh.j1_login_two_roles(_client(app), ("admin", SENTINEL_PW, "auditor", AUDITOR_PW))
+    assert row.status == jh.CHECK_BLOCKED, _blob(row)
+    assert SENTINEL_PW not in _blob(row), _blob(row)
+
+
+def test_j1_both_roles_resolving_to_the_same_person_is_fail() -> None:
+    """J1 真正断的是「两个人」：/me 读回同一个 user id 时，两个身份就是同一个人 —— 门禁形同虚设。
+
+    这条是 spec §5 J1 那句"复核人必须是另一个人"的可执行部分（Task 4 的 j6/j6b 要用它复核自评门禁）。
+    """
+    app = _FakeApp(me_id_by_token={"tok-admin": "same-person", "tok-auditor": "same-person"})
+    row = jh.j1_login_two_roles(_client(app), ("admin", SENTINEL_PW, "auditor", AUDITOR_PW))
+    assert row.status == jh.CHECK_FAIL, _blob(row)
+    assert "两个人" in row.detail, row.detail
+
+
+def test_j1_without_a_password_is_blocked() -> None:
+    """`HUSH_ADMIN_PASSWORD` 没注入 → BLOCKED 并点名缺什么（不许用 skip、也不许拿演示口令蒙过去）。"""
+    app = _FakeApp()
+    row = jh.j1_login_two_roles(_client(app), ("admin", "", "auditor", AUDITOR_PW))
+    assert row.status == jh.CHECK_BLOCKED, _blob(row)
+    assert "HUSH_ADMIN_PASSWORD" in row.detail, row.detail
+    assert app.requests == [], "没口令却还是发了请求 —— 这一步的前置门没关上"
+
+
+# ── J2 ──
+
+
+def _seed_tokens() -> None:
+    jh._RUNTIME["admin_token"] = "tok-admin"
+
+
+def test_j2_write_then_read_round_trip_passes() -> None:
+    """J2 的绿形状：POST 建项目 → 列表与详情都读得回、名字是写进去的那个，id 进 `_RUNTIME`。"""
+    _seed_tokens()
+    app = _FakeApp()
+    row = jh.j2_project_write_then_read(_client(app))
+    assert row.status == jh.CHECK_PASS, _blob(row)
+    assert jh._RUNTIME.get("project_id") == app.PID, jh._RUNTIME
+
+
+def test_j2_list_read_back_uses_the_real_pagination_param() -> None:
+    """J2 的查询参数必须是 `page_size`（`app/api/audit.py:392` 的真参数名），不是 brief 的 `limit`。
+
+    为什么这条值得单独立一条：`limit=50` 会被 FastAPI **静默丢掉**（不是 422），于是"读回"只看
+    默认 20 条。副本库里项目攒到 21 个以上时，这一步会红在分页上、并让人以为是"写后读不一致"
+    —— 一个会把人往错方向带的判据，比没有判据更坏。偏离申报 D-T3-2 由这一条守夜。
+    """
+    _seed_tokens()
+    app = _FakeApp()
+    jh.j2_project_write_then_read(_client(app))
+    listing = [u for u in app.urls() if "/api/v1/projects/?" in u]
+    assert listing, app.urls()
+    assert all("limit=" not in u for u in listing), listing
+    assert all("page_size=" in u for u in listing), listing
+
+
+@pytest.mark.parametrize(
+    ("shapes", "expect"),
+    (
+        ({"project_in_list": False}, "写后读不一致"),
+        ({"project_name_ok": False}, "详情读回的名字"),
+    ),
+    ids=("列表里没有它", "详情里的名字不对"),
+)
+def test_j2_read_back_mismatch_is_fail(shapes: dict, expect: str) -> None:
+    """J2 的两种红形状（spec §5："写了读不回 = 该步红"）：列表看不见 / 详情内容不是写进去的。"""
+    _seed_tokens()
+    app = _FakeApp(**shapes)
+    row = jh.j2_project_write_then_read(_client(app))
+    assert row.status == jh.CHECK_FAIL, _blob(row)
+    assert expect in row.detail, row.detail
+    assert "project_id" not in jh._RUNTIME, "读不回却把 id 登记进了运行期上下文"
+
+
+def test_j2_without_token_is_blocked() -> None:
+    """j1 没产出 token 时 j2 是 BLOCKED（缺前置），不是 FAIL（产品坏了）—— 两种红不能混。"""
+    app = _FakeApp()
+    row = jh.j2_project_write_then_read(_client(app))
+    assert row.status == jh.CHECK_BLOCKED and "j1" in row.detail, _blob(row)
+    assert app.requests == [], app.requests
+
+
+# ──────────── Task 3 剧本判据：J3 上传并关联（F-4/F-5/F-6 一族） ────────────
+
+
+def _seed_project() -> None:
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    jh._RUNTIME["project_id"] = _FakeApp.PID
+
+
+def test_j3_upload_and_attach_passes_when_the_association_is_real() -> None:
+    """J3 的绿形状（spec §5 的"文档挂到项目上"）：项目侧读得回、**对照组读不回**、列表里归属一致。
+
+    这三件事缺一条就不许绿 —— 只看"项目侧读得回"的那版判据在本产品上会**安静地绿**，
+    因为 `GET /documents/project/{id}` 把整个 upload_dir 当兜底搜索目录（F-6），
+    任何文档在任何项目下都看得见。对照组就是为这个加的。
+    """
+    _seed_project()
+    app = _FakeApp()
+    row = jh.j3_upload_and_attach(_client(app))
+    assert row.status == jh.CHECK_PASS, _blob(row)
+    assert jh._RUNTIME.get("document_id") == app.DOC, jh._RUNTIME
+    urls = app.urls()
+    assert any(f"/api/v1/documents/project/{app.PID}" in u for u in urls), urls
+    assert any(f"/api/v1/documents/project/{jh._BOGUS_PROJECT_ID}" in u for u in urls), \
+        f"没查对照组就等于没断「关联」：{urls}"
+
+
+def test_j3_sends_project_id_the_way_the_ui_does() -> None:
+    """J3 的姿势抄的是 `frontend/src/stores/documents.ts:94`：multipart 里带 `project_id` 字段。
+
+    真人就是这么点的。不带这个字段，F-4（端点根本没有 project_id 形参、字段被丢掉）就永远不会显形，
+    而"上传成功"仍然绿 —— 那正是本任务最怕的那种空心判据。
+    """
+    _seed_project()
+    app = _FakeApp()
+    jh.j3_upload_and_attach(_client(app))
+    assert app.upload_form, "根本没上传"
+    assert 'name="project_id"' in app.upload_form, app.upload_form[:400]
+    assert _FakeApp.PID in app.upload_form, app.upload_form[:400]
+    assert "hush-sample.txt" in app.upload_form, app.upload_form[:400]
+
+
+@pytest.mark.parametrize(
+    ("shapes", "expect"),
+    (
+        ({"doc_visible_in_bogus_project": True}, "F-6"),
+        ({"pool_project_id": ""}, "F-5"),
+        ({"doc_in_pool": False}, "F-5"),
+        ({"doc_visible_in_project": False}, "写后读不一致"),
+        ({"upload_status": 400}, "上传 HTTP 400"),
+    ),
+    ids=("对照组也看得见", "列表里归属为空", "列表里根本没有它", "项目侧读不回", "上传被拒"),
+)
+def test_j3_association_shapes_are_fail_and_named(shapes: dict, expect: str) -> None:
+    """J3 的五种红形状，逐个点名到能直接开单的程度（F-4/F-5/F-6 三条发现都由这里取证）。"""
+    _seed_project()
+    app = _FakeApp(**shapes)
+    row = jh.j3_upload_and_attach(_client(app))
+    assert row.status == jh.CHECK_FAIL, _blob(row)
+    assert expect in row.detail, row.detail
+    if shapes.get("upload_status") == 400:
+        # brief 预登记的"F-4 = .txt 不在白名单"这个假设本轮实测**不成立**：
+        # ALLOWED_DOCUMENT_EXTENSIONS（app/api/document.py:46）含 .txt。文案必须说真话，
+        # 所以下面这两句断的是"hint 里白纸黑字写着白名单实测含 .txt"。
+        blob = _blob(row)
+        assert "ALLOWED_DOCUMENT_EXTENSIONS" in blob and "白名单" in blob, blob
+        assert "不成立" in blob, blob
+
+
+def test_j3_records_document_id_even_when_the_attach_fails() -> None:
+    """关联失败也要把 `document_id` 留下：Task 4 的 `j4_documents_analyzed` 只吃这一个入口。
+
+    这条是给跨任务接口上的锁：把登记挪到 PASS 分支后面，j4 就永远 BLOCKED 在"j3 没产出 document_id"，
+    而那是执行器的锅、不是产品的病。
+    """
+    _seed_project()
+    row = jh.j3_upload_and_attach(_client(_FakeApp(doc_visible_in_bogus_project=True)))
+    assert row.status == jh.CHECK_FAIL, _blob(row)
+    assert jh._RUNTIME.get("document_id") == _FakeApp.DOC, jh._RUNTIME
+
+
+def test_j3_without_project_is_blocked() -> None:
+    """j2 没产出 project_id → BLOCKED 点名 j2（不是 FAIL，也不许把文件传到不知道哪儿去）。"""
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    app = _FakeApp()
+    row = jh.j3_upload_and_attach(_client(app))
+    assert row.status == jh.CHECK_BLOCKED and "j2" in row.detail, _blob(row)
+    assert app.requests == [], app.requests
+
+
+# ───────────── 步骤表：期望集与产出集同源、预算真的被消费 ─────────────
+
+
+def test_run_journey_emits_each_wired_step_exactly_once() -> None:
+    """`run_journey()` 产出的名字必须**等于** `planned_steps("")`，一条不多一条不少、顺序按表。
+
+    少一条 → 台账补"没跑到"；多一条 → 台账报"未登记"。这条判据断的是"两处写"的那一处：
+    把 `JOURNEY_STEPS` 里的一项摘掉，`main()` 的期望集会跟着少一项（另一处），
+    而 `test_main_asks_planned_names_for_the_expectation` 会抓住"喂给 planned_names 的输入变了"。
+    """
+    app = _FakeApp()
+    jh._RUNTIME["admin_password"] = SENTINEL_PW
+    rows = jh.run_journey(_client(app))
+    assert [r.name for r in rows] == list(jh.planned_steps("")), [r.name for r in rows]
+    assert all(r.status == jh.CHECK_PASS for r in rows), [_blob(r) for r in rows]
+    assert len({r.name for r in rows}) == len(rows)
+
+
+def test_run_journey_runs_only_the_selected_steps() -> None:
+    """`--only j2` 是**过滤器**：没选中的步骤连请求都不该发（否则"只跑这一步"是句假话）。"""
+    app = _FakeApp()
+    rows = jh.run_journey(_client(app), steps=("j1_login_two_roles",))
+    assert [r.name for r in rows] == ["j1_login_two_roles"], rows
+    assert rows[0].status == jh.CHECK_BLOCKED, _blob(rows[0])  # 没注口令 → BLOCKED，且不发请求
+    assert app.requests == [], app.requests
+
+
+def test_run_journey_stops_when_the_budget_is_gone_and_says_so() -> None:
+    """超预算就停（spec §5）：剩下的步骤**照样出行**并写明是预算耗尽，不发任何请求。
+
+    这条同时管两件事：预算分支存在（把 `if elapsed > budget` 删掉 → 这里红），
+    以及"停"不等于"少产出一行"（少产出的话台账会以"没跑到"再红一次，成因就混淆了）。
+    """
+    app = _FakeApp()
+    rows = jh.run_journey(_client(app), budget_s=-1.0)
+    assert [r.name for r in rows] == list(jh.planned_steps("")), rows
+    assert all(r.status == jh.CHECK_BLOCKED for r in rows), [_blob(r) for r in rows]
+    assert all("预算" in r.detail for r in rows), [r.detail for r in rows]
+    assert app.requests == [], "预算耗尽却还是发了请求"
+
+
+def test_timebox_journey_key_is_actually_consumed(monkeypatch) -> None:
+    """`TIMEBOX["journey"]` 不是装饰：把它改成一个不可能的数，`run_journey()` 必须真的停下来。
+
+    Task 2 明说过这个键当时是"零消费者的死数据"，Task 3 给它找了消费者 —— 这条就是那个消费者的
+    常驻判据（复审 N-3 盯的正是"写着预算却没有一处按它动作"）。
+    数从 `TIMEBOX` 现取，不硬编码秒数。
+    """
+    monkeypatch.setitem(jh.TIMEBOX, "journey", -1.0)
+    rows = jh.run_journey(_client(_FakeApp()))
+    assert rows and all(r.status == jh.CHECK_BLOCKED for r in rows), [_blob(r) for r in rows]
+    assert jh.TIMEBOX["journey"] == -1.0
+
+
+def test_wired_steps_are_declared_and_reach_the_expectation() -> None:
+    """本轮接线的每个步骤名必须（1）在声明面里，（2）出现在 `planned_names()` 的期望集里。
+
+    声明面没它 → 台账会把它当"未登记"；期望集没它 → 少产出时没人追究。两个都要有。
+    项数不硬编码：全部从 `planned_steps()` / `DECLARED_CHECKS` 现算（复审 N-10）。
+    """
+    wired = jh.planned_steps("")
+    assert wired, "Task 3 之后不该还有空步骤表"
+    for name in wired:
+        assert name in jh.DECLARED_CHECKS, (name, jh.DECLARED_CHECKS)
+    expected = jh.planned_names(
+        own_service=True, only=jh.expectation_input("", serve_only=False)
+    )
+    assert set(wired) <= set(expected), (wired, expected)
+    # `--serve-only` 那条路上 HUSH 不动服务（使用者是 Playwright）→ 期望集里不该有旅程行
+    serve = jh.planned_names(own_service=True, only=jh.expectation_input("", serve_only=True))
+    assert not (set(wired) & set(serve)), serve
+
+
+@pytest.mark.parametrize(
+    ("only", "serve_only", "must_contain", "must_not_contain"),
+    (
+        ("", False, ("j1_login_two_roles", "j2_project_write_then_read", "j3_upload_and_attach"), ()),
+        ("j2_project_write_then_read", False, ("j2_project_write_then_read",), ("j1_login_two_roles",)),
+        ("j1_login_two_roles", True, (), ("j1_login_two_roles",)),
+        ("j9_typo_not_a_step", False, ("j9_typo_not_a_step",), ("j1_login_two_roles",)),
+    ),
+    ids=("普通全跑", "--only 过滤", "serve-only 全不跑", "拼错的照收"),
+)
+def test_expectation_input_derives_from_the_input_only(
+    only: str, serve_only: bool, must_contain: tuple[str, ...], must_not_contain: tuple[str, ...]
+) -> None:
+    """`expectation_input()` 的四种输入形状（`--only` × `--serve-only` 参数化，复审 N-7 的口径）。
+
+    "拼错的照收"那一支是 `expected_names` 的老规矩：静默丢弃一个没登记的名字，等于让
+    "把 j1 打成 j1_ 拼错"这种事故在台账上不留痕迹。它同时定下 `--only` 的语义 = **过滤器**：
+    名字谁都不匹配时打算跑的集合就是空（什么都不跑、把那个拼错的名字以"没跑到"判红），
+    而不是"当没写 `--only` 处理"—— 后者会让一次手滑变成一整趟真跑。
+    """
+    fed = jh.expectation_input(only, serve_only=serve_only)
+    names = set(fed.split(",")) - {""}
+    for name in must_contain:
+        assert name in names, (fed, name)
+    for name in must_not_contain:
+        assert name not in names, (fed, name)
+
+
+# ─────────── F-2（N-2 结转，本轮修）：日志尾部的脱敏表少一样秘密 ───────────
+
+
+def _synthetic_handle(tmp_path: Path, *, secrets: tuple[str, ...], proc: object) -> hs.ServerHandle:
+    return hs.ServerHandle(
+        base_url="http://127.0.0.1:59999", port=59999, db_path=tmp_path / "hush-audit.db",
+        log_path=tmp_path / "server.log", proc=proc,  # type: ignore[arg-type]
+        ephemeral_secrets=secrets,
+    )
+
+
+class _DeadProc:
+    """假 Popen：`poll()` 给一个 rc，够 `boot_checks` 与拆场用。"""
+
+    pid = 4242
+    returncode = 1
+
+    def poll(self) -> int | None:
+        return 1
+
+
+def test_f2_blocked_boot_scrubs_the_child_ephemeral_secret_key(monkeypatch, tmp_path) -> None:
+    """F-2（= Task 2 复审结转的 N-2，本轮修）：BLOCKED 行内联的日志尾部**只**抹得掉口令。
+
+    现象：孩子打印环境/回溯时把一次性 `SECRET_KEY` 也吐出来，而那份密钥生成在
+    `build_server_env` 内部、父进程当年根本看不见它 —— 于是"就地脱敏"这句话对它是空转。
+    修法：`ServerHandle.ephemeral_secrets` 把注进孩子的那一份带回父进程，`_log_tail` 的表按它算。
+
+    这条判据同时断"命中计数"：只有真的抹过（而不是恰好没打进来）才算数。
+    """
+    secret = "EPHEMERAL-SECRET-KEY-" + "k" * 40
+    log = tmp_path / "server.log"
+    log.write_text(
+        "\n".join(f"INFO boot line {i}" for i in range(30))
+        + f"\nchild env: DEFAULT_ADMIN_PASSWORD={SENTINEL_PW} SECRET_KEY={secret}\n",
+        encoding="utf-8",
+    )
+    handle = _synthetic_handle(tmp_path, secrets=(SENTINEL_PW, secret), proc=_DeadProc())
+    monkeypatch.setattr(jh.hush_server, "make_scratch_db", lambda scratch, **kw: Path(scratch) / "hush-audit.db")
+    monkeypatch.setattr(jh.hush_server, "spawn_server", lambda **kw: handle)
+
+    def never_ready(_handle) -> None:
+        raise hs.ServerLifecycleError("3s 内 /api/_health_ping 没起来")
+
+    monkeypatch.setattr(jh.hush_server, "wait_ready", never_ready)
+    rows = jh.boot_checks(port=59999, scratch=tmp_path, admin_password=SENTINEL_PW)
+    row = rows[0]
+    blob = _blob(row)
+    assert row.status == jh.CHECK_BLOCKED, blob
+    assert SENTINEL_PW not in blob and secret not in blob, "口令或一次性密钥顺着日志尾部漏进结论了"
+    assert "已脱敏" in blob and "命中口令/密钥 2 处" in blob, blob
+
+
+def test_f2_the_scrub_table_comes_from_the_handle_not_from_memory(monkeypatch, tmp_path) -> None:
+    """F-2 的正面对照：句柄**没**带密钥回来时，密钥就会漏出去 —— 证明上面那条不是空真。
+
+    这条断的是"脱敏表与注入面同源"这件事本身：把 `_boot_scrub_secrets` 换回 `(password,)`，
+    第一条用例立刻红、这一条变绿 —— 也就是说 fix 与判据是同一条线上的两个点。
+    """
+    secret = "EPHEMERAL-SECRET-KEY-" + "m" * 40
+    log = tmp_path / "server.log"
+    log.write_text(f"SECRET_KEY={secret}\n", encoding="utf-8")
+    handle = _synthetic_handle(tmp_path, secrets=(), proc=_DeadProc())  # 修复前的形状
+    monkeypatch.setattr(jh.hush_server, "make_scratch_db", lambda scratch, **kw: Path(scratch) / "hush-audit.db")
+    monkeypatch.setattr(jh.hush_server, "spawn_server", lambda **kw: handle)
+
+    def never_ready(_handle) -> None:
+        raise hs.ServerLifecycleError("3s 内没起来")
+
+    monkeypatch.setattr(jh.hush_server, "wait_ready", never_ready)
+    blob = _blob(jh.boot_checks(port=59999, scratch=tmp_path, admin_password=SENTINEL_PW)[0])
+    assert secret in blob, "这一条是「修复前会漏」的负向对照：密钥不该被别的机制顺手抹掉"
+    assert SENTINEL_PW not in blob and "未发现口令/密钥" in blob, blob
+
+
+def test_f2_handle_repr_and_env_keys_cover_exactly_the_injected_secrets() -> None:
+    """N-2 的两条边界：`repr(handle)` 不许吐出秘密；表里点名的是**真注进孩子**的那几个键。
+
+    前一半防的是"日志里一句 `log.info("%s", handle)` 就把口令写进文件"这种第二次泄漏；
+    后一半防的是把 `SECRET_ENV_KEYS` 改成空表 —— 那样第一条用例就变空真了。
+    """
+    env = hs.build_server_env(db_path=Path("x/a.db"), port=8123, admin_password=SENTINEL_PW)
+    injected = tuple(env[k] for k in hs.SECRET_ENV_KEYS if k in env)
+    assert len(injected) == 2, (hs.SECRET_ENV_KEYS, sorted(env))
+    assert SENTINEL_PW in injected and injected[0] != injected[1], injected
+    handle = _synthetic_handle(Path("x"), secrets=injected, proc=_DeadProc())
+    assert SENTINEL_PW not in repr(handle) and injected[1] not in repr(handle), repr(handle)
+    assert "ephemeral_secrets" not in repr(handle), repr(handle)
+
+
+# ─────────── 客户端这一层：信封不是"200 就算成功"（F-9 一族的判据） ───────────
+#
+# 变异 M18（把 `unwrap` 的 `code != 0` 判据摘掉）第一轮**无人报警** → 下面几条就是补上的牙。
+# 口径来自 `app/api/response.py:15-45`：`{code: 0, message, data}` 才是成功；
+# `api_error` 回的也是 HTTP 4xx + `{code: -1}`，而 `error_handler` 那条路上
+# "200 但业务失败"的形状真人真的会碰到（前端 client.ts 的拦截器就是为此存在的）。
+
+
+def _raw_client(handler) -> object:
+    return jh.hush_client.JourneyClient("http://fake-hush.test", transport=httpx.MockTransport(handler))
+
+
+def test_unwrap_rejects_a_200_that_is_not_a_success_envelope() -> None:
+    """200 + `code=-1`（业务失败）必须被 `unwrap` 顶回来 —— "看起来成功"不等于成功。
+
+    这就是 hush_client docstring 里那句"`unwrap` 既是便利也是判据"的全部内容：
+    只断 `isinstance(payload, dict)` 的实现（变异 M18）会让 j2/j3 读到半截 dict 然后 PASS。
+    """
+    client = _raw_client(lambda request: httpx.Response(200, json={"code": -1, "message": "无权执行", "data": None}))
+    with pytest.raises(jh.hush_client.EnvelopeError) as excinfo:
+        client.unwrap(client.get("/api/v1/projects/"))
+    assert "不是成功信封" in str(excinfo.value), excinfo.value
+
+
+def test_unwrap_rejects_a_body_that_is_not_json_at_all() -> None:
+    """200 + 一坨 HTML（网关翻页、502 兜底页都长这样）→ EnvelopeError，不是 `resp.json()` 崩栈。"""
+    client = _raw_client(lambda request: httpx.Response(200, text="<html>502 Bad Gateway</html>"))
+    with pytest.raises(jh.hush_client.EnvelopeError) as excinfo:
+        client.unwrap(client.get("/api/v1/projects/"))
+    assert "不是 JSON" in str(excinfo.value), excinfo.value
+
+
+def test_unwrap_passes_through_a_non_dict_data_as_value() -> None:
+    """`data` 是标量/列表时收进 `{"value": …}`：剧本读的是形状，不是"是不是 dict"。
+
+    这一条是给上一条配平的 —— 别让 `unwrap` 把"成功但 data 是列表"也当失败（那会把真人
+    常见的一种正常返回读成缺陷）。
+    """
+    client = _raw_client(lambda request: httpx.Response(200, json={"code": 0, "message": "ok", "data": [1, 2]}))
+    assert client.unwrap(client.get("/api/v1/x")) == {"value": [1, 2]}
+
+
+def test_login_success_without_a_token_is_an_assertion_not_an_empty_string() -> None:
+    """登录 200、信封也对，却没有 `access_token` → 当场炸，不许留一个空 token 让后面三步 BLOCKED。
+
+    变异形状：把那句 assert 改成 `return str(data.get("access_token") or "")` ——
+    j1 会绿，j2/j3 全变成"j1 没拿到 token"的 BLOCKED，台账看着像前置缺失，实际是客户端咽了缺陷。
+    """
+    client = _raw_client(lambda request: httpx.Response(
+        200, json={"code": 0, "message": "ok", "data": {"mfa_required": False, "user": {"role": "admin"}}}))
+    with pytest.raises(AssertionError) as excinfo:
+        client.login("admin", SENTINEL_PW)
+    assert "access_token" in str(excinfo.value), excinfo.value
+    assert SENTINEL_PW not in str(excinfo.value), "断言消息把口令带出去了"
+
+
+def test_login_mfa_account_is_reported_not_worked_around() -> None:
+    """该账号开了 MFA → 如实登记，剧本不许绕过第二阶段（spec §5 的"人怎么点"就包含这一眼）。
+
+    本轮真跑的 admin/auditor 两个账号 `mfa_enabled=0`（副本库实测），所以这条只能造形状。
+    """
+    client = _raw_client(lambda request: httpx.Response(
+        200, json={"code": 0, "message": "ok", "data": {"mfa_required": True, "mfa_token": "t"}}))
+    with pytest.raises(AssertionError) as excinfo:
+        client.login("admin", SENTINEL_PW)
+    assert "MFA" in str(excinfo.value), excinfo.value
+
+
+def test_j2_treats_a_200_business_failure_as_fail_not_blocked() -> None:
+    """产品回 200 + `code=-1` 时 j2 记 **FAIL**（产品答了话、答得不对），不是 BLOCKED。
+
+    与 `test_j1_silent_service_is_blocked_not_fail` 成对：一条断"没答话 = 前置缺失"，
+    一条断"答了但业务失败 = 缺陷"。两条混在一起，台账就没法区分"这台机器不行"和"这东西坏了"。
+    """
+    jh._RUNTIME["admin_token"] = "tok-admin"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return httpx.Response(200, json={"code": -1, "message": "服务端拒绝", "data": None})
+        return httpx.Response(404, json={"code": 404, "message": "x", "data": None})
+
+    row = jh.j2_project_write_then_read(_raw_client(handler))
+    assert row.status == jh.CHECK_FAIL, _blob(row)
+    assert "不是成功信封" in row.detail, row.detail
+
+
+def test_openapi_paths_comes_from_the_running_service_or_names_the_gap() -> None:
+    """巡检的用表来自**服务自己声明的** openapi（Task 6 要用），拿不到时点名而不是返回空表。
+
+    空表在 breadth 那一步会读成"一个端点都没有 = 全域绿" —— 那是本计划最不能接受的形状。
+    """
+    spec = {"paths": {"/api/v1/projects/": {"get": {}, "post": {}}, "/api/v1/auth/login": {"post": {}},
+                      "/api/v1/x": {"options": {}}}}
+    client = _raw_client(lambda request: httpx.Response(200, json=spec))
+    assert client.openapi_paths() == [
+        ("POST", "/api/v1/auth/login"), ("GET", "/api/v1/projects/"), ("POST", "/api/v1/projects/"),
+    ]
+    dead = _raw_client(lambda request: httpx.Response(404, json={"detail": "Not Found"}))
+    with pytest.raises(AssertionError) as excinfo:
+        dead.openapi_paths()
+    assert "openapi" in str(excinfo.value), excinfo.value
+
+
+# ─────────── F-2 的最后一环：`spawn_server` 真把秘密带回句柄（闭 M10） ───────────
+
+
+def test_f2_spawn_server_hands_the_injected_secrets_back_to_the_parent(monkeypatch, tmp_path) -> None:
+    """`spawn_server` 注进孩子的口令 + 一次性 SECRET_KEY，必须原样出现在 `handle.ephemeral_secrets` 里。
+
+    上一轮的变异 M10（把 `epheral_secrets=(…)` 改成 `()`）能活，是因为脱敏那条用例自己造句柄、
+    没经过这里 —— 也就是"修好了但没人验证它接上了"。这里用假 `Popen` 拦下真实注入的 env：
+    不起真进程，断的是**同一次调用的因与果**（env 里注了什么 vs 句柄带回了什么）。
+    """
+    captured: dict[str, object] = {}
+
+    class _PopenStub:
+        def __init__(self, argv, **kwargs) -> None:
+            captured["argv"] = list(argv)
+            captured["env"] = dict(kwargs.get("env") or {})
+
+        def poll(self) -> None:
+            return None
+
+        pid = 4242
+        returncode = None
+
+    monkeypatch.setattr(hs.subprocess, "Popen", _PopenStub)
+    handle = hs.spawn_server(
+        db_path=tmp_path / "hush-audit.db", port=59999, log_path=tmp_path / "server.log",
+        admin_password=SENTINEL_PW,
+    )
+    env = captured["env"]
+    assert isinstance(env, dict) and SENTINEL_PW == env["DEFAULT_ADMIN_PASSWORD"], env and sorted(env)
+    injected = tuple(str(env[k]) for k in hs.SECRET_ENV_KEYS if k in env)
+    assert len(injected) == 2 and injected[1] != SENTINEL_PW, injected
+    assert handle.ephemeral_secrets == injected, (handle.ephemeral_secrets, injected)
+    assert SENTINEL_PW not in repr(handle) and injected[1] not in repr(handle), repr(handle)
+
+
+def test_f2_scrub_secrets_helper_dedupes_and_survives_a_missing_handle() -> None:
+    """`_boot_scrub_secrets` 的两个边界：没有句柄时退回"只有口令"，有句柄时去重保序。
+
+    去重不是强迫症：`masked` 计数会进结论文案，同一个值算两次就等于在台账里报了一个假数字。
+    """
+    assert jh._boot_scrub_secrets("pw", None) == ("pw",)
+    handle = _synthetic_handle(Path("x"), secrets=("pw", "KEY"), proc=_DeadProc())
+    assert jh._boot_scrub_secrets("pw", handle) == ("pw", "KEY")
+    same = _synthetic_handle(Path("x"), secrets=("pw", "pw"), proc=_DeadProc())
+    assert jh._boot_scrub_secrets("pw", same) == ("pw",), "重复秘密会虚报脱敏命中数"

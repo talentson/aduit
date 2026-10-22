@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import base64
 import os
 import secrets
 from functools import lru_cache
@@ -18,6 +19,10 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _SECRET_KEY_FILE = Path("./data/.secret_key")
+# F-1 (N62): 开发态"生成一次即复用"的口令指针文件。它**不是凭据**（口径见 docs/KNOWN_GAPS.md N62），
+# 但它是"真人今天能不能登进来"的唯一答案来源 —— 所以必须是模块级常量（可在测试里换成 tmp_path），
+# 且写入后不再被下一次构造覆盖。
+GENERATED_PASSWORD_FILE = Path("data/.generated_admin_password")
 
 _PLACEHOLDERS: set[str] = {
     "",
@@ -179,6 +184,46 @@ def _ensure_secret_key(env_name: str, debug: bool) -> str:
     except Exception:
         # 文件系统不可用时,直接返回内存中的密钥
         return secrets.token_urlsafe(32)
+
+
+def _stable_generated_password() -> str:
+    """非生产缺省口令：**生成一次后复用**（F-1 / N62）。
+
+    旧行为是每次构造 Settings 都重随机并覆写文件，于是真人（和 HUSH）都不知道口令是什么。
+    文件仍然不是凭据（口径不变，见 KNOWN_GAPS N62），但它必须稳定到被人为换掉为止。
+    """
+    pw = "Hush-dev@" + base64.urlsafe_b64encode(os.urandom(9)).decode("ascii").rstrip("=")
+    try:
+        GENERATED_PASSWORD_FILE.parent.mkdir(parents=True, exist_ok=True)
+        if GENERATED_PASSWORD_FILE.exists():
+            existing = GENERATED_PASSWORD_FILE.read_text(encoding="utf-8").strip()
+            if existing:
+                return existing
+        GENERATED_PASSWORD_FILE.write_text(pw, encoding="utf-8", newline="\n")
+        GENERATED_PASSWORD_FILE.chmod(0o600)  # 与修复前的行为对齐：口令文件不放开给同机其他用户
+    except (OSError, ValueError) as exc:
+        # 只报路径与错误，绝不把口令本身写进日志（旧代码也只是报路径，这里不放宽）。
+        # 抓 ValueError 是偏离申报 D-T3-4：brief 只写 OSError，而指针文件被人写坏成非 UTF-8 时
+        # UnicodeDecodeError 是 ValueError —— 让一个 gitignored 的本机状态文件炸掉整个应用启动
+        # 不是任何人的本意，这里宁可退回"本次内存内稳定"并响亮警告。
+        _config_logger().warning("无法持久化开发口令（本次仅内存内稳定）: %s", exc)
+        return pw
+    _config_logger().warning(
+        "DEFAULT_ADMIN_PASSWORD 未设置，已在 %s 生成一次性开发口令并**持久复用**"
+        "（同一台机器后续构造不会再变；生产环境请改用环境变量）",
+        GENERATED_PASSWORD_FILE,
+    )
+    return pw
+
+
+def _config_logger():
+    """懒取 app 日志器（config 被 logging 模块反向依赖时不能用模块级 get_logger）。"""
+    try:
+        from app.core.logging import get_logger
+        return get_logger("audit.config")
+    except Exception:  # pragma: no cover - 日志器不可用时退回标准 logger，绝不因为日志而炸掉配置
+        import logging
+        return logging.getLogger("audit.config")
 
 
 class Settings(BaseSettings):
@@ -481,19 +526,11 @@ class Settings(BaseSettings):
         if not self.default_admin_password:
             if self.is_production:
                 raise ValueError("生产环境必须通过 DEFAULT_ADMIN_PASSWORD 环境变量设置管理员密码")
-            self.default_admin_password = secrets.token_urlsafe(16)
-            import logging
-            pw_file = Path("./data/.generated_admin_password")
-            try:
-                pw_file.parent.mkdir(parents=True, exist_ok=True)
-                pw_file.write_text(self.default_admin_password, encoding="utf-8")
-                pw_file.chmod(0o600)
-            except Exception:
-                pass
-            logging.warning(
-                "DEFAULT_ADMIN_PASSWORD 未设置,已自动生成随机密码并写入 %s (请勿提交该文件;生产环境请改用环境变量)",
-                pw_file,
-            )
+            # F-1 (N62): 原来是 `secrets.token_urlsafe(16)` + 每次覆写指针文件 ——
+            # 于是"每构造一次 Settings 就换一个口令"，真人（和 HUSH）永远不知道自己该用什么登进去，
+            # 而那个 gitignored 文件在每次 import app.core.config 之后都被刷掉。
+            # 生产分支不许改：仍然拒绝静默降级。
+            self.default_admin_password = _stable_generated_password()
 
         # 1c. LLM mock 降级策略：未显式配置时按环境决定
         # 生产默认禁止静默降到 mock —— 之前它无条件 True，于是"没配 key 也能起服务，
