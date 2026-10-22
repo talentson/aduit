@@ -3919,13 +3919,17 @@ def test_breadth_read_a_429_names_the_limiter_inst_of_blaming_the_domain() -> No
     blob = _blob(row)
     assert row.status == jh.CHECK_FAIL, blob
     assert "429" in blob, blob
-    assert any("限流" in h and "60" in h for h in row.hints), row.hints
-    assert any("HUSH 自己" in h for h in row.hints), row.hints
+    # 本轮 F3：这句从 hint 挪进**判词**（`--json` 只出 detail，hint 里的话机读读者拿不到）。
+    # 断言的范围因此从 row.hints 扩到整行对外文本 —— 判的还是同一件事，而且更严：
+    # 只写在 hint 里现在不算数。排他面同样扩到整行。
+    assert jh.BREADTH_LIMITER_ATTRIBUTION in row.detail, blob
+    assert "限流" in blob and "60" in blob, blob
+    assert "HUSH 自己" in blob, blob
 
     other, _app2 = _breadth_client(list_shape="not_found_404")
     row404 = jh.breadth_read(other, "/api/v1/projects/")
     assert row404.status == jh.CHECK_FAIL, _blob(row404)
-    assert not any("限流" in h for h in row404.hints), row404.hints
+    assert "限流" not in _blob(row404), _blob(row404)
 
 
 def test_ui_source_pass_on_a_non_2xx_shape_says_it_never_saw_the_real_data() -> None:
@@ -3941,11 +3945,12 @@ def test_ui_source_pass_on_a_non_2xx_shape_says_it_never_saw_the_real_data() -> 
         client, _app = _breadth_client(list_shape=shape)
         row = jh.breadth_ui_source(client, "/api/v1/projects/")
         assert row.status == jh.CHECK_PASS, (shape, _blob(row))
-        assert any("没看到" in h and code in h for h in row.hints), (shape, row.hints)
+        # 本轮 F3：这句同样从 hint 挪进判词（机读台账只带 detail），断言范围跟着扩。
+        assert "没看到" in row.detail and code in row.detail, (shape, _blob(row))
     # 200 那一行不许带这句（带了就是"把查到的东西说成没查到"，反方向的谎）
     client, _app = _breadth_client(list_shape="items_total")
     ok = jh.breadth_ui_source(client, "/api/v1/projects/")
-    assert ok.status == jh.CHECK_PASS and not any("没看到" in h for h in ok.hints), ok.hints
+    assert ok.status == jh.CHECK_PASS and "没看到" not in _blob(ok), _blob(ok)
 
 
 def test_ui_source_rows_exist_and_nothing_is_dropped_on_the_live_tables() -> None:
@@ -4320,3 +4325,65 @@ def test_breadth_summary_counts_the_selection_family_and_the_row_carries_it() ->
     assert not [r for r in ok_rows if r.name != jh.BREADTH_SUMMARY
                 and jh.BREADTH_SELECTION_MARK in r.detail], \
         [r.name for r in ok_rows if jh.BREADTH_SELECTION_MARK in r.detail]
+
+
+# ── 本轮修复 F3（Important 3 + Minor 5 + R-H37）：归因进 detail、三查同一句、每行带复现命令 ──
+
+
+def test_breadth_429_attribution_is_one_sentence_in_all_three_checks_and_lives_in_detail() -> None:
+    """复审 Important 3 / Minor 5：同一次 429、同一个根因，三查**三种说法** ——
+    查1 与查3 只写在 hint（而 `_emit --json` 过去只出 name/status/detail，机读台账里一个字都没有），
+    查2 那 15 行 BLOCKED 连"限流闸"和"HUSH 自己这一趟 100 多次请求"都没点名，只说"被别的栅栏拦下"。
+    这一条钉三面：
+      * 三查的判词里出现的是**同一个字面**（`BREADTH_LIMITER_ATTRIBUTION`，不是"意思差不多"）；
+      * 它在 `detail` 里，不在只有 hint 的位置 —— 只看 `--json` 的读者也读得到；
+      * **归因统一不等于档位统一**：查1 仍 FAIL、查3 仍 PASS、查2 仍 BLOCKED（本轮没重分类任何东西）。
+    排他面照旧：404 那一行不许带这句，否则这句又变成到处贴的套话。
+    """
+    routes = _breadth_routes()
+    plan = jh.breadth_plan(routes, ui_routes=("/api/v1/projects/",))
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    rows = {r.name: r for r in jh.run_breadth(
+        _client(_FakeApp(openapi_routes=routes, list_shape="throttled_429",
+                         unauth_write_status=429)), plan=plan)}
+    read = rows["breadth:/api/v1/projects:read"]
+    ui = rows["breadth:/api/v1/projects:ui_source"]
+    unauth = rows["breadth:/api/v1/projects:unauth_write"]
+    for row in (read, ui, unauth):
+        assert jh.BREADTH_LIMITER_ATTRIBUTION in row.detail, _blob(row)
+    assert (read.status, ui.status, unauth.status) == (jh.CHECK_FAIL, jh.CHECK_PASS, jh.CHECK_BLOCKED), \
+        (_blob(read), _blob(ui), _blob(unauth))
+
+    others = {r.name: r for r in jh.run_breadth(
+        _client(_FakeApp(openapi_routes=routes, list_shape="not_found_404")), plan=plan)}
+    assert jh.BREADTH_LIMITER_ATTRIBUTION not in _blob(others["breadth:/api/v1/projects:read"]), \
+        _blob(others["breadth:/api/v1/projects:read"])
+
+
+def test_breadth_rows_carry_the_copy_paste_command_that_produced_them() -> None:
+    """spec §8 六段格式的第一段（现象 = 可复制命令）过去在 84 行巡检行上**一行都没有**
+    （复审在控制器工件 `t6_controller_verify2.txt` 里数到 `$` 开头的复现行 10 条，全是旅程行；
+    23 条巡检 FAIL 行零复现命令）。R-H37 裁定本轮补齐，且必须与 `--json` 的形状改动同批落地。
+    三面：每行都有命令；点击行的命令就是那一次点击的方法与路径；
+    不点击的行（没有候选 / 无 UI 入口）给"重跑派生"那条 —— 它们说的是两张表之间的集合关系，
+    编一条点不动的 curl 就是假复现。最后一条是口令红线：命令里只准出现 `<token>` 占位。"""
+    routes = _breadth_routes()
+    plan = jh.breadth_plan(routes, ui_routes=("/api/v1/projects/", "/api/v1/state/current"))
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    rows = jh.run_breadth(_client(_FakeApp(openapi_routes=routes)), plan=plan)
+    assert all(r.command for r in rows), [r.name for r in rows if not r.command]
+    by_name = {r.name: r for r in rows}
+    assert by_name["breadth:/api/v1/projects:read"].command.startswith("GET {base}/api/v1/projects/"), \
+        by_name["breadth:/api/v1/projects:read"].command
+    unauth = by_name["breadth:/api/v1/projects:unauth_write"].command
+    assert unauth.startswith("POST {base}/api/v1/projects/") and "不带" in unauth, unauth
+    assert by_name["breadth:/api/v1/projects:ui_source"].command.startswith("GET {base}"), \
+        by_name["breadth:/api/v1/projects:ui_source"].command
+    # workpapers 这一域没有无路径参数的写候选 → 那一行一行都不发 → 复现命令只能是重跑派生
+    no_write = jh._breadth_name("/api/v1/workpapers", jh.BREADTH_SUFFIX_UNAUTH_WRITE)
+    no_ui = jh._breadth_name("/api/v1/workpapers", jh.BREADTH_SUFFIX_NO_UI)
+    for name in (no_write, no_ui, jh.BREADTH_SUMMARY):
+        assert by_name[name].command == jh.BREADTH_PLAN_REPRO_COMMAND, (name, by_name[name].command)
+    assert "<token>" in by_name["breadth:/api/v1/projects:read"].command,         by_name["breadth:/api/v1/projects:read"].command
+    for row in rows:
+        assert "tok-admin" not in row.command, row.command

@@ -1283,7 +1283,14 @@ def test_no_argv_shape_may_absorb_an_undeclared_row(
             "巡检的行名不是从服务端端出的那张表派生的（期望集没有同源）"
     # 断在**自检那一行**上，不是"整个 stdout 里找得到这个名字"：台账会把每一行自己的名字都印出来，
     # 被吸收掉的判据名照样在 stdout 里 —— 只在文案上找名字的那句断言是空的（复审 N-8 的点正在这里）。
-    ledger_line = next((ln for ln in out.splitlines() if "check_ledger_complete" in ln), out)
+    if "--json" in argv:
+        # R-H37 之后 `--json` 是多行、且每行是一整个对象：按行找"名字出现在哪一行"这个
+        # 老办法会把 detail 与 name 拆成两行而读空。这里改成**按对象取**那一位的对外文本，
+        # 判的还是同一件事（自检那一行说了什么），而且不再依赖输出的排版。
+        row = next(item for item in json.loads(out)["checks"] if item["name"] == jh.LEDGER_CHECK_NAME)
+        ledger_line = " | ".join([row["detail"], row["command"], *row["hints"]])
+    else:
+        ledger_line = next((ln for ln in out.splitlines() if "check_ledger_complete" in ln), out)
     assert "未登记" in ledger_line, ledger_line
     assert undeclared in ledger_line, ledger_line
     if own_service:
@@ -1545,3 +1552,38 @@ def test_chain_selftest_without_a_token_is_blocked_and_still_emits_both_rows() -
     rows = jh.chain_selftest(NeverClient(), tamper_hook=lambda: None)
     assert [c.name for c in rows] == ["j8_chain_continuous", "j8b_chain_tamper_is_detected"]
     assert all(c.status == "BLOCKED" for c in rows), rows
+
+
+# ── 本轮修复 F3 / R-H37：`--json` 的对外形状必须与 stdout 一样诚实 ──
+
+
+def test_main_json_rows_carry_command_and_hints_not_only_the_verdict(
+    monkeypatch, tmp_path, capsys, synthetic_dev_db
+) -> None:
+    """R-H37（复审 Important 3 的机读那一半）：每行从 {name,status,detail} 扩成
+    {name,status,detail,command,hints}。
+
+    存在理由不是"多给两个字段好看"：本轮为诚实新加的两条归因（429 那一族的成因、
+    第三查没看到真实数据）走的是 `hints`，而 `_emit` 的 JSON 分支过去只出三个键 ——
+    于是**机器可读的那本台账成了更不诚实的那本**，而这一轮所有证据命令（包括报告 F-28 自己那条
+    复现命令）都以这份 JSON 为靶。趁 Task 7 的 Playwright globalSetup 读的是端口文件、
+    不读这份 JSON，现在改形状是成本最低的时刻（R-H37 的理由）。
+    三面都有牙：键集合**恰好**这五个（少一个是本轮要修的病，多一个是没申报的对外形状）；
+    每一条巡检行都带非空 `command`（spec §8 第一段，过去 84 行一行都没有）；
+    输出是**多行** JSON —— 单行 JSON 让按行的 `grep -c` 只会数出 1，而本轮要的正是可 grep 的账。
+    口令红线仍由 `test_main_json_output_is_machine_readable_and_secret_free` 扫整份原文来核。
+    """
+    client = _RecordingClient()
+    client.install(monkeypatch, tmp_path)
+    code = jh.main(["--json"])
+    raw = capsys.readouterr().out
+    assert client.server is not None and client.server.openapi_requests >= 1
+    payload = json.loads(raw)
+    keys = {tuple(sorted(item)) for item in payload["checks"]}
+    assert keys == {("command", "detail", "hints", "name", "status")}, keys
+    breadth = [item for item in payload["checks"] if item["name"].startswith("breadth")]
+    assert len(breadth) >= jh.BREADTH_MIN_PLAN_ROWS, len(breadth)
+    assert all(item["command"] for item in breadth), [i["name"] for i in breadth if not i["command"]]
+    assert all(isinstance(item["hints"], list) for item in payload["checks"])
+    assert raw.count("\n") > len(payload["checks"]), "JSON 必须多行，否则按行的 grep 数不出账"
+    assert code == jh.EXIT_ALL_PASS, code

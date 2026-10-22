@@ -2046,7 +2046,7 @@ def run_breadth(client: object, *, plan: list[tuple[str, list[tuple[str, str]]]]
     """
     started = time.monotonic()
     if refusal:
-        return [Check(BREADTH_SUMMARY, CHECK_BLOCKED, refusal,
+        return [Check(BREADTH_SUMMARY, CHECK_BLOCKED, refusal, command=BREADTH_PLAN_REPRO_COMMAND,
                       hints=["这一行是 BLOCKED 而不是 FAIL：巡检**没有用表**，一个域都没点，"
                              "把'没得点'写成产品缺陷就是编造（R-H31）",
                              "openapi 由 not settings.is_production 决定挂不挂（app/main.py:366），"
@@ -2073,6 +2073,7 @@ def run_breadth(client: object, *, plan: list[tuple[str, list[tuple[str, str]]]]
                 rows.append(Check(skipped, CHECK_BLOCKED,
                                   f"巡检预算耗尽：{budget:.0f}s 在第 {index + 1} 行"
                                   f"（{skipped}）之前已到（已用 {time.monotonic() - started:.1f}s），本行未点",
+                                  command=BREADTH_PLAN_REPRO_COMMAND,
                                   hints=["这一行没跑 ≠ 通过；预算是 spec §7 的数（全域三查 ≤ 20 分钟）"]))
             break
         previous_domain = domain
@@ -2139,6 +2140,41 @@ BREADTH_UI_LEAD_MARK = "缺陷线索（不许静默丢弃）"
 #: 这一行红的是**HUSH 的选点口径**，不是产品坏了 —— 登记 F-30（R-H39：本轮不修，只把归因写进行）。
 #: 这颗钉子同时是 `breadth_summary` 数"同因族"的分类依据，别在别处另写一个字面。
 BREADTH_SELECTION_MARK = "巡检选点规则"
+#: 429 那一族的**唯一一句**归因（本轮 Important 3 + Minor 5）。写这一颗钉子之前，同一次 429、
+#: 同一个根因在台账里有**三种说法**：查1 只写在 hint 里（机读的 `--json` 读不到）、查3 只写在
+#: hint 里、查2 那 15 行 BLOCKED 连"限流闸"和"HUSH 自己这一趟的压力"都没点名，只说"被别的栅栏拦下"。
+#: 现在三查都印**同一句**，而且印在 `detail` 里（`--json` 的每一行都带 detail）；
+#: 各自那句"档位为什么还是这一档"另附一行 hint —— 归因统一不等于档位统一：
+#: 查1 仍 FAIL（§6.1 要 2xx）、查3 仍 PASS（§6.3 只判不 500）、查2 仍 BLOCKED（§6.2 要 401/403）。
+#: 小计行数这一族的行数按状态码数（`_breadth_http_status`），不按句子匹配。
+#: 状态码与阈值的出处都按**实测行号**写：`app/core/config.py:328`（rate_limit_requests=60）、
+#: `app/core/middleware_setup.py:124-125`（limit=… / window_seconds=60）、
+#: `app/middleware/__init__.py:124`（RateLimiterMiddleware）。
+BREADTH_LIMITER_ATTRIBUTION = (
+    "这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、"
+    "app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 "
+    "RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟在同一个 60 秒窗口里发了"
+    " 100 多次请求 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；"
+    "真人一分钟里点满 60 次同样会被拒，所以这条发现仍然成立（登记 F-28，R-H39：阈值属产品，本轮不修）")
+#: 巡检行的"现象（可复制命令）"（spec §8 第一段；R-H37 裁定本轮就补齐 per-row command）。
+#: 点击行给**那一次点击**的形状；不点击的行（没有候选 / 无 UI 入口 / 预算耗尽 / 没有用表）
+#: 说的是两张派生表之间的集合关系，只有重跑派生才复现得出来，因此给整趟的复现命令。
+#: 凭据一律写成占位 `<token>`：命令可以抄，口令与真 token 绝不出现在台账与 JSON 里（R-H1/R-H2）。
+BREADTH_PLAN_REPRO_COMMAND = (".venv/Scripts/python.exe -X utf8 scripts/run_human_journey.py --json"
+                              " > .superpowers/tmp/hush-full.json")
+
+
+def _breadth_command(name: str, requests: list[tuple[str, str]]) -> str:
+    """这一行的可复制复现命令（形状照 `_rejection_check` 里那条 `POST {base}/…` 的既有口径）。"""
+    if not requests:
+        return BREADTH_PLAN_REPRO_COMMAND
+    method, path = requests[0]
+    if method == BREADTH_GAP_METHOD:
+        return BREADTH_PLAN_REPRO_COMMAND
+    if method == "GET":
+        return f"GET {{base}}{path} （带 admin token：-H 'Authorization: Bearer <token>'）"
+    return (f"{method} {{base}}{path} （**不带** Authorization，body 给空对象 —— "
+            f"这就是查2 要点的那一下）")
 #: 三查的后缀表 —— 有消费者（`breadth_plan` 产它、`_breadth_summary` 数它、判据按它现算）。
 BREADTH_SUFFIXES: tuple[str, ...] = (BREADTH_SUFFIX_READ, BREADTH_SUFFIX_UNAUTH_WRITE, BREADTH_SUFFIX_UI,
                                      BREADTH_SUFFIX_NO_UI, BREADTH_SUFFIX_SKIPPED)
@@ -2398,6 +2434,19 @@ def breadth_routes(client: object) -> tuple[list[tuple[str, str]], str]:
 
 
 def _breadth_row(client: object, name: str, requests: list[tuple[str, str]]) -> Check:
+    """派发一行巡检**并给它盖上复现命令**（spec §8 第一段；R-H37）。
+
+    命令在这里统一盖，而不是散在四个判读函数里：判读函数关心的只是"这一次答话算不算数"，
+    而复现命令关心的是"这一行说的是哪一次点击"，后者由 `requests` 就完全定得下来。
+    已经有命令的行（例如将来某条自己写了）不覆盖 —— 就近的那条总是更准。
+    """
+    row = _breadth_row_dispatch(client, name, requests)
+    if not row.command:
+        row.command = _breadth_command(name, requests)
+    return row
+
+
+def _breadth_row_dispatch(client: object, name: str, requests: list[tuple[str, str]]) -> Check:
     """一行巡检派发：按行名的后缀认查次，没有候选就 BLOCKED 并点名为什么。"""
     suffix = _breadth_suffix(name)
     domain = _breadth_domain(name)
@@ -2496,10 +2545,15 @@ def breadth_ui_source(client: hush_client.JourneyClient, path: str) -> Check:
     # 所以把"没看到真实数据"这句原样附在行上（真跑里 9 行 ui_source 拿的是 429 限流，见 task-6 报告
     # 的 WI-5a 实测一节）。摘掉这句，PASS 就重新变成"看起来查过了"。
     if status >= 400:
-        row.hints.append(
-            f"这一行的 PASS **只**等于『不 500』：HTTP {status} 说明这一查没看到该页面在真实数据下的读数"
-            "（429 = 被限流闸挡在门外，404 = 路径不存在，都是"
-            "『没跑到那个形状』而不是『跑到了且没问题』）")
+        # 同一句话本轮从 hint 挪进**判词**（Important 3）：`--json` 过去只出 name/status/detail，
+        # 于是"为诚实而加的话"只活在 stdout，机器可读的那本台账反而更不诚实。
+        row.detail += (f"；这一行的 PASS **只**等于『不 500』：HTTP {status} 说明这一查没看到"
+                       "该页面在真实数据下的读数（429 = 被限流闸挡在门外，404 = 路径不存在，"
+                       "都是『没跑到那个形状』而不是『跑到了且没问题』）")
+        if status == 429:
+            row.detail += f" —— {BREADTH_LIMITER_ATTRIBUTION}"
+        row.hints.append("档位不动（§6.3 就一条判据，本轮没加戏也没减）：这里说的是 PASS 说到哪为止 —— "
+                         "`breadth_summary` 的『第三查看到真实数据=N 行』按判词里那个真状态码数")
     return row
 
 
@@ -2586,18 +2640,17 @@ def breadth_read(client: hush_client.JourneyClient, path: str) -> Check:
         row = Check(name, CHECK_FAIL,
                     f"GET {path} 带合法 token 却拿 HTTP {status}（§6.1 要 2xx）。"
                     f"它的拒绝形状：{detail or '可读拒绝'}", hints=hints)
-        # 429 那一族必须把**成因**说全（档位不动，FAIL 还是 FAIL —— 这条线是 R-H20 早就预料到的：
-        # "撞限流会把'被拒'误读成鉴权缺陷"）。本轮 WI-5a 实测：84 行里 40 行撞上 429，
-        # 而把 `BREADTH_SLEEP_S` 从 0.05 改成 0 再跑一遍，读数**一字不差** —— 所以节流不是杠杆，
-        # 一分钟窗口内的请求总数才是（`app/core/config.py:328` rate_limit_requests=60、
-        # `app/core/middleware_setup.py:119` window_seconds=60）。
-        # 读数里既有产品的闸门、也有 HUSH 自己那一趟 100 多次请求的压力，两句都要印出来。
+        # 429 那一族必须把**成因**说全，而且要说在**机读得到的位置**（本轮 Important 3；
+        # 档位不动，FAIL 还是 FAIL —— 这条线是 R-H20 早就预料到的："撞限流会把'被拒'误读成鉴权缺陷"）。
+        # 本轮 WI-5a 实测：84 行里 40 行撞上 429，而把 `BREADTH_SLEEP_S` 从 0.05 改成 0 再跑一遍，
+        # 读数**一字不差**（`.superpowers/tmp/t6_wi5a_sleep_probe_diff.txt`：档位不同的行数 = 0）——
+        # 所以节流不是杠杆，一分钟窗口内的请求总数才是（阈值出处的实测行号见
+        # `BREADTH_LIMITER_ATTRIBUTION` 上面那段）。归因那句话三查共用同一个字面，别再各写一份。
         if status == 429:
-            row.hints.append(
-                "这一行是产品的限流闸拒的（每 IP 60 请求/60 秒），不是这一域的读端点坏了："
-                "HUSH 自己这一趟在同一个 60 秒窗口里发了 100 多次请求，"
-                "把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因 —— 归因看这一行，"
-                "档位按 §6.1 仍然是 FAIL（真人一分钟里点满 60 次同样会被拒）")
+            row.detail += f" —— {BREADTH_LIMITER_ATTRIBUTION}"
+            row.hints.append("档位不动：§6.1 要的是 2xx，这一行按它仍然是 FAIL。"
+                             "归因写进**判词**而不是只写 hint，是因为 `--json` 的读者过去"
+                             "只看到『带合法 token 却拿 HTTP 429』这一半，把 16 行同因读成 16 个端点的病")
         return row
     try:
         resp.json()
@@ -2693,9 +2746,18 @@ def breadth_unauth(client: hush_client.JourneyClient, method: str, path: str) ->
     _verdict, tier, detail, hints = _rejection_verdict(resp, tag=f"{tag}：")
     if tier not in ("ok",):
         return Check(name, CHECK_FAIL, detail, hints=hints)
-    return Check(name, CHECK_BLOCKED,
-                 f"{tag} 不带鉴权拿到 HTTP {status}：既不是 401/403（被鉴权拦下），也不是 2xx（真写进去了）"
-                 f" —— 这一查没有可判的形状，不判产品（被别的栅栏拦下不等于鉴权没问题）")
+    row = Check(name, CHECK_BLOCKED,
+                f"{tag} 不带鉴权拿到 HTTP {status}：既不是 401/403（被鉴权拦下），也不是 2xx（真写进去了）"
+                f" —— 这一查没有可判的形状，不判产品（被别的栅栏拦下不等于鉴权没问题）")
+    # 本轮 Important 3 / Minor 5：这一族的 15 行过去**既不点名限流闸、也不说 HUSH 自己的压力**，
+    # 同一个 429 在三查里有三种说法。现在三查印同一句（`BREADTH_LIMITER_ATTRIBUTION`），
+    # 档位照旧各判各的：这一行仍然是 BLOCKED —— 被限流挡在门外时鉴权那一查根本没发生过。
+    if status == 429:
+        row.detail += f" —— {BREADTH_LIMITER_ATTRIBUTION}"
+        row.hints.append("档位不动：§6.2 要的是 401/403，这一行按它仍然是 BLOCKED。"
+                         "限流挡住的是**这一次点击**，不是这个域的鉴权形状 —— "
+                         "把它读成『这个域没鉴权也没写进去』或『鉴权没问题』都是说谎")
+    return row
 
 
 def _breadth_summary(rows: list[Check], started: float,
@@ -2767,7 +2829,8 @@ def _breadth_summary(rows: list[Check], started: float,
                     f"『{counts[CHECK_FAIL]} 个产品缺陷』（同因族见上面那一串数）"
                  + (f" —— **地板判定 FAIL**：openapi 读回来 {routes_count} 条路由 / "
                     f"派生 {len(plan)} 行，地板值是 {BREADTH_MIN_PLAN_ROWS} 行"
-                    if below_floor else ""))
+                    if below_floor else ""),
+                 command=BREADTH_PLAN_REPRO_COMMAND)
 
 
 def build_breadth_plan(client: object) -> tuple[list[tuple[str, list[tuple[str, str]]]],
@@ -3044,12 +3107,21 @@ def _emit(checks: list[Check], started: float, *, as_json: bool) -> None:
         counts[item.status] = counts.get(item.status, 0) + 1
     code = exit_code(checks)
     if as_json:
-        print(json.dumps({  # 只印名字/状态/成因：口令、密钥、进程环境一律不出现在这里
-            "checks": [{"name": c.name, "status": c.status, "detail": c.detail} for c in checks],
+        # 本轮 R-H37：机器可读的这本也必须带上 `command` 与 `hints`。
+        # 过去这里只出 name/status/detail，于是"为诚实而新加的归因"（429 那一族、第三查没看到
+        # 真实数据）只进 stdout，而**所有**复现命令与复审读数都打这一份 JSON —— 机读台账成了
+        # 更不诚实的那一本。趁 Task 7 的 Playwright globalSetup 还只读端口文件、不读这本 JSON，
+        # 现在改形状是成本最低的时刻（R-H37 的理由原样记在提交信息里）。
+        # `indent=2` 同理：单行 JSON 让 `grep -c "缺陷线索"` 只会数出 1 行，
+        # 而这一轮要的正是"31 条不存在的线索没了、12 条真线索还在"这种可 grep 的账。
+        # 口令、token、进程环境一律不进这里（常驻判据按整份 JSON 的原文核，见 test_hush_executor）。
+        print(json.dumps({
+            "checks": [{"name": c.name, "status": c.status, "detail": c.detail,
+                        "command": c.command, "hints": c.hints} for c in checks],
             "counts": counts,
             "elapsed_s": round(time.monotonic() - started, 1),
             "exit_code": code,
-        }, ensure_ascii=False))
+        }, ensure_ascii=False, indent=2))
         return
     for c in checks:
         print(f"{c.status:<8}{c.name} —— {c.detail}")
