@@ -15,8 +15,11 @@ T2（rc 被强制成 1、文案仍印 PASS）：`_emit_serve_only_verdict` 的 `
    唯一性检查照旧不许绕过。
 
 T1 按设计会在钉住的 :8000 上留一棵孤儿树（执行器被硬杀，自己的 shutdown() 没机会跑）。
-收它只用现场量到的 PID：先 netstat 取监听 PID，再沿 Get-CimInstance 的 ParentProcessId 走到
-**最上层的活祖先**，`taskkill /T /PID <那个 PID>`（不动就不掉时补 /F）。绝不按镜像名批量杀。
+收它走裁定 R-H48 那两条判据（`harvest()`）：**先证明那是本轮造的**才动手 ——
+(a) 链上有命令行匹配自家签名的行，取其中**最靠上的那一行 = 子树根**（不是"走到的最上层"，
+那个在实测里是正在跑的 Playwright CLI）；(b) 那个根在 `ROUND` 里，即本轮 spawn 的进程
+或**它活着时**被登记下来的后代。任一条不满足就印出来交给人。`--dry-run` 同判据、只印不杀。
+绝不按镜像名批量杀。
 """
 
 import hashlib
@@ -24,8 +27,17 @@ import json
 import re
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
+
+# R-H48 的两条判据要用的两份现场状态：
+#   ROUND          = 本轮自己 spawn 的进程 + **它们还活着时**抓到的后代（判据 b 的依据）
+#   START_LISTENERS= 起跑前就在 :8000 上的 PID（那些一定不是本轮造的，永远不收）
+#   DRY            = --dry-run：走同一套判据、只印不杀
+ROUND: set[str] = set()
+START_LISTENERS: set[str] = set()
+DRY = "--dry-run" in sys.argv
 
 ROOT = Path(r"D:/工作/audit")
 FE = ROOT / "frontend"
@@ -92,35 +104,84 @@ def fmt_created(value: str) -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(int(digits) / 1000))
 
 
-def topmost_ancestor(pid: str) -> tuple[str, list[str]]:
-    """沿 ParentProcessId 往上走（最多 5 层、见到断链就停），返回（最上层活祖先，逐层读数）。"""
-    trail = []
-    current = str(pid)
-    seen = {current}
+def netstat_pids() -> set[str]:
+    return {ln.split()[-1] for ln in netstat_rows()}
+
+
+def children_map() -> dict[str, str]:
+    """一趟 CIM 全量拿 pid→ppid。查不到就返回空表 —— 空表只让登记变少，**绝不**据此去杀东西。"""
+    ps = ("Get-CimInstance Win32_Process | ForEach-Object { '{0}|{1}' -f $_.ProcessId, $_.ParentProcessId }")
+    table: dict[str, str] = {}
+    for line in sh(["powershell", "-NoProfile", "-Command", ps]).splitlines():
+        parts = line.strip().split("|", 1)
+        if len(parts) == 2 and parts[0].strip().isdigit():
+            table[parts[0].strip()] = parts[1].strip()
+    return table
+
+
+def watch_round(root_pid: str, stop: "threading.Event") -> None:
+    """R-H48 判据 (b) 的**取证时刻**：本轮的 node 还活着时，一趟趟把它的后代登记进 ROUND。
+
+    孩子一死，进程表里那条父子关系就查不回来 —— 等 T1 把执行器硬杀掉之后再想"这是我造的吗"
+    已经没有答案了（这正是 `scripts/hush_server.py::descendant_pids` 同一个口径）。
+    """
+    while not stop.is_set():
+        try:
+            table = children_map()
+        except Exception:  # noqa: BLE001 - 登记不到只会让后面**不杀**，不会误杀
+            stop.wait(1.0)
+            continue
+        changed = True
+        while changed:
+            changed = False
+            for pid, ppid in table.items():
+                if ppid in ROUND and pid not in ROUND:
+                    ROUND.add(pid)
+                    changed = True
+        stop.wait(1.0)
+
+
+# R-H48 判据 (a)：命令行像不像 HUSH 自己起的（与 hush-port.ts::looksLikeHush 同一条，两侧各自实现）。
+SIG_EXEC = re.compile(r"[\\/]run_human_journey\.py")
+SIG_UVICORN = re.compile(r"uvicorn app\.main:app --host 127\.0\.0\.1 --port %d(\s|$)" % PORT)
+
+
+def hush_root_and_trail(pid: str) -> tuple[str | None, list[str]]:
+    """自下而上走链，返回**最靠上的那一行自家进程**（子树根）与逐层读数。
+
+    旧版 `topmost_ancestor()` 返回"走到的最上层"，那在实测里是正在跑的 Playwright CLI ——
+    拿它当处置对象就是复审 N-1 那一族。链顶不是子树根，这两个问题是不同的问题。
+    """
+    trail: list[str] = []
+    rows: list[tuple[str, str]] = []          # (pid, commandline)
+    current, seen = str(pid), set()
+    root: str | None = None
     for _ in range(5):
         info = proc_info(current)
         if not info:
-            trail.append(f"    PID {current} 已经查不到（链到此为止）")
+            trail.append(f"    PID {current} 已经查不到（链到此为止）⇒ 量不到就不杀")
             break
-        cmd = str(info.get("CommandLine") or "")[:110]
-        trail.append(
-            "    %s ppid=%s 建于=%s :: %s"
-            % (info.get("ProcessId"), info.get("ParentProcessId"),
-               fmt_created(info.get("CreationDate")), cmd)
-        )
-        parent = str(info.get("ParentProcessId") or "")
-        if not parent or parent in seen:
-            break
-        if not proc_info(parent):
-            trail.append(f"    父 {parent} 已不在进程表里 ⇒ {current} 就是最上层活祖先")
-            break
-        current = parent
+        cmd = str(info.get("CommandLine") or "")
+        ppid = str(info.get("ParentProcessId") or "")
+        trail.append(f"    {current} ppid={ppid} 建于={fmt_created(info.get('CreationDate'))} :: {cmd[:110]}")
+        rows.append((current, cmd))
         seen.add(current)
-    return current, trail
+        if not ppid or ppid == "0" or ppid in seen:
+            break
+        current = ppid
+    for pid_row, cmd in reversed(rows):       # rows 自下而上 ⇒ 反向第一个匹配 = 最靠上的那一行自家进程
+        if SIG_EXEC.search(cmd) or SIG_UVICORN.search(cmd):
+            root = pid_row
+            break
+    return root, trail
 
 
 def harvest(label: str) -> str:
-    """T1 造出的孤儿按约束 6 收掉：只杀本轮现场量到的 PID，前后读数都留字。"""
+    """T1 造出的孤儿按 R-H48 收：**先证明那是本轮造的**，证明不了就印出来交给人。
+
+    旧版这一句是散文：它对收尾那一刻 :8000 的**每个**监听 PID 走到"最上层活祖先"就 `taskkill /T`，
+    既不查命令行、也不查归属，还会往上升一级去杀别人的整棵树（那棵树的根常常是 node/CLI）。
+    """
     report = [f"[{label}] 现场 netstat :{PORT} = {netstat_rows() or '（空）'}"]
     rows = netstat_rows()
     if not rows:
@@ -128,31 +189,58 @@ def harvest(label: str) -> str:
         return "\n".join(report)
     for row in rows:
         pid = row.split()[-1]
-        ancestor, trail = topmost_ancestor(pid)
+        root, trail = hush_root_and_trail(pid)
         report.extend(trail)
-        report.append(f"[{label}] 监听 PID={pid} → 最上层活祖先={ancestor}，处置：taskkill /T /PID {ancestor}")
-        out = sh(["taskkill", "/T", "/PID", ancestor])
-        report.append(f"[{label}] taskkill /T /PID {ancestor} -> {out.strip().splitlines()[:2]}")
+        basis_a = "命令行匹配自家签名" if root else "链上没有自家签名的行"
+        basis_b = (f"子树根 {root} 在本轮进程集里" if root and root in ROUND
+                   else f"子树根 {root or '（量不到）'} **不在**本轮进程集（{sorted(ROUND) or '空'}）里")
+        if not root:
+            report.append(f"[{label}] {pid}:不收（{basis_a} ⇒ 不是 HUSH 的，量出来的）")
+            continue
+        if root not in ROUND:
+            report.append(f"[{label}] {pid}:不收（{basis_a} 但 {basis_b} —— 像 HUSH 不等于我造的，交给人）")
+            continue
+        if pid in START_LISTENERS:
+            report.append(f"[{label}] {pid}:不收（起跑前就在 :{PORT} 上，本轮没造过它）")
+            continue
+        if DRY:
+            report.append(f"[{label}] {pid}:--dry-run（会收 taskkill /T /PID {root}，这一遍不动手）")
+            continue
+        report.append(f"[{label}] {pid} → 自家子树根={root}（{basis_a}；{basis_b}）处置：taskkill /T /PID {root}")
+        report.append(f"[{label}] taskkill /T /PID {root} -> {sh(['taskkill', '/T', '/PID', root]).strip().splitlines()[:2]}")
         time.sleep(1.5)
         if netstat_rows():
-            out = sh(["taskkill", "/F", "/T", "/PID", ancestor])
-            report.append(f"[{label}] 还在听 → taskkill /F /T /PID {ancestor} -> {out.strip().splitlines()[:2]}")
+            report.append(f"[{label}] 还在听 → taskkill /F /T /PID {root} -> "
+                          f"{sh(['taskkill', '/F', '/T', '/PID', root]).strip().splitlines()[:2]}")
             time.sleep(1.0)
     report.append(f"[{label}] 收完 netstat :{PORT} = {netstat_rows() or '（空 = 已无人监听）'}")
     return "\n".join(report)
 
 
 def run(label: str) -> tuple[int, list[str]]:
-    proc = subprocess.run(
+    # 后代必须在这一遍**活着的时候**登记（见 watch_round），所以这里从 subprocess.run 换成 Popen。
+    proc = subprocess.Popen(
         ["npx.cmd", "playwright", "test", "e2e/tests/audit-journey.spec.ts", "--reporter=line"],
-        cwd=str(FE), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900
+        cwd=str(FE), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, encoding="utf-8", errors="replace",
     )
+    ROUND.add(str(proc.pid))
+    stop = threading.Event()
+    watcher = threading.Thread(target=watch_round, args=(str(proc.pid), stop), daemon=True)
+    watcher.start()
+    try:
+        out, err = proc.communicate(timeout=900)
+    finally:
+        stop.set()
+        watcher.join(timeout=5)
     listen = netstat_rows()
-    body = proc.stdout + "\n---STDERR---\n" + proc.stderr
+    body = f"$ cd frontend && playwright test e2e/tests/audit-journey.spec.ts --reporter=line\n{out}\n---STDERR---\n{err}\n"
     body += "\n---PORT-HYGIENE---\n$ netstat -ano | grep '127.0.0.1:%d' | grep LISTENING\n" % PORT
     body += ("\n".join(listen) if listen else "（空 = :%d 已无人监听）" % PORT) + "\n"
+    body += f"本轮进程集登记（判据 b 的依据）= {sorted(ROUND)}\n"
+    body += f"rc={proc.returncode}\n"          # WI-H：退出码写进工件本身，别只留在我的终端
     (OUT / f"{label}_playwright.log").write_text(body, encoding="utf-8", newline="\n")
-    hits = [ln.rstrip() for ln in (proc.stdout + proc.stderr).splitlines()
+    hits = [ln.rstrip() for ln in (out + err).splitlines()
             if any(k in ln for k in ("拆场结论", "拆场干净", "硬杀", "监听", "passed", "failed"))]
     return proc.returncode, hits
 
@@ -192,6 +280,11 @@ def main() -> int:
     started = time.time()
     OUT.mkdir(parents=True, exist_ok=True)
     print(f"起跑前 netstat :{PORT} = {netstat_rows() or '（空）'}")
+    START_LISTENERS.update(netstat_pids())
+    if START_LISTENERS:
+        # 与另两本脚本同一口径：起跑前就有人听着 ⇒ 别人在用这个靶，本轮不拿它当自己的孤儿，也不起跑。
+        print(f"[0] :{PORT} 起跑前已被 {sorted(START_LISTENERS)} 占着 —— BLOCKED，不在别人的靶上跑变异")
+        return 3
 
     rc1, hits1 = mutate(TS, T1_OLD, T1_NEW, "T1")
     print(harvest("T1"))

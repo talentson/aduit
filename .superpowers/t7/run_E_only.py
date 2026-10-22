@@ -10,7 +10,11 @@ import importlib
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".superpowers" / "t7"))
+# 这本脚本自己就住在 `.superpowers/t7/` 里 ⇒ parent 就是那个目录。
+# 原来写的是 `parent.parent / ".superpowers" / "t7"`，解出 `D:\工作\audit\.superpowers\.superpowers\t7`
+# （**不存在的目录**）—— import 当时能成，只是因为解释器把"脚本所在目录"放进了 sys.path[0]，
+# 不是我那行路径对。评审 F-4 点的就是这种"靠运气成立的 import"。
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 m = importlib.import_module("wiG_orphan_guard")
 

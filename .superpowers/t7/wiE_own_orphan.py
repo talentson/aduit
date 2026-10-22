@@ -290,10 +290,17 @@ def main(dry_run: bool = False) -> int:
         time.sleep(2.0)
         after_t = listeners()
         print(f"[4] /T 之后 :8000 = {after_t or '（空）'}")
-        if after_t and force_line:
+        if after_t and force_line and force_line.group(1) == ancestor:
             tk2 = run(["taskkill", "/F", "/T", "/PID", force_line.group(1)])
             print(f"[4] 再照抄同一条消息里的可用形状 taskkill /F /T /PID {force_line.group(1)} -> {text_of(tk2)[:220]}")
             time.sleep(2.0)
+        elif after_t and force_line:
+            # 评审 F-3：`force_line` 是从**日志文本**里再 parse 出来的一个 PID，直接进 taskkill 就是
+            # "没验证过就动手"。今天这两个值由产品文案构造保证相同，但"今天相同"不是判据 ——
+            # 文案哪天印出两个不同的 PID，这里就会杀一个从没通过归属判据的目标。
+            # 正解是只杀证明过的那一个，不一致就停下来把两边都印出来。
+            print(f"[4] 消息里的可用形状点名 {force_line.group(1)}，与已过归属判据的处置对象 {ancestor} "
+                  f"**不一致 ⇒ 不照抄**（R-H48：只杀证明过的那个）。:8000 还占着，交给人处置")
     print(f"[4] 处置后 :8000 = {listeners() or '（空 = 腾出来了）'}")
 
     scratch = fresh_scratch(STARTED)
