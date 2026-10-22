@@ -1,0 +1,140 @@
+# volatile rows: documented, never judged (head/dirty/test-counts move every commit)
+#head	 git -C 'D:/工作/audit' log --oneline -n 1 | cut -c1-7
+#dirty git -C 'D:/工作/audit' status --porcelain | wc -l
+# 锚点口径：定义/判据一律用**内容**锚（grep -m1，不带 -n 行号）—— 行号锚会被插入行推到
+# 任意位置，漂移只说明"别的行变了"，不说明"这条不成立"，是警报不是信息（2026-10-22 实测：
+# Task 5 一次接线让 16 行行号锚集体 DRIFT，其中没有一条是真漂移）。
+# 只有"这一行本身是证据"的四处保留行号读法（gitignore/pyproject/importable/workflow 的固定条款）。
+venv-py	D:/工作/audit/.venv/Scripts/python.exe -V
+dev-db-md5	md5sum data/audit.db | cut -c1-32
+exec-j1-me-command	grep -m1 'command=f"GET {client.base_url}/api/v1/auth/me"' scripts/run_human_journey.py
+first-test-coord	grep -m1 "def test_service_that_cannot_start_is_blocked_not_fail" tests/test_hush_executor.py
+first-test-selfwitness	grep -m1 "spawn_server 被调" tests/test_hush_executor.py
+gitignore-l227	sed -n '227p' .gitignore
+pyproject-l207	sed -n '207p' pyproject.toml
+importable-l83	sed -n '83p' tests/test_scripts_importable.py
+main-ci-l232	sed -n '232p' .github/workflows/main-ci.yml
+count-test-files	ls tests/test_hush_*.py tests/test_scripts_importable.py | wc -l
+markers-line	grep -m1 "markers" pyproject.toml
+addopts-line	grep -m1 "addopts" pyproject.toml
+ci-pytest-argv	grep -A 6 "Run unit tests" scripts/ci_local.py | grep "pytest" | head -2
+slow-marker	grep -m1 "^    .slow: " pyproject.toml
+pop-lines	grep "sys.modules.pop" tests/test_scripts_importable.py | head -3
+exec-line-def-planned	grep -m1 "def planned_names" scripts/run_human_journey.py
+serve-only-line	grep "serve_only" scripts/run_human_journey.py | head -4
+t2f-timebox-annot	grep -m1 "TIMEBOX = " scripts/run_human_journey.py
+t2f-portref	grep -m1 "def port_file_refusal" scripts/run_human_journey.py
+t2f-servebool	grep -m1 "def _serve_only" scripts/run_human_journey.py
+t2f-verdict	grep -m1 "def _emit_serve_only_verdict" scripts/run_human_journey.py
+t2f-expected-assign	grep -m1 "expected = planned_names" scripts/run_human_journey.py
+t2f-portguard	grep -m1 "只在 --serve-only 下有意义" scripts/run_human_journey.py
+t2f-test-absorb	grep -m1 "def test_no_argv_shape_may_absorb_an_undeclared_row" tests/test_hush_executor.py
+t2f-test-portfile-usage	grep -m1 "def test_port_file_without_serve_only_is_a_usage_error" tests/test_hush_executor.py
+t2f-ticks-line	grep -m1 "assert ticks >= 15" tests/test_parse_offload.py
+t4-leak-fn	grep -m1 "def _leak_note" scripts/run_human_journey.py
+t4-scheme-re	grep -m1 "_SCHEME_URL_RE = " scripts/run_human_journey.py
+t4-seed-fn	grep -m1 "def seed_reviewed_finding" scripts/run_human_journey.py
+t4-selfauth-fn	grep -m1 "def seed_selfauthored_finding" scripts/run_human_journey.py
+t4-chain-fn	grep -m1 "def chain_selftest" scripts/run_human_journey.py
+t4-baduploads	grep -m1 "_BAD_UPLOADS: " scripts/run_human_journey.py
+t4-j6b-fn	grep -m1 "def j6b_second_approver_available" scripts/run_human_journey.py
+t4-allowlist	grep -m1 "allowed = set(range" tests/test_human_journey_findings.py
+t4-perm-grant	sed -n "112p" app/core/permissions.py
+t4-bid-writers	grep -rn "record_raw_finding(\|record_findings(" app/api/bid_review.py | wc -l
+t5-j7-fn	grep -m1 "def j7_report_gate_two_states" scripts/run_human_journey.py
+t5-verdict-fn	grep -m1 "def _rejection_verdict" scripts/run_human_journey.py
+t5-tamper-fn	grep -m1 "def make_tamper_hook" scripts/run_human_journey.py
+t5-j8-fn	grep -m1 "def j8_chain_selftest" scripts/run_human_journey.py
+t5-j9-fn	grep -m1 "def j9_error_envelopes_readable" scripts/run_human_journey.py
+t5-step-rows	grep -m1 "STEP_ROW_NAMES: " scripts/run_human_journey.py
+t5-rownames-fn	grep -m1 "def row_names_for" scripts/run_human_journey.py
+t5-planned-rownames	grep -m1 "def planned_row_names" scripts/run_human_journey.py
+t5-close-count	grep -c "con.close()" scripts/run_human_journey.py || true
+t5-with-connect-exec	grep -c "with sqlite3.connect(" scripts/run_human_journey.py || true
+t5-close-criterion	grep -m1 "def test_the_copy_db_helpers_close_every_connection_they_open" tests/test_human_journey_findings.py
+t5-test-with-connect	grep -c "with _sql.connect(" tests/test_human_journey_findings.py || true
+t5-journey-subtotal	grep -m1 "^小计" .superpowers/tmp/cli_t5_close3.txt
+# 下面四行是 Task 6/7 的派生表实测（控制器 2026-10-22 亲跑；口径 = brief R-H15/R-H24 的命令）
+t6-ui-paths	grep -rhoE "\.(get|post|put|delete|patch)\(\s*[^a-zA-Z0-9]/[A-Za-z0-9/_.\$\{\}-]+" frontend/src --include=*.ts | sed -E 's/^[^(]*\(.//' | sed 's#^#/api/v1#' | sort -u | wc -l
+t6-ui-template	grep -rhoE "\.(get|post|put|delete|patch)\(\s*[^a-zA-Z0-9]/[A-Za-z0-9/_.\$\{\}-]+" frontend/src --include=*.ts | sed -E 's/^[^(]*\(.//' | sed 's#^#/api/v1#' | sort -u | grep -c '${' || true
+t6-ui-domains	grep -rhoE "\.(get|post|put|delete|patch)\(\s*[^a-zA-Z0-9]/[A-Za-z0-9/_.\$\{\}-]+" frontend/src --include=*.ts | sed -E 's/^[^(]*\(.//' | sed 's#^#/api/v1#' | sort -u | cut -d/ -f1-4 | sort -u | wc -l
+t7-proxy-target	sed -n '116p' frontend/vite.config.ts
+t7-parser-flags	grep -c "parser.add_argument" scripts/run_human_journey.py
+# t7-artifacts-ignored 钉的是**今天为 0** 这个事实：Task 7 补完 .gitignore 之后它必须 DRIFT，
+# 漂移在这里是信号不是事故（同 2026-10-21 那条"sdd-plan-dirs 5→6 暴露观察者效应"的教训）。
+t7-artifacts-ignored	grep -c "test-results\|playwright-report\|e2e/artifacts" .gitignore || true
+t5-f2-a	grep -m1 "def test_f2_blocked_boot_scrubs_the_child_ephemeral_secret_key" tests/test_human_journey_findings.py
+t5-f2-b	grep -m1 "def test_f2_the_scrub_table_comes_from_the_handle_not_from_memory" tests/test_human_journey_findings.py
+# 修复轮（评审 C-1/I-1/I-2/I-3）新增的锚点
+t5f-j9-criteria	grep -c "^def test_j9" tests/test_human_journey_findings.py || true
+t5f-gate-fn	grep -m1 "def _exclusive_tamper_verdict" scripts/run_human_journey.py
+t5f-recorder-fn	grep -m1 "def _recording_tamper_hook" scripts/run_human_journey.py
+t5f-needles-line	grep -m1 "title_needle = keyword or title" scripts/run_human_journey.py
+t5f-where-line	grep -m1 "else f\"结论 id={fid\[:8\]}…（那一行没有可用的标题文本" scripts/run_human_journey.py
+t5f-tamper-ran	grep -m1 '_RUNTIME\["tamper_ran"\] = True' scripts/run_human_journey.py
+t5f-journey-after-fix	grep -m1 "^小计" .superpowers/tmp/cli_t5_fix4.txt
+t5f-close-count	grep -c "con.close()" scripts/run_human_journey.py || true
+t5f-with-connect-exec	grep -c "with sqlite3.connect(" scripts/run_human_journey.py || true
+t5f-j8b-hook-line	grep -m1 "rows = chain_selftest(client, tamper_hook=_recording_tamper_hook" scripts/run_human_journey.py
+t6f-leads-sentence	grep -m1 "活的 openapi 里\*\*没有这一条路径\*\*" .superpowers/tmp/t6_controller_verify3.txt || true
+t6f-summary-line	grep -m1 "^FAIL    breadth_summary" .superpowers/tmp/t6_controller_verify3.txt
+t6f-journey-tiers	grep -m1 "^小计" .superpowers/tmp/t6_controller_verify3.txt
+# Task 6 收尾锚点（2026-10-23）
+t7-journey-rows	grep -m1 "^小计" .superpowers/tmp/t6fix_f6_cli.txt
+t7-gate-count	grep -m1 "passed" .superpowers/tmp/t6fix_gate.txt
+t7-min-plan-rows	grep -m1 "BREADTH_MIN_PLAN_ROWS = " scripts/run_human_journey.py
+t7f-no-pass-echo	grep -E "toHaveValue" frontend/e2e/tests/audit-journey.spec.ts | grep -vcE "^[[:space:]]*([*]|//)"
+# ↑ 单位说清：**非注释行里 toHaveValue 的个数**（今天 = 1，只有用户名那一句）。
+#   原来那行 `grep -c "toHaveValue(pass"` 钉到的是 2 —— 两处命中**全在注释里**（:16/:71 是解释
+#   "为什么故意不用 toHaveValue(pass)"的散文），断言本体早就删了。那种行**永远绿**，
+#   口令断言哪天回来它也不会响 ⇒ 判据要挑"改坏必变"的那个 token，不是挑一个搜得到的字符串。
+#   反面证据在盘上：`grep -n "toHaveValue(pass"` 现量 2 处，行号 16/71，两处都以注释开头。
+t7f-pass-length-shape	grep -m1 "passFilled.length" frontend/e2e/tests/audit-journey.spec.ts
+t7f-teardown-numeric-rc	grep -m1 "typeof child.exitCode" frontend/e2e/global-teardown.ts
+t7f-orphan-advice-fn	grep -m1 "export function orphanAdvice" frontend/e2e/hush-port.ts
+t7f-own-orphan-wording	grep -m1 "这是 HUSH 自己的孤儿后端" frontend/e2e/hush-port.ts
+t7f-child-type	grep -m1 "ChildProcessByStdio<Writable, null, null>" frontend/e2e/global-setup.ts
+t7f-old-child-type	grep -c "ChildProcessWithoutNullStreams" frontend/e2e/global-setup.ts || true
+t7f-t2-log-exists	ls .superpowers/tmp/t7/T2_playwright.log 2>/dev/null | wc -l
+t7f-m6-ledger-run	grep -m1 "汇总：" .superpowers/tmp/t7/mutation_ledger_fix1.log
+t7f-spec-row-anchor	grep -m1 "const row = page.getByRole" frontend/e2e/tests/audit-journey.spec.ts
+t7f-m7c-red-line	grep -m1 "audit-journey.spec.ts:107" .superpowers/tmp/t7/mut_M7c_playwright.log
+t7f-m7d-red-line	grep -m1 "audit-journey.spec.ts:109" .superpowers/tmp/t7/mut_M7d_playwright.log
+t7f-journey-tier	grep -m1 "^小计" .superpowers/tmp/t7fix1_gate_journey.txt | grep -oE "PASS=[0-9]+ FAIL=[0-9]+ BLOCKED=[0-9]+"
+# ↑ 重锚（评审 N-6 说的"钉了墙上时钟"）：原来那行 `grep -m1 "^小计"` 钉进去的是整句，末尾带
+#   `用时 11.7s` —— 那是**易失值**，任何一次重跑都会 DRIFT，报警不是信息（本技能明写的一条）。
+#   **但第一次重锚我自己改错了**：写成 `grep -oE "PASS=…" | head -1` 会取到
+#   `:295 breadth_summary` 那一行的**族内计数** `PASS=29 FAIL=23 BLOCKED=32`（不是档位！），
+#   于是钉进去一个"看着像档位其实不是"的值。正解是**两段锚**：先 `^小计` 锁行，再取三元组。
+#   记这条是因为它演示了"改命令必须当场重量并核对语义"，不是核对有没有输出。
+#   另：本行读的是 gitignored 的 tmp/ 工件（N-6 的另一半：13 条新钉里 5 条如此，清 tmp 就 ORPHAN）。
+# t7f-tsc-cmd 不做成判定行（要 cd frontend + npx，一遍 ~10s），只把命令原文钉在这里供 Task 9 接 CI 照抄：
+#   cd frontend && npx tsc --noEmit --target es2022 --module esnext --moduleResolution bundler --strict --skipLibCheck e2e/hush-port.ts e2e/global-setup.ts e2e/global-teardown.ts e2e/playwright.config.ts e2e/tests/audit-journey.spec.ts
+# 三遍读数（同一条命令，只有 moduleResolution/文件版本不同）：nodenext rc=2(8行) / bundler rc=2(1行) / 修完 rc=0(空)
+# ===== 台账自身的软肋（2026-10-23 现量，交给 Task 9 结论；分母一律给命令，别抄数）=====
+# 重新量一次（2026-10-23 05:1x，修复轮 2 之后）：
+#   判定行总数        = awk -F'\t' '!/^#/ && NF>=2' hush.tsv | wc -l              -> 92
+#   读 gitignored tmp/ = 同上再筛 $2 ~ /\.superpowers\/tmp\//                       -> 13
+#   本轮 t7f*/t7f2*   = awk … $1 ~ /^t7f/                                          -> 19，其中读 tmp -> 6
+# ⇒ 早前那两句"13 条里有 5 条""整本 12 条"是**修复轮 1 之后**的读数，已被上面这组取代；
+#   留着是因为它就是这条台账存在的意义：**任何写下来的计数都会在下一遍加行时过期**，
+#   所以计数旁边必须有命令。分母混用（19 与 13 都出现过）就是评审 N-5 那次对不上的原因。
+# 后果：`git clean -fdx` 或任何清 tmp 的动作会让这 13 行报 ORPHAN（不是 DRIFT）。
+# 二选一（Task 9 必须落一个，别留着当悬案）：
+#   (a) 把这些行改指 tracked 目录里的**可重跑脚本**（`.superpowers/t7/`，WI-H 已经在做）+ 现场跑一遍取数；
+#   (b) 承认它们是"一次性读数"，清 tmp 就删这几行 —— 但必须在报告里点名，不能默默留成假绿。
+# 当前处置：脚本已进 tracked（`ab1a800`），日志留在 tmp 当一次性读数并在本块点名 ⇒ (a) 与 (b) 各半，
+# 剩下的活（把那 13 行的读数改成"现跑现取"）归 Task 9。
+t7f2-root-selection	grep -m1 "ownedIdx\[ownedIdx.length - 1\]" frontend/e2e/hush-port.ts
+t7f2-old-top-expr-gone	grep -c "chain.rows\[chain.rows.length - 1\]" frontend/e2e/hush-port.ts || true
+t7f2-truncated-field	grep -m1 "truncated: stopped" frontend/e2e/hush-port.ts
+t7f2-guard-b-text	grep -m1 "像 HUSH，但不在本轮进程集" .superpowers/t7/wiE_own_orphan.py
+t7f2-guard-e-rows	grep -c "\"E 反证" .superpowers/t7/wiG_orphan_guard.py || true
+t7f2-journey-true-quote	grep -m1 -o "期望 103 项（从输入派生）；实发 103 项" .superpowers/tmp/t7fix3/gate_journey.txt
+t7f3-harvest-owned-root	grep -m1 "for pid_row, cmd in reversed(rows)" .superpowers/t7/mut_wi3_teardown.py
+t7f3-old-topmost-call-sites	grep -c "topmost_ancestor(pid)" .superpowers/t7/mut_wi3_teardown.py || true
+t7f3-probe-three-cases	grep -oE 'case\("[0-9]' .superpowers/t7/wiJ_harvest_guard.py | wc -l
+# ↑ 单位说清：**case 调用点数**（3 个：1 非 HUSH / 2 假 HUSH / 3 同形态但登记进本轮）。
+#   第一版写成 `grep -c "case("` 钉到 **4** —— 因为 `def case(name, argv, register_root):` 那一行
+#   也被算进去了。"行里出现了 case(" 和"这一遍跑了一个对照"是两个东西 ⇒ 换 `grep -oE 'case\("[0-9]'`，
+#   只数真正带编号标签的调用点。又一次"选错可数单位"（本技能第 4 条）。
