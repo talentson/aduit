@@ -959,6 +959,11 @@ def test_main_asks_planned_names_for_the_expectation(monkeypatch, tmp_path, caps
     桩返回一个实发里永远不会出现的名字。实现改成从 checks 反推时这条桩不会被调用
     （`seen` 为空 → 第一条断言就炸）；即便被调用却又被实发行覆盖，那句"没跑到"也不会出现。
 
+    本轮 Minor 13 起第三个参数还多钉一件事：**顺序**。main() 交的是 plan 顺序的元组，
+    于是台账里一个域排成 read → unauth_write → ui_source（点击顺序），不再是字典序的
+    read → ui_source → unauth_write；断言从 `set(...)` 换成 `tuple(...)` 是**变严**不是变松
+    （换实现把 sorted() 加回来就红，见 test_breadth_rows_are_printed_in_the_order_they_were_clicked）。
+
     Task 6（R-H18.1）把这一条改成**两次调用**的真相，并把第三个参数也记下来：
       * 第一次在 boot 之前 —— 兜底（连服务都没起来时也要有一本台账可打），`breadth_ran` 必须是 None；
       * 第二次在巡检用表派生之后、第一个巡检请求之前 —— 它带 plan 的名字，期望集**以它为准**。
@@ -994,7 +999,7 @@ def test_main_asks_planned_names_for_the_expectation(monkeypatch, tmp_path, caps
 
     assert seen == [
         (True, fallback_only, None),
-        (True, fallback_only + "," + ",".join(expected_breadth), set(expected_breadth)),
+        (True, fallback_only + "," + ",".join(expected_breadth), tuple(expected_breadth)),
     ], f"main() 没有按'先兜底、再带巡检名'这两步向 planned_names() 要期望集：{seen}"
     assert code == jh.EXIT_FAIL, out
     assert "没跑到 ['j9_plan_only_step_never_emitted']" in out, out
@@ -1587,3 +1592,72 @@ def test_main_json_rows_carry_command_and_hints_not_only_the_verdict(
     assert all(isinstance(item["hints"], list) for item in payload["checks"])
     assert raw.count("\n") > len(payload["checks"]), "JSON 必须多行，否则按行的 grep 数不出账"
     assert code == jh.EXIT_ALL_PASS, code
+
+
+# ── 本轮修复 F5：Minor 14（派生用表时炸了不许吞掉整本台账）与 Minor 13（台账顺序 == 点击顺序）──
+
+
+def test_main_survives_a_crash_while_deriving_the_breadth_plan(monkeypatch, tmp_path, capsys,
+                                                              synthetic_dev_db) -> None:
+    """Minor 14：`build_breadth_plan(plan_client)` 在 `main()` 里过去**没有被包** ——
+    外层只有 `try/finally: plan_client.close()`，而 `main` 的那个 `try` 没有 `except`。
+    于是"派生"这一步自己炸了（畸形 openapi 让 `breadth_plan` 抛）会直接冲出 `main()`，
+    **台账一行都不打** —— 与 R-H31 给 `openapi_paths()` 写的那条"炸台账"同形，只是搬到了调用侧。
+    修法和 `_run_breadth_phase` 的 `breadth_crashed` 一模一样：产一行**故意不在声明面里**的响亮行，
+    让台账红两次（未登记 + 少产出），而不是把那几十行静默吞掉、也不是让调用方吃到裸异常。
+
+    红在改前：这一条在改前是 `ValueError: 畸形 openapi：paths 是 null` 直接冒出 `main([])`
+    （收集阶段就 error，台账一行都没有 —— 正是这条判据要的形状）。
+    """
+    client = _RecordingClient()
+    client.install(monkeypatch, tmp_path)
+
+    def boom(_client: object):
+        raise ValueError("畸形 openapi：paths 是 null")
+
+    monkeypatch.setattr(jh, "build_breadth_plan", boom)
+    code = jh.main([])
+    out = capsys.readouterr().out
+
+    # 前置自证：这一轮真的走到了 `main()` 的服务路径（boot 成功、旅程那一段真跑过），
+    # 只是**派生用表**这一步炸了 —— 不是"服务都没起来所以什么都没跑"。
+    assert client.server is not None and client.server.logins, client.server
+    assert code == jh.EXIT_FAIL, out
+    assert "breadth_plan_crashed" in out and "畸形 openapi" in out, out
+    assert "小计" in out, f"派生炸了却没打出台账：{out[:400]}"
+    ledger_line = next((ln for ln in out.splitlines() if "check_ledger_complete" in ln), out)
+    assert "未登记" in ledger_line and "breadth_plan_crashed" in ledger_line, ledger_line
+    # 没有用表就**一个巡检请求都不发**（与 refusal 那一支同一口径），也不凭空产出巡检行
+    assert "breadth:" not in out, [ln for ln in out.splitlines() if "breadth:" in ln][:3]
+    assert jh.BREADTH_SUMMARY not in ledger_line, ledger_line
+
+
+def test_breadth_rows_are_printed_in_the_order_they_were_clicked(
+    monkeypatch, tmp_path, capsys, synthetic_dev_db
+) -> None:
+    """Minor 13：`expected_names` 过去对巡检行做 `sorted()`，台账里同一个域就排成
+    `read → ui_source → unauth_write`，而 `run_breadth` 的**真点击顺序**是
+    `read → unauth_write → ui_source`（`breadth_plan` 就是这个产出顺序）。
+    读台账的人把顺序当点击顺序读就会读错，而 spec §8 第一段说的正是"那一次点击"。
+    两面钉：
+      * 接线面：main() 打出来的巡检行序列 == 用例自己按 `breadth_plan()` 重算的序列（含小计行）；
+      * 纯函数面：`planned_names` 对**带顺序**的输入不许重排；给 set 时才退回字典序
+        （set 本身没有顺序，稳定性比"猜一个顺序"诚实）。
+    """
+    derived = None
+    client = _RecordingClient()
+    client.install(monkeypatch, tmp_path)
+    derived = jh.breadth_plan(list(client.server.openapi_routes),
+                              ui_routes=_breadth_ui_routes_for(client.server.openapi_routes))
+    code = jh.main(["--json"])
+    raw = capsys.readouterr().out
+    names = [item["name"] for item in json.loads(raw)["checks"]]
+    printed = [n for n in names if n.startswith("breadth")]
+    assert printed == [n for n, _items in derived] + [jh.BREADTH_SUMMARY], (
+        printed[:9], [n for n, _items in derived][:9])
+    assert code == jh.EXIT_ALL_PASS, raw[:300]
+
+    ordered = ("breadth:/api/v1/zeta:read", "breadth:/api/v1/zeta:unauth_write",
+               "breadth:/api/v1/zeta:ui_source")
+    got = jh.planned_names(own_service=False, only="", breadth_ran=ordered)
+    assert [n for n in got if n.startswith("breadth")] == list(ordered), got

@@ -242,22 +242,45 @@ def boot_checks(*, port: int, scratch: Path, admin_password: str | None = None) 
     return [Check("boot_server", CHECK_PASS, f"{handle.base_url} 就绪，DB 副本={db.name}（原件一个字节没动）")]
 
 
-def expected_names(journey_ran: set[str], breadth_ran: set[str]) -> tuple[str, ...]:
+def _breadth_display_order(breadth_ran: set[str] | tuple[str, ...] | list[str]) -> list[str]:
+    """巡检行的排列顺序：**输入带顺序就原样保留，只有 set 才退回字典序**（本轮 Minor 13）。
+
+    过去这里无条件 `sorted()`，于是台账把一个域排成 `read → ui_source → unauth_write`，
+    而 `breadth_plan` 的产出顺序、`run_breadth` 的**点击顺序**都是 `read → unauth_write → ui_source`。
+    读台账的人会把它当成点击顺序读（spec §8 第一段说的正是"那一次点击"），
+    所以 `main()` 现在把 plan 的名字**按顺序**交进来。给 set 时无顺序可保，退回字典序只求稳定，
+    这里不假装它等于点击顺序。
+    """
+    if isinstance(breadth_ran, (set, frozenset)):
+        return sorted(breadth_ran)
+    return list(dict.fromkeys(breadth_ran))
+
+
+def expected_names(journey_ran: set[str],
+                   breadth_ran: set[str] | tuple[str, ...] | list[str]) -> tuple[str, ...]:
     """期望集：声明面的顺序 × 本次**输入**里打算跑的名字。**自检行自己不在期望集里**。
 
     绝不看已经产出的行（那是 `assemble_ledger()` 的反向输入，看一眼就是回填）。
     输入里出现没登记过的名字时照收，不丢弃 —— 丢弃会让"拼错的步骤名"静默消失；
     它没被产出时会以"没跑到"点名，被产出时会以"未登记"点名，两头都会红。
     """
-    declared = [name for name in DECLARED_CHECKS if name in journey_ran]
-    names = declared + sorted(breadth_ran) + sorted(set(journey_ran) - set(declared))
+    breadth_order = _breadth_display_order(breadth_ran)
+    # `breadth_summary` 也登记在 DECLARED_CHECKS 里：不把它从"声明面"那一段排掉，它就会在
+    # 巡检段**之前**先出现一次，台账顺序于是又回到字典序那一族（本轮 Minor 13 的另一半）。
+    # 排掉之后它的位置由 plan 定，而下面的 dedup 保留第一次出现 —— 一个名字也不会因此丢掉。
+    declared = [name for name in DECLARED_CHECKS
+                if name in journey_ran and name not in set(breadth_order)]
+    names = declared + breadth_order \
+        + sorted(set(journey_ran) - set(declared))
     return tuple(dict.fromkeys(names))
 
 
-def planned_names(*, own_service: bool, only: str = "", breadth_ran: set[str] | None = None) -> tuple[str, ...]:
+def planned_names(*, own_service: bool, only: str = "",
+                  breadth_ran: set[str] | tuple[str, ...] | list[str] | None = None) -> tuple[str, ...]:
     """期望集在跑之前就定下来：本轮模式（自起服务 ⇒ 拆场三判必产）+ 打算跑哪些步骤。
 
-    Task 3–6 的接法：旅程步骤名放进 `only`/journey 集合、全域三查按域生成的名字放进 `breadth_ran`。
+    Task 3–6 的接法：旅程步骤名放进 `only`/journey 集合、全域三查按域生成的名字放进 `breadth_ran`
+    （本轮 Minor 13 起 `main()` 传的是 **plan 顺序的元组**，台账顺序因此就是点击顺序）。
     骨架阶段只放 `boot_server` + 拆场，所以 `--only j1_...` 现在会得到"本轮没跑到"的台账红 ——
     那正是它该有的形状：不假装跑过。
     """
@@ -3225,12 +3248,27 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 plan, breadth_names, breadth_refusal, breadth_routes_count = \
                     build_breadth_plan(plan_client)
+            except Exception as exc:  # noqa: BLE001 - 要的就是"派生炸了也别把整本台账吞掉"
+                # 本轮 Minor 14：这一句过去**没有被包**（外层只有 try/finally 关连接，而 main 的
+                # try 没有 except），畸形 openapi 让 breadth_plan 抛时会直接冲出 main()、台账一行不打
+                # —— R-H31 给 openapi_paths() 写的那条"炸台账"同形，只是搬到了调用侧。
+                # 形状照 `_run_breadth_phase` 的 breadth_crashed：产一行**故意不在声明面里**的响亮行，
+                # 让台账红两次（未登记 + 少产出）。没有用表就一个巡检请求都不点，也不凭空产巡检行。
+                crashed = f"{type(exc).__name__}: {exc}"
+                plan, breadth_names, breadth_refusal, breadth_routes_count = [], (), "", 0
+                checks.append(Check(
+                    "breadth_plan_crashed(派生用表时执行器自己炸了)", CHECK_FAIL, crashed,
+                    hints=["这一行**故意**不在声明面里：让台账红两次（未登记 + 少产出），"
+                           "而不是把那几十行静默吞掉、也不是让调用方吃一个裸异常",
+                           "没有用表 ⇒ 巡检一个请求都不点：把『没得点』写成产品缺陷就是编造（R-H31）",
+                           "与 breadth_crashed / journey_crashed 的分工见 _run_breadth_phase 的 docstring"]))
+                breadth_running = False
             finally:
                 plan_client.close()
             expected = planned_names(
                 own_service=own_service,
                 only=expectation_input(args.only, serve_only=args.serve_only, breadth=breadth_names),
-                breadth_ran=set(breadth_names),
+                breadth_ran=breadth_names,
             )
         checks.extend(_run_journey_phase(steps, skip=args.serve_only))
         checks.extend(_run_breadth_phase(plan, refusal=breadth_refusal,

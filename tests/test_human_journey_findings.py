@@ -3832,13 +3832,37 @@ def test_breadth_unauth_refused_but_unreadably_is_fail() -> None:
 
 
 def _live_routes() -> list[tuple[str, str]]:
-    """产品自己声明的活路由表（`create_app().openapi()`，与真服务同一份，不是抄的清单）。"""
+    """产品自己声明的活路由表，而且**过的是被测的那个出口**（本轮 Minor 16）。
+
+    这里过去是 `hush_client.openapi_paths()` 的一份**镜像实现**：把它的 `paths` 遍历与
+    方法白名单 `{"GET","POST","PUT","PATCH","DELETE"}` 重写了一遍。客户端那张白名单一改
+    （R-H31 第三条边界说的就是"别把白名单简化成遍历 ops.keys()"这类改动），这份镜像会**静默**
+    端出一张与生产不同的"活路由表"，于是所有跑在"活的表"上的判据其实在验另一张表 ——
+    这正是本项目"第二张判定表一定漂"的那条规矩在测试侧的复发。
+
+    现在的做法：openapi 原文仍然取 `create_app().openapi()`（不起服务、不碰 `data/audit.db`），
+    但"怎么从里面取出 (METHOD, path)"这一步交回 `JourneyClient.openapi_paths()` 本体，
+    经由 `httpx.MockTransport` 走真的那条解析路径（同一个函数、同一份白名单，镜像不存在了）。
+    这一条**不配新判据**：被删掉的是测试里的一份重复实现，剩下的那句"表非空/白名单不许简化"
+    早由 `test_openapi_paths_comes_from_the_running_service_or_names_the_gap` 与
+    `_JourneyFakeServer` 那条塞 `parameters` 键的用例钉着；给"没有第二份实现"编一条判据
+    就是本项目第七次同款装饰。
+    """
     from app.main import create_app
 
     spec = create_app().openapi()
-    out = [(m.upper(), p) for p, ops in (spec.get("paths") or {}).items()
-           for m in ops if m.upper() in {"GET", "POST", "PUT", "PATCH", "DELETE"}]
-    return sorted(out, key=lambda x: (x[1], x[0]))
+
+    def _handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/openapi.json":
+            return httpx.Response(200, json=spec)
+        return httpx.Response(404, json={"detail": "Not Found"})
+
+    client = jh.hush_client.JourneyClient("http://fake-hush.test",
+                                          transport=httpx.MockTransport(_handle))
+    try:
+        return list(client.openapi_paths())
+    finally:
+        client.close()
 
 
 def _is_excluded(path: str) -> bool:
