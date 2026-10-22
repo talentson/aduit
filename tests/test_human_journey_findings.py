@@ -2177,9 +2177,12 @@ def test_seeded_object_carries_its_identity_downstream(tmp_path: Path) -> None:
     # 第三面：把那一行改回**产品路径的样子**（module 不是 hush_seed、detail_json 不带 seeded_by），
     # note 必须跟着说实话。这一面同时钉住"来源从行里读，不是从易失的 `_RUNTIME` 里读"。
     import sqlite3 as _sql
-    with _sql.connect(db) as con:
-        con.execute("update audit_findings set module='evidence', detail_json='{}' where id=?", (fid,))
-        con.commit()
+    con = _sql.connect(db)
+    try:
+        with con:
+            con.execute("update audit_findings set module='evidence', detail_json='{}' where id=?", (fid,))
+    finally:
+        con.close()
     for key in ("finding_seeded", "finding_seeded_db", "finding_seeded_source"):
         jh._RUNTIME.pop(key, None)
     honest = jh.seed_reviewed_finding(db, fid)
@@ -2490,13 +2493,16 @@ def _scratch_with_high_row(tmp_path: Path, *, module: str = "bid_review") -> Pat
     detail = json.dumps({"issue": _FakeApp.FINDING_TITLE})
     if module == "hush_seed":
         detail = json.dumps({"issue": _FakeApp.FINDING_TITLE, "seeded_by": "HUSH Task 4"})
-    with _sql.connect(db) as con:
-        con.execute(
-            "insert into audit_findings (id, project_id, module, kind, title, severity, detail_json,"
-            " source, llm_provider, reviewed, created_by) values (?,?,?,?,?,?,?,?,?,?,?)",
-            (_FakeApp.FID, _FakeApp.PID, module, "issue", _FakeApp.FINDING_TITLE, "high",
-             detail, "rule_engine", "mock", 0, "id-admin"))
-        con.commit()
+    con = _sql.connect(db)
+    try:
+        with con:
+            con.execute(
+                "insert into audit_findings (id, project_id, module, kind, title, severity, detail_json,"
+                " source, llm_provider, reviewed, created_by) values (?,?,?,?,?,?,?,?,?,?,?)",
+                (_FakeApp.FID, _FakeApp.PID, module, "issue", _FakeApp.FINDING_TITLE, "high",
+                 detail, "rule_engine", "mock", 0, "id-admin"))
+    finally:
+        con.close()
     return db
 
 
@@ -2510,21 +2516,24 @@ def _scratch_with_chain_rows(tmp_path: Path, *, module: str = "bid_review") -> P
     import sqlite3 as _sql
 
     db = _scratch_with_high_row(tmp_path, module=module)
-    with _sql.connect(db) as con:
-        con.execute(
-            "create table if not exists audit_events (seq integer primary key, ts varchar(32),"
-            " action varchar(40), user_id varchar(36), username varchar(64), resource varchar(40),"
-            " path varchar(200), method varchar(8), status_code integer, payload_json text,"
-            " prev_hash varchar(64), hash varchar(64))"
-        )
-        for seq in (1, 2):
+    con = _sql.connect(db)
+    try:
+        with con:
             con.execute(
-                "insert into audit_events (seq, ts, action, user_id, username, resource, path, method,"
-                " status_code, payload_json, prev_hash, hash) values (?,?,?,?,?,?,?,?,?,?,?,?)",
-                (seq, f"2026-10-22T0{seq}:00:00", "finding.review", "id-admin", "admin", "data",
-                 "/api/v1/findings/x/review", "POST", 200, '{"issue": "seed"}', f"h{seq - 1}", f"h{seq}"),
+                "create table if not exists audit_events (seq integer primary key, ts varchar(32),"
+                " action varchar(40), user_id varchar(36), username varchar(64), resource varchar(40),"
+                " path varchar(200), method varchar(8), status_code integer, payload_json text,"
+                " prev_hash varchar(64), hash varchar(64))"
             )
-        con.commit()
+            for seq in (1, 2):
+                con.execute(
+                    "insert into audit_events (seq, ts, action, user_id, username, resource, path, method,"
+                    " status_code, payload_json, prev_hash, hash) values (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (seq, f"2026-10-22T0{seq}:00:00", "finding.review", "id-admin", "admin", "data",
+                     "/api/v1/findings/x/review", "POST", 200, '{"issue": "seed"}', f"h{seq - 1}", f"h{seq}"),
+                )
+    finally:
+        con.close()
     return db
 
 
@@ -2846,25 +2855,31 @@ def _scratch_with_chain(tmp_path: Path, *, rows: int = 3, module: str = "bid_rev
 
     Path(tmp_path).mkdir(parents=True, exist_ok=True)
     db = _scratch_with_high_row(tmp_path, module=module)
-    with _sql.connect(db) as con:
-        con.execute(
-            "create table audit_events (seq integer primary key, ts datetime, action varchar(60),"
-            " user_id varchar(36), username varchar(100), resource varchar(200), path varchar(300),"
-            " method varchar(10), status_code integer, payload_json text, prev_hash varchar(64),"
-            " hash varchar(64))")
-        for seq in range(1, rows + 1):
-            con.execute("insert into audit_events (seq, action, payload_json, prev_hash, hash)"
-                        " values (?,?,?,?,?)",
-                        (seq, "login", f'{{"entry_id": "e-{seq}"}}', f"h{seq - 1}", f"h{seq}"))
-        con.commit()
+    con = _sql.connect(db)
+    try:
+        with con:
+            con.execute(
+                "create table audit_events (seq integer primary key, ts datetime, action varchar(60),"
+                " user_id varchar(36), username varchar(100), resource varchar(200), path varchar(300),"
+                " method varchar(10), status_code integer, payload_json text, prev_hash varchar(64),"
+                " hash varchar(64))")
+            for seq in range(1, rows + 1):
+                con.execute("insert into audit_events (seq, action, payload_json, prev_hash, hash)"
+                            " values (?,?,?,?,?)",
+                            (seq, "login", f'{{"entry_id": "e-{seq}"}}', f"h{seq - 1}", f"h{seq}"))
+    finally:
+        con.close()
     return db
 
 
 def _event_payloads(db: Path) -> list[tuple[int, str]]:
     import sqlite3 as _sql
 
-    with _sql.connect(db) as con:
+    con = _sql.connect(db)
+    try:
         return list(con.execute("select seq, payload_json from audit_events order by seq"))
+    finally:
+        con.close()
 
 
 def test_the_chain_rows_are_wired_and_come_from_chain_selftest(tmp_path: Path) -> None:
@@ -2941,11 +2956,14 @@ def test_tamper_hook_refuses_when_the_runtime_db_becomes_the_original(
 
     fake_original = tmp_path / "synth-data" / "audit.db"
     fake_original.parent.mkdir()
-    with _sql.connect(fake_original) as con:
-        con.execute("create table audit_events (seq integer primary key, payload_json text,"
-                    " prev_hash text, hash text)")
-        con.execute("insert into audit_events values (1, '{}', 'a', 'b')")
-        con.commit()
+    con = _sql.connect(fake_original)
+    try:
+        with con:
+            con.execute("create table audit_events (seq integer primary key, payload_json text,"
+                        " prev_hash text, hash text)")
+            con.execute("insert into audit_events values (1, '{}', 'a', 'b')")
+    finally:
+        con.close()
     before = fake_original.read_bytes()
     monkeypatch.setattr(jh.hush_server, "DEV_DB", fake_original)
     jh._RUNTIME["db"] = fake_original
@@ -3024,9 +3042,12 @@ def test_tamper_hook_refuses_a_chain_with_nothing_to_break(tmp_path: Path, rows:
 
     db = _scratch_with_chain(tmp_path, rows=max(rows, 1))
     if rows == 0:
-        with _sql.connect(db) as con:
-            con.execute("delete from audit_events")
-            con.commit()
+        con = _sql.connect(db)
+        try:
+            with con:
+                con.execute("delete from audit_events")
+        finally:
+            con.close()
     jh._RUNTIME["db"] = db
     with pytest.raises(jh.SeedRefusalError) as excinfo:
         jh.make_tamper_hook()()
@@ -3082,6 +3103,69 @@ def test_the_copy_db_helpers_close_every_connection_they_open(monkeypatch, tmp_p
     still_open = [i for i, con in enumerate(opened) if not _closed(con)]
     assert not still_open, (f"{len(still_open)}/{len(opened)} 个连接没关："
                             "HUSH 会握着自己要删的那个副本库，teardown 因此必然 FAIL")
+
+
+#: WI-5b-3 的两条**独立**判据。为什么不复用上面那条：它按设计只数**产品侧助手**（`jh.sqlite3.connect`）
+#: 开过的连接，并在数之前 `opened.clear()` 把夹具开的清掉 —— 把夹具并入那个计数会改掉那条判据
+#: 证明的事（"seeding 与 tamper 这两个助手"），所以这里另立两条，各自写清证到什么、证不到什么。
+def _FORBIDDEN_CONNECT_PATTERN() -> str:
+    """`with sqlite3.connect(…)` 这种"只提交、不关连接"的写法（拼出来是为了本文件不自匹配）。"""
+    return "with " + "_sql" + ".connect("
+
+
+def test_the_findings_file_no_longer_writes_the_unclosed_connect_pattern() -> None:
+    """**写法**那一面（WI-5b-3，第 7 处到第 1 处都算）：本文件里不许再出现那种"带 connect 的 with"。
+
+    证到的事：本文件**每一处**（含用例体内联的那几处，它们没法被当助手调用）都不再用那条
+    "只提交不关"的写法 —— 一次全文扫描，覆盖整个文件。
+    **证不到的事**：某处真的把连接关了（那是下面那条的事）；也不证 Windows 何时释放句柄。
+    变异自证 X2：把旧写法重新种回本文件 → 这一条红。
+    """
+    source = Path(__file__).resolve().as_posix()
+    text = Path(source).read_text(encoding="utf-8")
+    pattern = _FORBIDDEN_CONNECT_PATTERN()
+    assert pattern not in text, (
+        f"本文件又出现了 {pattern}… —— `with sqlite3.connect(...)` 只管提交事务**不关连接**；"
+        "Task 5 就是它让 HUSH 握着自己要删的副本库、teardown_scratch_removed 连红 4 次")
+    assert text.count("con.close()") >= 7, text.count("con.close()")   # 反面自证：显式关连接确实在写
+
+
+def test_the_journey_findings_fixtures_close_every_connection_they_open(monkeypatch, tmp_path: Path) -> None:
+    """**闭环**那一面（WI-5b-3）：本文件那几个"造副本库"的夹具助手开过的连接必须都关掉。
+
+    与上面那条的分工：这条用 spy 真数连接、真问"关没关"（`_closed` 的问法 = 关掉再 execute 抛
+    `ProgrammingError`），但它只能覆盖**能被调用的夹具助手**；用例体内联那几处不在这里
+    （它们由"写法"那条守着）。它同样**不证**删除一定成功、也不证别人不握我们的库。
+
+    变异自证 X1：把 `_event_payloads` 的 `con.close()` 摘掉 → 这一条红。
+    """
+    import sqlite3 as _sql
+
+    opened: list[object] = []
+    real_connect = _sql.connect
+
+    def spy(*args: object, **kwargs: object) -> object:
+        con = real_connect(*args, **kwargs)       # type: ignore[arg-type]
+        opened.append(con)
+        return con
+
+    for sub in ("findings", "high", "chain", "chain_rows", "payloads"):
+        (tmp_path / sub).mkdir()
+    monkeypatch.setattr(_sql, "connect", spy)     # 本文件那些助手内部 `import sqlite3 as _sql` 拿到的就是这张表
+    try:
+        _scratch_with_findings_table(tmp_path / "findings")
+        _scratch_with_high_row(tmp_path / "high")
+        db_chain = _scratch_with_chain(tmp_path / "chain", rows=2)
+        db_rows = _scratch_with_chain_rows(tmp_path / "chain_rows")
+        # `_event_payloads` 读的是 `audit_events`，只有链那两份库里有这张表
+        for db in (db_chain, db_rows):
+            _event_payloads(db)
+    finally:
+        monkeypatch.undo()
+    assert opened, "一个连接都没开 —— 这条判据什么都没看到"
+    still_open = [i for i, con in enumerate(opened) if not _closed(con)]
+    assert not still_open, (f"{len(still_open)}/{len(opened)} 个夹具连接没关 —— 与 Task 5 那次"
+                            "HUSH 握着自己要删的副本库是同一种写法病")
 
 
 def test_j8_and_j8b_keep_the_i4_verdict_table(tmp_path: Path) -> None:
