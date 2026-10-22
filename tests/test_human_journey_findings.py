@@ -1798,6 +1798,85 @@ def test_seeding_refuses_a_data_dir_target(tmp_path: Path) -> None:
         inside.unlink(missing_ok=True)
 
 
+def _scratch_bytes(db: Path) -> bytes:
+    """比较用的基准读数：整库字节。判据用它来断"被拒的写没有真的落盘"。"""
+    return db.read_bytes()
+
+
+def test_seed_reviewed_finding_writes_the_db_it_was_named(tmp_path: Path) -> None:
+    """独立评审 M-B：这个函数的签名收了 `db_path`，但实现一直写 `_RUNTIME["db"]` ——
+    调用方点名 B、代码改 A，失败信息还指着 A 说"库里的行不见了"。**参数是装饰**本身就是个谎。
+    现在：写谁就验谁，且必须与本轮副本库一致，不一致就拒写（Rule 5）。
+    """
+    _seed_full_run()
+    for name in ("round-a", "round-b"):        # helper 收的是**目录**，返回目录里的 hush-audit.db
+        (tmp_path / name).mkdir()
+    a = _scratch_with_findings_table(tmp_path / "round-a")   # 本轮真正的副本库
+    b = _scratch_with_findings_table(tmp_path / "round-b")   # 调用方点名的另一副本
+    fid, _note = jh.seed_selfauthored_finding(b, project_id="p-1", created_by="u-1")
+    seeded = b.read_bytes()                    # 先种好一行，再取基准（种行本身就是对 b 的写）
+    jh._RUNTIME["db"] = a
+    with pytest.raises(jh.SeedRefusalError) as excinfo:
+        jh.seed_reviewed_finding(b, fid)
+    assert "不是本轮的副本库" in str(excinfo.value), excinfo.value
+    assert b.read_bytes() == seeded, "拒写却仍然改了被点名的库"
+    assert a.read_bytes() == _scratch_bytes(a), "被拒的写却顺手动了本轮副本库"
+
+
+def test_seed_fence_refuses_a_target_that_does_not_exist(tmp_path: Path) -> None:
+    """独立评审 M-C：栅栏第三条（目标必须存在）今天**没有判据**（把整支删掉，120 条全绿）。
+
+    这一条不是洁癖：拿一个不存在的路径去 `sqlite3.connect` 会**当场新建一个空库**，
+    于是"seeding 成功"变成真话而库里什么都没有 —— 下一句读它的话就在说谎。
+    """
+    _seed_full_run()
+    missing = tmp_path / "never-created.db"
+    jh._RUNTIME["db"] = missing
+    with pytest.raises(jh.SeedRefusalError) as excinfo:
+        jh.seed_reviewed_finding(missing, "00000000-0000-0000-0000-000000000000")
+    assert "不存在" in str(excinfo.value), excinfo.value
+    assert not missing.exists(), "栅栏没拦住：一个空库被 sqlite 顺手造出来了"
+
+
+def test_seeded_object_carries_its_identity_downstream(tmp_path: Path) -> None:
+    """独立评审 I-C：种子的身份必须**跟着对象走**，不能只活在返回的 note 字符串里。
+
+    Task 5 的 j7 读的是 `_RUNTIME`。如果那两行"复核前被拒 / 复核后能出报告"读不出对象是种子，
+    一行 `PASS … 两态都对` 就能被照抄进工单，读起来像"产品真的能出正式文书"
+    —— 而它真正说的只是"HUSH 给一行自己种的记录盖了个章"。
+    """
+    db = _scratch_with_findings_table(tmp_path)
+    jh._RUNTIME["db"] = db
+    jh._RUNTIME.pop("finding_seeded", None)
+    jh._RUNTIME.pop("finding_seeded_source", None)
+    # 三面各自断一次（评审 M-A 同族病：两处赋值互为备份时，只断"最后状态"会同时放过两处失效）
+    fid, _note = jh.seed_selfauthored_finding(db, project_id="p-1", created_by="u-1")
+    assert jh._RUNTIME["finding_seeded"] == fid, "种**行**时没登记对象 —— j7 会把它当真人产出读"
+    assert jh._RUNTIME["finding_seeded_db"] == db.name, jh._RUNTIME.get("finding_seeded_db")
+    # 断的是**判词本身**（评审 M-A 同族：`"hush_seed" in statement` 会被"未见 hush_seed 痕迹"这句反话喂饱）
+    assert "HUSH 种的" in str(jh._RUNTIME["finding_seeded_source"]), jh._RUNTIME.get("finding_seeded_source")
+
+    # 第二面：种**章**自己也要登记（清掉上一轮的登记，模拟"复核的对象来自真人路径"）
+    for key in ("finding_seeded", "finding_seeded_db", "finding_seeded_source"):
+        jh._RUNTIME.pop(key, None)
+    statement = jh.seed_reviewed_finding(db, fid)
+    assert jh._RUNTIME["finding_seeded"] == fid, "种**章**时没登记，下游读不出这行被 HUSH 盖过章"
+    assert "HUSH 种的" in statement, statement      # note 与登记必须同源，不许各说各话
+    assert "HUSH 种的" in str(jh._RUNTIME["finding_seeded_source"]), jh._RUNTIME.get("finding_seeded_source")
+    # 第三面：把那一行改回**产品路径的样子**（module 不是 hush_seed、detail_json 不带 seeded_by），
+    # note 必须跟着说实话。这一面同时钉住"来源从行里读，不是从易失的 `_RUNTIME` 里读"。
+    import sqlite3 as _sql
+    with _sql.connect(db) as con:
+        con.execute("update audit_findings set module='evidence', detail_json='{}' where id=?", (fid,))
+        con.commit()
+    for key in ("finding_seeded", "finding_seeded_db", "finding_seeded_source"):
+        jh._RUNTIME.pop(key, None)
+    honest = jh.seed_reviewed_finding(db, fid)
+    assert "真人/产品路径产出的行" in honest, honest
+    assert "HUSH 种的" not in honest, honest
+    assert "HUSH 种的" not in str(jh._RUNTIME["finding_seeded_source"]), jh._RUNTIME
+
+
 def test_seed_reviewed_finding_marks_the_copy_and_reports_the_note(tmp_path: Path) -> None:
     """`seed_reviewed_finding`（Task 5 的 j7 消费）：改的是副本库，并且顺手验到 R21 那两列。"""
     db = _scratch_with_findings_table(tmp_path)
@@ -1944,6 +2023,49 @@ def test_r_h11_overlong_name_fail_names_the_status_and_the_leak() -> None:
     assert "回显" in blob and "绝对路径" in blob, blob
 
 
+def test_r_h11_a_doc_url_in_a_rejection_is_not_read_as_a_path_leak() -> None:
+    """独立评审 I-A（**我上一轮的修复自己带来的假阳性**）：`https://…` 里的 `s:/` 会被
+    `[A-Za-z]:[\\/]` 命中 —— 于是"产品给了一个可读的 400 + 文档链接"会被 HUSH 判成
+    "回显服务端绝对路径"。**这就是编造产品缺陷**，正是 Task 3 WI-1 立过的那条线。
+    而且我那一版的 docstring 还写着"宁可漏也不把 message 里有个冒号读成泄露" —— 话是对的，码没做到。
+
+    修法是把 `scheme://` 先遮掉再匹配（评审实测：只加"前面不是斜杠"的后顾断言会漏掉
+    `C:/Users/…` 这一类真路径，所以必须遮 scheme 而不是断上下文）。
+    """
+    _seed_full_run()
+    row = jh._rejection_check(
+        "j3b_upload_illegal_type_rejected",
+        httpx.Response(400, json={"code": 400,
+                                  "message": "不支持的文件类型，允许清单见 https://audit.example.gov.cn/docs/types",
+                                  "data": None}),
+        what="白名单外类型 .exe",
+        finding="",
+    )
+    blob = _blob(row)
+    assert row.status == jh.CHECK_PASS, blob
+    assert "回显" not in blob, blob
+
+
+def test_r_h11_silently_accepted_upload_that_echoes_a_path_names_both() -> None:
+    """独立评审 I-B：今天 F-25 那个被**静默接受**的响应体里就带着 `file_path: D:\\…`，
+    而 2xx 那一支只说"静默接受" —— 本轮刚把 5xx 侧的泄露判定补上，2xx 侧却还在漏报同一个病。
+    同一行要说两件事：坏输入被接受了，而且它还在往外送服务端路径。
+    """
+    _seed_full_run()
+    row = jh._rejection_check(
+        "j3b_upload_zero_byte_rejected",
+        httpx.Response(200, json={"code": 0, "message": "success",
+                                  "data": {"id": "x", "file_size": 0,
+                                           "file_path": "D:\\\\工作\\\\audit\\\\data\\\\uploads\\\\x.txt"}}),
+        what="0 字节 .txt",
+        finding="F-25",
+    )
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, blob
+    assert "静默接受" in blob, blob
+    assert "回显" in blob and "绝对路径" in blob, blob
+
+
 def test_r_h11_readable_400_that_echoes_a_server_path_is_still_a_fail() -> None:
     """档位对了（400 可读拒绝）**不等于**这行能绿：把服务端绝对路径端给客户端仍是产品病（评审 I-1）。
 
@@ -1957,7 +2079,10 @@ def test_r_h11_readable_400_that_echoes_a_server_path_is_still_a_fail() -> None:
     blob = _blob(row)
     assert row.status == jh.CHECK_FAIL, blob
     assert "回显" in blob and "绝对路径" in blob, blob
-    assert "400" in blob, blob
+    # 配对的反面（评审 M-A：原来那句 `assert "400" in blob` 在"判定被摘掉"时同样成立，是装饰）：
+    # 同样 400、同样 code!=0、message 里没有路径 —— 那一面**必须**是 PASS。
+    clean = _blob(jh.j3b_upload_illegal_type_rejected(_client(_FakeApp(upload_reject="ideal"))))
+    assert "回显" not in clean, clean
 
 
 @pytest.mark.parametrize("fn", ("j3b_upload_zero_byte_rejected", "j3b_upload_overlong_name_rejected",

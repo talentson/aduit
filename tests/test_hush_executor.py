@@ -1083,6 +1083,25 @@ def test_an_empty_or_broken_chain_is_fail_and_no_tamper_row_is_invented() -> Non
     assert rows[0].status == "FAIL" and "空" in _blob_of(rows[0]), _blob_of(rows[0])
 
 
+def test_a_chain_that_is_not_empty_but_broken_on_the_first_read_is_fail() -> None:
+    """独立评审 I-D：上一条只喂 `empty=True`，于是 `not ok` 那一半**从没被供给过**
+    （把那一支删掉，34 条用例全绿）。名字里写着 "empty or broken"，判据却只测了一半 ——
+    这就是本项目一直抓的"判据的名字比它的工作范围大"。
+    """
+
+    class FakeClient:
+        def chain_verify(self, token):
+            return {"ok": False, "broken_at": 3, "total": 4, "empty": False, "reason": "hash_mismatch"}
+
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    rows = jh.chain_selftest(FakeClient(), tamper_hook=None)
+    blob = _blob_of(rows[0])
+    assert rows[0].status == "FAIL", blob
+    assert "第一次就不 ok" in blob, blob
+    assert "broken_at=3" in blob and "hash_mismatch" in blob, blob   # 要点名到能开单的那两个字段
+    assert [c.name for c in rows] == ["j8_chain_continuous"], [c.name for c in rows]
+
+
 def test_chain_selftest_without_a_token_is_blocked_and_still_emits_both_rows() -> None:
     """没 token 时两行都要产出（BLOCKED），否则台账会以"没跑到"再红一次、成因就混了。"""
 

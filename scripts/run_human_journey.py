@@ -878,6 +878,14 @@ def seed_selfauthored_finding(db_path: Path, *, project_id: str, created_by: str
         con.close()
     note = (f"seeding：本轮没有真人路径产出的落库结论（F-6），已往**副本库** {db_path.name} 插入 1 条"
             f" created_by=admin 的结论行 id={fid[:8]}…（module=hush_seed，非产品产出，只给 J6 一个可复核的对象）")
+    # 评审 I-C：把这行结论的**来源**登记进运行期，下游（Task 5 的 j7）才读得出"复核的对象是种子"。
+    _RUNTIME["finding_seeded"] = fid
+    _RUNTIME["finding_seeded_db"] = db_path.name
+    # 与 `seed_reviewed_finding` 用**同一套判词**（否则下游要认两种说法，迟早读漏一种）
+    _RUNTIME["finding_seeded_source"] = (
+        f"module=hush_seed 且 detail_json 带 seeded_by —— **HUSH 种的**，不是产品产出"
+        f"（seed_selfauthored_finding → 副本库 {db_path.name}）"
+    )
     return fid, note
 
 
@@ -896,7 +904,17 @@ def seed_reviewed_finding(db_path: Path, finding_id: str | None = None) -> str:
     fid = str(finding_id or _RUNTIME.get("finding_id") or "")
     if not fid:
         raise SeedRefusalError("没有 finding_id 可标（j5/j6 都没拿到对象）")
-    con = sqlite3.connect(_scratch_db_for_seeding(), timeout=15.0)
+    # 评审 M-B：签名收了 `db_path` 却一直写 `_RUNTIME["db"]` —— 调用方点名 B、实际写 A，
+    # 出错时还怪"库里的行不见了"。参数必须是**活的**：写谁就验谁。
+    target = _assert_scratch_db(Path(db_path))
+    live = _RUNTIME.get("db")
+    if live is not None:
+        live_resolved = Path(str(live)).resolve()
+        if live_resolved != target:
+            raise SeedRefusalError(
+                f"seeding 要点名的库（{target}）不是本轮的副本库（{live_resolved}）—— 已拒写（Rule 5）"
+            )
+    con = sqlite3.connect(target, timeout=15.0)
     try:
         cur = con.execute("update audit_findings set reviewed=1, reviewed_by='hush-seed', "
                           "reviewed_at=current_timestamp where id=?", (fid,))
@@ -906,8 +924,24 @@ def seed_reviewed_finding(db_path: Path, finding_id: str | None = None) -> str:
         con.close()
     if rowcount != 1:
         raise SeedRefusalError(f"seeding update 命中 {rowcount} 行（期望 1）：id={fid[:8]}… —— 库里的行不见了")
-    return (f"seeding 1 条已复核结论（副本库，非门禁绕过）：id={fid[:8]}… "
-            "reviewed_by='hush-seed'，同时验到 reviewed_by/reviewed_at 两列存在（R21）")
+    # 评审 I-C：种子的**身份**要能往下传（只写在 note 里，Task 5 的 j7 读不到 —— 那一行会被读成
+    # "这行结论复核过了"，而它真正说的是"HUSH 给这行盖了个章"）。
+    # 第二条控制器复核：来源**不许只活在 `_RUNTIME` 里** —— 那是可被清掉的易失状态，
+    # 清了就会把一行种子读成"来自真人路径"。所以来源从**那一行自己**读（module / seeded_by）。
+    with sqlite3.connect(target, timeout=15.0) as con:
+        row = con.execute("select module, created_by, detail_json from audit_findings where id=?",
+                          (fid,)).fetchone()
+    module = str(row[0] or "") if row else ""
+    seeded_row = module == "hush_seed" or '"seeded_by"' in str(row[2] if row else "")
+    origin = (f"module={module or '未记'} 且 detail_json 带 seeded_by —— **HUSH 种的**，不是产品产出"
+              if seeded_row else
+              f"module={module or '未记'}，未见 hush_seed 痕迹 —— 按**真人/产品路径产出的行**读")
+    _RUNTIME["finding_seeded"] = fid
+    _RUNTIME["finding_seeded_db"] = target.name
+    _RUNTIME["finding_seeded_source"] = origin
+    return (f"seeding 1 条已复核结论（副本库 {target.name}，非门禁绕过）：id={fid[:8]}… "
+            "reviewed_by='hush-seed'，同时验到 reviewed_by/reviewed_at 两列存在（R21）。"
+            f"这行结论的**产出**来源：{origin}")
 
 
 def j6_self_approval_rejected(client: hush_client.JourneyClient) -> Check:
@@ -1097,6 +1131,10 @@ _BAD_UPLOADS: tuple[tuple[str, str, bytes, str, str], ...] = (
 )
 
 
+#: 独立评审 I-A：匹配绝对路径之前先把 `scheme://` 遮掉 —— `https://x` 里的 `s:/` 不是服务端路径。
+_SCHEME_URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
+
+
 def _leak_note(text: str) -> str:
     """响应文本里是否把**服务端绝对路径 / 原始 OSError 文本**交给了客户端。
 
@@ -1106,8 +1144,14 @@ def _leak_note(text: str) -> str:
     少报一个真缺陷与编造一个假缺陷是同一个病的两面。
     匹配口径保守：只认 Windows 绝对路径、`[Errno …]` 与双重转义的反斜杠串，
     宁可漏也不把"message 里有个冒号"读成泄露。
+
+    独立评审 I-A 的修正（我上一轮**话说对了、码没做到**）：那条字符类会把 `https://…` 里的
+    `s:/` 一起命中，于是"产品给了可读 400 + 一个文档链接"会被判成泄露 —— 那就是在编造产品缺陷。
+    评审也实测过"只加后顾断言"的写法会漏掉 `C:/Users/…` 这类真路径，所以口径是
+    **先把 `scheme://` 遮成 `<url>`，再按原样匹配**，判据是 `test_r_h11_a_doc_url_in_a_rejection…`。
     """
-    if "[Errno" in text or re.search(r"[A-Za-z]:[\\/]", text) or "\\\\" in text[:400]:
+    probe = _SCHEME_URL_RE.sub("<url>", text)
+    if "[Errno" in probe or re.search(r"[A-Za-z]:[\\/]", probe) or "\\\\" in probe[:400]:
         return "；并且**回显了服务端绝对路径 / 原始 OSError 文本**（错误可读 ≠ 把内部路径交给客户端）"
     return ""
 
@@ -1119,7 +1163,7 @@ def _rejection_check(name: str, resp: httpx.Response, *, what: str, finding: str
     tag = f"{finding}：" if finding else ""
     if resp.status_code in (200, 201):
         return Check(name, CHECK_FAIL,
-                     f"{tag}坏输入被**静默接受**：HTTP {resp.status_code}（{text[:170]}）",
+                     f"{tag}坏输入被**静默接受**：HTTP {resp.status_code}{_leak_note(text)}（{text[:170]}）",
                      command=command,
                      hints=["spec §5 J3 右半句要求“可读拒绝信封”。接受就是没有拒绝；"
                             "0 字节的证据文件进了库，后面任何“已读证据”的话都是空的"])
