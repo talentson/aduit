@@ -2120,6 +2120,18 @@ BREADTH_SUFFIX_SKIPPED = "skipped-no-free-route"
 #: 它是 `breadth_plan` 与 `run_breadth` 之间唯一的传话形状：第三查的 BLOCKED 分支必须能说出
 #: 是哪一条路径（R-H15："不许静默丢弃"），而行名里装不下它。
 BREADTH_GAP_METHOD = "GAP"
+#: 第三查的缺口条目里**只有这一族**成因可以带上"缺陷线索"这一句字面：openapi 里根本没有这个东西
+#: （字面路径整条不存在，或它所在的那个域整个不存在）。
+#: 本轮（Important 1）把它收成唯一一颗钉子，是因为旧写法把"路径不在 openapi 里"与
+#: "路径在、但只声明了非 GET 方法"**混成同一句** —— 控制器在 `t6_controller_verify2.txt` ×
+#: `t6_openapi.json` 上量的读数是每轮 43 条 = **12 条真缺失 + 31 条 POST-only**，
+#: 于是台账每轮产出 31 条**没发生过的**产品缺陷线索（其中 13 条挂在 PASS 行的 hint 上）。
+#: R-H15 原话："混成一句就是造出一条没发生过的缺陷"。判据：
+#: `test_ui_gap_causes_are_separated_only_an_absent_path_is_a_lead`（合成表，两个方向）+
+#: `test_no_defect_lead_names_a_path_the_live_openapi_actually_has`（活的表，账目式双向）。
+#: 这句字面同时是 `_breadth_row` 与 `breadth_summary` 数"同因族"的**唯一**分类依据 ——
+#: 想加第五种成因就必须在 `_breadth_ui_requests` 里决定它带不带这句字面，别无他途。
+BREADTH_UI_LEAD_MARK = "缺陷线索（不许静默丢弃）"
 #: 三查的后缀表 —— 有消费者（`breadth_plan` 产它、`_breadth_summary` 数它、判据按它现算）。
 BREADTH_SUFFIXES: tuple[str, ...] = (BREADTH_SUFFIX_READ, BREADTH_SUFFIX_UNAUTH_WRITE, BREADTH_SUFFIX_UI,
                                      BREADTH_SUFFIX_NO_UI, BREADTH_SUFFIX_SKIPPED)
@@ -2176,14 +2188,25 @@ def _is_excluded_path(path: str) -> bool:
 
 
 def _breadth_ui_requests(domain: str, ui_paths: list[str], get_paths: set[str],
-                        live_domains: set[str]) -> list[tuple[str, str]]:
+                        live_domains: set[str],
+                        methods_by_path: dict[str, tuple[str, ...]]) -> list[tuple[str, str]]:
     """第三查某一域的用表：一条能真点的 GET（前端∩openapi 的字面 GET，取最短=最像列表），
     外加**必须点名**的成因句子（R-H15：交集为空的条目不许静默丢弃）。
 
-    三种成因分开写，混在一起就会**造出一条没发生过的缺陷**：
-      * 字面路径、域在 openapi 里存在，但 openapi 没有这条 GET → 真缺陷线索（浏览器点它会 404）；
-      * 模板路径（含 `${`）、整个域都不在 openapi 里 → 同样是缺陷线索；
-      * 模板路径、域在 openapi 里存在 → 只是不能直接 GET，**按静态前缀归域保留**，不判产品。
+    **四种**成因分开写，混在一起就会造出一条没发生过的缺陷（本轮 Important 1；旧写法只有三种，
+    把 ①与② 混成同一句，于是每轮印 31 条不存在的线索 —— 控制器的读数见 `BREADTH_UI_LEAD_MARK`）：
+      ① 字面路径，整条不在活的 openapi 里（GET 与任何别的方法都没有）→ **带 `BREADTH_UI_LEAD_MARK`**；
+      ② 模板路径（含 `${`），而它所在的那个域也不在活的 openapi 里 → 同样**带那句标记**
+         （缺的是整个域，模板路径因此落不了地）；
+      ③ 模板路径、域在 openapi 里存在 → 只是不能直接 GET，按**静态前缀归域保留**，不判产品、
+         也**不是线索**；
+      ④ 字面路径**在** openapi 里、但只声明了非 GET 方法（本轮真跑 31 条，例如
+         `/api/v1/documents/parse` 只有 `POST`）→ **不是线索**：前端本来就用 `api.post` 调它，
+         方法点对了就点得动，台账在这里只准印事实。
+
+    这里刻意**不**断言"浏览器点它会拿到什么状态码"：本轮没有任何一次测量测过那件事
+    （旧 docstring 那句 `浏览器点它会 404` 被数据直接否证 —— ④ 那一族浏览器点它拿到的是 200）。
+    台账只说自己量到的那句：活的 openapi 里有没有这一条路径、声明了哪些方法。
     """
     out: list[tuple[str, str]] = []
     hits = sorted((p for p in ui_paths if "${" not in p and p in get_paths),
@@ -2194,12 +2217,26 @@ def _breadth_ui_requests(domain: str, ui_paths: list[str], get_paths: set[str],
         template = "${" in path
         if not template and path in get_paths:
             continue
+        declared = methods_by_path.get(path, ())
+        if declared:
+            # ④ 路径在、只是没有 GET —— 只印事实，不许带"缺陷线索"那一句（BREADTH_UI_LEAD_MARK）
+            verbs = "、".join(declared)
+            out.append((BREADTH_GAP_METHOD,
+                        f"前端调 {path}，活的 openapi 里有这一条路径、声明的方法只有 {verbs}、没有 GET"
+                        f" —— 前端就是按 {verbs} 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**"))
+            continue
         if template and domain in live_domains:
             out.append((BREADTH_GAP_METHOD,
                         f"{path} 是带变量的模板路径：按静态前缀归到 {domain}（不判产品，也**没丢**）"))
             continue
+        if template:
+            out.append((BREADTH_GAP_METHOD,
+                        f"前端调 {path}，而活的 openapi 里连 {domain} 这个域都没有（模板路径因此落不了地）"
+                        f" —— {BREADTH_UI_LEAD_MARK}"))
+            continue
         out.append((BREADTH_GAP_METHOD,
-                    f"前端调 {path}，但活的 openapi 里没有这一条 GET —— 缺陷线索（不许静默丢弃）"))
+                    f"前端调 {path}，活的 openapi 里**没有这一条路径**（GET 与任何别的方法都没有）"
+                    f" —— {BREADTH_UI_LEAD_MARK}"))
     return out
 
 
@@ -2229,6 +2266,12 @@ def breadth_plan(routes: list[tuple[str, str]],
             continue
         grouped.setdefault(domain, []).append((method, path))
     get_paths = {p for m, p in routes if m == "GET"}
+    #: 每条路径在 openapi 里**声明了哪些方法**（本轮 Important 1 的第四种成因要用它：
+    #: "路径在、但没有 GET"与"路径根本不在"是两件相反的事，混成一句就是编出缺陷）。
+    methods_seen: dict[str, set[str]] = {}
+    for method, path in routes:
+        methods_seen.setdefault(path, set()).add(method)
+    methods_by_path = {path: tuple(sorted(ms)) for path, ms in methods_seen.items()}
     live_domains = set(grouped)
     ui_by_domain: dict[str, list[str]] = {}
     if ui_routes is not None and not ui_refusal:
@@ -2253,7 +2296,8 @@ def breadth_plan(routes: list[tuple[str, str]],
                         [(BREADTH_GAP_METHOD, f"前端调用清单派生失败：{ui_refusal}")]))
             continue
         if domain in ui_by_domain:
-            requests = _breadth_ui_requests(domain, ui_by_domain[domain], get_paths, live_domains)
+            requests = _breadth_ui_requests(domain, ui_by_domain[domain], get_paths, live_domains,
+                                            methods_by_path)
             out.append((_breadth_name(domain, BREADTH_SUFFIX_UI), requests))
         else:
             out.append((_breadth_name(domain, BREADTH_SUFFIX_NO_UI), []))
@@ -2261,7 +2305,8 @@ def breadth_plan(routes: list[tuple[str, str]],
         # 前端有、openapi 连域都没有：整域都是缺陷线索，必须出行（R-H15 不许静默丢弃）
         for domain in sorted(set(ui_by_domain) - live_domains):
             out.append((_breadth_name(domain, BREADTH_SUFFIX_UI),
-                         _breadth_ui_requests(domain, ui_by_domain[domain], get_paths, live_domains)))
+                         _breadth_ui_requests(domain, ui_by_domain[domain], get_paths, live_domains,
+                                             methods_by_path)))
     for domain in sorted(shallow):
         out.append((_breadth_name(domain, BREADTH_SUFFIX_SKIPPED), []))
     return out
@@ -2352,11 +2397,20 @@ def _breadth_row(client: object, name: str, requests: list[tuple[str, str]]) -> 
         gaps = [note for method, note in requests if method == BREADTH_GAP_METHOD]
         hits = [(m, p) for m, p in requests if m != BREADTH_GAP_METHOD]
         if not hits:
-            # 交集为空：BLOCKED 并**逐条点名**是哪条路径（R-H15："不许静默丢弃"）
+            # 交集为空：BLOCKED 并**逐条点名**是哪条路径（R-H15："不许静默丢弃"）。
+            # 本轮 Important 1 的一半：这一行**是不是**缺陷线索由缺口自己说了算 ——
+            # 全是"路径在、只是没有 GET"或"模板路径归域"的那一行，说它是线索就是编造。
+            if any(BREADTH_UI_LEAD_MARK in note for note in gaps):
+                return Check(name, CHECK_BLOCKED,
+                             f"{domain}：第三查点不动 —— " + "；".join(gaps),
+                             hints=["这一行是缺陷线索：前端在调一条活的 openapi 里没有的路径"
+                                    "（或它只剩带变量的模板路径，而那个域也不在 openapi 里）"])
             return Check(name, CHECK_BLOCKED,
-                         f"{domain}：第三查点不动 —— " + "；".join(gaps),
-                         hints=["这一行是缺陷线索：前端在调一条活的 openapi 里没有的路径"
-                                "（或它只剩带变量的模板路径，无法直接 GET）"])
+                         f"{domain}：第三查没有可直接 GET 的数据源 —— " + "；".join(gaps),
+                         hints=["这一行**不是** openapi 缺东西：前端对这些路径用的是非 GET 方法"
+                                "（或带变量的模板路径），HUSH 点不动不等于产品坏了。"
+                                "本轮把它与『活的 openapi 里根本没有这一条』那一族分开写 —— "
+                                "混在一句里就是编出一条没发生过的缺陷（R-H15）"])
         row = breadth_ui_source(client, hits[0][1])    # type: ignore[arg-type]
         if gaps:
             row.hints.append("同一域里前端还调了这些，openapi 里没有对应 GET：" + "；".join(gaps))

@@ -4157,3 +4157,76 @@ def test_breadth_floor_constant_is_measured_not_guessed() -> None:
     live_plan = jh.breadth_plan(_live_routes(), ui_routes=jh.frontend_api_routes()[0])
     assert jh.BREADTH_MIN_PLAN_ROWS <= len(live_plan), (jh.BREADTH_MIN_PLAN_ROWS, len(live_plan))
     assert jh.BREADTH_MIN_PLAN_ROWS >= len(live_plan) // 2, (jh.BREADTH_MIN_PLAN_ROWS, len(live_plan))
+
+
+# ── 本轮修复 F1（Important 1）：第三查的"路径存在但没有 GET"不许再并进"缺陷线索"那一句 ──
+
+
+def test_ui_gap_causes_are_separated_only_an_absent_path_is_a_lead() -> None:
+    """R-H15 的原话就是"混成一句就是造出一条没发生过的缺陷"，而本轮真跑混的规模由控制器量在
+    盘上：`t6_controller_verify2.txt` × `t6_openapi.json` → 这句 **43 条 = 12 条真缺失 +
+    31 条路径确实在 openapi 里、只是只有 POST**（`/api/v1/bank-flow/import`、
+    `/api/v1/rules/match`、`/api/v1/documents/parse` 那一族），于是台账每轮产出 **31 条
+    没发生过的产品线索**，其中 13 条挂在 PASS 行的 hint 上。两个方向都钉：
+      * POST-only 那一条：不许出现"缺陷线索"四个字，但事实要说全（路径在、声明的方法、没有 GET）；
+      * 真缺失那一条：**仍然**要带那四个字 —— 为了少印而把真线索抹成中性事实是反方向的谎。
+    另一半钉 BLOCKED 行的 hint：一行的缺口里**一个真缺失都没有**时，那一行不许自称"这一行是缺陷线索"。
+    """
+    routes = [("GET", "/api/v1/projects/"), ("POST", "/api/v1/projects/"),
+              ("GET", "/api/v1/documents/"), ("POST", "/api/v1/documents/"),
+              ("POST", "/api/v1/documents/parse")]
+    ghost = "/api/v1/never-listed/thing"
+    ui = ("/api/v1/projects/", "/api/v1/documents/", "/api/v1/documents/parse", ghost)
+    plan = dict(jh.breadth_plan(routes, ui_routes=ui))
+    mark = jh.BREADTH_UI_LEAD_MARK
+    ui_row = f"{jh.BREADTH_PREFIX}{jh.BREADTH_SEP}/api/v1/documents{jh.BREADTH_SEP}{jh.BREADTH_SUFFIX_UI}"
+    doc_notes = [note for method, note in plan[ui_row] if method == jh.BREADTH_GAP_METHOD]
+    post_only = [n for n in doc_notes if "/api/v1/documents/parse" in n]
+    assert len(post_only) == 1, doc_notes
+    assert mark not in post_only[0] and "缺陷线索" not in post_only[0], post_only[0]
+    assert "POST" in post_only[0] and "没有 GET" in post_only[0], post_only[0]
+    ghost_row = jh._breadth_name(jh._domain_of(ghost), jh.BREADTH_SUFFIX_UI)
+    ghost_notes = [note for method, note in plan[ghost_row] if method == jh.BREADTH_GAP_METHOD]
+    assert any(mark in n and ghost in n for n in ghost_notes), ghost_notes
+
+    # hint 那一半：缺口里全是 POST-only 的行不许自称缺陷线索；含真缺失的那一行仍然要自称
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    only_post = dict(jh.breadth_plan(routes, ui_routes=("/api/v1/documents/parse", ghost)))
+    rows = {r.name: r for r in jh.run_breadth(_client(_FakeApp(openapi_routes=routes)),
+                                              plan=list(only_post.items()))}
+    blocked_doc = rows[ui_row]
+    assert blocked_doc.status == jh.CHECK_BLOCKED, _blob(blocked_doc)
+    assert "缺陷线索" not in _blob(blocked_doc), _blob(blocked_doc)
+    assert "/api/v1/documents/parse" in _blob(blocked_doc), _blob(blocked_doc)
+    blocked_ghost = rows[ghost_row]
+    assert blocked_ghost.status == jh.CHECK_BLOCKED, _blob(blocked_ghost)
+    assert mark in blocked_ghost.detail, _blob(blocked_ghost)
+    assert any("这一行是缺陷线索" in h for h in blocked_ghost.hints), blocked_ghost.hints
+
+
+def test_no_defect_lead_names_a_path_the_live_openapi_actually_has() -> None:
+    """同一件事在**活的表**上的账目式判据（真靶就在这一族，合成表只是它的形状）。
+    规矩写成一条双向式：凡条目点名的那条路径（`前端调 <路径>，`）——
+      * 路径在活的 openapi 里 → 这一条**不许**带"缺陷线索"；
+      * 路径不在活的 openapi 里 → 这一条**必须**带"缺陷线索"（不许为了少印把真线索改中性）。
+    两个计数都断非零：线索数归零 = 判词面被删空也算绿（装饰）；事实数归零 = POST-only 那一族
+    又被整条丢弃 = 回到 R-H15 抓过的"静默丢弃"。数本身不钉死（R-H24：只准印本轮实测的数）。"""
+    routes = _live_routes()
+    ui_paths, refusal = jh.frontend_api_routes()
+    assert refusal == "", refusal
+    present = {p for _m, p in routes}
+    notes = [note for _name, requests in jh.breadth_plan(routes, ui_routes=ui_paths)
+             for method, note in requests if method == jh.BREADTH_GAP_METHOD]
+    checked = 0
+    for note in notes:
+        for path in re.findall(r"前端调 (\S+?)，", note):
+            checked += 1
+            if path in present:
+                assert jh.BREADTH_UI_LEAD_MARK not in note, (path, note)
+            else:
+                assert jh.BREADTH_UI_LEAD_MARK in note, (path, note)
+    assert checked, "整批缺口条目里一条点名路径的都没有 —— 这条判据退化成空真"
+    leads = [n for n in notes if jh.BREADTH_UI_LEAD_MARK in n]
+    facts = [n for n in notes if "没有 GET" in n and jh.BREADTH_UI_LEAD_MARK not in n]
+    assert leads, "活的表上一条真缺失都指不出来 —— 判词面被删空了，这条判据就没牙了"
+    assert facts, "『路径在、但没有 GET』那一族又被并进线索、或者被整条丢了"
