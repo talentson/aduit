@@ -93,7 +93,16 @@ export function listeningPids(port: number): { pids: string[]; raw: string } {
  * 三条口径：
  *   1. 只**告知**，绝不自动杀 —— 判定依赖 `Get-CimInstance` 成功，猜错一次就杀了别人的进程。
  *   2. **量不到就说量不到**，不折成"不是 HUSH 的"（与 `port_listener_pids` 那套三态同一口径，签名级约束）。
- *   3. 沿 `ParentProcessId` 上走最多 5 层，见到断链/环就停；把**最上层活祖先**的 PID 与创建时间一起印出来。
+ *   3. 沿 `ParentProcessId` 上走最多 `ORPHAN_WALK_LIMIT` 层，见到断链/到顶/环就停；处置建议给的是
+ *      **自家孤儿子树根**（链上最后一个命令行匹配自家签名的那一行），不是"走到的最上层"。
+ *
+ * 修复轮 2 的 N-2（这一条是产品字符串自己撒的谎，`wiE_minor_f_playwright.log` 开火过一次）：
+ *   - 旧版建议取 `chain.rows` 的**最后一行** = 上走**走到的最高一层**，完全不看 owned。
+ *     那次运行里那一行是 `@playwright\test\cli.js`（正在跑的 Playwright CLI，父 10244），
+ *     于是印出来的 `taskkill /F /T /PID 28612` 指的是**别人的整棵树** —— 照抄的人会把执行器
+ *     连同 Playwright 一起端掉。owned 只被用来判"是不是孤儿"，没被用来选"该杀哪棵"。
+ *   - 旧版把"跑满 `ORPHAN_WALK_LIMIT` 层"印成"走到顶层"，而 `stopped` 在这种情况是 `''`，
+ *     那句话根本没被量过。⇒ 层数截断必须有独立文案（`truncated`），与断链/到顶/防环分开。
  */
 const ORPHAN_WALK_LIMIT = 5
 
@@ -154,8 +163,16 @@ function formatCreated(value: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 }
 
-/** 从监听 PID 往上走的链；断链就停，`top` 是走到的那一层里最上层的**活**祖先。 */
-function ancestorChain(pid: string): { rows: ProcessRow[]; top: string; stopped: string } {
+/**
+ * 从监听 PID 往上走的链。`rows` 是**自下而上**收集的（`rows[0]` = 监听者本身）。
+ * 三种"为什么停"与一种"没停"必须分开带出来（评审 N-2：旧版把第四种印成"走到顶层"）：
+ *   - `stopped` 非空：断链（父 PID 查不到）/ 到顶（`ppid` 为空或 0）/ 防环，各有一句现量文案；
+ *   - `truncated` 为真：循环跑满 `ORPHAN_WALK_LIMIT` 层还**没**停 —— 上面还有没有东西是没量过的，
+ *     所以调用方既不能说"到顶"，也不能拿最后一行当"整棵树的顶"。
+ * 旧版那个 `top` 字段（= 走到的最高一层）没有任何调用方读它，而它的名字承诺的是"整条链的顶"，
+ * 正是 N-2 那句谎的源头 —— 删字段，处置对象改由 `orphanAdvice()` 从 owned 里选。
+ */
+function ancestorChain(pid: string): { rows: ProcessRow[]; stopped: string; truncated: boolean } {
   const rows: ProcessRow[] = []
   const seen = new Set<string>()
   let current = pid
@@ -180,7 +197,8 @@ function ancestorChain(pid: string): { rows: ProcessRow[]; top: string; stopped:
     }
     current = row.ppid
   }
-  return { rows, top: rows.length ? rows[rows.length - 1].pid : pid, stopped }
+  // 走到循环外面 ⇒ 一次都没 break ⇒ stopped 还是 ''：这就是被层数上限截断
+  return { rows, stopped, truncated: stopped === '' && rows.length >= ORPHAN_WALK_LIMIT }
 }
 
 /** 这一串命令行像不像 HUSH 自己起的（执行器本体，或它 spawn 的那个 uvicorn）。 */
@@ -198,7 +216,7 @@ function looksLikeHush(commandLine: string, port: number): boolean {
 export function orphanAdvice(port: number, pids: string[]): string {
   const verdicts: string[] = []
   for (const pid of pids) {
-    let chain: { rows: ProcessRow[]; top: string; stopped: string }
+    let chain: { rows: ProcessRow[]; stopped: string; truncated: boolean }
     try {
       chain = ancestorChain(pid)
     } catch (err) {
@@ -212,26 +230,43 @@ export function orphanAdvice(port: number, pids: string[]): string {
       )
       continue
     }
-    const owned = chain.rows.filter((row) => looksLikeHush(row.commandLine, port))
+    const ownedIdx: number[] = []
+    chain.rows.forEach((row, i) => {
+      if (looksLikeHush(row.commandLine, port)) ownedIdx.push(i)
+    })
+    const owned = ownedIdx.map((i) => chain.rows[i])
     const trail = chain.rows
       .map((row) => `    ${row.pid} ppid=${row.ppid} 建于 ${formatCreated(row.created)} :: ${row.commandLine.slice(0, 120)}`)
       .join('\n')
+    // 链被截断 / 真到顶 / 断链，是三种不同的**现量**结果，文案必须分开（N-2 那条谎就写在"截断"上）
+    const chainFooter = chain.truncated
+      ? `链到 ${ORPHAN_WALK_LIMIT} 层截断，上面可能还有`
+      : `链尾：${chain.stopped || '(没量到为什么停)'}`
     if (owned.length) {
-      const top = chain.rows[chain.rows.length - 1]
       const orphan = chain.rows[0]
+      // ownedIdx 的最后一个 = 链上**最靠上的那一行自家进程**。它的父（如果这一层量到了）命令行
+      // 不含 HUSH 字样，所以它就是自家那棵的根；再往上是别人的树，不属于本轮（R-H48 的同一口径）。
+      const rootIdx = ownedIdx[ownedIdx.length - 1]
+      const root = chain.rows[rootIdx]
+      const above = rootIdx + 1 < chain.rows.length ? chain.rows[rootIdx + 1] : undefined
+      const parentBasis = above
+        ? `父 PID ${root.ppid} 量到了、命令行不含 HUSH 字样，所以再往上不属于本轮`
+        : `父 PID ${root.ppid} 这一层没量到（${chain.truncated ? `链在 ${ORPHAN_WALK_LIMIT} 层截断` : '链到此为止'}）` +
+          `⇒ 处置只到 ${root.pid} 这一棵，别再往上挪`
       verdicts.push(
         `这是 HUSH 自己的孤儿后端（硬杀执行器留下的两层树，拆场代码没机会执行）：` +
-          `监听 PID=${orphan.pid}（建于 ${formatCreated(orphan.created)}），最上层活祖先=${top.pid}。\n` +
-          `处置命令（可直接照抄，只杀这一棵）：taskkill /T /PID ${top.pid}\n` +
+          `监听 PID=${orphan.pid}（建于 ${formatCreated(orphan.created)}），` +
+          `自家孤儿子树根=${root.pid}（${parentBasis}）。\n` +
+          `处置命令（可直接照抄，只杀这一棵 —— /T 收的是 ${root.pid} 以下的子树，不含它的父）：taskkill /T /PID ${root.pid}\n` +
           `  本机实测这条会被拒：控制台进程不带 /F 时 taskkill 只发 WM_CLOSE，回话是` +
           `「只有强制终止才能停止该进程（需 /F 选项）」—— 两处独立复现（WI-B 的 T1 孤儿、WI-E 的活体孤儿）。\n` +
-          `  同一条命令的可用形状：taskkill /F /T /PID ${top.pid}（仍然只杀这一棵，不碰别的 PID）\n` +
-          `进程链（Get-CimInstance 现场量的，${chain.stopped ? `链尾：${chain.stopped}` : '走到顶层'}）：\n${trail}`
+          `  同一条命令的可用形状：taskkill /F /T /PID ${root.pid}（仍然只杀这一棵，不碰别的 PID）\n` +
+          `进程链（Get-CimInstance 现场量的，${chainFooter}）：\n${trail}`
       )
     } else {
       verdicts.push(
         `链上没读到 run_human_journey.py / uvicorn app.main:app --host 127.0.0.1 --port ${port} 的字样 ⇒ ` +
-          `**这条不是自家孤儿**（量出来的，不是推的）。进程链：\n${trail}`
+          `**这条不是自家孤儿**（量出来的，不是推的）。进程链（${chainFooter}）：\n${trail}`
       )
     }
   }
