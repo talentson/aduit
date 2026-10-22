@@ -68,7 +68,12 @@ export default async function globalTeardown(): Promise<void> {
     }
     // I-1 的契约：serve-only 的**退出码就是拆场结论码**（0=拆场干净，非 0=stdout 那一行点名了坏项）。
     // 所以这里读 rc、不去 parse 那行中文 —— 读码是设计，解析文案是漂移。
-    if (state.started && child.exitCode !== 0) {
+    // WI-B：判 rc 之前必须先确认真的量到了一个**数字** rc。`child.kill()` 之后 `exitCode` 是 `null`，
+    // 而 `null !== 0` 成立 —— 那会追加一条「HUSH 自己报拆场不干净（rc=null）：见 stdout 那一行
+    // “# HUSH 拆场结论: …”」，可硬杀那一刻执行器根本没机会印结论行，等于指控一个不存在的东西
+    // （`22d91d1` 那一版真印过，旧 `T1_playwright.log` 里还留着那句）。
+    // 硬杀那一支只留「我不得不硬杀」+ 端口残留复核，rc 的话不说了。
+    if (state.started && typeof child.exitCode === 'number' && child.exitCode !== 0) {
       problems.push(
         `HUSH 自己报拆场不干净（rc=${child.exitCode}）：见 stdout 那一行「# HUSH 拆场结论: …」点名的项`
       )
