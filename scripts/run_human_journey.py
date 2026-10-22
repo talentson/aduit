@@ -1278,16 +1278,50 @@ AUDITOR_DEMO_PASSWORD = "Auditor@2026!"
 #: 在本项目有 1 条未复核高危结论时回 409 + `{"code":"conflict",…}`），403 是同族的权限形状。
 #: brief 原文写的 `HTTP ∈ {409,403}` 与实测一致，这里不放宽到"任何非 200"。
 _GATE_REFUSE_STATUS: tuple[int, ...] = (403, 409)
-#: 门禁只拦高危那一组。取值集合**抄的是产品自己在那条 409 响应里报出来的**
-#: `data.counted_severity_values = ["high","严重","重大","高"]`（MEASURED，探针 probe_t5.txt），
-#: 不是这里发明的词表。
-HIGH_SEVERITY_TOKENS: tuple[str, ...] = ("high", "严重", "重大", "高")
+#: 门禁只拦高危那一组。**这张表是 HUSH 侧的候补表**，只用在"报告请求还没发出去"的那一步前置守卫上。
+#: 产品自己的集合是**就地读**它自己在 409 里报的 `data.counted_severity_values`
+#: （`app/services/report_gate.py:95`），由 `_gate_counted_severities()` 读 ——
+#: 原来这里抄的是 2026-10-22 探针那一份读数（`["high","严重","重大","高"]`），
+#: 而判词却把它写成"产品自己在 409 里报的集合"，那是**没读过的自称**（评审 M7 / WI-5b-2）。
+#: ⚠ 就地读的边界（申报，不是搪塞）：这个字段只在**门禁真的拦下**（409）时才出现在 body 里；
+#: 状态一另一种答案（200 成功信封 = 门禁让路）的 body 里根本没有这个键
+#: （两份实测原文同一份探针工件：`.superpowers/tmp/probe_t5.txt` 第 21 行是带这个键的 409、
+#: 第 32 行是不带它的 200）。
+#: 若把守卫也改成"读不到就 BLOCKED"，`test_f7_gate_being_bypassed_is_a_named_fail` 那一族
+#: （挣到的 FAIL）就会降成 BLOCKED —— 那是 FAIL 变少，Task 5 的 R-H23.4 明令禁止。
+#: 所以候补表**留着**，但"产品自己说它数哪些档"这句话一律只能用就地读的那一份。
+FALLBACK_HIGH_SEVERITY_TOKENS: tuple[str, ...] = ("high", "严重", "重大", "高")
+#: 兼容旧名字（变异台账与报告里按这个名引用过它）；新代码一律用上面那个说清楚身份的名字。
+HIGH_SEVERITY_TOKENS = FALLBACK_HIGH_SEVERITY_TOKENS
 #: 复核之后那份文书必须有的段落。**这三个字符串是探针在下载体里实测到的原文**：
 #: `- **正文条目来自哪里**…`、`- **本次分析结论来源(source)**：未知`、`## 文书依据与局限（系统自动生成）`。
 #: ⚠ 偏离申报 D-T5-1：brief 写的第三个标记是 `"保证"`，而今天的文书里**没有**"保证"二字
 #: （那一节叫"文书依据与局限"）。照抄就会产出一条"缺少保证等级段"的**假**产品缺陷
 #: —— 正是 Task 3 WI-1 立过的那条线。
 _REPORT_MARKERS: tuple[str, ...] = ("依据与局限", "来源", "未知")
+
+
+def _gate_counted_severities(response: object) -> tuple[str, ...] | None:
+    """**就地读**产品在那条 409 的 body 里自报的"高危"取值集合（WI-5b-2）。
+
+    只读，不猜：读不到（不是 JSON / 没有 `data` / 没有那个键 / 空列表）一律返回 `None`，
+    调用方必须照实说"没读到"，**不许**拿候补表冒充这份读数。
+    为什么不能在这一步之前读：这个键只由 `app/services/report_gate.py:95` 在**拦下**时写进 body，
+    而"门禁让路"那种答案（200 + 成功信封）里没有它 —— 所以这里能读的只有已经回来的这条。
+    """
+    try:
+        payload = response.json()     # type: ignore[attr-defined]
+    except Exception:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return None
+    raw = data.get("counted_severity_values")
+    if not isinstance(raw, list) or not raw:
+        return None
+    return tuple(str(item) for item in raw)
 
 
 def _title_fingerprint(title: str) -> str:
@@ -1366,11 +1400,13 @@ def _j7_report_gate_two_states(client: hush_client.JourneyClient) -> Check:
                      "“未复核要不要被拦”这一问没被试过；换一个新对象重跑，别放宽这一支",
                      command=list_command)
     severity = str(subject.get("severity") or "")
-    if severity not in HIGH_SEVERITY_TOKENS:
+    if severity not in FALLBACK_HIGH_SEVERITY_TOKENS:
         return Check(name, CHECK_BLOCKED,
-                     f"那一行的 severity={severity!r} 不属于门禁认的**高危**那一组"
-                     f"（产品自己在 409 里报的集合={list(HIGH_SEVERITY_TOKENS)}），"
-                     "门禁本来就不为它拦人 —— 拿它问“未复核能不能出报告”会问到别的问题",
+                     f"那一行的 severity={severity!r} 不在 **HUSH 的候补高危表**里"
+                     f"（候补={list(FALLBACK_HIGH_SEVERITY_TOKENS)}，是探针原文的快照，**不是**本轮读到的产品值 —— "
+                     "产品自己数哪些档只能就地读它那条 409 的 body，而报告请求这一步还没发出去，"
+                     "所以这里没有产品的读数可给）"
+                     "；门禁本来就不为它拦人 —— 拿它问“未复核能不能出报告”会问到别的问题",
                      command=list_command)
 
     # ── 状态一：未复核 → 必须被**可读的真状态码**拒掉 ──
@@ -1379,6 +1415,15 @@ def _j7_report_gate_two_states(client: hush_client.JourneyClient) -> Check:
     before = client.post(path, token=str(tok))
     before.read()
     verdict, tier, detail, hints = _rejection_verdict(before, tag="未复核时的报告请求：")
+    # WI-5b-2：这一行凡是谈"产品自己数哪些档"，用的是**这条响应里就地读到的**集合，
+    # 不再是那份抄来的快照；读不到就照实说读不到（绝不拿候补表填空）。
+    counted = _gate_counted_severities(before)
+    vocabulary_line = (
+        f"产品在这条 HTTP {before.status_code} 里自报的高危取值集合（就地读，非快照）={list(counted)}"
+        if counted is not None else
+        f"这条 HTTP {before.status_code} 的 body 里没有 counted_severity_values —— "
+        "产品自己数哪些档本轮**没读到**，HUSH 不拿候补表替它填空"
+    )
     subject_ref = f"本项目有 1 条未经复核的高危结论（id={fid[:8]}… severity={severity}）"
     if tier == "accepted":
         detail = (f"门禁被绕过：{subject_ref}，报告端点却回 HTTP {before.status_code} + 成功信封"
@@ -1398,8 +1443,15 @@ def _j7_report_gate_two_states(client: hush_client.JourneyClient) -> Check:
                      f"门禁这一问没被回答：未复核时报告端点回 HTTP {before.status_code}，"
                      f"是可读信封但不是 403/409 的拒绝（{before.text[:160]}）",
                      command=command)
+    vocab_hints = [f"词表读数：{vocabulary_line}"]
+    if counted is not None and severity not in counted:
+        vocab_hints.append(
+            f"⚠ 词表漂移：这一行的 severity={severity!r} 并不在产品自报的集合 {list(counted)} 里 —— "
+            "HUSH 的候补表与产品的口径已经不是一回事，那条 409 到底是为哪一行拦的也就无从核对。"
+            "本轮**不改档位**（改它=动判定），要人重新锚定词表之后再判",
+        )
     if verdict == CHECK_FAIL:
-        return Check(name, CHECK_FAIL, detail, command=command, hints=hints)
+        return Check(name, CHECK_FAIL, detail, command=command, hints=[*hints, *vocab_hints])
 
     # ── 状态二：把那一行标成已复核（HUSH 自己写的 UPDATE），再问一次 ──
     try:
@@ -1427,7 +1479,7 @@ def _j7_report_gate_two_states(client: hush_client.JourneyClient) -> Check:
     if after.status_code not in (200, 201):
         return Check(name, CHECK_FAIL,
                      f"已复核仍出不了报告：HTTP {after.status_code} {after.text[:200]}（状态一拦得对：409）",
-                     command=command, hints=[note])
+                     command=command, hints=[*vocab_hints, note])
     try:
         rid = client.unwrap(after).get("id")
     except AssertionError as exc:
@@ -1441,14 +1493,14 @@ def _j7_report_gate_two_states(client: hush_client.JourneyClient) -> Check:
     if dl.status_code != 200 or not dl.text.strip():
         return Check(name, CHECK_FAIL,
                      f"报告下载异常：HTTP {dl.status_code}，{len(dl.content)} 字节（门禁两态本身没白问）",
-                     command=dl_command, hints=[note])
+                     command=dl_command, hints=[*vocab_hints, note])
     body = dl.text
     missing = [marker for marker in _REPORT_MARKERS if marker not in body]
     if missing:
         return Check(name, CHECK_FAIL,
                      f"文书里缺少溯源/依据段（不含 {missing}；已复核后出报告并下载 {len(dl.content)} 字节）",
-                     command=dl_command, hints=[note,
-                     "标记集合来自探针实测的下载体原文（`_REPORT_MARKERS`），不是猜的词"])
+                     command=dl_command, hints=[*vocab_hints, note,
+                                                "标记集合来自探针实测的下载体原文（`_REPORT_MARKERS`），不是猜的词"])
     title = str(subject.get("title") or "")
     keyword = _title_fingerprint(title)
     # 评审 I-1（成立，已核）：`_title_fingerprint` 取不到连续汉字串时返回**空串**，而空串恒"在"任何
@@ -1470,7 +1522,7 @@ def _j7_report_gate_two_states(client: hush_client.JourneyClient) -> Check:
                      "文书汇总的是 `evidences` + `work_papers`，正文不读 `audit_findings`（N52/N55 的"
                      "真人路径现场版）：门禁为它拦过人，出文之后又把它整条抹掉",
                      command=dl_command,
-                     hints=[note, origin_line,
+                     hints=[*vocab_hints, note, origin_line,
                             "根因（读到源码）：app/api/report_v2.py:410-444 只 select Evidence/WorkPaper；"
                             "app/services/report_generation_service.py 的正文不读 audit_findings，"
                             "只有“依据与局限”那一节印它的**计数**（所以缺的是条目，不是溯源段）",
@@ -1478,10 +1530,11 @@ def _j7_report_gate_two_states(client: hush_client.JourneyClient) -> Check:
                             "只登记不修"])
     two_states = (f"两态都对：未复核 HTTP {before.status_code} 被真状态码拒"
                   f"（{before.json().get('message', '')[:40]}…），复核之后出报告并下载 {len(dl.content)} 字节"
-                  f"（溯源/依据段齐：{list(_REPORT_MARKERS)}）")
+                  f"（溯源/依据段齐：{list(_REPORT_MARKERS)}）；{vocabulary_line}")
     return Check(name, CHECK_PASS, f"{two_states}。{origin_line}",
                  command=command,
-                 hints=[f"seeding 声明（非产品产出）：{note}",
+                 hints=[*vocab_hints,
+                        f"seeding 声明（非产品产出）：{note}",
                         "状态二的“复核”是 HUSH 写的 UPDATE，因为真人拿不到第二个可复核身份（F-5 / j6b 那一行）"])
 
 

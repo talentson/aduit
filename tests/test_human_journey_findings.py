@@ -376,6 +376,10 @@ class _FakeApp:
             # ── Task 5 的三个新面：报告双态（J7）、链（J8/J8b）、错误信封（J9）──
             "report_state1": 409,                  # 未复核时报告端点回什么（实测=409 真状态码；"wrapped"=200+code!=0）
             "report_state2": 200,                  # 复核之后（实测=200 + 报告 id）
+            #: 那条 409 的 body 里产品自报的"高危"取值集合（WI-5b-2 的就地读注入面）。
+            #: 默认 = **2026-10-22 探针在真服务端读到的原文**；给别的值 = 模拟产品换了词表；
+            #: 给 "absent" = body 里根本没有这个键（那是另一种诚实形状，不许被读成"产品不数任何档"）。
+            "report_409_severities": ["high", "严重", "重大", "高"],
             "report_body": "ideal",                # ideal=文书里有那条结论；measured=实测形状（0 项问题、不含结论）
             "download_status": 200,                # 404/500 = 出得了报告却下不下来
             "verify_after_tamper": "broken",       # 篡改之后第二次校验：broken=点名（工作）/ok=装饰品/shapeless=没给可核对的东西
@@ -740,10 +744,13 @@ class _FakeApp:
                 return self._ok({"id": self.RID, "project_id": self.PID, "title": f"{self.project_name} 审计报告",
                                  "format": "markdown", "byte_size": 2986, "status": "draft", "version": 1})
             if status == 409:
+                gate_data: dict[str, object] = {"high_total": 1, "high_reviewed": 0}
+                sevs = self.shapes["report_409_severities"]
+                if sevs != "absent":
+                    gate_data["counted_severity_values"] = list(sevs)     # type: ignore[call-overload]
                 return httpx.Response(409, json={
                     "code": "conflict", "message": "存在 1 条高危结论未经复核，不能生成正式报告",
-                    "data": {"high_total": 1, "high_reviewed": 0,
-                             "counted_severity_values": ["high", "严重", "重大", "高"]}})
+                    "data": gate_data})
             return httpx.Response(status, json={"code": status, "message": f"虚拟服务端按 {status} 答",
                                                 "data": None})
         if path.startswith("/api/v1/reports/") and path.endswith("/download") and method == "GET":
@@ -2733,6 +2740,78 @@ def test_j7_never_asks_the_gate_it_cannot_answer(tmp_path: Path, rows: list, nee
     assert row.status == jh.CHECK_BLOCKED, blob
     assert needle in blob, blob
     assert app.report_requests == [], app.report_requests
+
+
+def test_j7_reports_the_vocabulary_the_gate_itself_returned(tmp_path: Path) -> None:
+    """WI-5b-2：那一行谈"产品数哪些档"，用的必须是**这条 409 里读到的值**，不是抄来的快照。
+
+    注入一份与快照不同的集合（模拟产品换了词表）：判词里出现的只能是注入的那一份，
+    并且必须同时说出"这是就地读的"与"候补表与它不一致"这件事。
+    变异自证：把 `vocabulary_line` 换回 `list(FALLBACK_HIGH_SEVERITY_TOKENS)` → 这一条红；
+    把漂移那句 hint 摘掉 → 下面 `词表漂移` 那一行红。
+    """
+    injected = ["critical", "紧急"]
+    client, _app = _j7_ready(tmp_path, report_409_severities=injected)
+    row = jh.j7_report_gate_two_states(client)
+    blob = _blob(row)
+    for token in injected:
+        assert token in blob, (injected, blob)
+    assert "就地读" in blob, blob
+    assert "词表漂移" in blob, blob          # 产品自报的集合不含这一行的 severity ⇒ 不许静默通过
+    assert str(list(jh.FALLBACK_HIGH_SEVERITY_TOKENS)) not in blob, blob   # 快照不许冒充本轮读数
+    # 档位本轮一字未动（改档=动判定，明令禁止）：这条仍然是 PASS
+    assert row.status == jh.CHECK_PASS, blob
+
+
+def test_j7_names_the_missing_vocabulary_field_instead_of_inventing_one(tmp_path: Path) -> None:
+    """409 的 body 没带那个键时，BLOCKED/PASS 的措辞只能说"没读到"，不许端出一份词表。
+
+    这一条钉的是 WI-5b-2 的另一半：把"读不到"写成"产品不数任何档"、或顺手拿候补表填空，
+    都是**没读过的自称**。变异自证：删掉 `counted is None` 那一支（回到无条件打印 list(counted)）
+    或把候补表塞进那句话 → 这一条红。
+    """
+    client, _app = _j7_ready(tmp_path, report_409_severities="absent")
+    row = jh.j7_report_gate_two_states(client)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_PASS, blob                 # 两态本身仍然成立，不许因为读不到词表就改档
+    assert "没读到" in blob and "counted_severity_values" in blob, blob
+    assert "就地读" not in blob, blob                          # 没有读数就不许说"就地读到了"
+    assert str(list(jh.FALLBACK_HIGH_SEVERITY_TOKENS)) not in blob, blob   # 也不许拿快照冒充
+
+
+def test_j7_guard_does_not_claim_a_product_reading_it_never_took(tmp_path: Path) -> None:
+    """前置守卫那句（还没发报告请求）不许再写"产品自己在 409 里报的集合"——那时根本没有 409。
+
+    这正是快照能长期漂移而没人报警的原因（评审 M7）：判词把一份抄来的表说成产品的读数。
+    现在它必须自称**候补表**，并明说这一步还没有产品的读数。
+    变异自证：把那句改回"产品自己在 409 里报的集合=" → 这一条红（排他面）。
+    """
+    client, app = _j7_ready(tmp_path, findings_rows=[_finding_row(severity="medium")])
+    row = jh.j7_report_gate_two_states(client)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_BLOCKED, blob
+    assert "候补" in blob, blob
+    assert "高危" in blob, blob                                # 原来那条判据的关键词仍然在（没放宽）
+    assert "产品自己在 409 里报的集合" not in blob, blob
+    assert app.report_requests == [], app.report_requests      # 这一支仍然一个报告请求都不发
+
+
+def test_j7_the_f7_row_also_carries_the_measured_vocabulary(tmp_path: Path) -> None:
+    """真跑今天走的是 F-7 那一支（FAIL）—— 词表读数不许只在 PASS 那一支里出现（WI-5b-2）。
+
+    本轮真旅程的 j7 行就是这条形状（`.superpowers/tmp/t6_wi5b2_journey.txt` 里那一行 FAIL），
+    所以"改了判词但真跑里看不见"这种只能在这一支上验：注入一份产品自报的集合，
+    F-7 那一行的 hint 里必须原样带着它。
+    变异自证 V6：把 F-7 的 hints 退回不带 `vocab_hints` 的那一份 → 这一条红。
+    """
+    injected = ["critical", "紧急"]
+    client, _app = _j7_ready(tmp_path, report_body="measured", report_409_severities=injected)
+    row = jh.j7_report_gate_two_states(client)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, blob          # 档位是 F-7 自己的，本轮没动它
+    assert "F-7" in blob and "就地读" in blob, blob
+    for token in injected:
+        assert token in blob, (injected, blob)
 
 
 @pytest.mark.parametrize("missing", ("token", "project", "finding"))
