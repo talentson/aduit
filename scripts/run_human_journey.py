@@ -2357,8 +2357,18 @@ def breadth_ui_source(client: hush_client.JourneyClient, path: str) -> Check:
         return Check(name, CHECK_FAIL,
                      f"GET {path} → HTTP {status}：页面数据源在真实数据下 5xx，违反 §6.3 那唯一一条"
                      f"『不 500』（spec §8 的 P 类）：{resp.text[:160]}")
-    return Check(name, CHECK_PASS,
-                 f"GET {path} → HTTP {status}：不 500（§6.3 的唯一判据；真状态码在此，不是『通过』的夸奖）")
+    row = Check(name, CHECK_PASS,
+                f"GET {path} → HTTP {status}：不 500（§6.3 的唯一判据；真状态码在此，不是『通过』的夸奖）")
+    # **不是加戏**（R-H15 那句"唯一判据是不 500"一字未改，档位也没动）：404/429 这些档位虽然
+    # 满足"不 500"，但这一查并没有真的看到那个页面在真实数据下的样子。PASS 不许冒领这件事，
+    # 所以把"没看到真实数据"这句原样附在行上（真跑里 9 行 ui_source 拿的是 429 限流，见 task-6 报告
+    # 的 WI-5a 实测一节）。摘掉这句，PASS 就重新变成"看起来查过了"。
+    if status >= 400:
+        row.hints.append(
+            f"这一行的 PASS **只**等于『不 500』：HTTP {status} 说明这一查没看到该页面在真实数据下的读数"
+            "（429 = 被限流闸挡在门外，404 = 路径不存在，都是"
+            "『没跑到那个形状』而不是『跑到了且没问题』）")
+    return row
 
 
 
@@ -2441,9 +2451,22 @@ def breadth_read(client: hush_client.JourneyClient, path: str) -> Check:
                          f"GET {path} 带合法 token 却拿到 HTTP {status}：服务端把一次正常读打成 5xx"
                          f"（spec §8 的 P 类「点就 500」）：{text[:160]}")
         verdict, _tier, detail, hints = _rejection_verdict(resp, tag=f"GET {path}：")
-        return Check(name, CHECK_FAIL,
-                     f"GET {path} 带合法 token 却拿 HTTP {status}（§6.1 要 2xx）。"
-                     f"它的拒绝形状：{detail or '可读拒绝'}", hints=hints)
+        row = Check(name, CHECK_FAIL,
+                    f"GET {path} 带合法 token 却拿 HTTP {status}（§6.1 要 2xx）。"
+                    f"它的拒绝形状：{detail or '可读拒绝'}", hints=hints)
+        # 429 那一族必须把**成因**说全（档位不动，FAIL 还是 FAIL —— 这条线是 R-H20 早就预料到的：
+        # "撞限流会把'被拒'误读成鉴权缺陷"）。本轮 WI-5a 实测：84 行里 40 行撞上 429，
+        # 而把 `BREADTH_SLEEP_S` 从 0.05 改成 0 再跑一遍，读数**一字不差** —— 所以节流不是杠杆，
+        # 一分钟窗口内的请求总数才是（`app/core/config.py:328` rate_limit_requests=60、
+        # `app/core/middleware_setup.py:119` window_seconds=60）。
+        # 读数里既有产品的闸门、也有 HUSH 自己那一趟 100 多次请求的压力，两句都要印出来。
+        if status == 429:
+            row.hints.append(
+                "这一行是产品的限流闸拒的（每 IP 60 请求/60 秒），不是这一域的读端点坏了："
+                "HUSH 自己这一趟在同一个 60 秒窗口里发了 100 多次请求，"
+                "把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因 —— 归因看这一行，"
+                "档位按 §6.1 仍然是 FAIL（真人一分钟里点满 60 次同样会被拒）")
+        return row
     try:
         resp.json()
     except ValueError:

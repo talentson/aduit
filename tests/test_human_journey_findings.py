@@ -531,6 +531,11 @@ class _FakeApp:
             return httpx.Response(500, json={"code": 500, "message": "Internal Server Error", "data": None})
         if shape == "not_found_404":
             return httpx.Response(404, json={"code": "not_found", "message": "资源不存在", "data": None})
+        if shape == "throttled_429":
+            # 真跑里量的到的形状（task-6 报告 WI-5a）：一次全域巡检把 84 行压在同一个 IP 上，
+            # `RateLimiterMiddleware`（app/core/config.py:328 `rate_limit_requests: int = 60`，
+            # 窗口 60 秒，`app/core/middleware_setup.py:119`）从第 61 个请求起回 429。
+            return httpx.Response(429, json={"code": 429, "message": "Too Many Requests", "data": None})
         if shape == "unavailable_503":
             return httpx.Response(503, json={"code": "service_unavailable",
                                              "message": "向量检索暂不可用，请稍后重试",
@@ -1368,31 +1373,57 @@ def test_wired_steps_are_declared_and_reach_the_expectation() -> None:
 
 
 @pytest.mark.parametrize(
-    ("only", "serve_only", "must_contain", "must_not_contain"),
+    ("only", "serve_only", "breadth", "must_contain", "must_not_contain"),
     (
-        ("", False, ("j1_login_two_roles", "j2_project_write_then_read", "j3_upload_and_attach"), ()),
-        ("j2_project_write_then_read", False, ("j2_project_write_then_read",), ("j1_login_two_roles",)),
-        ("j1_login_two_roles", True, (), ("j1_login_two_roles",)),
-        ("j9_typo_not_a_step", False, ("j9_typo_not_a_step",), ("j1_login_two_roles",)),
+        ("", False, (), ("j1_login_two_roles", "j2_project_write_then_read", "j3_upload_and_attach"), ()),
+        ("j2_project_write_then_read", False, (), ("j2_project_write_then_read",), ("j1_login_two_roles",)),
+        ("j1_login_two_roles", True, (), (), ("j1_login_two_roles",)),
+        ("j9_typo_not_a_step", False, (), ("j9_typo_not_a_step",), ("j1_login_two_roles",)),
+        # ── Task 6（R-H18.3）：巡检的行名也是"本轮输入"的一部分，四种真 argv 形状各一条 ──
+        ("", False, ("breadth:/api/v1/projects:read", "breadth_summary"),
+         ("breadth:/api/v1/projects:read", "breadth_summary", "j1_login_two_roles"), ()),
+        ("", False, ("breadth:/api/v1/graph:ui_source",),
+         ("breadth:/api/v1/graph:ui_source",), ()),
+        ("j1_login_two_roles", False, ("breadth:/api/v1/projects:read",),
+         ("j1_login_two_roles", "breadth:/api/v1/projects:read"), ()),
+        ("", True, ("breadth:/api/v1/projects:read", "breadth_summary"),
+         (), ("breadth:/api/v1/projects:read", "breadth_summary")),
+        ("breadth_summary", False, ("breadth_summary",), ("breadth_summary",), ()),
     ),
-    ids=("普通全跑", "--only 过滤", "serve-only 全不跑", "拼错的照收"),
+    ids=("普通全跑", "--only 过滤", "serve-only 全不跑", "拼错的照收",
+         "普通+巡检", "空 only 也带巡检名", "--only 与巡检名共存", "serve-only 连巡检名都不许声明",
+         "巡检名与 --only 原始名重复合成一个"),
 )
 def test_expectation_input_derives_from_the_input_only(
-    only: str, serve_only: bool, must_contain: tuple[str, ...], must_not_contain: tuple[str, ...]
+    only: str, serve_only: bool, breadth: tuple[str, ...],
+    must_contain: tuple[str, ...], must_not_contain: tuple[str, ...]
 ) -> None:
-    """`expectation_input()` 的四种输入形状（`--only` × `--serve-only` 参数化，复审 N-7 的口径）。
+    """`expectation_input()` 的输入形状（`--only` × `--serve-only` × `breadth` 参数化，复审 N-7 的口径）。
 
     "拼错的照收"那一支是 `expected_names` 的老规矩：静默丢弃一个没登记的名字，等于让
     "把 j1 打成 j1_ 拼错"这种事故在台账上不留痕迹。它同时定下 `--only` 的语义 = **过滤器**：
     名字谁都不匹配时打算跑的集合就是空（什么都不跑、把那个拼错的名字以"没跑到"判红），
     而不是"当没写 `--only` 处理"—— 后者会让一次手滑变成一整趟真跑。
+
+    Task 6 加的那三支钉的是 R-H18.3 的第三段：巡检行名进同一份输入、去重保序
+    （`breadth_summary` 在 `--only` 原始名与 plan 名里各出现一次，只准出现一次），而
+    **`--serve-only` 那条路连"打算跑巡检"都不许声明** —— 那一支是真有牙的：
+    把 `if serve_only: return ""` 挪到合并之后，它立刻红。
+    （"`--only` 过滤掉巡检时 plan 应为空"是 `main()` 那一层的事实，不在纯函数这里断：
+    钉在 `tests/test_hush_executor.py::test_no_argv_shape_may_absorb_an_undeclared_row`
+    的 `openapi_requests == 0` 上。）
     """
-    fed = jh.expectation_input(only, serve_only=serve_only)
+    fed = jh.expectation_input(only, serve_only=serve_only, breadth=breadth)
     names = set(fed.split(",")) - {""}
     for name in must_contain:
         assert name in names, (fed, name)
     for name in must_not_contain:
         assert name not in names, (fed, name)
+    if breadth and not serve_only:
+        # 去重保序：同一个名字在 `--only` 的原始名与 plan 名里各出现一次时，字符串里只能有一份
+        # （摘掉 `dict.fromkeys` 就红 —— `--only breadth_summary` 那一支专门喂这个形状）
+        parts = fed.split(",")
+        assert len(parts) == len(set(parts)), f"输入里有名字出现两遍，去重那一半不成立：{fed}"
 
 
 # ─────────── F-2（N-2 结转，本轮修）：日志尾部的脱敏表少一样秘密 ───────────
@@ -3650,18 +3681,63 @@ def test_ui_path_missing_in_openapi_is_blocked_and_named_not_dropped() -> None:
 @pytest.mark.parametrize(
     ("shape", "expect", "own"),
     (("items_total", jh.CHECK_PASS, "200"), ("not_found_404", jh.CHECK_PASS, "404"),
+     ("throttled_429", jh.CHECK_PASS, "429"),
      ("server_500", jh.CHECK_FAIL, "500"), ("unavailable_503", jh.CHECK_BLOCKED, "503")),
-    ids=("200 正常", "404 也不算违反", "500 违反", "503 依赖不可用"),
+    ids=("200 正常", "404 也不算违反", "429 也不算违反", "500 违反", "503 依赖不可用"),
 )
 def test_breadth_ui_source_judges_only_not_500(shape: str, expect: str, own: str) -> None:
     """第三查的判据**就这么窄**（R-H15 明写"别加戏"）：唯一判据是"不 500"。
     404 也算这一条成立（判词里照样把真状态码印出来，读者看得见），5xx 违反它，
-    503 另按 spec §7 记 BLOCKED（把环境缺失写成产品缺陷是另一条红线）。"""
+    503 另按 spec §7 记 BLOCKED（把环境缺失写成产品缺陷是另一条红线）。
+    429 也"不算违反"—— 但见下面那条：它同样**不算查到了**，那一半必须由 hint 说出去。"""
     client, _app = _breadth_client(list_shape=shape)
     row = jh.breadth_ui_source(client, "/api/v1/projects/")
     blob = _blob(row)
     assert row.status == expect, (shape, blob)
     assert own in blob, blob
+
+
+def test_breadth_read_a_429_names_the_limiter_inst_of_blaming_the_domain() -> None:
+    """R-H20 点名的那族误归因：**"被限流拒绝"不许被读成"这个域读不出来"**。
+
+    本轮 WI-5a 真跑实测：84 行里 40 行拿 HTTP 429（每 IP 60 请求/60 秒的兜底闸），
+    而把 `BREADTH_SLEEP_S` 从 0.05 改成 0 再跑，逐条读数一模一样 —— 节流不是杠杆，
+    一分钟窗口里的请求总数才是。所以这一行的**档位**照旧 FAIL（§6.1 要 2xx，真人点满
+    60 次/分钟同样会被拒），但**归因**必须把两件事都写出来：产品的闸 + HUSH 自己这一趟的压力。
+    排他面也断：非 429 的 FAIL（这里用 404）不许带这句限流归因，否则这句又变成到处贴的套话。
+    """
+    client, _app = _breadth_client(list_shape="throttled_429")
+    row = jh.breadth_read(client, "/api/v1/projects/")
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, blob
+    assert "429" in blob, blob
+    assert any("限流" in h and "60" in h for h in row.hints), row.hints
+    assert any("HUSH 自己" in h for h in row.hints), row.hints
+
+    other, _app2 = _breadth_client(list_shape="not_found_404")
+    row404 = jh.breadth_read(other, "/api/v1/projects/")
+    assert row404.status == jh.CHECK_FAIL, _blob(row404)
+    assert not any("限流" in h for h in row404.hints), row404.hints
+
+
+def test_ui_source_pass_on_a_non_2xx_shape_says_it_never_saw_the_real_data() -> None:
+    """R-H5 那一族的正面用法：**没跑到的东西不许冒领"查过了"**。
+
+    真跑（WI-5a 实测）把这一形状送进了台账：84 行里 9 行 `ui_source` 拿的是 **HTTP 429**
+    （`RateLimiterMiddleware` 每 IP 60 请求/60 秒），它们按 §6.3 的唯一判据"不 500"成立 = PASS。
+    PASS 是对的，但**只**是"不 500"这一件事对：这一查没有看到那个页面在真实数据下的样子。
+    所以那一行必须自带一句 hint 把这件事说出来。摘掉 hint（本轮变异 E2）这一条就红 ——
+    档位本身不动，动的只是"PASS 这句话说到哪为止"。
+    """
+    for shape, code in (("throttled_429", "429"), ("not_found_404", "404")):
+        client, _app = _breadth_client(list_shape=shape)
+        row = jh.breadth_ui_source(client, "/api/v1/projects/")
+        assert row.status == jh.CHECK_PASS, (shape, _blob(row))
+        assert any("没看到" in h and code in h for h in row.hints), (shape, row.hints)
+    # 200 那一行不许带这句（带了就是"把查到的东西说成没查到"，反方向的谎）
+    client, _app = _breadth_client(list_shape="items_total")
+    ok = jh.breadth_ui_source(client, "/api/v1/projects/")
+    assert ok.status == jh.CHECK_PASS and not any("没看到" in h for h in ok.hints), ok.hints
 
 
 def test_ui_source_rows_exist_and_nothing_is_dropped_on_the_live_tables() -> None:
