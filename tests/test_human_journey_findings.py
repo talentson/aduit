@@ -885,6 +885,10 @@ def test_hush_scripts_only_cite_own_or_migrated_finding_ids() -> None:
     代价也要写出来：本轮复核时在 `test_f1_pointer_does_not_follow_cwd_into_another_file`
     的 docstring 里确实留着一个属于 Task 5 的号，那是**手工**改掉的，这条判据守不住那一面。
     """
+    # 扩展点（**每个任务动这里都要在报告里说一句话**）：`1..4` 是计划预登记给 Task 3 的号，
+    # `20+` 是 R-H10 给"本轮临时占位"的迁移段。Task 4 及之后每个任务把自己的预登记号
+    # （Task 4 = F-5/F-6，见 `plan:1145/1153/1196`）加进来 —— 加错了就是占别人的号，
+    # 而这条判据正是为了那种时刻还在才存在的。
     allowed = set(range(1, 5)) | set(range(20, 100))
     strays: dict[str, list[str]] = {}
     for rel in ("scripts/run_human_journey.py", "scripts/hush_client.py", "scripts/hush_server.py"):
