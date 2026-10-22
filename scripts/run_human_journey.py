@@ -928,9 +928,12 @@ def seed_reviewed_finding(db_path: Path, finding_id: str | None = None) -> str:
     # "这行结论复核过了"，而它真正说的是"HUSH 给这行盖了个章"）。
     # 第二条控制器复核：来源**不许只活在 `_RUNTIME` 里** —— 那是可被清掉的易失状态，
     # 清了就会把一行种子读成"来自真人路径"。所以来源从**那一行自己**读（module / seeded_by）。
-    with sqlite3.connect(target, timeout=15.0) as con:
+    con = sqlite3.connect(target, timeout=15.0)
+    try:
         row = con.execute("select module, created_by, detail_json from audit_findings where id=?",
                           (fid,)).fetchone()
+    finally:
+        con.close()      # `with conn:` 只提交事务、不关连接 —— 不关就是自己握住要删的目录（见判据）
     module = str(row[0] or "") if row else ""
     seeded_row = module == "hush_seed" or '"seeded_by"' in str(row[2] if row else "")
     origin = (f"module={module or '未记'} 且 detail_json 带 seeded_by —— **HUSH 种的**，不是产品产出"
@@ -1550,7 +1553,8 @@ def make_tamper_hook() -> Callable[[], str]:
                 "本轮没有自起的副本库（boot_server 没跑成，或 --base-url 连的是别人起的服务）—— "
                 "HUSH 拒绝篡改任何不是自己建的库")
         db = _assert_scratch_db(Path(str(raw)))     # ← 动手那一刻重新验靶（Rule 5 / 追加 B-2）
-        with sqlite3.connect(db, timeout=15.0) as con:
+        con = sqlite3.connect(db, timeout=15.0)
+        try:
             rows = [int(seq[0]) for seq in con.execute(
                 "select seq from audit_events order by seq").fetchall()]
             if not rows:
@@ -1565,6 +1569,8 @@ def make_tamper_hook() -> Callable[[], str]:
             con.commit()
             if cur.rowcount != 1:
                 raise SeedRefusalError(f"篡改命中 {cur.rowcount} 行（期望 1）：seq={target} —— 那一行不在了")
+        finally:
+            con.close()
         return (f"副本库 {db.name} 的 seq={target} 那一行的 payload_json 已被改写"
                 f"（json_patch 加了一个 hush_tamper 键；哈希覆盖内容 → 重算必被点名）")
 

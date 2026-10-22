@@ -2804,6 +2804,56 @@ def test_tamper_hook_refuses_a_chain_with_nothing_to_break(tmp_path: Path, rows:
     assert needle in str(excinfo.value), (rows, excinfo.value)
 
 
+def _closed(con: object) -> bool:
+    """连接是否已经关掉 —— 关掉之后再 execute 抛 `ProgrammingError`，这是唯一确定的问法。"""
+    import sqlite3 as _sql
+
+    try:
+        con.execute("select 1")      # type: ignore[union-attr]
+    except _sql.ProgrammingError:
+        return True
+    except Exception:                # 文件被删等别的错：也算"没在用这条连接"
+        return True
+    return False
+
+
+def test_the_copy_db_helpers_close_every_connection_they_open(monkeypatch, tmp_path: Path) -> None:
+    """seeding 与 tamper 这两个助手必须**关掉自己开的每一个连接**。
+
+    症状（控制器实测，Task 5 之后连续 3/3 次真跑）：`teardown_scratch_removed` FAIL，
+    残留清单正是 `hush-audit.db`（外加 `-wal`/`-shm`），15s 重试窗口耗尽也删不掉 ——
+    握着句柄的不是别人、不是那 6 个存量 uvicorn，**是 HUSH 这个进程自己**。
+    根因是写法：`with sqlite3.connect(...)` 只管提交事务，**不关连接**；两处都是这么写的。
+
+    这条判据断的是"开过的连接都关了"，不是"那个目录当时删得掉"：
+    后者在满载的同一进程里会因为删除慢而误报（控制器一开始就是这么写的，被自己推回去），
+    而前者是确定的 —— 也不依赖 Windows 何时释放文件句柄。
+    变异自证：把 `seed_reviewed_finding` 或 tamper hook 里的 `con.close()` 摘掉 → 这一条红。
+    """
+    import sqlite3 as _sql
+
+    opened: list[object] = []
+    real_connect = _sql.connect
+
+    def spy(*args: object, **kwargs: object) -> object:
+        con = real_connect(*args, **kwargs)       # type: ignore[arg-type]
+        opened.append(con)
+        return con
+
+    monkeypatch.setattr(jh.sqlite3, "connect", spy)
+    _seed_full_run()
+    db = _scratch_with_chain_rows(tmp_path)
+    opened.clear()          # 夹具自己开的连接不算（本文件那三个 helper 也这么写，别把它们算进产品账）
+    jh._RUNTIME["db"] = str(db)
+    fid, _note = jh.seed_selfauthored_finding(db, project_id="p-1", created_by="u-1")
+    jh.seed_reviewed_finding(db, fid)
+    jh.make_tamper_hook()()
+    assert opened, "一个连接都没开 —— 这条判据什么都没看到"
+    still_open = [i for i, con in enumerate(opened) if not _closed(con)]
+    assert not still_open, (f"{len(still_open)}/{len(opened)} 个连接没关："
+                            "HUSH 会握着自己要删的那个副本库，teardown 因此必然 FAIL")
+
+
 def test_j8_and_j8b_keep_the_i4_verdict_table(tmp_path: Path) -> None:
     """I-4 的口径延伸到接线的链那一步：第一次校验连不上 = BLOCKED，太慢 = FAIL。"""
     jh._RUNTIME["admin_token"] = "tok-admin"
