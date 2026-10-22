@@ -399,6 +399,12 @@ class _FakeApp:
             # 实测：0 字节文件被**静默接受**（探针 probe.py）
             return self._ok({"id": self.DOC, "filename": "hush-zero-byte.txt", "file_size": 0,
                              "file_path": f"uploads/{self.DOC}_hush-zero-byte.txt"})
+        if mode == "leaky_400":
+            # 档位是对的（400），但 message 里把服务端绝对路径原样端出来 —— 评审 I-1 要的那一面
+            return httpx.Response(400, json={
+                "code": 400,
+                "message": "文件名非法：D:\\工作\\audit\\.superpowers\\tmp\\uploads\\x.txt",
+                "data": None})
         if label == "overlong_name":
             # 实测：503 + 原始 OSError + 服务端绝对路径泄漏
             return httpx.Response(503, json={
@@ -1932,7 +1938,26 @@ def test_r_h11_overlong_name_fail_names_the_status_and_the_leak() -> None:
     blob = _blob(row)
     assert row.status == jh.CHECK_FAIL, blob
     assert "503" in blob, blob
-    assert "[Errno 22]" in blob, blob
+    # 只断"[Errno 22] 在不在"是**空真**：5xx 那一支本来就把响应原文抄进 detail，
+    # 泄露有没有被**判定**完全看不出来（评审 I-1 的实测变异：把泄露那一支整支删掉，10 条用例全绿）。
+    # 所以这里断的是判词本身 —— 那一支必须自己站出来说"这是回显内部路径"。
+    assert "回显" in blob and "绝对路径" in blob, blob
+
+
+def test_r_h11_readable_400_that_echoes_a_server_path_is_still_a_fail() -> None:
+    """档位对了（400 可读拒绝）**不等于**这行能绿：把服务端绝对路径端给客户端仍是产品病（评审 I-1）。
+
+    这一条存在的另一半理由是"可达性"：泄露那一支原来只在 4xx 路径上判，而真跑里超长名拿到的是 503，
+    5xx 那一支先 return —— 于是那一支在真跑里**永远走不到**，也没有任何用例走到它。
+    现在 5xx 与 4xx 两支共用同一个 `_leak_note`，这一条负责 4xx 那一面，上一条负责 5xx 那一面。
+    变异自证：把 `_leak_note` 改成永远返回空串 → **两条**都得红。
+    """
+    _seed_full_run()
+    row = jh.j3b_upload_illegal_type_rejected(_client(_FakeApp(upload_reject="leaky_400")))
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, blob
+    assert "回显" in blob and "绝对路径" in blob, blob
+    assert "400" in blob, blob
 
 
 @pytest.mark.parametrize("fn", ("j3b_upload_zero_byte_rejected", "j3b_upload_overlong_name_rejected",

@@ -1092,9 +1092,24 @@ def _runtime_token_or_none(client: hush_client.JourneyClient, username: str, pas
 #: `[Errno 22]` 与服务端绝对路径；`.exe` → HTTP 400 + 允许清单（这一条本来就是理想形状）。
 _BAD_UPLOADS: tuple[tuple[str, str, bytes, str, str], ...] = (
     ("j3b_upload_zero_byte_rejected", "hush-zero-byte.txt", b"", "text/plain", "F-25"),
-    ("j3b_upload_overlong_name_rejected", "HUSH 超长文件名" + "长" * 250 + ".txt", b"HUSH\\n", "text/plain", "F-26"),
-    ("j3b_upload_illegal_type_rejected", "hush-bad.exe", b"MZ\\x90\\x00", "application/octet-stream", ""),
+    ("j3b_upload_overlong_name_rejected", "HUSH 超长文件名" + "长" * 250 + ".txt", b"HUSH\n", "text/plain", "F-26"),
+    ("j3b_upload_illegal_type_rejected", "hush-bad.exe", b"MZ\x90\x00", "application/octet-stream", ""),
 )
+
+
+def _leak_note(text: str) -> str:
+    """响应文本里是否把**服务端绝对路径 / 原始 OSError 文本**交给了客户端。
+
+    单独成一句判词的原因（评审 I-1）：这一族原来只在"4xx 可读拒绝"那条路径上判，
+    而 5xx 那一支**先 return** —— 真跑里超长文件名拿到的正是 503 + `[Errno 22]` +
+    `D:\\工作\\audit\\…`，于是台账只说"档位错了"，同一句话里正在外送内部路径这件事没被判定。
+    少报一个真缺陷与编造一个假缺陷是同一个病的两面。
+    匹配口径保守：只认 Windows 绝对路径、`[Errno …]` 与双重转义的反斜杠串，
+    宁可漏也不把"message 里有个冒号"读成泄露。
+    """
+    if "[Errno" in text or re.search(r"[A-Za-z]:[\\/]", text) or "\\\\" in text[:400]:
+        return "；并且**回显了服务端绝对路径 / 原始 OSError 文本**（错误可读 ≠ 把内部路径交给客户端）"
+    return ""
 
 
 def _rejection_check(name: str, resp: httpx.Response, *, what: str, finding: str) -> Check:
@@ -1110,7 +1125,8 @@ def _rejection_check(name: str, resp: httpx.Response, *, what: str, finding: str
                             "0 字节的证据文件进了库，后面任何“已读证据”的话都是空的"])
     if resp.status_code >= 500:
         return Check(name, CHECK_FAIL,
-                     f"{tag}服务端把一次输入错误打成 {resp.status_code}（服务不可用那一类）：{text[:200]}",
+                     f"{tag}服务端把一次输入错误打成 {resp.status_code}（服务不可用那一类）{_leak_note(text)}："
+                     f"{text[:200]}",
                      command=command,
                      hints=[f"4xx 才是“你给的东西不对”；{resp.status_code} 让运维去找 SRE，"
                             "而真人只会觉得自己点了个坏按钮"])
@@ -1124,7 +1140,7 @@ def _rejection_check(name: str, resp: httpx.Response, *, what: str, finding: str
     if not message.strip():
         return Check(name, CHECK_FAIL, f"{tag}拒绝信封里没有 message 文本（真人读不出为什么被拒）：{text[:170]}",
                      command=command)
-    if "[Errno" in message or re.search(r"^[A-Za-z]:[\\\\/]", message) or "\\\\" in text[:400]:
+    if _leak_note(message) or _leak_note(text):
         return Check(name, CHECK_FAIL,
                      f"{tag}拒绝信封里回显了服务端绝对路径 / 原始 OSError 文本：{text[:200]}",
                      command=command,
