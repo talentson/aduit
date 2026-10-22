@@ -670,36 +670,6 @@ def test_port_file_guard_admits_runtime_root_and_outside_repo() -> None:
 # ───────────── 复审轮 1 结转：N-1 并集回填 / N-4 单用 --port-file ─────────────
 
 
-def test_main_refuses_to_absorb_an_undeclared_row(
-    monkeypatch, tmp_path, capsys, synthetic_dev_db
-) -> None:
-    """N-1（复审轮 1 实测存活的那条变异）：`expected = 计划 + 实发` 这种**并集回填**能躲过上面两把牙。
-
-    计划不丢，所以"没跑到"那一面还在；但它把未登记的实发行吸进期望集，于是"旅程函数自造一个
-    判据名却不登记"这条通道又通了 —— 而 `test_undeclared_emitted_row_is_named_not_absorbed`
-    测的是 `assemble_ledger()` 这个**纯函数**，它看不见 `main()` 传进去的期望集是怎么算出来的。
-    所以这里从外面打：塞一个没登记过的名字进实发，断台账仍然点名"未登记"、仍然判红，
-    且期望数**还是计划那个数**（4 = boot_server + 拆场三判），不是被吸收后的 5。
-    """
-    client = _RecordingClient()
-    client.install(monkeypatch, tmp_path)
-    real_boot = jh.boot_checks
-
-    def boot_with_extra(**kwargs):
-        rows = list(real_boot(**kwargs))
-        rows.append(jh.Check("j9_row_nobody_declared", jh.CHECK_PASS, "某个新加的旅程函数自造的判据名"))
-        return rows
-
-    monkeypatch.setattr(jh, "boot_checks", boot_with_extra)
-    code = jh.main([])
-    out = capsys.readouterr().out
-    assert client.stdin_waits == 0, "没进 serve-only 却去等 stdin（前置自证：这一轮走的是普通路径）"
-    assert code == jh.EXIT_FAIL, out
-    assert "未登记 ['j9_row_nobody_declared']" in out, out
-    assert "期望 4 项" in out, out
-    assert "期望 5 项" not in out, "实发行的名字被并进期望集了 —— 那等于把未登记吸收成登记"
-
-
 def test_port_file_without_serve_only_is_a_usage_error(
     monkeypatch, tmp_path, synthetic_dev_db
 ) -> None:
@@ -716,3 +686,73 @@ def test_port_file_without_serve_only_is_a_usage_error(
     assert excinfo.value.code == 2, excinfo.value.code
     assert not (tmp_path / "port").exists(), "--port-file 在非 serve-only 模式下却写了文件"
     assert client.stdin_waits == 0, "用法错却已经进到 serve-only 的等待里"
+
+
+# ─────────── 复审轮 2 结转：N-7 按模式吸收 / N-8 只吸收声明名 / N-9 base-url 装配面 ───────────
+
+
+@pytest.mark.parametrize(
+    "argv",
+    (
+        [],
+        ["--only", "j1_login_two_roles"],
+        ["--json"],
+        ["--base-url", "http://127.0.0.1:59999"],
+    ),
+    ids=("普通", "--only", "--json", "--base-url"),
+)
+def test_no_argv_shape_may_absorb_an_undeclared_row(
+    monkeypatch, tmp_path, capsys, argv, synthetic_dev_db
+) -> None:
+    """N-7/N-8/N-9（复审轮 2 实测存活的三种"换个形状就活了"）：吸收可以**按模式**、可以**只吸声明过的名**。
+
+    上一轮那条判据只跑 `main([])`，于是 `if args.only: expected = planned ∪ emitted` 这种
+    "只在某个 argv 下回填"的实现 24 条全绿；`expected = planned ∪ (emitted ∩ DECLARED)` 同样全绿 ——
+    Task 3 的真实病状就是"计划与产出同源两处写"，名字声明过、本轮没计划，正会被这种形状抹掉。
+    而 `--base-url` 那一支今天**没有任何判据从 `main()` 走过**：它该是"期望 1 项、拆场三判不适用"，
+    这个形状只在纯函数面上断过（N9）。这里一次把三面都堵上。
+    """
+    client = _RecordingClient()
+    client.install(monkeypatch, tmp_path)
+    undeclared = "j9_row_nobody_declared"
+    declared_not_planned = "j3_upload_and_attach"  # 声明面有它，本轮计划里没有它
+    own_service = "--base-url" not in argv
+
+    if own_service:
+        real_boot = jh.boot_checks
+
+        def boot_with_extra(**kwargs):
+            return list(real_boot(**kwargs)) + [
+                jh.Check(undeclared, jh.CHECK_PASS, "某个新加的旅程函数自造的判据名"),
+                jh.Check(declared_not_planned, jh.CHECK_PASS, "声明过、但本轮没计划到的名字"),
+            ]
+
+        monkeypatch.setattr(jh, "boot_checks", boot_with_extra)
+    else:
+        # `main()` 在这条路上是 `checks.append(reuse_base_url_check(...))`：一行进台账。
+        # 桩直接把那一行的名字换成没登记过的，于是"计划要 boot_server、实发给了别的"这个形状成立，
+        # 而吸收型实现会把 boot_server 那面报成 missing、把这行悄悄认成期望。
+        monkeypatch.setattr(
+            jh, "reuse_base_url_check",
+            lambda base_url: jh.Check(undeclared, jh.CHECK_PASS, "复用桩：这一行没人登记过"),
+        )
+
+    planned = jh.planned_names(own_service=own_service, only=_only_of(argv))
+    code = jh.main(argv)
+    out = capsys.readouterr().out
+    assert client.stdin_waits == 0, "这条判据必须走普通路径（serve-only 的 stdout 是另一套契约）"
+    assert code == jh.EXIT_FAIL, out
+    # 断在**自检那一行**上，不是"整个 stdout 里找得到这个名字"：台账会把每一行自己的名字都印出来，
+    # 被吸收掉的判据名照样在 stdout 里 —— 只在文案上找名字的那句断言是空的（复审 N-8 的点正在这里）。
+    ledger_line = next((ln for ln in out.splitlines() if "check_ledger_complete" in ln), out)
+    assert "未登记" in ledger_line, ledger_line
+    assert undeclared in ledger_line, ledger_line
+    if own_service:
+        assert declared_not_planned in ledger_line, ledger_line
+    assert f"期望 {len(planned)} 项" in ledger_line, ledger_line  # N-10：数从计划算出来，不硬编码
+    assert f"期望 {len(planned) + 1} 项" not in ledger_line, "实发行的名字被并进期望集了"
+
+
+def _only_of(argv: list[str]) -> str:
+    """把 argv 里的 `--only` 值取出来喂给 `planned_names`（判据的期望集必须与 main 同一口径来源）。"""
+    return argv[argv.index("--only") + 1] if "--only" in argv else ""

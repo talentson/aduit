@@ -73,7 +73,9 @@ DECLARED_CHECKS: tuple[str, ...] = tuple(dict.fromkeys(JOURNEY_CHECKS + TEARDOWN
 #: 预算是**显示用**的对照，不是判据：本文件里没有任何一处因超时而判红。看门狗要等 Task 6
 #: 的 breadth 与 `main()` 的计时分支一起落地（届时这条也得跟着变成"改坏必红"的判据）。
 #: 复审 N-3 就是盯这个：与其留一句"总预算 30 分钟"让人以为是量过的数，不如在文案里写明白没量。
-TIMEBOX = {"journey": 6 * 60.0, "breadth": 20 * 60.0, "total": 30 * 60.0}
+#: 只剩 `total` 一个键有消费者（`_emit` 那句对照）；`journey`/`breadth` 是零消费者的死数据，
+#: 等 Task 6 真按它们判红时再随看门狗一起加回来。
+TIMEBOX = {"total": 30 * 60.0}
 #: `teardown_clean` 的边界提示（R-H7）：结论只覆盖它拿到的那个 child，不覆盖进程树。
 R_H7_HINT = (
     "这一行只断 `shutdown()` 拿到的那个直接 child；两层进程与进程树收割的边界见 "
@@ -497,7 +499,8 @@ def _emit(checks: list[Check], started: float, *, as_json: bool) -> None:
         for hint in c.hints:
             print(f"        ↳ {hint}")
     print(f"\n小计: PASS={counts[CHECK_PASS]} FAIL={counts[CHECK_FAIL]} BLOCKED={counts[CHECK_BLOCKED]}"
-          f"（用时 {time.monotonic() - started:.1f}s / 总预算 {TIMEBOX['total'] / 60:.0f} 分钟）")
+          f"（用时 {time.monotonic() - started:.1f}s；预算 {TIMEBOX['total'] / 60:.0f} 分钟只是对照，"
+          f"本文件没有任何一处按它判红）")
     if code == EXIT_FAIL:
         print("结论: 有 FAIL —— 见上，逐条有名有姓。")
     elif code == EXIT_BLOCKED:
