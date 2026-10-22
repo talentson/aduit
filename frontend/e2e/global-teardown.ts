@@ -23,14 +23,18 @@ const REPO_ROOT = resolve(import.meta.dirname, '..', '..')
 const EXIT_TIMEOUT_MS = 90_000
 
 export default async function globalTeardown(): Promise<void> {
+  // env 回退分支（WI-E 顺手收的 Minor f）：`started` 以前硬写 true，那是"没量过就说量过"的形状 ——
+  // 这条分支拿不到 child，它**不可能**知道服务起没起起来；能知道的只有 port-file 在不在。
+  // 所以 started 由 port-file 是否存在派生；dir 为空不再静默泄漏（见下面第 4 步那一段）。
+  const fallbackPortFile = process.env.HUSH_E2E_PORT_FILE
   const state: HushE2EState | undefined =
     globalThis.__hushE2E ??
-    (process.env.HUSH_E2E_PORT_FILE
+    (fallbackPortFile
       ? {
           port: Number(process.env.HUSH_E2E_PORT ?? hushApiPort()),
-          portFile: process.env.HUSH_E2E_PORT_FILE,
+          portFile: fallbackPortFile,
           dir: process.env.HUSH_E2E_SCRATCH ?? '',
-          started: true,
+          started: existsSync(fallbackPortFile),
         }
       : undefined)
 
@@ -100,6 +104,14 @@ export default async function globalTeardown(): Promise<void> {
         problems.push(`scratch 目录删不掉：${dir} —— ${String(err)}`)
       }
     }
+  } else if (!state.child) {
+    // env 回退分支走到这里而 dir 是空串：globalSetup 建过目录（HUSH_E2E_PORT_FILE 都在），
+    // 但 HUSH_E2E_SCRATCH 没传过来 ⇒ 谁建的谁没删，这是**目录泄漏**，必须说出来而不是静默跳过
+    // （评审 Minor f：原来这里 `if (state.dir)` 为假就直接走到"拆场干净"）。
+    problems.push(
+      `拿不到 globalSetup 建的 scratch 目录（env 回退分支里 HUSH_E2E_SCRATCH 是空的）—— ` +
+        `那个 mkdtemp 目录没人删，泄漏在系统临时目录之下；不装作拆干净了`
+    )
   }
 
   if (problems.length) {
