@@ -11,8 +11,11 @@
  *     （真 DOM 里唯一的 `<label>` 是「记住用户名」，`for` 为空），placeholder 才是它的名字
  *     （`用户名` / `密码`），id 是 `username` / `password`。
  *     实测（变异 M9）：`getByLabel('用户名')` 在这里**也会绿** —— Playwright 的 label 名默认是
- *     子串匹配，命中了「记住用户名」，解到的是那个 checkbox。所以用户名/密码一律 `getByPlaceholder`，
- *     并紧跟一句 `toHaveValue(...)` 把"定位到的到底是谁"钉住（光 toBeVisible 守不住身份）。
+ *     子串匹配，命中了「记住用户名」，解到的是那个 checkbox。所以用户名/密码一律 `getByPlaceholder`。
+ *     钉身份的两句话形状不一样，是**故意的**：用户名用 `toHaveValue(user)`（值不是秘密，红的时候
+ *     可以印）；密码**不用** `toHaveValue(pass)`，改成 `inputValue()` 之后只比长度 —— 因为口令是
+ *     本轮随机的，`toHaveValue` 一红就把 `Expected: "<口令>"` 送进 stdout 与归档附件。
+ *     M9 的红只发生在用户名那一句上（见下面那一段）。
  *   * AntD 的 Button 会在两个汉字之间插一个空格：登录按钮实际文本是 `登 录`、
  *     弹窗页脚是 `确 定`（`取消` 同理），所以按钮名一律 `/登\s*录/` 这种形状，
  *     照计划正文写 `{ name: /登录/ }` 会直接超时。
@@ -63,9 +66,19 @@ test('审计员能真的登录、真的建项目、真的在列表里看到它',
   await page.getByPlaceholder('密码').fill(pass as string)
   // 这两句把"定位器指的是谁"变成可判据的：`getByLabel('用户名')` 在本机也会**绿**
   // （它子串命中了「记住用户名」那个 label，解到的是记住我那个 checkbox），
-  // 但 checkbox 装不下 `admin` 这个值 —— 变异 M9 就是靠这两句红的。
+  // 但 checkbox 装不下 `admin` 这个值 —— 变异 M9 就是靠这一句红的（身份判据就压在这一句上）。
   await expect(page.getByPlaceholder('用户名')).toHaveValue(user)
-  await expect(page.getByPlaceholder('密码')).toHaveValue(pass as string)
+  // 密码那一句**故意不用** `toHaveValue(pass)`：它红的时候逐字打印 `Expected: "<口令>"`，
+  // 等于把本轮随机 admin 口令送进 stdout 与归档附件（同仓 Python 侧为同一约束专门写了
+  // `_boot_scrub_secrets`）。换形状：`inputValue()` 取实际值，**只比长度** —— 失败信息里只有
+  // 两个数字。强度没降：`inputValue()` 对非 input 元素自己抛（定位器解错照样红），而"装的是不是
+  // 那一串"由紧接着的登录结果判（口令不对就停在 /login，下面两句必红）。身份判据仍由上面
+  // 用户名那一句承担 —— M9 的红只发生在那里。
+  const passBox = page.getByPlaceholder('密码')
+  const passFilled = await passBox.inputValue()
+  expect(passFilled.length, '密码框里必须真的装着注入的那串口令（只核长度，红时不印口令）').toBe(
+    (pass as string).length
+  )
   await page.getByRole('button', { name: /登\s*录/ }).click()
   await expect(page).not.toHaveURL(/\/login/, { timeout: 30_000 })
   expect(page.url(), '登录成功后应该离开 /login').toContain('/dashboard')
