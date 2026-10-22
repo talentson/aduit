@@ -1,0 +1,36 @@
+$ pytest -k f10_start_bat or f11_start_bat or f12_start_bat
+exit_code=1
+
+============================= test session starts =============================
+platform win32 -- Python 3.12.15, pytest-8.4.2, pluggy-1.7.0
+rootdir: D:\工作\audit
+configfile: pyproject.toml
+plugins: anyio-4.15.1, platformdirs-4.13.3, asyncio-0.26.0, cov-4.1.0, timeout-2.4.0, xdist-3.8.0
+asyncio: mode=Mode.AUTO, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 266 items / 263 deselected / 3 selected
+
+tests\test_human_journey_findings.py F.F                                 [100%]
+
+================================== FAILURES ===================================
+________ test_f10_start_bat_does_not_advertise_the_wrong_frontend_port ________
+tests\test_human_journey_findings.py:4691: in test_f10_start_bat_does_not_advertise_the_wrong_frontend_port
+    assert "8080" not in advertised or real == "8080", f"start.bat 宣传 {sorted(advertised)}，vite 实际端口 {real}"
+E   AssertionError: start.bat 宣传 ['5173', '8000', '8080']，vite 实际端口 5173
+E   assert ('8080' not in {'5173', '8000', '8080'} or '5173' == '8080'
+E
+E     - 8080
+E     + 5173)
+_______ test_f12_start_bat_advertises_the_port_vite_actually_listens_on _______
+tests\test_human_journey_findings.py:4778: in test_f12_start_bat_advertises_the_port_vite_actually_listens_on
+    assert fe_ports == {real}, (
+E   AssertionError: start.bat 印出来的前端端口是 ['5173', '8080']，而 vite 实际监听 5173（提示、curl 探针与 start 打开浏览器必须同源，两处写就是下一次漂移的开始）
+E   assert {'5173', '8080'} == {'5173'}
+E
+E     Extra items in the left set:
+E     '8080'
+E     Use -v to get more diff
+[N71 哨兵] CLEAN：D:\工作\audit\data\audit.db 会话首尾指纹一致（md5=2bc291a60a9436c7da458c34fe4b7a7b）
+=========================== short test summary info ===========================
+FAILED tests/test_human_journey_findings.py::test_f10_start_bat_does_not_advertise_the_wrong_frontend_port
+FAILED tests/test_human_journey_findings.py::test_f12_start_bat_advertises_the_port_vite_actually_listens_on
+================= 2 failed, 1 passed, 263 deselected in 0.75s =================

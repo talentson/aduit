@@ -4582,3 +4582,202 @@ def test_breadth_redirect_row_only_says_what_it_read() -> None:
     assert second.status == jh.CHECK_BLOCKED, _blob(second)
     assert "MOVED-BODY-MARKER" in second.detail, second.detail
     assert "body 为空" not in second.detail, second.detail
+
+
+# ════════════════ Task 8 / U4：真人照 shipped 的 start.bat 与 `.env.example` 起这台机器 ════════════════
+#
+# 这一族判据断的都是**文件本身的形状**（read_text → 解析 → 比），不是任何在跑的服务。
+# 理由不是省事：A/B/C 那颗雷未拍板之前这台机器上**不许**真跑 `start.bat` —— 它会以 development
+# 形态启动，而 `app/main.py:57-58` 在启动时调 `ensure_default_admin`，后者在哈希不匹配时
+# （`app/scripts/bootstrap.py:54-65`，本机 `data/.generated_admin_password` 今天就是那份陈旧值）
+# 直接重写 `data/audit.db` 里 admin 的哈希 ⇒ 钉住它的 **7 个文件 / 11 处**（R-H44）跟着红，
+# 其中两处是活断言（`scripts/hush_server.py:65` 与 `tests/test_hush_server.py:655`）。
+# 所以"照抄就起不来"这一族缺陷只能在这里钉死，且必须在**文本层**钉死。
+
+
+def _active_env_lines(text: str) -> dict[str, str]:
+    """`.env.example` 里**生效**的键值对（跳过空行与 `#` 注释；不做 `${VAR}` 展开）。
+
+    F-9 与"照抄起得来"那两条共用这一个解析口 —— 两处各写一份"什么算生效行"，
+    就是"注释态的 WORKERS 被当成生效行"那种自相矛盾的起点。
+    """
+    out: dict[str, str] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        out[key.strip()] = value.strip()
+    return out
+
+
+def test_f9_env_example_does_not_advertise_a_rejected_workers_value() -> None:
+    """F-9（护栏，**今天不红**）：`.env.example` 教人设 WORKERS=N，而代码在 SQLite 上拒绝 N>1
+    （`app/main.py:296-312` 的 `resolve_worker_count` 直接 raise，处置文案就写着"单机 SQLite 请设
+    WORKERS=1"）。文档给的方向和代码的拒斥互相打脸，就是"照做就起不来"的 P 类缺陷。
+
+    口径要说实话（R-H34）：本文件所在仓库今天的 `.env.example` 里 `WORKERS=` 只有注释态
+    （`# WORKERS=1`），生效行 0 条 ⇒ **这条今天是绿的，它不是本任务的改前红证据**，
+    改前红由 `test_f11_…`①②与 `test_f10_…` 提供。它的存在意义是"模板不许**开始**教被代码
+    拒绝的取值"，成立方式是被把 `# WORKERS=1` 改成 `WORKERS=4` 时它必须红（变异见
+    task-8 报告 WI-2 的变异表，姿势是读字节→改→跑→写回→比 md5）。
+    """
+    text = (REPO / ".env.example").read_text(encoding="utf-8")
+    active = [ln for ln in text.splitlines() if ln.strip().startswith("WORKERS=")]
+    for line in active:
+        value = line.split("=", 1)[1].strip()
+        assert value in {"", "1"}, f".env.example 里生效的 {line!r} 会被 SQLite 策略拒绝（必须注释掉或写 1）"
+
+
+def test_f9_env_example_boots_a_settings_when_copied_verbatim(tmp_path: Path, monkeypatch) -> None:
+    """F-9 的第二问（R-H33 第 2 条裁定）：常驻判据要钉的是"**照抄这份模板起得来**"这个性质，
+    而不是某个键值存在。
+
+    现象（当场读文件可复核）：`.env.example` 生效的 `ENV=production` 走进
+    `app/core/config.py:576-578` 那一支 —— 没有 `DEFAULT_ADMIN_PASSWORD` 就 raise，
+    而模板里既没有这一行、也没告诉人要加它 ⇒ 真人 `copy .env.example .env` 之后
+    **后端根本起不来**。（这条**今天就是红的**，它就是 R-H33 那个缺陷的改前红证据；
+    brief 的 I 段只登记了 F-11①②/F-10 三条改前红，因为它当时只试跑了正文那两条 + F-11。）
+
+    要说清的边界：生产分支里有两道 raise，真人先撞哪一道取决于本机 `data/.secret_key`
+    在不在（`app/core/config.py:164-177`）—— 在那儿就先去管理员密码那道（`:576-578`），
+    不在就先撞强密钥那道（`:174-177`）。**两支都是"照抄起不来"**，所以这条不许去猜
+    异常文本里该出现哪个词，只断"构造成功、且落进 development 那一支"。
+
+    姿势：把模板里**生效的行**原样喂进进程环境（这才叫"照抄"），只把三件与本缺陷无关的事换掉：
+    `DATABASE_URL` 指向 tmp（构造会 mkdir 库的父目录，不许碰 `data/`）、两个指针文件
+    （`data/.generated_admin_password` / `data/.secret_key`）改指 tmp（否则一次"读文档"的测试
+    会写本机状态文件），并清掉 conftest 替全会话 setdefault 的 `DEFAULT_ADMIN_PASSWORD`
+    （照抄模板的人环境里就是没有它）。
+    """
+    cfg = _config_module()
+    template = _active_env_lines((REPO / ".env.example").read_text(encoding="utf-8"))
+    assert template, ".env.example 一条生效行都没有 —— 那这条判据就成了空真"
+    monkeypatch.setattr(cfg, "GENERATED_PASSWORD_FILE", tmp_path / ".generated_admin_password", raising=False)
+    monkeypatch.setattr(cfg, "_SECRET_KEY_FILE", tmp_path / ".secret_key", raising=False)
+    monkeypatch.delenv("DEFAULT_ADMIN_PASSWORD", raising=False)
+    for key, value in template.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'copy.db'}")
+    cfg.get_settings.cache_clear()
+    try:
+        settings = cfg.Settings()
+    except Exception as exc:  # noqa: BLE001 - 这里要的就是"照抄起不来"这句话本身
+        raise AssertionError(
+            f"照抄 .env.example 起不来：{type(exc).__name__}: {exc}\n"
+            f"（模板生效行 ENV={template.get('ENV')!r} 且没有 DEFAULT_ADMIN_PASSWORD 那一行）"
+        ) from exc
+    assert settings.default_admin_password, "起来了却没有生效 admin 口令：真人仍然登不进去"
+    assert not settings.is_production, (
+        f"模板生效的 ENV={template.get('ENV')!r} 让照抄的人直接落进生产分支"
+        "（真模型 key、CORS 收紧、两个必需 env 全都没给）—— 本机开发口径必须是 development")
+    cfg.get_settings.cache_clear()
+
+
+def test_f10_start_bat_does_not_advertise_the_wrong_frontend_port() -> None:
+    """F-10（改前红，R-H34/H 段）：start.bat 打印"前端已在 8080 启动"，而 vite 实为 5173
+    （`frontend/vite.config.ts` 的 `port:`，2026-10-23 现量在 :113 —— 正文写的 :112 已漂，
+    R-H25 改同文件 proxy 段时 +1，所以这里**按内容锚不锚行号**）。
+    真人照提示去开 8080 只会看到一个空的端口 —— 这是"文档指错路"的缺陷。
+
+    今天实测（`grep -c`）：`8080` 6 行、`8000` 8 行、`5173` **0 行**。
+    这条只断"8080 不许再被宣传"（正文原文），"印出来的前端端口必须等于解析出来的 vite 端口"
+    由 `test_f12_…` 断 —— 两条分工见 H 段：本条红的是文案，F-12 红的是"两处写"的那一处。
+    """
+    bat = (REPO / "start.bat").read_text(encoding="utf-8", errors="replace")
+    vite = (REPO / "frontend" / "vite.config.ts").read_text(encoding="utf-8")
+    advertised = set(re.findall(r"localhost:(\d+)", bat)) | set(re.findall(r"\b(8\d{3})\b", bat))
+    real = re.search(r"port:\s*(\d+)", vite).group(1)
+    assert "8080" not in advertised or real == "8080", f"start.bat 宣传 {sorted(advertised)}，vite 实际端口 {real}"
+
+
+def test_f11_start_bat_never_falls_back_to_the_system_python() -> None:
+    """F-11（改前红，R-H32）：start.bat 今天找不到 `.venv`（它只认 `venv`），于是"退去用系统 Python"并
+    `pip install -r requirements.txt` 装进全局解释器 —— 本机实测：`venv` 不存在、`.venv` 存在，
+    且 PATH 上的 python 是没有依赖的裸 3.13（`chromadb` 在 cp312/Windows 无 wheel，N64）。
+
+    这条判据断的是**降级路径本身不许存在**：真人照提示点一次，代价是全局环境被动过，
+    而这台机器上跑着别的 Python 项目。
+
+    六条断言的分工（①②③ 是 brief A 段原文，②′③′④ 是本实现补的牙，每条都附变异实测）：
+      ① "使用系统 Python" 不许出现（今天 1 处 ⇒ 红）；
+      ② 必须提到 `.venv`（今天 0 处 ⇒ 红）；
+      ②′ 但 ② 单独**咬不动**：实测 MUT-5（`.superpowers/tmp/t8/mut_5.txt`）把探测行
+          `if exist ".venv\\Scripts\\activate.bat"` 换成只认 `venv` 之后 ①②③④ 全绿 ——
+          `.venv` 这个词还留在错误分支的 echo 文案里。A 段要的是"探测两处都认"，
+          所以这里断的是**存在性探测那一行**，不是"提没提过这个词"。
+      ③ 老的 `venv\\Scripts\\activate.bat` 继续兼容（今天 2 处 ⇒ **这条是绿的**，它是护栏，
+         防"改成只认 .venv"把老目录名的用户扔下；写这条时值里只能是**一个**反斜杠，
+         两个反斜杠实测不命中 —— 那是红在自己的转义上而不是缺陷上，R-H47）；
+      ③′ ③ 单独也**咬不动**：实测 MUT-3（`mut_3.txt`）把老目录名那一整行删掉后 ③ 仍然绿，
+          因为 `"venv\\Scripts\\activate.bat"` 是 `".venv\\Scripts\\activate.bat"` 的**子串**。
+          所以再断一次"带左引号的老目录名"，那一处才是真正的兼容分支。
+      ④ 不许存在"直接执行的 pip"那一行：①②③ 只钉住文案与目录名，把
+         `pip install -r requirements.txt` 留着、只把 echo 改掉，①②③ 会一起绿而
+         "动全局解释器"这件事原样发生（MUT-4 实测这条会红，`mut_4.txt`）。
+         依赖缺失时本脚本现在的处置是"报出该由人执行哪一行"，不是代装。
+    """
+    bat = (REPO / "start.bat").read_text(encoding="utf-8", errors="replace")
+    assert "使用系统 Python" not in bat, bat
+    assert ".venv" in bat, bat                      # 认本仓真实存在的那个 venv 名
+    assert 'if exist ".venv\\Scripts\\activate.bat"' in bat, (
+        '缺"对 .venv 存在性的探测行"：光在文案里提到 .venv 不算，MUT-5 实测那样 ①②③④ 全绿')
+    assert "venv\\Scripts\\activate.bat" in bat     # 老的 venv 名继续兼容
+    assert '"venv\\Scripts\\activate.bat"' in bat, (
+        '老目录名的探测被摘掉了（带左引号的那一处）：上一条是 .venv 那行的子串，'
+        "MUT-3 实测删掉兼容分支后它仍然绿")
+    exec_pip = [ln.strip() for ln in bat.splitlines()
+                if re.match(r"^(call\s+)?(pip|python(\.exe)?\s+-m\s+pip)\b", ln.strip(), re.IGNORECASE)]
+    assert not exec_pip, f"start.bat 里存在直接执行的 pip（会把依赖装进当前 PATH 上的解释器）：{exec_pip}"
+
+
+def test_f12_start_bat_advertises_the_port_vite_actually_listens_on() -> None:
+    """F-12（R-H46 末段另加的那条）：修完之后 start.bat 印的**前端端口必须等于
+    `frontend/vite.config.ts` 里 `port:` 的那个数**，两个数都从各自文件解析，一个都不许写死。
+
+    为什么 F-10 不够：F-10 断的是"别宣传 8080"，它挡得住今天这一处错，挡不住下一次 ——
+    有人把 vite 换成 3000 而 start.bat 的三行提示不动，F-10 全绿，真人照旧点不开。
+    实测分工（MUT-1，`.superpowers/tmp/t8/mut_1.txt`）：只把 vite 的 `port:` 改成 3000 ⇒
+    **只有 F-12 红、F-10 绿**；只把 start.bat 的一行提示改回 8080 ⇒ 两条一起红
+    （MUT-2）。这就是"哪个红证明哪件事"，与 C 段要求分账的口径一致。
+
+    三面 + 两条反空真：
+      * 前端那一族（`REM`/`echo` 提示、`curl` 根探针、`start http://` 打开浏览器）只能印一个端口，
+        且等于 vite 解析出来的 `port:`；
+      * 全文出现的 `localhost:<端口>` 不许冒出第三个值 —— 后端端口从
+        `app/core/config.py` 的 `port: int = …` 现读（那一行自己注释着"所有启动脚本必须使用"），
+        不写死 8000；
+      * 反空真一：`port:` 在 vite 配置里必须**只有一处**（今天实测 1 处；正文引用的 :112/:113
+        之争不改变这个数，R-H45 让这里按内容锚不锚行号）；
+      * 反空真二：前端根探针那一行必须**存在** —— 它没有"前端"两个字，早期版本因此完全在射程外，
+        "提示写对了但还在等一个空端口"这一族就没人核（本轮把 F-12 的取行规则扩到它，
+        代价是"哪一行算前端行"这条口径必须由正则说出来，不能靠人记）。
+    """
+    bat = (REPO / "start.bat").read_text(encoding="utf-8", errors="replace")
+    vite = (REPO / "frontend" / "vite.config.ts").read_text(encoding="utf-8")
+    config = (REPO / "app" / "core" / "config.py").read_text(encoding="utf-8")
+    fe_ports_cfg = re.findall(r"^\s*port:\s*(\d+)", vite, re.MULTILINE)
+    assert len(fe_ports_cfg) == 1, f"vite.config.ts 里 `port:` 应当只有一处，实测 {fe_ports_cfg}"
+    real = fe_ports_cfg[0]
+    be_ports_cfg = re.findall(r"^\s*port:\s*int\s*=\s*(\d+)", config, re.MULTILINE)
+    assert len(be_ports_cfg) == 1, f"config.py 里 `port: int = …` 应当只有一处，实测 {be_ports_cfg}"
+    backend = be_ports_cfg[0]
+
+    def _is_frontend_line(ln: str) -> bool:
+        return ("前端" in ln or bool(re.match(r"^\s*start\s+http", ln))
+                or bool(re.match(r"^\s*curl -s http://localhost:\d+/?\s*>nul", ln)))
+
+    probe_lines = [ln for ln in bat.splitlines() if _is_frontend_line(ln) and "curl" in ln]
+    assert probe_lines, "start.bat 里没有'根路径 curl 探针'那一行了（它等的是前端端口，必须一起核）"
+
+    fe_ports: set[str] = set()
+    for ln in bat.splitlines():
+        if _is_frontend_line(ln):
+            fe_ports |= set(re.findall(r"localhost:(\d+)", ln))
+    assert fe_ports, "start.bat 里一行'前端 + localhost:端口'都没有 —— 这条判据正在空真"
+    assert fe_ports == {real}, (
+        f"start.bat 印出来的前端端口是 {sorted(fe_ports)}，而 vite 实际监听 {real}"
+        "（提示、curl 探针与 start 打开浏览器必须同源，两处写就是下一次漂移的开始）")
+    stray = set(re.findall(r"localhost:(\d+)", bat)) - {real, backend}
+    assert not stray, (
+        f"start.bat 里冒出第三个端口 {sorted(stray)}：既不是 vite 的 {real} 也不是 config 的 {backend}")

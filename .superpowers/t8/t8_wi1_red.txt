@@ -1,0 +1,224 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.15, pytest-8.4.2, pluggy-1.7.0
+rootdir: D:\工作\audit
+configfile: pyproject.toml
+plugins: anyio-4.15.1, platformdirs-4.13.3, asyncio-0.26.0, cov-4.1.0, timeout-2.4.0, xdist-3.8.0
+asyncio: mode=Mode.AUTO, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 266 items / 261 deselected / 5 selected
+
+tests\test_human_journey_findings.py .FFFF                               [100%]
+
+================================== FAILURES ===================================
+__________ test_f9_env_example_boots_a_settings_when_copied_verbatim __________
+tests\test_human_journey_findings.py:4664: in test_f9_env_example_boots_a_settings_when_copied_verbatim
+    settings = cfg.Settings()
+               ^^^^^^^^^^^^^^
+app\core\config.py:505: in __init__
+    super().__init__(**kwargs)
+.venv\Lib\site-packages\pydantic_settings\main.py:292: in __init__
+    super().__init__(**__pydantic_self__.__class__._settings_build_values(sources, init_kwargs))
+E   pydantic_core._pydantic_core.ValidationError: 1 validation error for Settings
+E     Value error, 生产环境必须显式设置强 SECRET_KEY (>=32 字符,不包含 change/dev/please/secret-key 等弱模式) [type=value_error, input_value={'env': 'production', 'de...0', 'metrics_token': ''}, input_type=dict]
+E       For further information visit https://errors.pydantic.dev/2.14/v/value_error
+
+The above exception was the direct cause of the following exception:
+tests\test_human_journey_findings.py:4666: in test_f9_env_example_boots_a_settings_when_copied_verbatim
+    raise AssertionError(
+E   AssertionError: 照抄 .env.example 起不来：ValidationError: 1 validation error for Settings
+E     Value error, 生产环境必须显式设置强 SECRET_KEY (>=32 字符,不包含 change/dev/please/secret-key 等弱模式) [type=value_error, input_value={'env': 'production', 'de...0', 'metrics_token': ''}, input_type=dict]
+E       For further information visit https://errors.pydantic.dev/2.14/v/value_error
+E   （模板生效行 ENV='production' 且没有 DEFAULT_ADMIN_PASSWORD 那一行）
+________ test_f10_start_bat_does_not_advertise_the_wrong_frontend_port ________
+tests\test_human_journey_findings.py:4691: in test_f10_start_bat_does_not_advertise_the_wrong_frontend_port
+    assert "8080" not in advertised or real == "8080", f"start.bat 宣传 {sorted(advertised)}，vite 实际端口 {real}"
+E   AssertionError: start.bat 宣传 ['8000', '8080']，vite 实际端口 5173
+E   assert ('8080' not in {'8000', '8080'} or '5173' == '8080'
+E
+E     - 8080
+E     + 5173)
+__________ test_f11_start_bat_never_falls_back_to_the_system_python ___________
+tests\test_human_journey_findings.py:4713: in test_f11_start_bat_never_falls_back_to_the_system_python
+    assert "使用系统 Python" not in bat, bat
+E   AssertionError: @echo off
+E     REM ==============================================================================
+E     REM 审计系统 v8 - 统一启动脚本 (Windows)
+E     REM ==============================================================================
+E     REM 此脚本是 Windows 平台的唯一推荐启动入口。
+E     REM 旧脚本 (dev_start.bat, start_all_services.bat) 已标记为 deprecated。
+E     REM
+E     REM 功能:
+E     REM   1. 检查 .env 文件 (不存在则从 .env.example 复制)
+E     REM   2. 检查 Python 虚拟环境
+E     REM   3. 安装依赖 (如需要)
+E     REM   4. 启动后端服务 (端口 8000)
+E     REM   5. 等待后端就绪
+E     REM   6. 启动前端开发服务器 (端口 8080)
+E     REM   7. 打开浏览器
+E     REM ==============================================================================
+E
+E     setlocal enabledelayedexpansion
+E
+E     set "PROJECT_ROOT=%~dp0"
+E     cd /d "%PROJECT_ROOT%"
+E
+E     echo ============================================================
+E     echo   审计系统 v8 - 一键启动
+E     echo ============================================================
+E     echo.
+E     echo   后端: http://localhost:8000
+E     echo   前端: http://localhost:8080
+E     echo   API 文档: http://localhost:8000/api/docs
+E     echo   健康检查: http://localhost:8000/api/_health_ping
+E     echo.
+E
+E     REM ===== 1. .env 文件检查 =====
+E     if not exist ".env" (
+E         echo [INFO] .env 文件不存在, 从 .env.example 复制...
+E         if exist ".env.example" (
+E             copy ".env.example" ".env" >nul
+E             echo [OK] .env 已创建, 请根据需要修改配置
+E         ) else (
+E             echo [WARN] .env.example 也不存在, 使用默认配置
+E         )
+E     ) else (
+E         echo [OK] .env 已存在
+E     )
+E
+E     REM ===== 2. Python 虚拟环境 =====
+E     if exist "venv\Scripts\activate.bat" (
+E         call venv\Scripts\activate.bat
+E         echo [OK] Python 虚拟环境已激活
+E     ) else (
+E         echo [WARN] 虚拟环境不存在, 使用系统 Python
+E         echo [INFO] 如需创建虚拟环境: python -m venv venv
+E     )
+E
+E     REM ===== 3. Python 依赖 =====
+E     if exist "requirements.txt" (
+E         python -c "import fastapi" >nul 2>&1
+E         if !errorlevel! neq 0 (
+E             echo [INFO] 安装 Python 依赖 (首次启动)...
+E             pip install -r requirements.txt
+E             if !errorlevel! neq 0 (
+E                 echo [ERROR] 依赖安装失败, 请检查网络或 Python 版本
+E                 exit /b 1
+E             )
+E             echo [OK] Python 依赖已安装
+E         ) else (
+E             echo [OK] Python 依赖已就绪
+E         )
+E     )
+E
+E     REM ===== 4. 前端依赖 =====
+E     if exist "frontend\package.json" (
+E         if not exist "frontend\node_modules" (
+E             echo [INFO] 安装前端依赖 (首次启动)...
+E             cd frontend
+E             call npm install
+E             if !errorlevel! neq 0 (
+E                 echo [ERROR] 前端依赖安装失败
+E                 cd ..
+E                 exit /b 1
+E             )
+E             cd ..
+E             echo [OK] 前端依赖已安装
+E         ) else (
+E             echo [OK] 前端依赖已就绪
+E         )
+E     )
+E
+E     REM ===== 5. 必要目录 =====
+E     if not exist "data" mkdir data
+E     if not exist "output" mkdir output
+E     if not exist "logs" mkdir logs
+E     if not exist "frontend\dist" mkdir frontend\dist
+E
+E     echo.
+E
+E     REM ===== 6. 启动后端 =====
+E     echo [INFO] 启动后端服务 (端口 8000)...
+E     start "审计系统-后端" cmd /c "python -m app.main >> logs\backend.log 2>&1"
+E
+E     REM 等待后端就绪 (最多 60 秒)
+E     echo [INFO] 等待后端就绪...
+E     set /a WAIT_COUNT=0
+E     :wait_backend
+E     set /a WAIT_COUNT+=1
+E     if !WAIT_COUNT! gtr 30 (
+E         echo [ERROR] 后端启动超时 (60秒)
+E         echo [INFO] 请查看日志: logs\backend.log
+E         exit /b 1
+E     )
+E     timeout /t 2 >nul
+E     curl -s http://localhost:8000/api/_health_ping >nul 2>&1
+E     if !errorlevel! neq 0 goto wait_backend
+E     echo [OK] 后端已就绪
+E
+E     REM ===== 7. 启动前端 =====
+E     echo.
+E     echo [INFO] 启动前端开发服务器 (端口 8080)...
+E     start "审计系统-前端" cmd /c "cd frontend && npm run dev"
+E
+E     REM 等待前端
+E     echo [INFO] 等待前端启动...
+E     set /a FE_WAIT=0
+E     :wait_frontend
+E     set /a FE_WAIT+=1
+E     if !FE_WAIT! gtr 15 (
+E         echo [WARN] 前端启动超时, 请手动检查
+E         goto skip_frontend_wait
+E     )
+E     timeout /t 2 >nul
+E     curl -s http://localhost:8080 >nul 2>&1
+E     if !errorlevel! neq 0 goto wait_frontend
+E     :skip_frontend_wait
+E
+E     echo.
+E     echo ============================================================
+E     echo   所有服务已启动!
+E     echo ============================================================
+E     echo   前端: http://localhost:8080
+E     echo   后端: http://localhost:8000
+E     echo   API 文档: http://localhost:8000/api/docs
+E     echo.
+E     echo   默认账户: admin / Audit@2026!
+E     echo.
+E     echo   关闭此窗口不会停止服务
+E     echo   停止服务: taskkill /F /FI "WINDOWTITLE eq 审计系统-*"
+E     echo ============================================================
+E
+E     REM 打开浏览器
+E     timeout /t 3 >nul
+E     start http://localhost:8080
+E
+E     endlocal
+E
+E   assert '使用系统 Python' not in '@echo off\n...\nendlocal\n'
+E
+E     '使用系统 Python' is contained here:
+E        虚拟环境不存在, 使用系统 Python
+E           echo [INFO] 如需创建虚拟环境: python -m venv venv
+E       )
+E
+E       REM ===== 3. Python 依赖 =====...
+E
+E     ...Full output truncated (98 lines hidden), use '-vv' to show
+_______ test_f12_start_bat_advertises_the_port_vite_actually_listens_on _______
+tests\test_human_journey_findings.py:4745: in test_f12_start_bat_advertises_the_port_vite_actually_listens_on
+    assert fe_ports == {real}, (
+E   AssertionError: start.bat 印出来的前端端口是 ['8080']，而 vite 实际监听 5173（提示、curl 探针与 start 打开浏览器必须同源，两处写就是下一次漂移的开始）
+E   assert {'8080'} == {'5173'}
+E
+E     Extra items in the left set:
+E     '8080'
+E     Extra items in the right set:
+E     '5173'
+E     Use -v to get more diff
+[N71 哨兵] CLEAN：D:\工作\audit\data\audit.db 会话首尾指纹一致（md5=2bc291a60a9436c7da458c34fe4b7a7b）
+=========================== short test summary info ===========================
+FAILED tests/test_human_journey_findings.py::test_f9_env_example_boots_a_settings_when_copied_verbatim
+FAILED tests/test_human_journey_findings.py::test_f10_start_bat_does_not_advertise_the_wrong_frontend_port
+FAILED tests/test_human_journey_findings.py::test_f11_start_bat_never_falls_back_to_the_system_python
+FAILED tests/test_human_journey_findings.py::test_f12_start_bat_advertises_the_port_vite_actually_listens_on
+================= 4 failed, 1 passed, 261 deselected in 1.26s =================
+rc=1

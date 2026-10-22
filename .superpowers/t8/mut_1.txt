@@ -1,0 +1,29 @@
+$ pytest -k f10_start_bat or f11_start_bat or f12_start_bat
+exit_code=1
+
+============================= test session starts =============================
+platform win32 -- Python 3.12.15, pytest-8.4.2, pluggy-1.7.0
+rootdir: D:\工作\audit
+configfile: pyproject.toml
+plugins: anyio-4.15.1, platformdirs-4.13.3, asyncio-0.26.0, cov-4.1.0, timeout-2.4.0, xdist-3.8.0
+asyncio: mode=Mode.AUTO, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 266 items / 263 deselected / 3 selected
+
+tests\test_human_journey_findings.py ..F                                 [100%]
+
+================================== FAILURES ===================================
+_______ test_f12_start_bat_advertises_the_port_vite_actually_listens_on _______
+tests\test_human_journey_findings.py:4778: in test_f12_start_bat_advertises_the_port_vite_actually_listens_on
+    assert fe_ports == {real}, (
+E   AssertionError: start.bat 印出来的前端端口是 ['5173']，而 vite 实际监听 3000（提示、curl 探针与 start 打开浏览器必须同源，两处写就是下一次漂移的开始）
+E   assert {'5173'} == {'3000'}
+E
+E     Extra items in the left set:
+E     '5173'
+E     Extra items in the right set:
+E     '3000'
+E     Use -v to get more diff
+[N71 哨兵] CLEAN：D:\工作\audit\data\audit.db 会话首尾指纹一致（md5=2bc291a60a9436c7da458c34fe4b7a7b）
+=========================== short test summary info ===========================
+FAILED tests/test_human_journey_findings.py::test_f12_start_bat_advertises_the_port_vite_actually_listens_on
+================= 1 failed, 2 passed, 263 deselected in 1.03s =================

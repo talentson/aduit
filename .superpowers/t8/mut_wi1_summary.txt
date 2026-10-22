@@ -1,0 +1,30 @@
+MUT-1 vite 换端口（F-12 方向 A）
+  期望红: ['test_f12_start_bat_advertises_the_port_vite_actually_listens_on']
+  实测红(1): ['test_f12_start_bat_advertises_the_port_vite_actually_listens_on']
+  还原: md5 一致
+  判定: RED-AS-EXPECTED
+MUT-2 start.bat 前端探针回到 8080（F-12 方向 B）
+  期望红: ['test_f10_start_bat_does_not_advertise_the_wrong_frontend_port', 'test_f12_start_bat_advertises_the_port_vite_actually_listens_on']
+  实测红(2): ['test_f10_start_bat_does_not_advertise_the_wrong_frontend_port', 'test_f12_start_bat_advertises_the_port_vite_actually_listens_on']
+  还原: md5 一致
+  判定: RED-AS-EXPECTED
+MUT-3 摘掉老 venv\ 兼容分支（F-11③ 的护栏）
+  期望红: ['test_f11_start_bat_never_falls_back_to_the_system_python']
+  实测红(1): ['test_f11_start_bat_never_falls_back_to_the_system_python']
+  还原: md5 一致
+  判定: RED-AS-EXPECTED
+MUT-4 把 pip 执行行加回去、文案不动（F-11④ 的牙）
+  期望红: ['test_f11_start_bat_never_falls_back_to_the_system_python']
+  实测红(1): ['test_f11_start_bat_never_falls_back_to_the_system_python']
+  还原: md5 一致
+  判定: RED-AS-EXPECTED
+MUT-5 只把探测行改成老目录名（F-11②′ 的牙）
+  期望红: ['test_f11_start_bat_never_falls_back_to_the_system_python']
+  实测红(1): ['test_f11_start_bat_never_falls_back_to_the_system_python']
+  还原: md5 一致
+  判定: RED-AS-EXPECTED
+MUT-6 后端探针改成一个陌生端口（F-12 的 stray 那一半）
+  期望红: ['test_f12_start_bat_advertises_the_port_vite_actually_listens_on']
+  实测红(1): ['test_f12_start_bat_advertises_the_port_vite_actually_listens_on']
+  还原: md5 一致
+  判定: RED-AS-EXPECTED
