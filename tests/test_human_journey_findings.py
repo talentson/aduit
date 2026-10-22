@@ -172,6 +172,12 @@ class _FakeApp:
             "doc_in_pool": True,
             "pool_project_id": None,          # None = 回我们写进去的那个 pid；"" = F-5 的硬编码空串
             "me_id_by_token": {"tok-admin": "id-admin", "tok-auditor": "id-auditor"},
+            # ── 形状注入（I-3）：None = 走上面那些正常形状；给了值就**原样**当信封的 data 回，
+            #    用来造"端点回裸列表/标量"这一族。评审探针 P1/P2 的形状就在这里复现。
+            "created_data": None,        # POST /projects/
+            "project_list_data": None,   # GET /projects/
+            "upload_data": None,         # POST /documents/upload
+            "pool_data": None,           # GET /documents/
         }
         self.shapes.update(shapes)
         self.requests: list[httpx.Request] = []
@@ -209,8 +215,12 @@ class _FakeApp:
         if (path, method) == ("/api/v1/projects/", "POST"):
             body = json.loads(request.content)
             self.project_name = str(body.get("name"))
+            if self.shapes["created_data"] is not None:
+                return self._ok(self.shapes["created_data"])
             return self._ok({"id": self.PID, "name": self.project_name, "audit_type": "financial"})
         if (path, method) == ("/api/v1/projects/", "GET"):
+            if self.shapes["project_list_data"] is not None:
+                return self._ok(self.shapes["project_list_data"])
             items = [{"id": self.PID, "name": self.project_name}] if self.shapes["project_in_list"] else []
             return self._ok({"items": items, "total": len(items), "page": 1, "page_size": 50})
         if path.startswith("/api/v1/projects/") and method == "GET":
@@ -221,6 +231,8 @@ class _FakeApp:
             status = int(str(self.shapes["upload_status"]))
             if status != 200:
                 return httpx.Response(status, json={"code": status, "message": "不支持的文件类型", "data": None})
+            if self.shapes["upload_data"] is not None:
+                return self._ok(self.shapes["upload_data"])
             return self._ok({"id": self.DOC, "filename": "hush-sample.txt",
                              "file_path": f"uploads/project_{self.PID}/hush-sample.txt"})
         if path.startswith("/api/v1/documents/project/"):
@@ -230,6 +242,8 @@ class _FakeApp:
             items = [{"id": self.DOC, "project_id": pid}] if show else []
             return self._ok({"items": items, "total": len(items), "page": 1, "page_size": 50})
         if path == "/api/v1/documents/":
+            if self.shapes["pool_data"] is not None:
+                return self._ok(self.shapes["pool_data"])
             if not self.shapes["doc_in_pool"]:
                 return self._ok({"items": [], "total": 0, "page": 1, "page_size": 100})
             pool_pid = self.PID if self.shapes["pool_project_id"] is None else str(self.shapes["pool_project_id"])
@@ -683,14 +697,109 @@ def test_unwrap_rejects_a_body_that_is_not_json_at_all() -> None:
     assert "不是 JSON" in str(excinfo.value), excinfo.value
 
 
-def test_unwrap_passes_through_a_non_dict_data_as_value() -> None:
-    """`data` 是标量/列表时收进 `{"value": …}`：剧本读的是形状，不是"是不是 dict"。
+def test_unwrap_names_the_actual_shape_when_data_is_not_a_dict() -> None:
+    """`data` 不是 dict 时 `unwrap` **必须**抛错并点名形状（评审 I-3 / 变异 MY-a 的判据）。
 
-    这一条是给上一条配平的 —— 别让 `unwrap` 把"成功但 data 是列表"也当失败（那会把真人
-    常见的一种正常返回读成缺陷）。
+    旧形状 `{"value": data}` 会把"端点回的是裸列表"变成"下游读到空列表"，于是剧本把
+    形状问题印成一条**没发生过的**产品缺陷 —— 那是 HUSH 创始承诺反方向的谎。
+    标量（`"ok"`）与 null 同样不许静默通过。
     """
-    client = _raw_client(lambda request: httpx.Response(200, json={"code": 0, "message": "ok", "data": [1, 2]}))
-    assert client.unwrap(client.get("/api/v1/x")) == {"value": [1, 2]}
+    for data, want in (([{"id": _FakeApp.PID}], "list（长度 1）"),
+                       ("ok", "str（长度 2）"),
+                       (None, "null"),
+                       (7, "int")):
+        client = _raw_client(lambda request, d=data: httpx.Response(
+            200, json={"code": 0, "message": "ok", "data": d}))
+        with pytest.raises(jh.hush_client.EnvelopeError) as excinfo:
+            client.unwrap(client.get("/api/v1/x"))
+        assert want in str(excinfo.value), (data, excinfo.value)
+        assert "剧本要的是 dict" in str(excinfo.value), excinfo.value
+
+
+def test_unwrap_list_is_the_explicit_list_exit_and_refuses_a_dict() -> None:
+    """`unwrap_list()` 是"端点回裸列表"那一族的**显式出口**；反过来 `data` 是 dict 时它也点名拒绝。
+
+    本轮没有调用点（今天所有端点回 dict），它是 Task 4/6 的形状出口 —— 判据先钉住行为，
+    后面那两轮就不必回头求 `unwrap` 兜底（I-3 的根因）。
+    """
+    rows = [{"id": "a"}, {"id": "b"}]
+    client = _raw_client(lambda request: httpx.Response(200, json={"code": 0, "data": rows}))
+    assert client.unwrap_list(client.get("/api/v1/x")) == rows
+    other = _raw_client(lambda request: httpx.Response(200, json={"code": 0, "data": {"items": rows}}))
+    with pytest.raises(jh.hush_client.EnvelopeError) as excinfo:
+        other.unwrap_list(other.get("/api/v1/x"))
+    assert "dict" in str(excinfo.value) and "剧本要的是 list" in str(excinfo.value), excinfo.value
+
+
+@pytest.mark.parametrize(
+    ("shapes", "endpoint", "must_name", "must_not_say"),
+    (
+        # 评审探针 P1 的第一条：项目**确实在**列表里（裸 list 里就有它），旧代码读到空列表 →
+        # 台账印"POST 建出来了但列表里读不到（写后读不一致）"。那条病没发生过。
+        ({"project_list_data": [{"id": _FakeApp.PID, "name": "就在列表里"}]},
+         "GET /api/v1/projects/", "list（长度 1）", "写后读不一致"),
+        # 探针 P1 的第二条（最坏的那条）：文档**确实在**池里且归属正确，旧代码却顺手写下
+        # "F-5：GET /documents/ 的列表里找不到这份文档（app/api/document.py:646 …）" ——
+        # 一条没发生过的发现连同 file:line 一起进台账。
+        ({"pool_data": [{"id": _FakeApp.DOC, "project_id": _FakeApp.PID}]},
+         "GET /api/v1/documents/", "list（长度 1）", "找不到这份文档"),
+    ),
+    ids=("项目列表回裸list", "文档池回裸list"),
+)
+def test_a_bare_list_envelope_fails_by_naming_its_shape_not_by_fabricating_a_finding(
+    shapes: dict, endpoint: str, must_name: str, must_not_say: str
+) -> None:
+    """形状认不出来 = 该行 FAIL 并点名形状；**绝不许**产出"写后读不一致"或任何 F-号发现（I-3）。
+
+    这条判据断的是两面：`must_name` 证明它响亮失败（读的人一眼看出是形状问题），
+    `must_not_say` 证明那条**没发生过的**产品病没有被写进台账。
+    """
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    jh._RUNTIME["project_id"] = _FakeApp.PID
+    app = _FakeApp(**shapes)
+    row = (jh.j2_project_write_then_read(_client(app))
+           if "projects/" in endpoint else jh.j3_upload_and_attach(_client(app)))
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, blob
+    assert must_name in blob, blob
+    assert must_not_say not in blob, f"剧本编造了产品缺陷：{blob}"
+
+
+def test_the_two_shape_guess_may_not_come_back() -> None:
+    """`x.get("id") or (x.get("value") or {}).get("id")` 这种"两种形状都试一下"的姿势被禁在源码里。
+
+    为什么这条要存在（而不止靠行为判据）：`unwrap` 改成非 dict 抛错之后，`created.get("value")`
+    恒为 None，于是**单独**把那行猜形状的写法加回来（变异 MY-c）今天不会让任何行为判据红 ——
+    它成了死代码。但它正是评审 I-3 点名会扩散的那只手：Task 4/5 照抄进一个 `data` 真是裸列表的
+    端点，假发现就回来了。形状由 `unwrap`/`unwrap_list` **显式**选，不靠两边都试一下。
+    姿势判据在本仓库有先例（`tests/test_finding_persistence.py:612` 的 `src.count("AuditFinding(") == 1`）。
+    """
+    for rel in ("scripts/run_human_journey.py", "scripts/hush_client.py"):
+        src = (REPO / rel).read_text(encoding="utf-8")
+        assert 'get("value")' not in src, f"{rel} 里又出现了 I-3 的形状兜底姿势"
+
+
+def test_scalar_data_lands_on_its_own_row_and_the_journey_keeps_running() -> None:
+    """`data` 是标量时**不许**逃成 `journey_crashed`（评审探针 P2：`'str' object has no attribute 'get'`）。
+
+    AttributeError 不是 AssertionError，它会穿过 j2 自己的兜底、被执行器的崩溃兜底收成
+    `journey_crashed(执行器自己炸了)`，于是**该步之后的行全部消失** —— 台账少两行，
+    还把产品的响应缺陷写成执行器的事故。这一条断"红在 j2 自己那行"且"j3 照样出行"。
+    """
+    jh._RUNTIME["admin_password"] = SENTINEL_PW
+    app = _FakeApp(created_data="ok")
+    rows = jh.run_journey(_client(app))
+    names = [r.name for r in rows]
+    assert names == list(jh.planned_steps("")), names          # 一步都没少
+    assert not any("journey_crashed" in n for n in names), names
+    by_name = {r.name: r for r in rows}
+    blob = _blob(by_name["j2_project_write_then_read"])
+    assert by_name["j2_project_write_then_read"].status == jh.CHECK_FAIL, blob
+    assert "str（长度 2）" in blob, blob                        # 点名的是形状，不是猜出来的病
+    assert "AttributeError" not in blob, blob
+    assert by_name["j3_upload_and_attach"].status == jh.CHECK_BLOCKED, _blob(by_name["j3_upload_and_attach"])
+    assert "j2" in by_name["j3_upload_and_attach"].detail      # 缺前置照常点名，且是被 j2 的红带出来的
+
 
 
 def test_login_success_without_a_token_is_an_assertion_not_an_empty_string() -> None:

@@ -4,6 +4,8 @@
 信封口径抄自 `app/api/response.py:15-45`：成功是 `{code: 0, message, data, meta?}`。
 `unwrap()` 因此既是便利也是判据 —— 它把"200 但不是业务成功"（例如 `success=false` 那种
 已知病）直接暴露成异常，而不是让剧本读到半截 dict。
+形状也是**显式**的：`unwrap()` 只认 dict、`unwrap_list()` 只认 list，认不出来就当场点名实际形状。
+"两种形状都试一下"的兜底会被下游读成空列表，于是剧本把形状问题印成产品缺陷（评审 I-3）。
 
 两种失败**必须**分得开（Task 2 的 BLOCKED/FAIL 口径在 HTTP 层的投影）：
   * `TransportError` = 连不上/超时 —— "这台机器上没人在答话"是**前置缺失**，不是产品结论；
@@ -28,6 +30,33 @@ class EnvelopeError(AssertionError):
 
 class TransportError(AssertionError):
     """连接层失败（拒绝连接/超时/DNS）：前置缺失，不是产品结论。"""
+
+
+def shape_of(value: Any) -> str:
+    """一个值的**形状名**（如 `list（长度 1）`）：只报类型与基数，绝不带内容。
+
+    内容可能正是服务端回显的请求体（Min-3 记的那条顺风车），而形状名才是剧本要读的东西。
+    """
+    if value is None:
+        return "null"
+    if isinstance(value, list):
+        return f"list（长度 {len(value)}）"
+    if isinstance(value, dict):
+        return f"dict（键 {sorted(str(k) for k in value)[:8]}）"
+    if isinstance(value, str):
+        return f"str（长度 {len(value)}）"
+    return type(value).__name__
+
+
+def _envelope_data(resp: httpx.Response) -> Any:
+    """信封校验（`code == 0`）之后把 `data` **原样**交出来，形状由调用方显式判定。"""
+    try:
+        payload = resp.json()
+    except ValueError as exc:
+        raise EnvelopeError(f"HTTP {resp.status_code} 的响应不是 JSON：{resp.text[:160]!r}") from exc
+    if not isinstance(payload, dict) or payload.get("code") != 0:
+        raise EnvelopeError(f"HTTP {resp.status_code} 不是成功信封：{str(payload)[:200]}")
+    return payload.get("data")
 
 
 class JourneyClient:
@@ -83,14 +112,36 @@ class JourneyClient:
 
     @staticmethod
     def unwrap(resp: httpx.Response) -> dict:
-        try:
-            payload = resp.json()
-        except ValueError as exc:
-            raise EnvelopeError(f"HTTP {resp.status_code} 的响应不是 JSON：{resp.text[:160]!r}") from exc
-        if not isinstance(payload, dict) or payload.get("code") != 0:
-            raise EnvelopeError(f"HTTP {resp.status_code} 不是成功信封：{str(payload)[:200]}")
-        data = payload.get("data")
-        return data if isinstance(data, dict) else {"value": data}
+        """成功信封里的 `data`，**要求它是 dict**；不是 dict 就当场 `EnvelopeError` 点名实际形状。
+
+        这里曾经把非 dict 的 `data` 兜成 `{"value": data}`（评审 I-3 / 探针 P1）。那个兜底的代价不是
+        "少读一个字段"，而是**剧本会编造产品缺陷**：下游一律 `x.get("items")` → 空列表 →
+        台账印出"写后读不一致"，还会把一条**没发生过的**发现连同 file:line 一起写进去。
+        HUSH 的创始承诺是不许说谎，而"把形状问题说成产品病"是反方向的谎，同样是指令性失败。
+        需要裸列表的端点请显式走 `unwrap_list()` —— 那是**出口**，不是让所有 dict 端点一起
+        承担假发现风险的兜底。
+        """
+        data = _envelope_data(resp)
+        if not isinstance(data, dict):
+            raise EnvelopeError(
+                f"data 是 {shape_of(data)}，剧本要的是 dict（端点回裸列表请改走 unwrap_list）：{resp.request.url}"
+            )
+        return data
+
+    @staticmethod
+    def unwrap_list(resp: httpx.Response) -> list:
+        """显式的**裸列表**出口：给"这个端点的 `data` 就是一个 list"那一族用。
+
+        本任务（Task 3）**没有任何调用点** —— 今天所有被走的端点回的 `data` 都是 dict（评审
+        MEASURED 读源码：`app/api/findings.py:149/279`、`app/api/audit_events.py:127/162`）。
+        它是 Task 4/6 的形状出口：有了出口，Task 4 就不必回头去求 `unwrap` 兜底（I-3 的根因）。
+        """
+        data = _envelope_data(resp)
+        if not isinstance(data, list):
+            raise EnvelopeError(
+                f"data 是 {shape_of(data)}，剧本要的是 list（端点回对象请改走 unwrap）：{resp.request.url}"
+            )
+        return data
 
     def openapi_paths(self) -> list[tuple[str, str]]:
         """[(method, path)]，来自运行中的服务自己声明的 /api/openapi.json（开发态才有）。

@@ -342,6 +342,28 @@ def _http_outcome(name: str, exc: BaseException) -> Check:
     return Check(name, CHECK_FAIL, f"响应读不成成功信封：{exc}")
 
 
+def _rows_of(data: dict, label: str) -> list[dict]:
+    """从"已经是 dict 的信封 data"里取列表行 —— **形状不对就当场点名，不返回空列表**。
+
+    这一条是 I-3 的另一半：`unwrap` 认掉非 dict 之后，列表还可能藏在 `items` 里被人写成字符串/null，
+    而"空列表"在 j2/j3 里的语义是"确实读不到这一条"= 产品缺陷。让形状问题返回空列表，
+    等于让剧本把"我不认识这个响应"印成"产品写后读不一致"（评审探针 P1 的原始形状）。
+    """
+    if not isinstance(data, dict):
+        raise hush_client.EnvelopeError(f"{label}的 data 是 {hush_client.shape_of(data)}，剧本要的是 dict")
+    if "items" not in data:
+        # 本轮只认 `items`（app/api/response.py 的分页口径）。缺这个键**不等于"这里没有东西"**：
+        # 返回空列表会让 j2/j3 把它判成"写后读不一致"，那是一条没发生过的产品病。
+        raise hush_client.EnvelopeError(f"{label}的响应里没有 items 这个键（拿到的键：{sorted(data)[:8]}）")
+    rows = data["items"]
+    if not isinstance(rows, list):
+        raise hush_client.EnvelopeError(f"{label}的 items 是 {hush_client.shape_of(rows)}，剧本要的是 list")
+    if any(not isinstance(r, dict) for r in rows):
+        bad = next(hush_client.shape_of(r) for r in rows if not isinstance(r, dict))
+        raise hush_client.EnvelopeError(f"{label}的 items 里有一行是 {bad}，剧本要的是 dict")
+    return rows
+
+
 def j1_login_two_roles(client: hush_client.JourneyClient,
                         creds: tuple[str, str, str, str] | None = None) -> Check:
     """J1（spec §5）：两个身份都能登录，且 `/auth/me` 读回的角色与登录身份一致。
@@ -418,7 +440,7 @@ def _j2_project_write_then_read(client: hush_client.JourneyClient) -> Check:
         return Check("j2_project_write_then_read", CHECK_FAIL, f"建项目 HTTP {resp.status_code}: {resp.text[:200]}",
                      command=f"POST {client.base_url}/api/v1/projects/")
     created = client.unwrap(resp)
-    pid = created.get("id") or (created.get("value") or {}).get("id")
+    pid = created.get("id")
     if not pid:
         return Check("j2_project_write_then_read", CHECK_FAIL, f"建项目返回里没有 id：{sorted(created)[:10]}")
     try:
@@ -426,11 +448,11 @@ def _j2_project_write_then_read(client: hush_client.JourneyClient) -> Check:
         # `page`/`page_size`（app/api/audit.py:390-404）—— 传 limit 会被 FastAPI **静默丢掉**，
         # 于是"读回"只看默认 20 条，副本库一旦攒出更多项目，这一步会红在分页上而不是红在行为上。
         listed = client.unwrap(client.get("/api/v1/projects/", token=tok, page_size=50))
+        rows = _rows_of(listed, "项目列表")
     except (AssertionError, hush_client.EnvelopeError) as exc:
         return Check("j2_project_write_then_read", CHECK_FAIL, f"项目列表读不回来：{exc}",
                      command=f"GET {client.base_url}/api/v1/projects/?page_size=50")
-    rows = (listed.get("items") if isinstance(listed, dict) else listed) or []
-    hit = [r for r in rows if isinstance(r, dict) and r.get("id") == pid]
+    hit = [r for r in rows if r.get("id") == pid]
     if not hit:
         return Check("j2_project_write_then_read", CHECK_FAIL,
                      f"POST 建出来了但列表里读不到（写后读不一致）：id={pid}",
@@ -492,7 +514,7 @@ def _j3_upload_and_attach(client: hush_client.JourneyClient) -> Check:
                             "实测（本轮）`.txt` **在**白名单里，所以真人第一份 .txt 材料不会因白名单被挡 —— "
                             "brief 预登记的 F-4 假设不成立，已按实测撤回"])
     info = client.unwrap(resp)
-    doc_id = info.get("id") or (info.get("value") or {}).get("id")
+    doc_id = info.get("id")
     if not doc_id:
         return Check("j3_upload_and_attach", CHECK_FAIL, f"上传响应里没有文档 id：{sorted(info)[:10]}")
     _RUNTIME["document_id"] = doc_id
@@ -504,8 +526,8 @@ def _j3_upload_and_attach(client: hush_client.JourneyClient) -> Check:
             data = client.unwrap(client.get(path, token=tok))
         except (AssertionError, hush_client.EnvelopeError) as exc:
             return [], f"{type(exc).__name__}: {exc}"
-        rows = (data.get("items") if isinstance(data, dict) else data) or []
-        return [r for r in rows if isinstance(r, dict)], ""
+        rows = _rows_of(data, "文档列表")
+        return rows, ""
 
     problems: list[str] = []
     project_items, err = _items(f"/api/v1/documents/project/{pid}")
