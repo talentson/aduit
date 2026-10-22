@@ -1,0 +1,46 @@
+fix(hush): Task 8 WI-1 —— start.bat 不再退去动全局解释器，前端端口按 vite 现读
+
+改前红（`.superpowers/t8/t8_wi1_red.txt`，rc=1，4 failed / 1 passed）：
+  F-11①②：start.bat 全文没提过 `.venv`（`grep -c "\.venv" start.bat` = 0），只认 `venv\`，
+  而本机实测 `venv` 不存在、`.venv` 存在 ⇒ 每次必走"使用系统 Python"那一路，
+  下一步 `pip install -r requirements.txt` 就打进 PATH 上那个裸解释器（R-H32；
+  chromadb 在 cp312/Windows 无 wheel = N64，所以那次安装还会中途报错留个半装的全局环境）。
+  F-10 / F-12：start.bat 印 8080（6 行），而 vite 的 `port:` 是 5173
+  （`frontend/vite.config.ts:113`，正文写的 :112 已漂，本提交按内容锚不锚行号），
+  `5173` 在 start.bat 里 **0 行** ⇒ 真人照提示点开的是一个空端口。
+
+处置（全部在 `start.bat`）：
+  * 虚拟环境探测两处都认（`.venv` 优先、`venv\Scripts\activate.bat` 兼容老说明）；
+    两处都没有 ⇒ 响亮失败 + 打印给人照抄的创建命令，**不再**回落系统 Python；
+  * 依赖检查改成"只检查、不代装"：缺依赖时报出该由人执行哪一行，
+    全文不再存在以 `pip` / `python -m pip` 开头的执行行（F-11④ 断的就是这个行为面）；
+  * 前端端口 6 处统一改 5173（REM 功能说明、两行 echo 提示、curl 根探针、start 打开浏览器）；
+    后端 8000 那 8 行一个字没动；
+  * 收尾那句"默认账户: admin / <口令字面量>"换成口令来源 ——
+    本任务对凭证的口径是"入库文件只写来源，不贴值"，且那句话今天已经是假话
+    （F-1 修后生效口令来自 `data/.generated_admin_password` 或 `DEFAULT_ADMIN_PASSWORD`）。
+
+判据（`tests/test_human_journey_findings.py`，号段仍限 F-9..F-12，R-H33 第 3 条）：
+  F-10 断"8080 不许再被宣传"；F-12 断"印出来的前端端口 == 从 vite 现读的 `port:`"，
+  并把 start.bat 全文的端口限制在 {vite 前端口, `app/core/config.py` 现读的默认口} 之内；
+  F-11 六条断言 —— brief A 段原文 ①②③ 一条不少全保留，另加 ②′③′④ 三颗牙，
+  理由是实测发现原文两条咬不动：MUT-3 摘掉老 `venv` 兼容分支后 ③ 仍绿
+  （`"venv\Scripts\activate.bat"` 是 `".venv\Scripts\activate.bat"` 的子串），
+  MUT-5 把探测行改成只认 `venv` 后 ①②③④ 全绿（`.venv` 这个词还留在错误分支的文案里）。
+  六条变异全部 RED-AS-EXPECTED（含 MUT-1/MUT-2 证明"哪个红证明哪件事"：
+  只改 vite ⇒ 仅 F-12 红；只改 start.bat ⇒ F-10 与 F-12 一起红），
+  姿势是读字节→改→跑→写回→比 md5，六次还原均一致，见 `.superpowers/t8/mut_wi1_summary.txt`。
+
+门禁读数：
+  * `ruff check scripts/ tests/` = All checks passed!（rc=0，`.superpowers/t8/t8_ruff_wi1.txt`）
+  * `pytest tests/test_human_journey_findings.py -q` = 265 passed / 1 failed
+    （`.superpowers/t8/t8_findings_wi1.txt`）；那 1 条 failed 是
+    `test_f9_env_example_boots_a_settings_when_copied_verbatim` —— 它是 WI-2 的靶，
+    `.env.example` 的生效行今天仍是 `ENV=production`，本提交不动它。
+
+**start.bat 在本轮一次都没有跑过**：A/B/C（`data/.generated_admin_password` 的陈旧值 vs
+钉住的 `data/audit.db`）未拍板，而 `app/main.py:57-58` 在 development 启动时调
+`ensure_default_admin`，哈希不匹配就重写库里的 admin hash ⇒ 改变 md5 ⇒
+7 个文件 / 11 处钉值跟着红（其中 `scripts/hush_server.py:65` 与 `tests/test_hush_server.py:655`
+是活断言，不是文案）。dev-db md5 本提交前后均为 2bc291a60a9436c7da458c34fe4b7a7b。
+因此本提交对 start.bat 的改动只有**文本层**证据，没有运行层证据 —— 这一点写进 task-8 报告。

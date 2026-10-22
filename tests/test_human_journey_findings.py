@@ -4674,6 +4674,55 @@ def test_f9_env_example_boots_a_settings_when_copied_verbatim(tmp_path: Path, mo
     cfg.get_settings.cache_clear()
 
 
+#: 模板里可能承载凭据的键（口径：**入库文件里只准出现"代码自己会拒绝的形状"**）。
+_CREDENTIAL_KEYS = (
+    "DEFAULT_ADMIN_PASSWORD", "SECRET_KEY", "DB_PASSWORD", "REDIS_PASSWORD",
+    "GRAFANA_PASSWORD", "DEEPSEEK_API_KEY", "METRICS_TOKEN",
+)
+
+
+def test_f9_env_example_never_carries_an_active_credential_line() -> None:
+    """F-9 的第三问（把上一条判据的另一半堵住）：`ENV=development` 之后，"照抄起得来"这条
+    性质**最省事的满足方式**就是往 `.env.example` 里加一行能用的 `DEFAULT_ADMIN_PASSWORD=…` ——
+    于是绿灯拿到了，凭据进了 `docs`/仓库同一级的入库文件，而这本子项目对凭证的口径是
+    "只经进程环境给、不落任何会被归档的地方"（Python 侧为同一件事写了 `_boot_scrub_secrets`，
+    G 段为同一件事禁止 OPERATIONS 贴口令字面量，Task 7 为同一件事删了 Playwright 那条
+    会在红时外印口令的断言）。本条就是那条路的前栅栏。
+
+    三面（缺一面就是空真）：
+      * `DEFAULT_ADMIN_PASSWORD` 不许有**生效**行；
+      * 七个凭据键里凡是生效行，值必须是 `app/core/config.py` 的 `_is_weak_secret()` 认出来的
+        占位形状（或空值）—— 也就是"这一行永远不可能被当成真凭据用起来"。
+        今天实测：`SECRET_KEY`/`DB_PASSWORD`/`REDIS_PASSWORD`/`GRAFANA_PASSWORD` 全是 `CHANGE_ME…`，
+        `DEEPSEEK_API_KEY`/`METRICS_TOKEN` 是空值 ⇒ 这一面今天就是绿的（护栏，配变异才成立）；
+      * 模板必须以**注释态的键定义**（`# KEY=`）告诉照抄的人 `DEFAULT_ADMIN_PASSWORD` 与
+        `EMBEDDING_PROVIDER` 存在（R-H33 第 1 条）。散文里提一句不算 —— 那正是"看到了但不知道
+        怎么取消注释"的形状。今天实测 `grep -c`：两个键各 **0** 处 ⇒ **这一面今天就是红的**，
+        它与上面那条 bootability 一起构成本 WI 的改前红。
+    """
+    cfg = _config_module()
+    text = (REPO / ".env.example").read_text(encoding="utf-8")
+    active = _active_env_lines(text)
+    assert active, ".env.example 一条生效行都没有 —— 这条判据正在空真"
+
+    assert "DEFAULT_ADMIN_PASSWORD" not in active, (
+        "模板里出现了生效的 DEFAULT_ADMIN_PASSWORD 行：那是把凭据写进入库文件，"
+        "而它唯一的存在理由就是让 bootability 那条判据变绿")
+    for key in _CREDENTIAL_KEYS:
+        value = active.get(key)
+        if value is None or value == "":
+            continue
+        assert cfg._is_weak_secret(value), (
+            f".env.example 的 {key}= 是一行**能用**的凭据（代码不会拒绝它）："
+            "入库文件里只准出现占位形状，真值只经进程环境给")
+
+    comments = [ln.strip() for ln in text.splitlines() if ln.strip().startswith("#")]
+    for key in ("DEFAULT_ADMIN_PASSWORD", "EMBEDDING_PROVIDER"):
+        assert any(re.match(rf"^#\s*{key}\s*=", ln) for ln in comments), (
+            f".env.example 里没有 `# {key}=` 这一行注释态模板（R-H33 第 1 条）："
+            "照抄的人不知道这个键存在，也就不知道该给它")
+
+
 def test_f10_start_bat_does_not_advertise_the_wrong_frontend_port() -> None:
     """F-10（改前红，R-H34/H 段）：start.bat 打印"前端已在 8080 启动"，而 vite 实为 5173
     （`frontend/vite.config.ts` 的 `port:`，2026-10-23 现量在 :113 —— 正文写的 :112 已漂，

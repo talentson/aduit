@@ -1,0 +1,58 @@
+fix(hush): Task 8 WI-2 —— .env.example 照抄得起来了（R-H33），并给它配了三颗牙
+
+改前红（`.superpowers/t8/t8_wi2_red.txt`：`2 failed, 1 passed`，rc=1）：
+  * `test_f9_env_example_boots_a_settings_when_copied_verbatim`：
+    `ValidationError: 生产环境必须显式设置强 SECRET_KEY …` —— 模板生效行 `ENV='production'`
+    把人送进生产分支（R-H33 的缺陷本体）。先撞的是强密钥那道（`app/core/config.py:174-177`）
+    而不是管理员密码那道（`:576-578`），差别只在于 `data/.secret_key` 在不在；
+    两支都是"照抄起不来"，所以判据不断异常文本、只断"构造成功 + 不落生产分支"。
+  * `test_f9_env_example_never_carries_an_active_credential_line` 的**注释态模板**那一面：
+    改前 `grep -c DEFAULT_ADMIN_PASSWORD .env.example` = **0**、`EMBEDDING_PROVIDER` = **0**
+    —— 模板连这两个键存在都没告诉过人。
+  * `test_f9_env_example_does_not_advertise_a_rejected_workers_value` 今天**是绿的**（3 条注释行 +
+    `# WORKERS=1`，生效行 0 条）⇒ 按 C 段口径它是**护栏**，不是改前红；它的牙由 MUT-7 证。
+
+处置（`.env.example`，118 → 158 行，LF 未变、无 BOM）：
+  * 生效的 `ENV=production` → `ENV=development`，紧邻注释写清"上线必须显式改回 production 且
+    必须由进程环境给 DEFAULT_ADMIN_PASSWORD + 非占位 SECRET_KEY"；
+    并如实标注一条**没在本机实测过**的兜底：`docker-compose.prod.yml:192-193` 在自己的
+    `environment:` 段里钉了 `ENV=production`/`DEBUG=false`，而 compose 的 environment 优先于
+    `env_file: .env` —— 本机没有 docker（N64/N84 同一族），这半句是 Docker 文档口径，
+    常驻判据也只读本文件、不读 compose；
+  * 补两行**注释态**模板：`# DEFAULT_ADMIN_PASSWORD=`（说明口令只经进程环境给、
+    开发态走 `data/.generated_admin_password` 的"生成一次后复用"）与 `# EMBEDDING_PROVIDER=hash`
+    （说明 `auto` 在没有语义模型的机器上会**报错**而不是降级）；
+  * `WORKERS` 保持注释态没动（C 段实测口径）；
+  * 改掉了文件头那句假话："SECRET_KEY / REDIS_PASSWORD 为本地示例随机值" ——
+    它们是入库文件里人人可见的 `CHANGE_ME…` 占位值，且开发态会被代码当弱密钥忽略、
+    真正生效的是 `data/.secret_key`。旧说法会让人以为"照抄就是随机密钥"。
+
+判据三条（F-9 号段，R-H33 第 3 条：本任务不新增其它号）：
+  1. WORKERS 生效行只准是空值或 1（护栏，今天绿）；
+  2. **照抄起得来**：把模板全部生效行喂进进程环境构造 `Settings` 必须成功、且不落生产分支；
+  3. 反洗绿栅栏：`DEFAULT_ADMIN_PASSWORD` 不许有生效行，七个凭据键里凡是生效行的值必须
+     被代码自己的 `_is_weak_secret()` 认成占位形状，且两个键必须以 `# KEY=` 的注释态存在。
+  三条互相咬合的地方是实测出来的，不是推理出来的：只留第 2 条时，**最省事的满足方式**
+  就是往模板里加一行能用的口令 —— MUT-10 实测正是这个形状（`# DEFAULT_ADMIN_PASSWORD=`
+  改成生效行 ⇒ 第 2 条**仍绿**、第 3 条红）。六条变异（MUT-7..MUT-12）全部 RED-AS-EXPECTED，
+  还原 md5 六次一致，见 `.superpowers/t8/mut_wi2_summary.txt` 与 `mut_7.txt`…`mut_12.txt`
+  （每本第 2 行是 `exit_code=`）。
+
+门禁读数：
+  * `-k f9_env_example` 子集（改后）= `3 passed` / rc=0（`.superpowers/t8/t8_wi2_green.txt`）；
+  * 全量四文件（基线名单同派发词）= **`360 passed in 86.22s`**，rc=0，N71 哨兵 `CLEAN` ——
+    基线是 354，本任务到 WI-2 为止新增 6 条判据（F-9 三条 + F-10/F-11/F-12），354+6=360；
+    工件 `.superpowers/t8/t8_gate_wi2.txt`。
+  * `ruff check scripts/ tests/` = `All checks passed!`，rc=0（`.superpowers/t8/t8_ruff_wi2.txt`）
+  * `data/audit.db` md5 提交前后均 `2bc291a60a9436c7da458c34fe4b7a7b`；
+    N71 哨兵 `CLEAN`。新判据一律把 `DATABASE_URL`、`GENERATED_PASSWORD_FILE`、`_SECRET_KEY_FILE`
+    三者都重定向到 tmp_path，所以"照抄模板"这件事在测试里不会去写本机状态文件。
+
+没做的事（口径要求分开写，不许顺手）：
+  * **没动 `LLM_PROVIDER=deepseek` 这一生效行**：R-H33 只要求把"本机开发（mock/hash）"与
+    "生产上线（真 provider + 两个必需 env）"两种口径在 OPERATIONS 里分开写，没要求改模板那一行；
+    而它是 `docker-compose.prod.yml` 的默认意图。后果如实记在这里：开发形态下
+    `LLM_AUTO_FALLBACK_TO_MOCK` 默认 True，所以照抄的人在**没有 key 的 deepseek 上会拿到
+    静默降到 mock 的结论**（N16/N37 那一族的开发态分支）。这条留给控制器入册，我不擅自改。
+  * 没动 `.env`（本机 local：`ENV=development` + `WORKERS=2`，后者与 SQLite 是非法组合，
+    实测读数写进 OPERATIONS §0）。

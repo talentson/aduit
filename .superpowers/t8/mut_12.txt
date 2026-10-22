@@ -1,0 +1,24 @@
+$ pytest -k f9_env_example
+exit_code=1
+
+============================= test session starts =============================
+platform win32 -- Python 3.12.15, pytest-8.4.2, pluggy-1.7.0
+rootdir: D:\工作\audit
+configfile: pyproject.toml
+plugins: anyio-4.15.1, platformdirs-4.13.3, asyncio-0.26.0, cov-4.1.0, timeout-2.4.0, xdist-3.8.0
+asyncio: mode=Mode.AUTO, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 267 items / 264 deselected / 3 selected
+
+tests\test_human_journey_findings.py ..F                                 [100%]
+
+================================== FAILURES ===================================
+_________ test_f9_env_example_never_carries_an_active_credential_line _________
+tests\test_human_journey_findings.py:4721: in test_f9_env_example_never_carries_an_active_credential_line
+    assert any(re.match(rf"^#\s*{key}\s*=", ln) for ln in comments), (
+E   AssertionError: .env.example 里没有 `# EMBEDDING_PROVIDER=` 这一行注释态模板（R-H33 第 1 条）：照抄的人不知道这个键存在，也就不知道该给它
+E   assert False
+E    +  where False = any(<generator object test_f9_env_example_never_carries_an_active_credential_line.<locals>.<genexpr> at 0x00000271FE2233D0>)
+[N71 哨兵] CLEAN：D:\工作\audit\data\audit.db 会话首尾指纹一致（md5=2bc291a60a9436c7da458c34fe4b7a7b）
+=========================== short test summary info ===========================
+FAILED tests/test_human_journey_findings.py::test_f9_env_example_never_carries_an_active_credential_line
+================= 1 failed, 2 passed, 264 deselected in 0.73s =================

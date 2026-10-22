@@ -1,0 +1,30 @@
+MUT-7 WORKERS 取消注释并写成 4（C 段点名的那条变异）
+  期望红: ['test_f9_env_example_does_not_advertise_a_rejected_workers_value']
+  实测红(1): ['test_f9_env_example_does_not_advertise_a_rejected_workers_value']
+  还原: md5 一致
+  判定: RED-AS-EXPECTED
+MUT-8 ENV 改回 production（本 WI 修复的反向）
+  期望红: ['test_f9_env_example_boots_a_settings_when_copied_verbatim']
+  实测红(1): ['test_f9_env_example_boots_a_settings_when_copied_verbatim']
+  还原: md5 一致
+  判定: RED-AS-EXPECTED
+MUT-9 摘掉 # DEFAULT_ADMIN_PASSWORD= 那行注释态模板
+  期望红: ['test_f9_env_example_never_carries_an_active_credential_line']
+  实测红(1): ['test_f9_env_example_never_carries_an_active_credential_line']
+  还原: md5 一致
+  判定: RED-AS-EXPECTED
+MUT-10 把口令写成**生效行**（最省事的"让 bootability 变绿"修法）
+  期望红: ['test_f9_env_example_never_carries_an_active_credential_line']
+  实测红(1): ['test_f9_env_example_never_carries_an_active_credential_line']
+  还原: md5 一致
+  判定: RED-AS-EXPECTED
+MUT-11 SECRET_KEY 换成一个"能用"的强值（凭证面的另一半）
+  期望红: ['test_f9_env_example_never_carries_an_active_credential_line']
+  实测红(1): ['test_f9_env_example_never_carries_an_active_credential_line']
+  还原: md5 一致
+  判定: RED-AS-EXPECTED
+MUT-12 摘掉 # EMBEDDING_PROVIDER=hash 那行注释态模板
+  期望红: ['test_f9_env_example_never_carries_an_active_credential_line']
+  实测红(1): ['test_f9_env_example_never_carries_an_active_credential_line']
+  还原: md5 一致
+  判定: RED-AS-EXPECTED
