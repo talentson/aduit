@@ -13,7 +13,8 @@
  *      本文件只创建、只删除自己建的那一个。
  */
 
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { spawn, type ChildProcessByStdio } from 'node:child_process'
+import type { Writable } from 'node:stream'
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { get } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -28,7 +29,7 @@ export interface HushE2EState {
   port: number
   portFile: string
   dir: string
-  child?: ChildProcessWithoutNullStreams
+  child?: ChildProcessByStdio<Writable, null, null>
   started: boolean
 }
 
@@ -82,7 +83,7 @@ export default async function globalSetup(): Promise<void> {
   const py = process.env.HUSH_PYTHON
     ?? (process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
 
-  let child: ChildProcessWithoutNullStreams
+  let child: ChildProcessByStdio<Writable, null, null>
   try {
     child = spawn(
       py,
