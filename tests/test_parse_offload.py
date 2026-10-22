@@ -35,8 +35,11 @@ async def test_run_blocking_moves_work_off_the_loop() -> None:
     finally:
         stop.set()
         await task
-    # 0.5 秒里每 10ms 一跳：修好前事件循环被 sleep 占死 → ticks == 0
-    assert ticks >= 30, f"事件循环被阻塞了：只跳了 {ticks} 次"
+    # 判据要分的两端是实测出来的：健康循环 29–33 跳（本机 7 轮），事件循环被占死 0 跳。
+    # 原来这里写的是 `>= 30` —— 那个数落在健康分布**内部**（29 就是它的一次正常抖动），
+    # 等于一枚会随机误报的红牌；本文件另外两条同族判据（`:492`、`:934`）用的都是 15，
+    # 离 0 足够远、离抖动下沿也足够远。阈值不改结论，只改误报率。
+    assert ticks >= 15, f"事件循环被阻塞了：只跳了 {ticks} 次"
 
 
 async def test_run_blocking_raises_service_error_on_timeout() -> None:
@@ -1818,7 +1821,3 @@ def test_probe_script_default_workdir_follows_the_temp_dir() -> None:
     )
     source = script.read_text(encoding="utf-8")
     assert "C:/Users/admin" not in source, "脚本源码里仍写着某台开发机的绝对路径"
-
-
-
-
