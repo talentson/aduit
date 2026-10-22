@@ -265,8 +265,13 @@ def test_declared_check_count_is_an_anchor_and_excludes_the_self_check_row() -> 
     """"项数不许变少"的锚：声明面被静默摘项时这里先红，而不是等到台账自己给自己发合格证。
 
     Task 3–6 往旅程里加步骤时，这个数必须同步变大 —— 那是一次显式改动，不是一句注释。
+
+    Task 4 把它从 16 抬到 **19**：加的是 R-H11（控制器追加）那三条坏上传
+    `j3b_upload_zero_byte_rejected` / `j3b_upload_overlong_name_rejected` /
+    `j3b_upload_illegal_type_rejected`；j4/j5/j6/j6b 四个名字本来就在计划的声明面里，
+    本轮只是接线，声明面不因它们变大。
     """
-    assert len(jh.DECLARED_CHECKS) == 16, jh.DECLARED_CHECKS
+    assert len(jh.DECLARED_CHECKS) == 19, jh.DECLARED_CHECKS
     assert jh.LEDGER_CHECK_NAME not in jh.DECLARED_CHECKS
     assert len(set(jh.DECLARED_CHECKS)) == len(jh.DECLARED_CHECKS), "声明面有重名"
 
@@ -376,10 +381,12 @@ class _JourneyFakeServer:
 
     PROJECT_ID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
     DOC_ID = "11111111-2222-3333-4444-555555555555"
+    FID = "ffffffff-0000-1111-2222-333333333333"
 
     def __init__(self) -> None:
         self.logins: list[tuple[str, str]] = []
         self.project_name: str | None = None
+        self.registrations: list[dict] = []
 
     @staticmethod
     def _ok(data: object) -> httpx.Response:
@@ -396,7 +403,8 @@ class _JourneyFakeServer:
         if path == "/api/v1/auth/login":
             self.logins.append((str(body.get("username")), str(body.get("password"))))
             username = str(body.get("username"))
-            role = "admin" if username == "admin" else "auditor"
+            role = "reviewer" if username.startswith("hush_rev") else (
+                "admin" if username == "admin" else "auditor")
             return self._ok({
                 "access_token": f"tok-{role}", "token_type": "bearer", "refresh_token": "r",
                 "expires_in": 3600, "mfa_required": False,
@@ -419,9 +427,42 @@ class _JourneyFakeServer:
                 return httpx.Response(404, json={"code": 404, "message": "项目不存在", "data": None})
             return self._ok({"id": self.PROJECT_ID, "name": self.project_name, "audit_type": "financial"})
         if path == "/api/v1/documents/upload":
+            # R-H11 的三种坏上传：理想服务端一律给**可读 400 拒绝信封**（本轮真跑的读数不是这样，
+            # 见 task-4 报告的 F-25/F-26；这里的理想形状是给"修好之后 main() 仍全绿"留的可测面）。
+            form = request.content.decode("utf-8", errors="replace")
+            for marker in ("hush-zero-byte.txt", "HUSH 超长文件名", "hush-bad.exe"):
+                if marker in form:
+                    return httpx.Response(400, json={"code": 400, "message": f"文件不符合要求（{marker}）",
+                                                     "data": None})
             # 真上传是 multipart；这里不重新解析表单，只证明"带 project_id 也收得住"
             return self._ok({"id": self.DOC_ID, "filename": "hush-sample.txt",
                              "file_path": f"uploads/project_{self.PROJECT_ID}/hush-sample.txt"})
+        if path == "/api/v1/analysis/analyze":
+            return self._ok({"issues": [{"issue": f"合成结论 {i}", "severity": "high"} for i in range(3)],
+                             "total_issues": 3, "source": "rule_engine",
+                             "provenance": {"llm_provider": "mock", "used_mock": True, "truncated": False}})
+        if path.startswith("/api/v1/documents/") and path.endswith("/analyze"):
+            return self._ok({"title": "合成文档", "detected_issues": [{"type": "no_bidding", "severity": "重大"}]})
+        if path == "/api/v1/findings":
+            return self._ok({"items": [{"id": self.FID, "project_id": self.PROJECT_ID,
+                                        "module": "bid_review", "kind": "detection", "severity": "high",
+                                        "title": "合成结论", "source": "rule_engine", "llm_provider": "mock",
+                                        "reviewed": False, "reviewed_by": None, "reviewed_at": None,
+                                        "created_by": "user-admin", "created_at": None, "detail": {}}],
+                             "total": 1})
+        if path.startswith("/api/v1/findings/") and path.endswith("/review"):
+            token = (request.headers.get("Authorization") or "").replace("Bearer ", "")
+            role = token.removeprefix("tok-") or "anonymous"
+            if role in {"reviewer", "superadmin"}:
+                return self._ok({"id": self.FID, "reviewed": True, "reviewed_by": f"id-{role}"})
+            return httpx.Response(403, json={"code": "forbidden", "message": f"无权对 data 执行 approve（{role}）",
+                                             "data": None})
+        if path == "/api/v1/auth/register":
+            self.registrations.append(dict(body))
+            return self._ok({"access_token": "tok-reviewer", "token_type": "bearer", "refresh_token": "r",
+                             "expires_in": 3600, "mfa_required": False,
+                             "user": {"id": "user-reviewer", "username": str(body.get("username")),
+                                      "role": "reviewer"}})
         if path.startswith("/api/v1/documents/project/"):
             pid = path.rsplit("/", 1)[-1]
             items = [{"id": self.DOC_ID, "project_id": pid}] if pid == self.PROJECT_ID else []
@@ -509,9 +550,15 @@ def test_main_run_carries_no_password_and_self_checks_its_ledger(
     assert client.removes == 1, client.removes
     # Task 3 起这一趟**真的跑了 J1–J3**：口令因此还多走了一条路 —— login()。
     # 这条前置自证是"not in out"有牙齿的关键：不记 login 的入参，泄漏判据就只看 env→子进程那一段。
-    assert client.server is not None and client.server.logins == [
-        ("admin", sentinel), ("auditor", jh.AUDITOR_DEMO_PASSWORD)
-    ], client.server.logins if client.server else None
+    logins = client.server.logins if client.server else []
+    assert [u for u, _ in logins[:2]] == ["admin", "auditor"], [u for u, _ in logins]
+    assert logins[0][1] == sentinel and logins[1][1] == jh.AUDITOR_DEMO_PASSWORD, [u for u, _ in logins]
+    # 第三个身份是 j6b 现注册的（Task 4）：口令是当场随机生成、只活在本进程内存里，
+    # 所以这里只断"多了一次 hush_rev_* 的登录，且它的口令既不是哨兵也不是演示账号口令"，
+    # 绝不把那个口令抄进任何断言消息（抄进去就等于把凭据写进测试输出）。
+    assert len(logins) == 3 and logins[2][0].startswith("hush_rev_"), [u for u, _ in logins]
+    assert logins[2][1] not in {sentinel, jh.AUDITOR_DEMO_PASSWORD, ""}
+    assert client.server.registrations, "j6b 没注册第二个身份"
     assert sentinel not in out, "口令漏进 stdout 了"
     assert jh.AUDITOR_DEMO_PASSWORD not in out, "演示账号口令（F-3，源码字面量）漏进 stdout 了"
     assert "HUSH_ADMIN_PASSWORD" not in out and "SECRET_KEY" not in out, out
@@ -535,7 +582,8 @@ def test_main_json_output_is_machine_readable_and_secret_free(
     raw = capsys.readouterr().out
     payload = json.loads(raw)
     assert client.spawned_password == sentinel  # 前置自证
-    assert client.server is not None and [u for u, _ in client.server.logins] == ["admin", "auditor"]
+    assert client.server is not None and [u for u, _ in client.server.logins] == [
+        "admin", "auditor", client.server.registrations[-1]["username"]]
     assert payload["exit_code"] == code == jh.EXIT_ALL_PASS
     names = [c["name"] for c in payload["checks"]]
     assert jh.LEDGER_CHECK_NAME in names and "boot_server" in names, names
@@ -545,6 +593,8 @@ def test_main_json_output_is_machine_readable_and_secret_free(
     assert payload["counts"][jh.CHECK_PASS] == len(payload["checks"])
     assert sentinel not in raw and "SENTINEL" not in raw, raw
     assert jh.AUDITOR_DEMO_PASSWORD not in raw, raw
+    if client.server.registrations:
+        assert str(client.server.registrations[-1]["password"]) not in raw, "本轮生成的口令漏进 JSON 报告"
     # detail 也只准有语义，不准有 token（access_token 是凭据，跟口令同一条红线）
     assert "tok-admin" not in raw and "access_token" not in raw, raw
 
@@ -618,9 +668,13 @@ def test_main_expectation_comes_from_the_plan_not_from_the_rows(
 
     （Task 3 偏离申报：原用例点的是 `j1_login_two_roles`，那是骨架时代"声明了但没人产出"的
     现成名字；J1 接线之后它会被真的跑出来，这个形状必须换成一个本轮确实没接线的名字才成立。
-    名字换成 j4 不是放宽断言 —— 判据断的还是"计划过却没产出的那一项必须点名"。）
+    名字换成 j4 不是放宽断言 —— 判据断的还是"计划过却没产出的那一项必须点名"。
+
+    Task 4 把 j4/j5/j6/j6b 都接线了，同一个名字因此不再成立 → 换成 `j7_report_gate_two_states`
+    （Task 5 才接线）。**换名字不是放宽断言**：期望数 5、实发数 4、"没跑到 ['…']"、
+    "期望 4 项不许出现"这四句一条都没动，判的还是同一件事。）
     """
-    never_wired = "j4_mock_provenance_honest"
+    never_wired = "j7_report_gate_two_states"
     planned = jh.planned_names(own_service=True, only=never_wired)
     assert len(planned) == 5, planned              # 声明面加项时这条要显式跟着改，不许静默
     assert never_wired in planned, planned
@@ -632,7 +686,7 @@ def test_main_expectation_comes_from_the_plan_not_from_the_rows(
 
     assert client.spawn_calls, "前置自证：这一轮真的走到了 spawn_server"
     assert client.server is not None and client.server.logins == [], \
-        f"--only {never_wired} 却把已接线的 J1–J3 也跑了：{client.server.logins}"
+        f"--only {never_wired} 却把已接线的 J1–J6b 也跑了：{client.server.logins}"
     assert code == jh.EXIT_FAIL, out
     assert f"没跑到 ['{never_wired}']" in out, out
     assert f"期望 {len(planned)} 项（从输入派生）" in out, out

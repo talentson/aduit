@@ -321,6 +321,7 @@ class _FakeApp:
 
     PID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
     DOC = "11111111-2222-3333-4444-555555555555"
+    FID = "ffffffff-0000-1111-2222-333333333333"
 
     def __init__(self, **shapes: object) -> None:
         self.shapes: dict[str, object] = {
@@ -332,7 +333,9 @@ class _FakeApp:
             "doc_visible_in_bogus_project": False,
             "doc_in_pool": True,
             "pool_project_id": None,          # None = 回我们写进去的那个 pid；"" = F-20 的硬编码空串
-            "me_id_by_token": {"tok-admin": "id-admin", "tok-auditor": "id-auditor"},
+            "me_id_by_token": {"tok-admin": "id-admin", "tok-auditor": "id-auditor",
+                               "tok-reviewer": "id-reviewer", "tok-user": "id-user",
+                               "tok-superadmin": "id-superadmin"},
             # ── 形状注入（I-3）：None = 走上面那些正常形状；给了值就**原样**当信封的 data 回，
             #    用来造"端点回裸列表/标量"这一族。评审探针 P1/P2 的形状就在这里复现。
             "created_data": None,        # POST /projects/
@@ -346,15 +349,65 @@ class _FakeApp:
             "bogus_status": 200,         # 对照组那个不存在的项目回什么：200=看得见/看不见，404/422=拒绝，500=服务端坏了
             "drop_me_role": False,       # /auth/me 整个不回 role 字段（与"回成别人的角色"是两种病）
             "me_role_swap": False,         # /auth/me 把两个身份的角色对调（"读回别人的角色"那一面）
+            # ── Task 4 的注入面（默认 = **理想服务端**：`test_run_journey_emits_each_wired_step_exactly_once`
+            #    要求全部已接线步骤都绿，所以"今天真跑到的坏形状"一律由下面这些开关复现）──
+            "analyze_source": "rule_engine",     # /analysis/analyze 的 source（"llm" = N16 回归的形状）
+            "analyze_provider": "mock",          # provenance.llm_provider
+            "analyze_used_mock": True,           # provenance.used_mock
+            "analyze_no_provenance": False,      # True = 产物里根本没有 provenance 这个 dict
+            "analyze_issues": 3,                 # 这次分析产出几条结论（j5 的"产了却不落库"要看这个数）
+            "doc_analyze_issues": 3,             # documents/{id}/analyze 产出几条 detected_issues
+            "doc_analyze_source": None,          # 实测今天：没有 source/provenance 两键（F-27）；给值就模拟带标签的产物
+            "findings_rows": "default",          # "default"=一条由 id-admin 产出的行；[]=库里没行
+            "review_status": {"admin": 403, "auditor": 403, "user": 403, "reviewer": 200,
+                              "superadmin": 200},
+            "register_role": "reviewer",         # 理想：注册即得可复核角色；实测今天是 "user"（F-5）
+            "upload_reject": "ideal",            # ideal=400 可读信封；measured=本轮实测的坏形状；broken=500 裸 HTML
+            "register_status": 200,                # 422 = 我们送进去的输入被拒（剧本病，不是产品病）
         }
         self.shapes.update(shapes)
         self.requests: list[httpx.Request] = []
         self.logins: list[tuple[str, str]] = []
         self.project_name: str | None = None
         self.upload_form: str = ""
+        self.bad_uploads: list[str] = []
+        self.review_attempts: list[tuple[str, int]] = []
+        self.registrations: list[dict] = []
 
     def _ok(self, data: object) -> httpx.Response:
         return httpx.Response(200, json={"code": 0, "message": "success", "data": data})
+
+    def _bad_upload_label(self, form_text: str) -> str | None:
+        """这次 POST 是不是三种坏上传之一（R-H11）？按 multipart 里的文件名认。"""
+        for label, marker in (("zero_byte", "hush-zero-byte.txt"),
+                              ("illegal_type", "hush-bad.exe"),
+                              ("overlong_name", "HUSH 超长文件名")):
+            if marker in form_text:
+                return label
+        return None
+
+    def _rejection(self, label: str) -> httpx.Response:
+        """坏上传的响应形状：`upload_reject="ideal"` 给理想的可读 400；`"measured"` 给本轮实测到的坏形状。"""
+        mode = str(self.shapes["upload_reject"])
+        if mode == "broken":
+            return httpx.Response(500, text="<html><body>Traceback (most recent call last) …</body></html>",
+                                  headers={"content-type": "text/html"})
+        if mode == "ideal":
+            return httpx.Response(400, json={"code": 400, "message": f"文件不符合要求（{label}）：请重新选择",
+                                             "data": None})
+        if label == "zero_byte":
+            # 实测：0 字节文件被**静默接受**（探针 probe.py）
+            return self._ok({"id": self.DOC, "filename": "hush-zero-byte.txt", "file_size": 0,
+                             "file_path": f"uploads/{self.DOC}_hush-zero-byte.txt"})
+        if label == "overlong_name":
+            # 实测：503 + 原始 OSError + 服务端绝对路径泄漏
+            return httpx.Response(503, json={
+                "code": "service_unavailable",
+                "message": "文档解析失败（save_upload）：[Errno 22] Invalid argument: "
+                           "'D:\\\\工作\\\\audit\\\\.superpowers\\\\tmp\\\\x\\\\uploads\\\\a_HUSH 超长名.txt'",
+                "data": {"service": "document_parse", "label": "save_upload"}})
+        return httpx.Response(400, json={"code": 400, "message": "不支持的文件类型: .exe (允许: .pdf, .txt)",
+                                         "data": None})
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -370,7 +423,12 @@ class _FakeApp:
             if status != 200:
                 return httpx.Response(status, json={"code": status, "message": "用户名或密码错误", "data": None})
             username = str(body.get("username"))
-            role = "admin" if username == "admin" else "auditor"
+            if username.startswith("hush_rev"):
+                # 新注册账号登录后的角色 = register 当时给的那个（不这样，register 说 user、
+                # login 说 reviewer，j6b 的两条手臂就互相矛盾，判据在验假东西）
+                role = str(self.shapes["register_role"]) or "user"
+            else:
+                role = "admin" if username == "admin" else "auditor"
             ids = self.shapes["me_id_by_token"]
             return self._ok({"access_token": f"tok-{role}", "token_type": "bearer", "refresh_token": "r",
                              "expires_in": 3600, "mfa_required": False,
@@ -403,6 +461,10 @@ class _FakeApp:
             return self._ok({"id": self.PID, "name": name, "audit_type": "financial"})
         if (path, method) == ("/api/v1/documents/upload", "POST"):
             self.upload_form = request.content.decode("utf-8", errors="replace")
+            bad = self._bad_upload_label(self.upload_form)
+            if bad is not None:
+                self.bad_uploads.append(bad)
+                return self._rejection(bad)
             status = int(str(self.shapes["upload_status"]))
             if status != 200:
                 return httpx.Response(status, json={"code": status, "message": "不支持的文件类型", "data": None})
@@ -430,6 +492,58 @@ class _FakeApp:
             pool_pid = self.PID if self.shapes["pool_project_id"] is None else str(self.shapes["pool_project_id"])
             return self._ok({"items": [{"id": self.DOC, "filename": "hush-sample.txt", "project_id": pool_pid}],
                              "total": 1, "page": 1, "page_size": 100})
+        # ── Task 4 的四个新面：分析（两条端点）、结论查询、复核、注册 ──
+        if (path, method) == ("/api/v1/analysis/analyze", "POST"):
+            issues = [{"issue": f"HUSH 结论 {i}", "severity": "high", "source": "rule_engine"}
+                      for i in range(int(str(self.shapes["analyze_issues"])))]
+            data: dict[str, object] = {"issues": issues, "total_issues": len(issues),
+                                       "source": str(self.shapes["analyze_source"]),
+                                       "summary": "HUSH 合成分析", "risk_level": "high"}
+            if not self.shapes["analyze_no_provenance"]:
+                data["provenance"] = {"llm_provider": str(self.shapes["analyze_provider"]),
+                                      "used_mock": bool(self.shapes["analyze_used_mock"]),
+                                      "truncated": False}
+            return self._ok(data)
+        if path.startswith("/api/v1/documents/") and path.endswith("/analyze") and method == "POST":
+            doc_issues = [{"type": f"rule_{i}", "severity": "重大"}
+                          for i in range(int(str(self.shapes["doc_analyze_issues"])))]
+            payload: dict[str, object] = {"title": "HUSH 合成文档", "detected_issues": doc_issues,
+                                          "key_facts": [], "headings": []}
+            if self.shapes["doc_analyze_source"] is not None:
+                payload["source"] = str(self.shapes["doc_analyze_source"])
+                payload["provenance"] = {"llm_provider": str(self.shapes["analyze_provider"]),
+                                         "used_mock": bool(self.shapes["analyze_used_mock"])}
+            return self._ok(payload)
+        if (path, method) == ("/api/v1/findings", "GET"):
+            rows = self.shapes["findings_rows"]
+            items = ([{"id": self.FID, "project_id": self.PID, "module": "bid_review", "kind": "detection",
+                       "title": "连号发票疑似重复报销", "severity": "high", "source": "rule_engine",
+                       "llm_provider": "mock", "reviewed": False, "reviewed_by": None, "reviewed_at": None,
+                       "created_by": "id-admin", "created_at": "2026-10-22T00:00:00", "detail": {}}]
+                     if rows == "default" else list(rows))
+            return self._ok({"items": items, "total": len(items)})
+        if path.startswith("/api/v1/findings/") and path.endswith("/review") and method == "POST":
+            token = (request.headers.get("Authorization") or "").replace("Bearer ", "")
+            role = token.removeprefix("tok-") or "anonymous"
+            status = int(str(self.shapes["review_status"].get(role, 403)))  # type: ignore[union-attr]
+            self.review_attempts.append((role, status))
+            if status in (200, 201):
+                return self._ok({"id": self.FID, "reviewed": True, "reviewed_by": f"id-{role}",
+                                 "reviewed_at": "2026-10-22T00:00:00", "created_by": "id-admin"})
+            return httpx.Response(status, json={"code": "forbidden", "message": f"无权对 data 执行 approve（{role}）",
+                                                 "data": None})
+        if (path, method) == ("/api/v1/auth/register", "POST"):
+            if int(str(self.shapes["register_status"])) != 200:
+                return httpx.Response(int(str(self.shapes["register_status"])),
+                                      json={"code": 422, "message": "请求参数验证失败",
+                                            "data": [{"field": "body.email", "message": "虚拟服务端拒了"}]})
+            role = str(self.shapes["register_role"])
+            self.registrations.append(json.loads(request.content))
+            return self._ok({"access_token": f"tok-{role}", "token_type": "bearer", "refresh_token": "r",
+                             "expires_in": 3600, "mfa_required": False,
+                             "user": {"id": f"id-{role}", "username": "hush_rev_x", "role": role}})
+        if (path, method) == ("/api/v1/audit-events/verify", "POST"):
+            return self._ok({"ok": True, "broken_at": None, "total": 7, "empty": False, "reason": None})
         return httpx.Response(404, json={"code": 404, "message": f"虚拟服务不认识 {path}", "data": None})
 
     def urls(self) -> list[str]:
@@ -889,7 +1003,15 @@ def test_hush_scripts_only_cite_own_or_migrated_finding_ids() -> None:
     # `20+` 是 R-H10 给"本轮临时占位"的迁移段。Task 4 及之后每个任务把自己的预登记号
     # （Task 4 = F-5/F-6，见 `plan:1145/1153/1196`）加进来 —— 加错了就是占别人的号，
     # 而这条判据正是为了那种时刻还在才存在的。
-    allowed = set(range(1, 5)) | set(range(20, 100))
+    #
+    # Task 4 动过这里（控制器指令点名"报告里说一句话"）：把 `1..4` 放宽到 **`1..6`**，
+    # 只加计划预登记给 Task 4 的两个号 —— `F-5`（真人拿不到第二个可复核身份 / N51c）与
+    # `F-6`（真人路径产出的结论不落 audit_findings）。`F-7` 仍归 Task 5、`F-8` 仍归 Task 6，
+    # 一个都没多占。Task 4 本轮另外三条新发现（F-25 0 字节上传被静默接受、F-26 超长文件名回
+    # 503 且泄漏绝对路径、F-27 documents/analyze 没有任何来源标注）走 **20 段**，本来就在允许面里。
+    # 注意 `plan:1328/1335` 也把 F-6 写给了 Task 5 —— 那是计划自己的号段重叠，不是本轮抢号，
+    # 已写进 task-4 报告的"号段归属冲突"一节交控制器裁决。
+    allowed = set(range(1, 7)) | set(range(20, 100))
     strays: dict[str, list[str]] = {}
     for rel in ("scripts/run_human_journey.py", "scripts/hush_client.py", "scripts/hush_server.py"):
         text = (REPO / rel).read_text(encoding="utf-8")
@@ -910,12 +1032,30 @@ def _seed_runtime(kind: str | None) -> None:
         jh._RUNTIME["project_id"] = _FakeApp.PID
 
 
+_STEP_FUNCS = {
+    "j4_mock_provenance_honest": "j4_mock_provenance_honest",
+    "j5_findings_persisted": "j5_findings_persisted",
+    "j6_self_approval_rejected": "j6_self_approval_rejected",
+    "j6b_second_approver_available": "j6b_second_approver_available",
+    "j3b_upload_zero_byte_rejected": "j3b_upload_zero_byte_rejected",
+    "j3b_upload_overlong_name_rejected": "j3b_upload_overlong_name_rejected",
+    "j3b_upload_illegal_type_rejected": "j3b_upload_illegal_type_rejected",
+}
+
+
 def _run_step(name: str, app: _FakeApp):
-    """按名字跑那一步的真码（同一个入口、同一套异常出口），返回那一行 Check。"""
+    """按名字跑那一步的真码（同一个入口、同一套异常出口），返回那一行 Check。
+
+    Task 4 起这张表从 `JOURNEY_STEPS` 现取名字：表里没有的一律当 j3（老三条用例的形状不变），
+    于是往剧本里加一步而忘了在这里登记，会得到一行 j3 的 Check、`row.name == row_name` 那句就红。
+    """
     if name == "j1_login_two_roles":
         return jh.j1_login_two_roles(_client(app), ("admin", SENTINEL_PW, "auditor", AUDITOR_PW))
     if name == "j2_project_write_then_read":
         return jh.j2_project_write_then_read(_client(app))
+    if name in _STEP_FUNCS:
+        assert name in {n for n, _f in jh.JOURNEY_STEPS}, (name, jh.JOURNEY_STEPS)
+        return getattr(jh, _STEP_FUNCS[name])(_client(app))
     return jh.j3_upload_and_attach(_client(app))
 
 
@@ -1351,3 +1491,497 @@ def test_f2_scrub_secrets_helper_dedupes_and_survives_a_missing_handle() -> None
     assert jh._boot_scrub_secrets("pw", handle) == ("pw", "KEY")
     same = _synthetic_handle(Path("x"), secrets=("pw", "pw"), proc=_DeadProc())
     assert jh._boot_scrub_secrets("pw", same) == ("pw",), "重复秘密会虚报脱敏命中数"
+
+
+# ───────── Task 4 剧本判据：J4 溯源 / J5 落库 / J6 复核门禁 / J6b 第二个身份 ─────────
+
+
+class _Resp:
+    """计划 Task 4 Step 1 原文的那个最小响应对象（只给 `j6b` 判定要读的三件）。"""
+
+    def __init__(self, status_code: int, payload: dict) -> None:
+        self.status_code, self.payload, self.text = status_code, payload, str(payload)
+
+
+class _FakeClient:
+    """不起服务也能验 j6b 的判定：注册→role=user→复核被 403 拒。
+
+    这一条是**判定表**的判据（给定响应形状 → 该判什么），不是解析层的：解析层由下面
+    `_FakeApp` 那一组（真 `JourneyClient` + MockTransport）负责。两条都在，缺一个方向就没人守
+    （复审 M-1 的口径：只有桩的那条，客户端解信封解错了它不红）。
+    """
+
+    base_url = "http://fake"
+
+    def post(self, path, *, token=None, json_body=None):
+        if path.endswith("/auth/register"):
+            return _Resp(200, {"code": 0, "data": {"user": {"role": "user"}}})
+        return _Resp(403, {"code": 403, "message": "无权执行 approve"})
+
+    def login(self, username, password):
+        return "fake-token"
+
+    def unwrap(self, resp):
+        return resp.payload["data"]
+
+
+def test_f5_second_approver_path_is_reported_missing() -> None:
+    """F-5（N51c 的常驻回归）：真人拿不到"第二个可复核身份"，j6b 必须判 FAIL 并点名根因。
+
+    根因链（本轮复核过源码，全部 MEASURED 读代码 + 真跑取证）：
+      `POST /findings/{id}/review` 由 `require_action(Resource.DATA, Action.APPROVE)` 守着
+      （app/api/findings.py:152-159），授予集合是 {reviewer, admin, superadmin}
+      （app/core/permissions.py:112），而 `/auth/register` 固定建 `role="user"`
+      （app/api/auth.py:167-174），`app/api/admin.py` 的 11 条端点里没有角色管理
+      （grep MEASURED：api-keys/webhooks/notifications/tenants/platform-stats 五族）——
+      于是"由另一个人复核"这条法定动作在真人层面做不到。
+    真跑侧的补充证据（探针 probe2）：注册来的 role=user 与 bootstrap 的 auditor 去打 review，
+    两条都是 HTTP 403「无权对 data 执行 approve」。
+    """
+    jh._RUNTIME["finding_id"] = "f" * 8 + "-0000-0000-0000-000000000000"
+    check = jh.j6b_second_approver_available(_FakeClient())  # type: ignore[arg-type]
+    assert check.status == "FAIL", check.detail
+    assert "reviewer" in check.detail and "注册" in check.detail, check.detail
+
+
+# ─────────── Task 4 剧本判据：J4 溯源 / J5 落库 / J6 门禁 / J6b 第二个身份 ───────────
+
+
+def _seed_full_run() -> None:
+    """把 j4/j5/j6/j6b 需要的前置一次注满（token + 项目 + 文档 + 两个身份的 user id）。"""
+    _seed_project()
+    jh._RUNTIME["document_id"] = _FakeApp.DOC
+    jh._RUNTIME["admin_user_id"] = "id-admin"
+    jh._RUNTIME["auditor_user_id"] = "id-auditor"
+
+
+# ── J4 ──
+
+
+def test_j4_passes_when_mock_output_is_labelled_as_such() -> None:
+    """J4 的绿形状（探针实测今天就是这样）：source=rule_engine + provenance{mock, used_mock=true}。"""
+    _seed_full_run()
+    app = _FakeApp()
+    row = jh.j4_mock_provenance_honest(_client(app))
+    blob = _blob(row)
+    assert row.status == jh.CHECK_PASS, blob
+    assert "rule_engine" in blob and "mock" in blob, blob
+    assert jh._RUNTIME.get("produced_conclusions") == 6, jh._RUNTIME   # 3（analysis）+ 3（documents）
+    assert any(u.startswith("POST") and "/api/v1/analysis/analyze" in u for u in app.urls()), app.urls()
+
+
+def test_j4_fails_when_mock_output_claims_llm_source() -> None:
+    """N16 的回归形状：服务是 mock 起的、产物却报 source=llm → 这一行必须 FAIL 并点名 N16。"""
+    _seed_full_run()
+    row = jh.j4_mock_provenance_honest(_client(_FakeApp(analyze_source="llm")))
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, blob
+    assert "N16" in blob and "source='llm'" in blob, blob
+
+
+def test_j4_fails_when_the_llm_endpoint_has_no_provenance_object() -> None:
+    """LLM 端点的产物里没有 provenance 这个 dict → FAIL（真人无从知道结论是谁写的）。"""
+    _seed_full_run()
+    row = jh.j4_mock_provenance_honest(_client(_FakeApp(analyze_no_provenance=True)))
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, blob
+    assert "provenance" in blob, blob
+
+
+def test_j4_fails_when_the_rule_endpoint_borrows_an_llm_label() -> None:
+    """documents/{id}/analyze（纯规则解析）把 source 标成 llm/hybrid = 假溯源 → FAIL。"""
+    _seed_full_run()
+    row = jh.j4_mock_provenance_honest(_client(_FakeApp(doc_analyze_source="hybrid")))
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, blob
+    assert "假溯源" in blob, blob
+
+
+def test_j4_passes_yet_still_names_the_missing_label_as_f27() -> None:
+    """F-27 的形状不许被读成 N16 回归：那个端点**根本没有**来源标注 → PASS，但要点名 F-27。
+
+    这是本项目那条反方向红线的具体化：把"我没有 source 字段"写成"产品伪造了模型来源"
+    就是编造一条没发生过的缺陷（Task 3 WI-1 的同族病）。
+    """
+    _seed_full_run()
+    row = jh.j4_mock_provenance_honest(_client(_FakeApp()))
+    blob = _blob(row)
+    assert row.status == jh.CHECK_PASS, blob
+    assert "F-27" in blob and "没有 source/provenance" in blob.replace("没有 provenance", "X"), blob
+
+
+def test_j4_is_blocked_without_an_uploaded_document() -> None:
+    """j3 没产出 document_id → BLOCKED 且一个请求都不发（不许凭空造一个 id 去打端点）。"""
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    app = _FakeApp()
+    row = jh.j4_mock_provenance_honest(_client(app))
+    assert row.status == jh.CHECK_BLOCKED and "j3" in row.detail, _blob(row)
+    assert app.requests == [], app.urls()
+
+
+# ── J5 / F-6 ──
+
+
+def test_j5_passes_and_hands_the_finding_id_downstream() -> None:
+    """落库有行 → PASS，并把 id/产出者/严重度交给 j6/j6b（Task 5 的 j7 也吃这个键）。"""
+    _seed_full_run()
+    row = jh.j5_findings_persisted(_client(_FakeApp()))
+    assert row.status == jh.CHECK_PASS, _blob(row)
+    assert jh._RUNTIME.get("finding_id") == _FakeApp.FID, jh._RUNTIME
+    assert jh._RUNTIME.get("finding_created_by") == "id-admin", jh._RUNTIME
+
+
+def test_f6_produced_conclusions_that_never_landed_are_a_named_fail() -> None:
+    """F-6（真人路径的结论不落库）：j4 明明产出 6 条，按项目查却读到 0 行 → FAIL 并点名根因。"""
+    _seed_full_run()
+    app = _FakeApp(findings_rows=[])
+    c = _client(app)
+    assert jh.j4_mock_provenance_honest(c).status == jh.CHECK_PASS   # 先让 j4 真的产出结论
+    row = jh.j5_findings_persisted(c)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, blob
+    assert "F-6" in blob and "bid_review" in blob, blob
+    assert "0 行" in blob, blob
+    assert "produced" in blob or "条结论" in blob, blob
+
+
+def test_f6_without_any_produced_conclusion_is_blocked_not_invented() -> None:
+    """一次结论都没产出来时**不许**判 FAIL："产了结论却不落库"这句话需要"产了"那一半的证据。"""
+    _seed_full_run()
+    app = _FakeApp(findings_rows=[], analyze_issues=0, doc_analyze_issues=0)
+    c = _client(app)
+    jh.j4_mock_provenance_honest(c)                                  # produced=0 由这一步如实登记
+    row = jh.j5_findings_persisted(c)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_BLOCKED, blob
+    assert "没被试过" in blob, blob
+    assert "F-6" not in blob, blob        # 没发生过的缺陷不许被印成发现
+
+
+def test_j5_without_project_is_blocked() -> None:
+    app = _FakeApp()
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    row = jh.j5_findings_persisted(_client(app))
+    assert row.status == jh.CHECK_BLOCKED and "j2" in row.detail, _blob(row)
+    assert app.requests == [], app.urls()
+
+
+# ── J6 ──
+
+
+def test_j6_self_approval_is_refused_by_the_product_itself() -> None:
+    """J6 的绿形状（探针实测）：产出者本人去打 review，产品自己回 403。"""
+    _seed_full_run()
+    app = _FakeApp()
+    c = _client(app)
+    assert jh.j5_findings_persisted(c).status == jh.CHECK_PASS       # finding_id 由链路交下来
+    row = jh.j6_self_approval_rejected(c)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_PASS, blob
+    assert "403" in blob and "seeding" not in blob, blob     # 有产品行时不许出现 seeding 字样
+    assert app.review_attempts == [("admin", 403)], app.review_attempts
+
+
+def test_j6_self_approval_being_accepted_is_a_gate_failure() -> None:
+    """如果产品**接受**了自评，那一行必须 FAIL 并点名"门禁失效"（这条 FAIL 才是 J6 的意义）。"""
+    _seed_full_run()
+    c = _client(_FakeApp(review_status={"admin": 200}))
+    assert jh.j5_findings_persisted(c).status == jh.CHECK_PASS
+    row = jh.j6_self_approval_rejected(c)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, blob
+    assert "门禁失效" in blob, blob
+
+
+@pytest.mark.parametrize("status", [401, 404, 422], ids=("401 身份没通过", "404 对象不存在", "422 请求体不成形"))
+def test_j6_a_non_verdict_response_is_blocked_neither_green_nor_defect(status: int) -> None:
+    """401/404/422 都说明"自批被拒"这一问没被回答 → BLOCKED。记 PASS 或 FAIL 都是说谎。"""
+    _seed_full_run()
+    c = _client(_FakeApp(review_status={"admin": status}))
+    assert jh.j5_findings_persisted(c).status == jh.CHECK_PASS, "前置：j5 没把 finding_id 交下来"
+    row = jh.j6_self_approval_rejected(c)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_BLOCKED, blob
+    assert str(status) in blob, blob
+
+
+def test_j6_a_500_on_the_review_endpoint_is_a_product_fail() -> None:
+    """复核端点回 5xx = 产品答不成形 → FAIL（不是"环境不行"，与 I-4 的超时同口径）。"""
+    _seed_full_run()
+    c = _client(_FakeApp(review_status={"admin": 500}))
+    assert jh.j5_findings_persisted(c).status == jh.CHECK_PASS
+    row = jh.j6_self_approval_rejected(c)
+    assert row.status == jh.CHECK_FAIL, _blob(row)
+
+
+def test_j6_says_so_when_the_row_was_authored_by_someone_else() -> None:
+    """"自批"这句话要求 created_by 就是当前身份。拿别人产出的行去试 → BLOCKED 并说清为什么。"""
+    _seed_full_run()
+    rows = [{"id": _FakeApp.FID, "project_id": _FakeApp.PID, "created_by": "id-someone-else",
+             "severity": "high", "module": "bid_review", "kind": "detection", "title": "t",
+             "reviewed": False, "reviewed_by": None, "reviewed_at": None, "source": "rule_engine",
+             "llm_provider": "mock", "created_at": None, "detail": {}}]
+    c = _client(_FakeApp(findings_rows=rows))
+    assert jh.j5_findings_persisted(c).status == jh.CHECK_PASS       # 把"别人产出的那条行"交下来
+    row = jh.j6_self_approval_rejected(c)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_BLOCKED, blob
+    assert "id-someone-else" in blob, blob
+
+
+# ── seeding：Rule 5 的"署名的写动作" ──
+
+
+def _scratch_with_findings_table(tmp_path: Path) -> Path:
+    """造一个**副本库形状**的 sqlite 文件（列按 `app/infrastructure/audit_models.py:57-105` 实测的 14 列）。
+
+    hermetic：文件在本用例自己的 tmp_path 里，与 `data/audit.db` 无关；seeding 的落点栅栏
+    也正是按这一点判的（下面那条用例把它换成原件路径，它就必须拦）。
+    """
+    import sqlite3 as _sqlite3
+
+    db = tmp_path / "hush-audit.db"
+    con = _sqlite3.connect(db)
+    with con:
+        con.execute(
+            "create table audit_findings (id varchar(36) primary key, project_id varchar(36) not null,"
+            " module varchar(40) not null, kind varchar(40), title varchar(300) not null,"
+            " severity varchar(10), detail_json text, source varchar(20), llm_provider varchar(20),"
+            " reviewed boolean, created_by varchar(36), created_at datetime,"
+            " reviewed_by varchar(36), reviewed_at datetime)"
+        )
+    con.close()
+    return db
+
+
+def test_seeding_a_selfauthored_row_is_declared_in_the_ledger_line(tmp_path: Path) -> None:
+    """F-6 让 j6 没有可复核的对象 → 只能显式 seeding，而那一行必须**署名**是 seeding（Rule 5）。"""
+    _seed_full_run()
+    jh._RUNTIME["db"] = _scratch_with_findings_table(tmp_path)
+    row = jh.j6_self_approval_rejected(_client(_FakeApp(findings_rows=[])))
+    blob = _blob(row)
+    assert row.status == jh.CHECK_PASS, blob
+    assert "seeding" in blob and "副本库" in blob, blob
+    assert "hush_seed" in blob or "created_by=admin" in blob, blob
+    assert jh._RUNTIME.get("finding_id"), jh._RUNTIME     # 种子行交给了下游（j6b 吃的就是它）
+
+
+def test_seeding_refuses_the_original_develop_db(tmp_path: Path) -> None:
+    """栅栏的牙：目标 = 原件库时必须拦下，j6 记 BLOCKED 而不是把它写成产品缺陷。"""
+    _seed_full_run()
+    jh._RUNTIME["db"] = str(hs.DEV_DB)                    # 真·原件路径（本用例**不会**写它）
+    row = jh.j6_self_approval_rejected(_client(_FakeApp(findings_rows=[])))
+    blob = _blob(row)
+    assert row.status == jh.CHECK_BLOCKED, blob
+    assert "拦下" in blob, blob
+
+
+def test_seeding_refuses_a_data_dir_target(tmp_path: Path) -> None:
+    """同一道栅栏的另一面：任何落在 `data/` 里的目标都拒（与 make_scratch_db 的 M-4 同口径）。"""
+    _seed_full_run()
+    inside = Path(hs.DEV_DB).parent / "not-a-copy.db"
+    inside.write_bytes(b"")                               # 只造一个空文件，seeding 必须先拒再写
+    try:
+        jh._RUNTIME["db"] = str(inside)
+        row = jh.j6_self_approval_rejected(_client(_FakeApp(findings_rows=[])))
+        assert row.status == jh.CHECK_BLOCKED, _blob(row)
+        assert inside.read_bytes() == b"", "栅栏没拦住，真的往 data/ 里写了"
+    finally:
+        inside.unlink(missing_ok=True)
+
+
+def test_seed_reviewed_finding_marks_the_copy_and_reports_the_note(tmp_path: Path) -> None:
+    """`seed_reviewed_finding`（Task 5 的 j7 消费）：改的是副本库，并且顺手验到 R21 那两列。"""
+    db = _scratch_with_findings_table(tmp_path)
+    jh._RUNTIME["db"] = db
+    fid, note = jh.seed_selfauthored_finding(db, project_id="p-1", created_by="u-1")
+    assert "seeding" in note and "非产品产出" in note, note
+    statement = jh.seed_reviewed_finding(db, fid)
+    assert "seeding 1 条已复核结论" in statement and "hush-seed" in statement, statement
+    import sqlite3 as _sqlite3
+
+    con = _sqlite3.connect(db)
+    try:
+        got = con.execute("select reviewed, reviewed_by, reviewed_at from audit_findings where id=?",
+                          (fid,)).fetchone()
+    finally:
+        con.close()
+    assert got[0] == 1 and got[1] == "hush-seed" and got[2], got
+
+
+def test_seed_reviewed_finding_without_any_target_is_a_loud_refusal(tmp_path: Path) -> None:
+    """没有 finding_id 时不许"更新 0 行"当作成功（rowcount=0 就是库里的行不见了）。"""
+    db = _scratch_with_findings_table(tmp_path)
+    jh._RUNTIME["db"] = db
+    with pytest.raises(jh.SeedRefusalError):
+        jh.seed_reviewed_finding(db, "00000000-0000-0000-0000-000000000000")
+
+
+# ── J6b / F-5 ──
+
+
+def test_f5_second_approver_via_real_client_is_a_named_fail() -> None:
+    """F-5（N51c）用**真客户端**再取一次证据：注册只给 role=user，复核 403，auditor 也 403。
+
+    与上面那条 `_FakeClient` 的判据分工不同：这条走的是 `JourneyClient.post/login/unwrap` 的真解析，
+    所以"客户端解错了信封"那一类病在这里也会红（复审 M-1 的口径：只有桩的那条守不住解析面）。
+    """
+    _seed_full_run()
+    jh._RUNTIME["auditor_token"] = "tok-auditor"
+    app = _FakeApp(register_role="user")
+    c = _client(app)
+    assert jh.j5_findings_persisted(c).status == jh.CHECK_PASS, "前置：j5 没把 finding_id 交下来"
+    row = jh.j6b_second_approver_available(c)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, blob
+    assert "reviewer" in blob and "注册" in blob, blob
+    assert "F-5" in blob and "N51c" in blob, blob
+    assert "auditor" in blob, blob                     # 库里已有的第二个真人也被拒，这条才算说完
+    assert [r for r, _s in app.review_attempts] == ["auditor", "user"], app.review_attempts
+
+
+def test_j6b_passes_when_registration_actually_grants_a_reviewer() -> None:
+    """"修好之后能变绿"的形状：注册即得 reviewer 且 reviewer 的复核被接受 → PASS。"""
+    _seed_full_run()
+    app = _FakeApp()                                    # 默认 register_role=reviewer / reviewer→200
+    c = _client(app)
+    assert jh.j5_findings_persisted(c).status == jh.CHECK_PASS
+    row = jh.j6b_second_approver_available(c)
+    assert row.status == jh.CHECK_PASS, _blob(row)
+    assert "reviewer" in row.detail, row.detail
+
+
+def test_j6b_a_rejected_registration_is_blocked_and_blames_the_script_not_the_product() -> None:
+    """注册被 422 拒 = 我们送进去的输入不成形（探针实测 `@audit.local` 正是这种形状）。
+
+    把它写成 F-5"产品缺授予路径"就是一条**没发生过的**产品缺陷 —— 这一条判据就是为了拦住那种李鬼。
+    """
+    _seed_full_run()
+    c = _client(_FakeApp(register_status=422))
+    assert jh.j5_findings_persisted(c).status == jh.CHECK_PASS
+    row = jh.j6b_second_approver_available(c)
+    blob = _blob(row)
+    assert row.status == jh.CHECK_BLOCKED, blob
+    assert "剧本送进去的输入被拒" in blob, blob
+    assert "F-5" not in blob, blob
+
+
+def test_j6b_never_echoes_the_password_it_generated(tmp_path: Path) -> None:
+    """Rule 6 的牙：第二个账号的口令只在内存里，绝不进台账/JSON/`_RUNTIME` 的对外面。"""
+    _seed_full_run()
+    app = _FakeApp(register_role="user")
+    c = _client(app)
+    assert jh.j5_findings_persisted(c).status == jh.CHECK_PASS
+    row = jh.j6b_second_approver_available(c)
+    sent = app.registrations[0]["password"]
+    assert sent, app.registrations
+    blob = _blob(row) + json.dumps({k: str(v) for k, v in jh._RUNTIME.items()}, ensure_ascii=False)
+    assert sent not in blob, "口令泄漏进了台账或运行时字典的对外文本"
+    assert app.registrations[0]["username"] in blob, blob     # 用户名可以说话，口令不行
+
+
+# ── R-H11：J3 右半句，三种坏上传各一行 ──
+
+
+@pytest.mark.parametrize(
+    ("fn", "mode", "expect", "needle"),
+    (
+        ("j3b_upload_zero_byte_rejected", "measured", jh.CHECK_FAIL, "F-25"),
+        ("j3b_upload_zero_byte_rejected", "ideal", jh.CHECK_PASS, "被可读拒绝"),
+        ("j3b_upload_overlong_name_rejected", "measured", jh.CHECK_FAIL, "F-26"),
+        ("j3b_upload_overlong_name_rejected", "ideal", jh.CHECK_PASS, "被可读拒绝"),
+        ("j3b_upload_illegal_type_rejected", "measured", jh.CHECK_PASS, "被可读拒绝"),
+        ("j3b_upload_illegal_type_rejected", "ideal", jh.CHECK_PASS, "被可读拒绝"),
+    ),
+    ids=("0字节今天被静默接受", "0字节修好后", "超长名今天回503", "超长名修好后",
+         "非法类型今天就是可读拒绝", "非法类型理想形状"),
+)
+def test_r_h11_bad_upload_rows_read_the_envelope(fn: str, mode: str, expect: str, needle: str) -> None:
+    """R-H11（spec §5 的 J3 右半句）：三种坏上传各自的判定，含"修好之后必须能变绿"。
+
+    `measured` 那一支复现的是本轮探针**实测**的响应形状（200 接受 / 503 + OSError + 绝对路径 / 400 可读），
+    `ideal` 那一支是给"产品修完之后"留的可测形状 —— 没有它，这三行会退化成"永远红"的门禁，
+    而永远红的门禁与永远绿的门禁一样没有价值（Task 3 WI-4 的教训）。
+    """
+    _seed_full_run()
+    app = _FakeApp(upload_reject=mode)
+    row = getattr(jh, fn)(_client(app))
+    blob = _blob(row)
+    assert row.status == expect, blob
+    assert needle in blob, blob
+
+
+def test_r_h11_rows_do_not_call_a_broken_server_a_readable_rejection() -> None:
+    """服务端回 500 + 裸 HTML 时，三行**全部** FAIL 并点名响应，而不是"读不出证据也算拒"。"""
+    _seed_full_run()
+    for fn in ("j3b_upload_zero_byte_rejected", "j3b_upload_overlong_name_rejected",
+               "j3b_upload_illegal_type_rejected"):
+        row = getattr(jh, fn)(_client(_FakeApp(upload_reject="broken")))
+        blob = _blob(row)
+        assert row.status == jh.CHECK_FAIL, (fn, blob)
+        assert "500" in blob or "JSON" in blob, (fn, blob)
+
+
+def test_r_h11_overlong_name_fail_names_the_status_and_the_leak() -> None:
+    """F-26 那一行要说清两件事：状态码是 5xx 那一类、响应里回显了绝对路径/原始 OSError。"""
+    _seed_full_run()
+    row = jh.j3b_upload_overlong_name_rejected(_client(_FakeApp(upload_reject="measured")))
+    blob = _blob(row)
+    assert row.status == jh.CHECK_FAIL, blob
+    assert "503" in blob, blob
+    assert "[Errno 22]" in blob, blob
+
+
+@pytest.mark.parametrize("fn", ("j3b_upload_zero_byte_rejected", "j3b_upload_overlong_name_rejected",
+                               "j3b_upload_illegal_type_rejected"))
+def test_r_h11_rows_are_blocked_without_a_project(fn: str) -> None:
+    """缺前置就 BLOCKED 且不发请求（不许拿一个空 project_id 去打上传端点）。"""
+    jh._RUNTIME["admin_token"] = "tok-admin"
+    app = _FakeApp()
+    row = getattr(jh, fn)(_client(app))
+    assert row.status == jh.CHECK_BLOCKED and "j2" in row.detail, _blob(row)
+    assert app.requests == [], app.urls()
+
+
+def test_the_three_bad_upload_rows_are_actually_three_separate_steps() -> None:
+    """R-H11 要求"各一行判据"：三个名字都必须在声明面、期望集与产出集里，且各自发了一次上传。"""
+    wired = jh.planned_steps("")
+    for name in ("j3b_upload_zero_byte_rejected", "j3b_upload_overlong_name_rejected",
+                 "j3b_upload_illegal_type_rejected"):
+        assert name in wired, wired
+        assert name in jh.DECLARED_CHECKS, jh.DECLARED_CHECKS
+    app = _FakeApp()
+    jh._RUNTIME["admin_password"] = SENTINEL_PW
+    jh._RUNTIME["admin_user_id"] = "id-admin"
+    rows = jh.run_journey(_client(app))
+    names = [r.name for r in rows]
+    assert names == list(wired), names
+    assert len(app.bad_uploads) == 3, app.bad_uploads
+
+
+@pytest.mark.parametrize(
+    ("name", "boom", "want"),
+    (
+        ("j4_mock_provenance_honest", _READ_TIMEOUT, jh.CHECK_FAIL),
+        ("j4_mock_provenance_honest", _CONNECT_REFUSED, jh.CHECK_BLOCKED),
+        ("j5_findings_persisted", _READ_TIMEOUT, jh.CHECK_FAIL),
+        ("j5_findings_persisted", _CONNECT_REFUSED, jh.CHECK_BLOCKED),
+        ("j6_self_approval_rejected", _READ_TIMEOUT, jh.CHECK_FAIL),
+        ("j6b_second_approver_available", _CONNECT_REFUSED, jh.CHECK_BLOCKED),
+        ("j3b_upload_illegal_type_rejected", _READ_TIMEOUT, jh.CHECK_FAIL),
+        ("j3b_upload_zero_byte_rejected", _CONNECT_REFUSED, jh.CHECK_BLOCKED),
+    ),
+    ids=("j4 超时", "j4 连不上", "j5 超时", "j5 连不上", "j6 超时", "j6b 连不上", "j3b 超时", "j3b 连不上"),
+)
+def test_the_new_rows_keep_the_i4_verdict_table(name: str, boom: Exception, want: str) -> None:
+    """I-4 的口径延伸到本轮新行：超时=FAIL（点名端点与已耗时）、连不上=BLOCKED，与调用次序无关。"""
+    _seed_full_run()
+    c = _client(_FakeApp())
+    jh.j5_findings_persisted(c)                        # 给 j6/j6b 一个对象（故障注入在下一个 app 上）
+    row = _run_step(name, _FakeApp(boom=boom))
+    blob = _blob(row)
+    assert row.status == want, (name, blob)
+    assert ("超时" in blob) == (want == jh.CHECK_FAIL), (name, blob)
+    if want == jh.CHECK_FAIL:
+        assert "已耗时" in blob, blob                  # spec §7：FAIL 还要点名已耗时
+    assert SENTINEL_PW not in blob, blob
