@@ -339,6 +339,7 @@ class _FakeApp:
             # 评审探针 P6 量的就是"同一个故障在第 1 次与第 2 次调用上拿到两种判词"，
             # 所以这里必须能把故障精确放到后续调用上。
             "boom_when": None,           # None = 每次调用都抛；(METHOD, 路径子串) = 只在那次调用上抛
+            "bogus_status": 200,         # 对照组那个不存在的项目回什么：200=看得见/看不见，404/422=拒绝，500=服务端坏了
         }
         self.shapes.update(shapes)
         self.requests: list[httpx.Request] = []
@@ -400,6 +401,12 @@ class _FakeApp:
                              "file_path": f"uploads/project_{self.PID}/hush-sample.txt"})
         if path.startswith("/api/v1/documents/project/"):
             pid = path.rsplit("/", 1)[-1]
+            if pid != self.PID:
+                status = int(str(self.shapes["bogus_status"]))
+                if status != 200:
+                    return httpx.Response(status, json={"code": status,
+                                                         "message": f"虚拟服务按 {status} 拒绝未知 project_id",
+                                                         "data": None})
             show = bool(self.shapes["doc_visible_in_project"]) if pid == self.PID else \
                 bool(self.shapes["doc_visible_in_bogus_project"])
             items = [{"id": self.DOC, "project_id": pid}] if show else []
@@ -749,6 +756,53 @@ def test_a_connect_timeout_is_a_timeout_not_a_refused_connection() -> None:
     blob = _blob(row)
     assert row.status == jh.CHECK_FAIL, blob
     assert "超时" in blob and "ConnectTimeout" in blob, blob
+
+
+# ──── WI-4（评审 I-5）：对照组的"看不见"必须认全形状，最好的修法必须能拿到绿 ────
+
+
+@pytest.mark.parametrize(
+    ("bogus_status", "expect", "why"),
+    (
+        (200, jh.CHECK_PASS, "200 且这一页里没有它 = 看不见（产品拆掉兜底扫描后的形状）"),
+        (404, jh.CHECK_PASS, "404 = 产品按最直觉的方式修好 F-6，j3 **必须**能变绿（评审探针 P4 的红是旧的太窄）"),
+        (422, jh.CHECK_PASS, "422 = 校验层拒绝未知 project_id，同样满足「不存在的项目看不见它」"),
+        (500, jh.CHECK_FAIL, "500 是**没读到证据**，不许当成「看不见」 —— 否则服务端一坏这一步就绿"),
+    ),
+    ids=("200 里没有它", "404 拒绝", "422 拒绝", "500 读不出证据"),
+)
+def test_the_control_group_accepts_every_way_of_not_showing_it(bogus_status: int, expect: str, why: str) -> None:
+    """对照组的判据语义（I-5，**修宽而不是删**）：404/422 与"200 但确实没有它"都算看不见；
+    读不出证据不算。删掉对照组更糟 —— 它是唯一的负对照，也是 F-6 兜底扫描唯一的证伪姿势。
+    """
+    _seed_project()
+    app = _FakeApp(bogus_status=bogus_status)
+    row = jh.j3_upload_and_attach(_client(app))
+    blob = _blob(row)
+    assert row.status == expect, f"{why} —— 实际 {row.status}：{blob}"
+    if expect == jh.CHECK_FAIL:
+        assert "读不出证据" in blob and "HTTP 500" in blob, blob
+
+
+def test_the_control_group_still_fails_when_the_bogus_project_shows_the_doc() -> None:
+    """修宽之后**负对照仍然有牙**：不存在的项目里看得见这份文档 = F-6 成立 = j3 FAIL。
+
+    这条与上面那条成对：上面断"最好的修法能拿绿"，这条断"病还在时必须还红"。
+    少了这一条，"修宽"就等价于"把对照组关掉"。
+    """
+    _seed_project()
+    app = _FakeApp(doc_visible_in_bogus_project=True)
+    row = jh.j3_upload_and_attach(_client(app))
+    assert row.status == jh.CHECK_FAIL, _blob(row)
+    assert "也看得见" in row.detail, row.detail
+
+
+def test_the_control_group_is_actually_queried_on_the_bogus_id() -> None:
+    """对照组必须**真的**被请求过那个不存在的 id（没查对照组就等于没断"关联"）。"""
+    _seed_project()
+    app = _FakeApp(bogus_status=404)
+    jh.j3_upload_and_attach(_client(app))
+    assert any(f"/api/v1/documents/project/{jh._BOGUS_PROJECT_ID}" in u for u in app.urls()), app.urls()
 
 
 # ───────────── 步骤表：期望集与产出集同源、预算真的被消费 ─────────────

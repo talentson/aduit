@@ -509,7 +509,10 @@ def j3_upload_and_attach(client: hush_client.JourneyClient) -> Check:
       1. `POST /documents/upload`（带 project_id 表单字段，与 UI 完全一致）；
       2. `GET /documents/project/{pid}` 里必须看得见这份文档；
       3. **对照组**：`GET /documents/project/<一个不存在的项目 id>` 里必须**看不见**它
-         —— 看不见才叫"挂在这个项目上"，看得见就是"所有项目共享同一堆文件"；
+         —— 看不见才叫"挂在这个项目上"，看得见就是"所有项目共享同一堆文件"。
+         "看不见"认两种形状（评审 I-5：只认后一种会让最好的修法永远拿不到绿）：
+         HTTP 404/422（产品直接拒绝未知 project_id），或 HTTP 200 而这一页里确实没有它。
+         500 / 不是 JSON / 形状认不出来**不算**看不见 —— 那是没读到证据。
       4. `GET /documents/` 列表里这一条的 `project_id` 必须是我们写进去的那个。
     """
     try:
@@ -547,6 +550,38 @@ def _j3_upload_and_attach(client: hush_client.JourneyClient) -> Check:
     _RUNTIME["document_id"] = doc_id
     file_path = str(info.get("file_path") or "")
 
+    def _control_group_invisible(expected_id: object) -> tuple[bool, str]:
+        """对照组（一个**不存在**的项目 id）里这份文档看不见吗？→ (看不见?, 拿不到证据时的成因)。
+
+        判据语义（评审 I-5，本轮**修宽而不是删掉**）：`_BOGUS_PROJECT_ID` 不是真人会发出的请求
+        （真人只会 GET 真项目 id），它唯一的角色是**负对照** —— "文档挂到了这个项目上"这句话
+        只有在"换一个不存在的项目就看不见它"成立时才成立。它同时也是 F-6 那条兜底扫描
+        （`app/api/document.py:1177-1180` 把整个 upload_dir 列为兜底搜索目录）唯一的证伪姿势。
+
+        "看不见"有三种形状，前两种**都必须算**，第三种不算：
+          1. HTTP 404 / 422 —— 产品按最直觉的方式修 F-6（未知 project_id 直接拒绝），
+             项目侧与池侧全都正确。旧实现把它写成"对照组读不回来"→ j3 永远红，
+             于是最好的那种修法拿不到绿（评审探针 P4 的原文），拖着 Task 9 的完成定义，
+             最后诱人去放宽判据 —— 那是比假绿更坏的方向。
+          2. HTTP 200 且 `items` 里确实没有这一条（含 `items:[]`）—— 兜底扫描被拆掉后的形状。
+          3. **不算**：500、不是 JSON、`items` 形状认不出来 —— 那些是"没读到证据"，
+             把它当对照通过，等于"服务端一坏我就绿"。
+        """
+        path = f"/api/v1/documents/project/{_BOGUS_PROJECT_ID}"
+        try:
+            resp = client.get(path, token=tok)
+        except AssertionError as exc:  # 里面必然包含传输族，先按 I-4 上抛再折成因
+            _rethrow_http_failure(exc)
+            return False, f"{type(exc).__name__}: {exc}"
+        if resp.status_code in (404, 422):
+            return True, ""            # 产品拒绝未知 project_id = 它看不见这份文档
+        try:
+            rows = _rows_of(client.unwrap(resp), "对照组文档列表")
+        except AssertionError as exc:
+            _rethrow_http_failure(exc)
+            return False, f"{type(exc).__name__}: {exc}"
+        return not any(r.get("id") == expected_id for r in rows), ""
+
     def _items(path: str) -> tuple[list[dict], str]:
         """(这一页的行, 读不回来时的成因)。空列表 + 空成因 = 真的读到了"这里没有东西"。"""
         try:
@@ -554,8 +589,10 @@ def _j3_upload_and_attach(client: hush_client.JourneyClient) -> Check:
         except AssertionError as exc:
             _rethrow_http_failure(exc)   # 同一个故障在本步任何一次调用上都是同一句判词
             return [], f"{type(exc).__name__}: {exc}"
-        rows = _rows_of(data, "文档列表")
-        return rows, ""
+        try:
+            return _rows_of(data, "文档列表"), ""
+        except AssertionError as exc:
+            return [], f"{type(exc).__name__}: {exc}"
 
     problems: list[str] = []
     project_items, err = _items(f"/api/v1/documents/project/{pid}")
@@ -565,12 +602,12 @@ def _j3_upload_and_attach(client: hush_client.JourneyClient) -> Check:
     if not any(r.get("id") == doc_id for r in project_items):
         problems.append(f"上传成功但 `GET /documents/project/{str(pid)[:8]}…` 里看不见它（写后读不一致）")
     # 对照组：**不存在**的项目 id 也看得见同一份文件 → "关联"没有真的发生
-    control_items, ctrl_err = _items(f"/api/v1/documents/project/{_BOGUS_PROJECT_ID}")
-    if ctrl_err:
-        problems.append(f"对照组（{_BOGUS_PROJECT_ID}）读不回来：{ctrl_err}")
-    elif any(r.get("id") == doc_id for r in control_items):
+    control_invisible, ctrl_reason = _control_group_invisible(doc_id)
+    if ctrl_reason:
+        problems.append(f"对照组这次**读不出证据**（成因已点名；不许把「没读到」当成「看不见」）：{ctrl_reason}")
+    elif not control_invisible:
         problems.append(f"F-6：同一份文档在**不存在的项目** id（{_BOGUS_PROJECT_ID}）下也看得见 → "
-                        "项目隔离是假的（app/api/document.py:1172-1177 把整个 upload_dir 列为兜底搜索目录）")
+                        "项目隔离是假的（app/api/document.py:1177-1180 把整个 upload_dir 列为兜底搜索目录）")
     # 列表端点里这一条的项目归属 —— 前端正是按这个字段过滤的
     pool_items, pool_err = _items("/api/v1/documents/?page_size=100")
     if pool_err:
