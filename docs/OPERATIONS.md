@@ -942,6 +942,26 @@ cp data/audit.db .superpowers/tmp/n84-target.db                     # 开发库�
 （脚本自己的 `_p3_t1_pg_scratch` 也已回收）；`netstat -ano | grep 5433` → 空；
 `md5sum data/audit.db` 全程 `2bc291a60a9436c7da458c34fe4b7a7b` 未变；临时副本已删。**容器那一半仍未验**（本机无 docker）。
 
+### 8.4d Task 9 收尾时又跑了一遍（2026-10-23，原生 17.11 集群，证据 `.superpowers/t9/t9_pg_readiness.txt`）
+
+**为什么收尾还要再跑一次**：§8.4c 那次的绿是 **2026-10-21 那棵树**的绿；中间动过链分配器、
+`audit_seq_counter` 的播种口径与迁移的补列路（HUSH Task 1-9），"上次验过"不构成"现在验过"。
+
+现量（命令、启动/拆场的每个 rc 都记在那份工件的头注里）：
+`scripts/prove_pg_readiness.py --allow-destructive` 对一次性库 `audit_t9close1` ⇒
+**小计: PASS=22 FAIL=0 BLOCKED=0**、`prove_rc=0`，A/B/C/D/E/F/G 七组 + 清单完整性自检全过，
+`fk_constraints = 7` 是集合断言不是"大约"；并发那两组（8 路写、读写同压）的**重叠性**证据取到了，
+不是只证明"跑了 8 次"。
+
+**这证到哪、没证到哪**（别把它读成"部署链全验过"）：
+- 证的是"原生 PG 17.11 上这套迁移/链/FK/并发成立"；
+- **容器那一半仍未验** —— 本机 `docker` 不在 PATH（`command -v docker` → 未找到，现量），
+  而 `docker-compose.prod.yml:51` 与 CI 里写的是 `postgres:16-alpine`：镜像能不能起来、
+  16 与 17 的行为差异，都不在这 22 项里；
+- 拆场只停了服务、删了一次性库（`dropdb` rc=0、`pg_ctl stop` rc=0、随后 `status` rc=3、
+  `:5433` 无监听）；`$PGHOME` 整目录**没删** —— §8.5 那条 `rm -rf` 是用户的处置决定，
+  不做掉它正是这次能重跑的原因。凭据：口令只经进程环境，工件里那个值的出现次数 = **0**（入库前扫过）。
+
 ### 8.5 收尾（这台机器上留下的东西必须能清干净，见 KNOWN_GAPS N73）
 
 ```bash

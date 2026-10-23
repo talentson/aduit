@@ -1,0 +1,91 @@
+Task 9 收尾：在真 PostgreSQL 上复跑 PG 就绪度证据（2026-10-23 15:5x，控制器亲跑）
+
+为什么这一趟属于收尾而不是新活：用户口径是"PostgreSQL 只在收尾启动"。
+Phase 3 那次结案跑过一遍（见 `docs/OPERATIONS.md` §8.4c），这一轮是**在当前 HEAD 上重跑**，
+因为中间动过链的分配器、迁移与 `audit_seq_counter` 一族，"上次绿"不等于"现在绿"。
+
+集群：`/c/Users/admin/backups/pg17`（工作区之外，git 看不见；口令文件 `pgpass` 也在那里）
+启动：`./pgsql/bin/pg_ctl.exe -D data -o "-p 5433 -c listen_addresses=127.0.0.1" -l pg.log -w -t 30 start < /dev/null`
+      → rc=0，`server started`；`status` rc=0（PID 16140，本次自己起的 ⇒ 只由我停，且用 pg_ctl 不用 kill，R-H48）
+一次性靶库：`createdb … audit_t9close1` rc=0；`select version()` → PostgreSQL 17.11 on x86_64-windows
+运行：仓库根 `export PROVE_PG_DATABASE_URL="postgresql+asyncpg://audit_test:‹口令只在进程环境里›@127.0.0.1:5433/audit_t9close1"`
+      然后 `.venv/Scripts/python.exe -X utf8 scripts/prove_pg_readiness.py --allow-destructive`
+
+结果：小计: PASS=22 FAIL=0 BLOCKED=0，prove_rc=0
+      结论行原文：「全部 PASS（A/B/C/D/E/F/G 组 + 清单完整性自检，含链上的回滚、8 路并发写与读写同压；
+      两项重叠性证据都取到了）」；观测 `fk_constraints = 7`（E 组的集合断言，不是"大约"）。
+
+拆场（§8.5 的口径，逐项量过）：
+- `dropdb … audit_t9close1` rc=0
+- `pg_ctl -D data -m fast stop` rc=0 → `server stopped`；随后 `status` rc=**3**（= 没在跑）
+- `netstat -ano | grep ":5433 "` 命中 **0** 条
+- `$PGHOME` 整体**没删**（里面有 340MB 的二进制包与集群目录；§8.5 那条 `rm -rf` 是用户的处置决定，
+  不由我在收尾里顺手做掉 —— 这也是它今天还能重跑的原因）
+
+入库前按 `docs/REPO_HYGIENE.md` §2.5 的规矩扫过：这份日志里
+- `user:pass@` 形状命中 **0**；出现过的 URL 只有 `postgresql+asyncpg:‹redacted›@127.0.0.1:5433/audit_t9close1`
+- `pgpass` 里那个口令值本身：全文 **0 次**（它是从 `$(tr -d '\r\n' < pgpass)` 进的环境变量，不进命令行）
+- 提到 `secret_key` 的 2 行都是在说"写侧用应用自己的密钥签链"，没有值
+
+仍未验的那一半（别把上面读成"部署链全绿"）：**容器路径没验**（本机无 docker），
+`docker-compose.prod.yml` 与 CI 里的 `postgres:16-alpine` 至今没有任何一次真跑；
+本轮证的是"17.11 原生集群上这套迁移/链/FK/并发证据成立"，与"镜像能起来"是两件事。
+
+---- 以下为脚本原样输出 ----
+
+---- 以下为脚本原样输出（末尾 prove_rc 那行是我加的）----
+目标库 : postgresql+asyncpg://audit_test:***@127.0.0.1:5433/audit_t9close1  (取自环境变量 PROVE_PG_DATABASE_URL)
+仓库   : D:\工作\audit
+说明   : B 组三步会 drop 目标库的 schema，只能指向一次性库。
+
+[PASS   ] pg_reachable                                PostgreSQL 17.11 on x86_64-windows, compiled by msvc-19.44.35228, 64-b
+           命令/来源: select version()
+[PASS   ] alembic_upgrade_head#1                      exit=0 :: INFO  [alembic.runtime.migration] Running upgrade 2026_10_20_bid_review_artifacts -> 2026_10_20_audit_seq_allocation, audit seq allocation：新建 audit_seq_counter，并把 audit_events.seq 的库端发号摘掉
+           命令/来源: DATABASE_URL=postgresql+asyncpg://audit_test:***@127.0.0.1:5433/audit_t9close1 python -m alembic upgrade head
+[PASS   ] alembic_downgrade_base                      exit=0 :: INFO  [alembic.runtime.migration] Running downgrade 0001_baseline_schema -> , 0001 baseline：完整表结构（13 张表 + 38 个索引）
+           命令/来源: DATABASE_URL=postgresql+asyncpg://audit_test:***@127.0.0.1:5433/audit_t9close1 python -m alembic downgrade base
+[PASS   ] alembic_upgrade_head#2                      exit=0 :: INFO  [alembic.runtime.migration] Running upgrade 2026_10_20_bid_review_artifacts -> 2026_10_20_audit_seq_allocation, audit seq allocation：新建 audit_seq_counter，并把 audit_events.seq 的库端发号摘掉
+           命令/来源: DATABASE_URL=postgresql+asyncpg://audit_test:***@127.0.0.1:5433/audit_t9close1 python -m alembic upgrade head
+[PASS   ] alembic_check(N72)                          exit=0 :: INFO  [alembic.ddl.postgresql] Detected sequence named 'query_stats_id_seq' as owned by integer column 'query_stats(id)', assuming SERIAL and omitting
+           命令/来源: DATABASE_URL=postgresql+asyncpg://audit_test:***@127.0.0.1:5433/audit_t9close1 python -m alembic check
+[PASS   ] alembic_version_at_head                     alembic_version 只有一行且等于唯一 head：2026_10_20_audit_seq_allocation
+           命令/来源: DATABASE_URL=postgresql+asyncpg://audit_test:***@127.0.0.1:5433/audit_t9close1 python -m alembic heads | select version_num from alembic_version
+[PASS   ] domain_table_set                            public 下 18 张与期望集合相等（期望 18 张：Base.metadata 17 张 + 登记表里的迁移专属表 ['query_stats']；已排除 alembic_version）
+           命令/来源: select table_name from information_schema.tables where table_schema='public'
+[PASS   ] silent_rollback_probe                       public 下 18 张域表，不是「alembic 命令 exit 0 而库里一张表都没有」那个形状（0 张才是本探针的靶子）。
+           命令/来源: 同 domain_table_set
+[PASS   ] pg_index:ix_knowledge_title_trgm            在 pg_indexes 里
+           命令/来源: select indexname from pg_indexes
+[PASS   ] pg_index:ix_knowledge_search_vector         在 pg_indexes 里
+           命令/来源: select indexname from pg_indexes
+[PASS   ] pg_index:ix_query_stats_created             在 pg_indexes 里
+           命令/来源: select indexname from pg_indexes
+[PASS   ] pg_extension:pg_trgm                        pg_extension = ['pg_trgm', 'plpgsql', 'unaccent']
+           命令/来源: select extname from pg_extension
+[PASS   ] pg_extension:unaccent                       pg_extension = ['pg_trgm', 'plpgsql', 'unaccent']
+           命令/来源: select extname from pg_extension
+[PASS   ] fk_constraint_count                         public 下 FK 约束 7 条（期望 7）：evidences.evidences_project_id_fkey, reports.reports_project_id_fkey, reports.reports_work_paper_id_fkey …
+           命令/来源: select c.conname from pg_constraint c join pg_namespace n on n.oid=c.connamespace where c.contype='f' and n.nspname='public'
+[PASS   ] fk:audit_findings_has_no_constraint(N42)    audit_findings 上 0 条 FK —— 这一列不受数据库保护（N42 的复用列，拆分前就这样）
+           命令/来源: select count(*) from pg_constraint c join pg_namespace n on n.oid=c.connamespace join pg_class t on t.oid=c.conrelid where c.contype='f' and n.nspname='public' and t.relname='audit_findings'
+[PASS   ] fk:reports_rejects_bogus_project_id         sqlalchemy.exc.IntegrityError: (sqlalchemy.dialects.postgresql.asyncpg.ForeignKeyViolationError) insert or update on table "reports" violates foreign key constraint "reports_project_id_fkey"
+           命令/来源: insert into reports(project_id='no-such-project-…') within rolled-back tx
+[PASS   ] fk:audit_findings_accepts_bogus_project_id  PG 也接受了（该列无 FK 保护）—— 记录为 N42/N54，不写成通过与否的夸奖
+           命令/来源: insert into audit_findings(project_id='no-such-project-…') within rolled-back tx
+[PASS   ] chain_rollback_leaves_no_seq_gap(N46)       外层 base=0，第三条真回滚后新行 seq=[1, 2, 3]（应为 [1, 2, 3]）；verify_chain ok=True total=3 reason=None；外层事务回滚后库内行数 0 → 0（探针不留残迹）。口径要知道：这里判的是**整条链**（total=3 含库里已有的 0 行历史），不是本次写的 3 行 —— 目标库里若有以**别的密钥**写过的历史行，这一项会以 hash_mismatch 报 FAIL（假红，不是假绿），换一次性库或按应用真实 secret_key 重建再跑
+           命令/来源: tests/test_chain_concurrency.py::test_rolled_back_audit_write_leaves_no_seq_gap_on_pg
+[PASS   ] chain_concurrent_writes_verify_ok           8 路并发（每路自己的事务与连接）：log() 返回 [1, 2, 3, 4, 5, 6, 7, 8]，落库 seq=[1, 2, 3, 4, 5, 6, 7, 8]，verify_chain ok=True total=8 reason=None broken_at=None
+           命令/来源: tests/test_chain_concurrency.py::test_concurrent_chain_writes_verify_ok_on_pg
+[PASS   ] chain_concurrent_reads_during_writes(N46)   8 路并发写（每路提交前握 0.35s）与 4 路采样读同一个 gather，共采到 194 份快照，看到的 total 分布 [0, 1, 2, 3, 4, 5, 6, 7]；其中**非空真前缀**（0<total<8）168 份，其中 168 份是还有 writer 没交回号时取到的（这些快照起飞时已交号数分布 [1, 2, 3, 4, 5, 6, 7]）；0 份报 ok=False（样例 []）；看全 8 行仍报断的 0 份；log() 返回的真实号 [1, 2, 3, 4, 5, 6, 7, 8]；收尾全链重算 seqs=[1, 2, 3, 4, 5, 6, 7, 8] ok=True total=8 reason=None
+           命令/来源: python -X utf8 scripts/prove_pg_readiness.py --allow-destructive  (G 组)
+[PASS   ] chain_cli_verifier_during_writes(N46)       8 路并发写（每路提交前握 1.0s，写侧用应用自己的 secret_key 与 CLI 同源）+ 3 路并发 `scripts/verify_audit_chain.py --json`：log() 返回的真实号 [1, 2, 3, 4, 5, 6, 7, 8]；中途 CLI 退出码 [0, 0, 0]（0=它看到的这段自洽，1=链断，都含读到未提交完的前缀；2 才是'验不了'；3=读到空表）；它自己报的 total [1, 1, 1]；起飞时已交号数 [0, 0, 0]（3 路是在 writer 没全返回时起飞的，3 路报到了非空前缀）；收尾 CLI exit=0 :: {"database": "postgresql+asyncpg://audit_test:***@127.0.0.1:5433/audit_t9close1", "ok": true, "broken_at": null, "total": 8, "empty": false, "reason": null}
+           命令/来源: python -X utf8 scripts/prove_pg_readiness.py --allow-destructive  (G 组)
+[PASS   ] check_ledger_complete(项数不许变少)               声明 22 项（含本项），逐条出现且各出现一次。
+           命令/来源: DECLARED_CHECKS 与实际输出逐条核对（readiness 自己的元判据）
+
+小计: PASS=22 FAIL=0 BLOCKED=0
+观测: version = PostgreSQL 17.11 on x86_64-windows, compiled by msvc-19.44.35228, 64-bit
+观测: domain_tables = 18
+观测: fk_constraints = 7
+结论: 全部 PASS（A/B/C/D/E/F/G 组 + 清单完整性自检，含链上的回滚、8 路并发写与读写同压；两项重叠性证据都取到了）。
+prove_rc=0
