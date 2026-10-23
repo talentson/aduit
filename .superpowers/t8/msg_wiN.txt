@@ -1,0 +1,56 @@
+docs(ops): Task 8 修复轮 2 —— "重钉多少处"这个问题问错了；顺手补三处口径与一条误引
+
+复审 `task-8-review-fix1.md` 的 N-2 与三条残留在同一节里，全部落在 `docs/OPERATIONS.md`。
+
+一、N-2：**"多少处"没有单一答案，因为不同类别要的处理方式相反**
+我上一轮把数从 13 改成 23，仍然是在给一个错问题换一个更好的数。两套范围都现量：
+  `grep -rc … --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=__pycache__
+   --exclude-dir=.superpowers --exclude-dir=.codeartsdoer --exclude-dir=backups .` → 10 文件 / 23 处
+  `git grep -c -F "2bc291a…" -- .`（全部 tracked，无路径排除）→ **39 文件 / 54 处**
+差的 31 处不是漏更新，是 `.superpowers/` 下 29 本变异/门禁日志各自抄了
+`[N71 哨兵] CLEAN … 2bc291a…` 那一行 —— **库变了它们必须保持原样**，重钉等于改掉"当时确实是那个指纹"
+这条证据。所以 §0.7 现在按"要不要动"分四类给（附每类现量数）：
+  A 会因库变而失败的活码：2 个文件（`hush_server.py:65` 常量、`test_hush_server.py:124` 字面量，
+    外加 `:655` 那把拿真库比、没有字面量但会红）⇒ **要改**
+  B 台账：`hush.tsv` 2 处命令字面量 + `.expected` 1 处钉值 ⇒ **要用 `claims-check.sh --update` 重钉，不手改**
+  C 说明性文字：20 处（本手册 5、DEPLOYMENT 1、KNOWN_GAPS 3、迁移 docstring 1、
+    Phase 3 计划 3、HUSH 计划 5、HUSH 规格 2）⇒ **要改**，其中 6 处必然落在 R-H9 冻结的两个文件里
+  D 历史工件：29 文件 / 31 处，全在 `.superpowers/` ⇒ **不许动**，且提交消息要写明"D 类未动及其理由"
+"必须一次提交重钉全部 N 处"这条老规矩的**正确版本**因此是：A 与 C 同一次提交改完、B 顺带、D 保持原样。
+不这么写，下一个拿"全部重钉"去 `sed` 一遍 `.superpowers/` 的人会把全部验证记录抹平成同一句话。
+
+顺带更正我自己写进表里的一条事实：`tests/conftest.py:31` 是**注释**，不是哨兵期望值 ——
+`conftest.py:33` 自己就写着"哨兵不硬编码它，默认以会话开始时的指纹为基线"，
+可覆盖的路径是 `AUDIT_DB_EXPECTED_MD5`（`:36`/`:107`）。所以那一行不该出现在"活断言"的账里。
+
+二、上一轮我写"15 个变量"也不准：`build_server_env` 实际给 **18** 个
+（15 个具名配置键 + `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_0`/`GIT_CONFIG_VALUE_0`，
+见 `scripts/hush_server.py:76-79` 与 `:348` 的 `**GIT_CONFIG_ENV`）。
+照抄 §0.2 那 10 行时少的不只是 `SECRET_KEY`，还有那三个成组的 —— 后者会让同一个 shell 里的
+`git` 撞上 dubious ownership。已就地补上。
+
+三、上一轮我引 `app/core/config.py:157-159` 说"缺 SECRET_KEY 会写 `data/.secret_key`"：
+方向对、**支引错**。写盘有两处，`:159` 是"env 给了但太弱"那一支，
+缺 `SECRET_KEY` 时走的是**步骤 4（`:179`，写盘在 `:183`）"生成新密钥并持久化"**。文档里换成两处并标清各是哪一支。
+
+四、N-4：我上一轮提交消息里的复审编号是错的（写成 I-3/I-5 与一个我自己造的 "M-A"），
+复审实际的编号是 `task-8-review.md` 的 I-1…I-5 与 `task-8-review-fix1.md` 的 N-1…N-4。
+提交不能 amend（本仓禁 `--amend`），所以在这里公开对表：
+  我写的 I-3（④ 有绕口）= 真正的 **I-1**；我写的 I-5（断言消息外印全文）= 真正的 **I-4**；
+  我写的 "M-A" = I-1 里的构造形状，不是编号；I-3 与 I-5 在上一轮里其实指错了对象
+  （I-3 是"stale md5 totals"、I-5 是"§0 那句 overclaim"—— 这两件我也都改了，只是当时没对应上号）。
+  以后引复审意见一律先 `grep -n "^- \*\*I-"` 那本文件，别凭读过的印象写编号。
+
+五、其余两处措辞：§0.1 标题从"四件"改成"六件（1-4 是缺陷，5-6 是判据与本文件的已知限制）"；
+  §0.2 的"**今天真跑过的那一条**"改成"**今天真跑通的那条路**"，
+  因为紧接着的 §0 头部已经把那段 `set` 块标成"不是逐字跑的那一份"——
+  同一页里先说"跑过"再说"没逐字跑"，是让读者自己裁决我两句哪句算数。
+
+六、§0.1 第 5 条里我上一轮写的"任何会执行 `pip install` 的行都算"是**新的过强说法**，
+已换成段判据的真实描述 + 三条限制，并记明"上一轮那版为什么两侧都错"
+（`echo … && pip install` 假绿、`@echo` 假红）。判据说什么/不说什么只写在
+`startbat_exec_pip_lines` 的 docstring 一处，文档不再复述一遍以免两处漂移。
+
+门禁（本轮全部现量，`.superpowers/tmp/t8gate/`）：四文件 rc=0 **360 passed in 84.61s**、
+ruff rc=0、`wiK_probe3.txt` 17 条判定全 OK / `wiK_rc=0`、台账 PASS=107 / DRIFT=0（check_rc=0）、
+`data/audit.db` = 2bc291a60a9436c7da458c34fe4b7a7b、:8000 无监听、并发五件仍 ` M` 未 staged。

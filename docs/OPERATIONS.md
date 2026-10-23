@@ -16,18 +16,24 @@
 > （F-11 / F-9，本任务已修，见 0.1）。
 > 下面每一条命令都在本机原样跑过，读数逐条贴在它下面 —— **两个例外要说清，别让"都跑过"变成一句护身符**：
 > ① §0.2 那段 `set …` 命令行**不是逐字跑的那一份**（逐字跑的是 `scripts/hush_server.py::server_session`，
-> 它经由 `build_server_env` 一共给 **15** 个变量，而下面这段只列了 **10** 个，
+> 它经由 `build_server_env` 一共给 **18** 个环境变量（**15** 个具名配置键 + `GIT_CONFIG_COUNT`
+> / `GIT_CONFIG_KEY_0` / `GIT_CONFIG_VALUE_0` 那三个成组的，见 `scripts/hush_server.py:76-79`
+> 与 `:348` 的 `**GIT_CONFIG_ENV`），而下面这段只列了 **10** 个，
 > 差的是 `SECRET_KEY`、`CHROMA_PERSIST_DIR`、`LOG_DIR`、`UPLOAD_DIR`、`PYTHONIOENCODING`
 > —— 现量对比：`sed -n '319,353p' scripts/hush_server.py` 的键集合 vs 本段的 `set` 行）。
-> **照抄这 10 行会少掉 `SECRET_KEY`，于是后端自己生成一枚并落盘到 `data/.secret_key`** ——
+> **照抄这 10 行会少掉 `SECRET_KEY`，于是后端自己生成一枚并落盘到 `data/.secret_key`**
+> （写盘那两处：`app/core/config.py:159` 是"env 给了但太弱"那一支，
+> **缺 `SECRET_KEY` 时走的是步骤 4（`app/core/config.py:179`，写盘在 `:183`）**；
+> 我上一轮提交消息里引的 `:157-159` 指到了前者，
+> 方向对、行号支错，在此更正）。
 > 那是"照抄文档就改动仓库状态"，所以这一段当**形状参考**用，要真起就用
-> `python scripts/run_human_journey.py --serve-only --port <空闲端口>`（它把 15 个都给全）。
+> `python scripts/run_human_journey.py --serve-only --port <空闲端口>`（它把 18 个都给全）。
 > ② `start.bat` **本机从未运行过**（A/B/C 那颗雷，见 §0.7）—— 对它做的全是静态读 + 常驻判据。
 > 工件在 `.superpowers/t8/`（tracked，钩子只动过行尾空白），原始未加工的副本在
 > `.superpowers/tmp/t8/`（git-ignored）。
 > 读数时间：2026-10-23 06:43–06:49。
 
-### 0.1 先说清四件"照抄就会失败"的事
+### 0.1 先说清六件"照抄就会失败 / 照了也别当真"的事（1-4 是缺陷，5-6 是判据与本文件的已知限制）
 
 1. **`start.bat` 找不到虚拟环境就动全局解释器**（F-11 / R-H32，本任务已修）。
    改前实测：全文只认 `venv\`（`grep -cF 'venv\Scripts\activate.bat' start.bat` = 2），
@@ -68,10 +74,20 @@
    * **有绕口**：④ 早先是把正则钉在行首（`^(call )?(pip|python -m pip)`），复审构造出
      `%PY% -m pip install -r requirements.txt` 这种**再自然不过**的写法
      （`start.bat:64` 自己就 `set "PY=%VENV_DIR%\Scripts\python.exe"`）—— 依赖照样被装进
-     当前 PATH 上的解释器，而判据全绿。现已改成按**行为**判
-     （任何会执行 `pip install` 的行都算，只豁免 `REM`/`::`/`echo`/`set` 这几种"根本不会执行"的形态；
-     `if … pip install` 不豁免），判别式见 `.superpowers/t8/wiK_pip_guard.py`：
-     新判据比旧判据多抓到 3 种形状、真文件 0 命中、三种文案形态不误伤，`wiK_rc=0`。
+     当前 PATH 上的解释器，而判据全绿。**第一轮修完又错了一次**：我把豁免写成
+     "整行的首个 token 是 `REM`/`::`/`echo`/`set` 就不算"，于是
+     `echo [WARN] 没装依赖 && pip install …` 被 `echo` 豁免掉（**假绿**，`&&` 右边真的执行），
+     而 `@echo` / `@rem` 这种关掉回显的行反被判成执行（**假红** —— 假红比假绿更危险，
+     因为下一个遇到它的人会直接把判据改松）。
+     现在按**命令段**判（`&&` / `||` / `|` / `&` / `do` / `then` 切段，段首不执行的形态可带 `@` 才算豁免），
+     并且 `pip.exe` / `pip3` / `pip --index-url … install` / `%PY% -m pip` 这些形态都认得。
+     **它仍然是行内判据、不是行为级保证**：不跟随行尾 `^` 续行、不解析引号里的内容、
+     不展开变量真实值（`call %CMD%` 里藏什么它看不见）。本仓没有 bat 的行为测试层，
+     这三条限制只能这样声明 —— 判据说什么、不说什么，全文只写在
+     `tests/test_human_journey_findings.py::startbat_exec_pip_lines` 一处，别处不复述。
+     判别式 `.superpowers/t8/wiK_pip_guard.py`（探针跑的是判据本体，不是抄一份）现量：
+     10 种执行形状全部抓到、6 种非执行形状零误伤、`start.bat` 本体 0 命中；
+     比第一轮那版（行首锚）多抓 **6** 种、比第二轮那版（整行豁免）多抓 **5** 种，`wiK_rc=0`。
    * **也脆**：反过来，把无害文案改一个字也会红 —— ① 禁的是 `使用系统 Python` 这个**字符串**，
      所以谁在错误提示里写一句"不会使用系统 Python"（语义正是我们要的行为）就会把 F-11 弄红；
      ②′ 钉的是那条探测行的原文，把探测改写成 `for %%D in (.venv venv)` 这种**行为更好**的写法也会红。
@@ -93,7 +109,7 @@
 一枚**与库里不匹配**的陈旧值（实测 `len=22`、不带 `Hush-dev@` 前缀 ⇒ 修复前旧代码的轮转值），
 所以任何一次"按 `.env` 连原件库"的开发态启动都会改写 `data/audit.db` ⇒ 见 0.7 那笔账。
 
-**今天真跑过的那一条**（`scripts/hush_server.py::server_session`，副本库 + 自动空闲端口）：
+**今天真跑通的那条路**是下面这一条（`scripts/hush_server.py::server_session`，副本库 + 自动空闲端口）：
 
 ```bat
 copy data\audit.db .superpowers\tmp\dev-copy.db
@@ -237,33 +253,43 @@ HUSH 与本任务都不碰）。
 （一次性，之后就稳定），于是 `data/audit.db` 的 md5 从
 `2bc291a60a9436c7da458c34fe4b7a7b` 变成别的值。
 
-代价的**真实大小**（2026-10-23 07:0x 复测，**先把量法写死再说数**：
-`grep -rc 2bc291a… --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=__pycache__ --exclude-dir=.superpowers --exclude-dir=.codeartsdoer --exclude-dir=backups .`
-⇒ **10 个文件 / 23 处**）。三段历史都得留着，因为它们本身就是这条账的口径漂移记录：
-"四处钉值"是我（控制器）目测的，错了；R-H44 当天量的 **7 文件 / 11 处** 不是数错，而是
-**grep 的范围是我手挑的一张文件清单** —— 那份清单没包括 `docs/superpowers/` 下的计划与规格文档，
-它们各自也钉着这个值（3 + 5 + 2 处）。本任务写 §0 时又给本手册加了 2 处引用（5 处）。
-⇒ **教训：计数必须先说清扫描范围，否则"多少处"这种数只是清单的长度。**
+代价的**真实大小**——先说结论：**"多少处"这个问题本身问错了**，因为这个数按范围从 23 一路涨到 54，
+而其中大部分**根本不该改**。两套范围都现量（2026-10-23 07:3x）：
 
-| 文件 | 处数 | 是哪一类 |
-|---|---|---|
-| `tests/conftest.py` | 1 | N71 会话哨兵的期望值（可用 `AUDIT_DB_EXPECTED_MD5` 覆盖） |
-| `docs/OPERATIONS.md` | **5** | 本节 §0.2 与 §0.7 各 1（**本任务自己新增的两处**）、§6.1b、§8.4c、§8.6 |
-| `docs/DEPLOYMENT.md` | 1 | 文案 |
-| `alembic/versions/2026_10_18_audit_trust_tables.py` | 1 | 迁移 docstring 里的文案 |
-| `docs/KNOWN_GAPS.md` | 3 | 文案 —— **且这个文件正被另一个会话编辑（R-H9 冻结）** |
-| `scripts/hush_server.py` | 1 | **活断言**：`DEV_DB_EXPECTED_MD5`（`:65`） |
-| `tests/test_hush_server.py` | 1 | **两把活断言**：`:124` 把常量与这个字面量比、`:655` 把 `data/audit.db` 的真 md5 与常量比（后者是「库一变它就红」那把） |
-| `docs/superpowers/plans/2026-10-20-phase3-landing-readiness.md` | 3 | Phase 3 计划正文（**R-H9 冻结，另一个会话手上**） |
-| `docs/superpowers/plans/2026-10-21-human-use-simulation.md` | 5 | HUSH 计划正文 |
-| `docs/superpowers/specs/2026-10-21-human-use-simulation-design.md` | 2 | HUSH 规格正文 |
+```
+grep -rc 2bc291a… --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=__pycache__ \
+     --exclude-dir=.superpowers --exclude-dir=.codeartsdoer --exclude-dir=backups .   → 10 文件 / 23 处
+git grep -c -F "2bc291a…" -- .                                                       → 39 文件 / 54 处
+```
 
-⇒ **10 个文件 / 23 处**，其中不只有文案：**HUSH 自己的门禁会红**（`original_db_anchor_check`
-那一族）+ 全量套件会红。老规矩仍然成立：**必须一次提交重钉全部 23 处**，且改之前先取带时间戳
-的库副本；如果走"重锚"那一条路，还**必然**要碰 R-H9 冻结、另一个会话手上的两个文件
-（`docs/KNOWN_GAPS.md` 3 处 + Phase 3 计划 3 处）。
-本文其余散文一律用截断形式 `2bc291a…` 指代，不再新增全值引用 —— 因为**多一处诚实引用，
-重钉面就涨一处**，这条账本身在变大，写法要朝"少钉全值"的方向收敛。
+差的 31 处不是"漏更新"，是**历史工件**：`.superpowers/` 下 29 本变异/门禁日志每一本都原样抄了
+`[N71 哨兵] CLEAN … 2bc291a…` 那一行。库一旦变，**这些行必须保持原样** —— 重钉它们等于把
+"当时确实是那个指纹"这条证据改掉，那是造假，不是维护。⇒ 所以按"改不改"分四类：
+
+| 类 | 数量（现量） | 是什么 | 库变了要不要动 |
+|---|---|---|---|
+| **A｜会因库变而失败的活码** | 2 个文件：`scripts/hush_server.py:65`（`DEV_DB_EXPECTED_MD5` 常量）；`tests/test_hush_server.py:124`（字面量比对）**与 `:655`**（拿 `data/audit.db` 真 md5 与常量比 —— 它没有字面量，但"库一变就红"那把就是它） | 门禁本体 | **要**，改这 2 处（`conftest.py:31` 那处只是**注释**，哨兵默认取会话开始时的指纹、可用 `AUDIT_DB_EXPECTED_MD5` 覆盖 —— 我上一版把它写成"期望值"，那句是错的） |
+| **B｜台账钉值** | `.superpowers/claims/hush.tsv` 命令里 2 处 + `hush.tsv.expected` 1 处 | 声明式账本 | **要，但不是手改**：跑 `claims-check.sh --update` 重钉，手改会让"命令与钉值"脱钩 |
+| **C｜说明性文字** | 20 处：本手册 5、`docs/DEPLOYMENT.md` 1、`docs/KNOWN_GAPS.md` 3、迁移 docstring 1、Phase 3 计划 3、HUSH 计划 5、HUSH 规格 2 | 文档 | **要**（不改就是错的说明书）；注意其中 6 处（KNOWN_GAPS 3 + Phase 3 计划 3）落在 **R-H9 冻结、另一个会话手上**的两个文件里 |
+| **D｜历史工件** | 29 个文件 / 31 处，全在 `.superpowers/` 下 | 当时那一遍的原始输出 | **不许动**（动了就是改证据）。要新增的说明只写在文档里 |
+
+⇒ 一句话给拍板的人：**A/B 类共 5 处是"必须同步"，C 类 20 处是"说明书要跟上"（其中 6 处会必然碰到
+别人正在编辑的文件），D 类 31 处是"谁也别去改它"。**
+"必须一次提交重钉全部 N 处"这个老规矩的正确版本是：**同一次提交里改完 A 与 C**（B 用 `--update` 一起带上），
+**D 保持原样**，并且提交消息里写明"D 类未动及其理由"——
+否则下一个人拿着"全部重钉"去 sed 一遍 `.superpowers/`，就把这仓库做过的所有验证记录抹平成同一句话了。
+
+三段口径历史也留着，因为它们就是这条账的性质记录："四处钉值"（目测，错）→
+"7 文件 / 11 处"（**范围是手挑的文件清单，于是清单的长度被当成总体的大小**）→
+"10 文件 / 23 处"（范围写死之后第一个诚实的数，但仍**不含** `.superpowers`，容易被读成"全部"）→
+今天这张按"要不要动"分类的表。**任何单一数字都要连同范围一起给，否则它下一个读者手里就是一颗雷。**
+
+补两条动作约束（原表已被上面那张"按要不要动"分的表取代，别留两份互相矛盾的清单）：
+
+* **改之前先取带时间戳的库副本**，再动 A 类那 2 处；A 与 C 必须在**同一次提交**里改完
+  （B 类用 `--update` 顺带），否则中间任何一刻跑全量套件都会红在"半改状态"上。
+* 本文其余散文一律用截断形式 `2bc291a…` 指代，不再新增全值引用 ——
+  因为**多一处诚实引用，同步面就涨一处**；写法要朝"少钉全值、多写怎么量"的方向收敛。
 
 三个处置（**未拍板前不要跑 `start.bat`、不要用 `--base-url` 连原件库、不要按 `.env` 连
 `data/audit.db` 去登录 admin**）：
