@@ -1,0 +1,9 @@
+原件 md5 = 1277133f068bf07ab15fa6976331d91a  长度 = 6549 字节
+[基线] 未变异跑 -k f16 → rc=0  ====================== 2 passed, 292 deselected in 0.55s ======================
+[MY-a 摘掉 typeof number 守卫] rc=1 → 红（判据有效）  ================= 1 failed, 1 passed, 292 deselected in 0.62s =================
+          理由：把 `typeof child.exitCode === 'number' && ` 删掉 ⇒ 硬杀后 rc=null 会被读成'拆场不干净'
+          还原后 md5 = 1277133f068bf07ab15fa6976331d91a  与原件一致 = True
+[MY-b 把中文文案当判据] rc=1 → 红（判据有效）  ================= 1 failed, 1 passed, 292 deselected in 0.67s =================
+          理由：在判 rc 之前先 `stdout.includes('拆场不干净')` ⇒ 执行器改一句话就静默失效
+          还原后 md5 = 1277133f068bf07ab15fa6976331d91a  与原件一致 = True
+判定 = 全部可红，还原无残留

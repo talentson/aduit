@@ -5016,3 +5016,74 @@ def test_f12_start_bat_advertises_the_port_vite_actually_listens_on() -> None:
     stray = set(re.findall(r"localhost:(\d+)", bat)) - {real, backend}
     assert not stray, (
         f"start.bat 里冒出第三个端口 {sorted(stray)}：既不是 vite 的 {real} 也不是 config 的 {backend}")
+
+
+# ════════════════ Task 9 / F-16：TS 侧那支的"常驻判据要么能红，要么降级措辞" ════════════════
+#
+# Task 7 复审 I-4 留的账：`globalTeardown` 判"拆场干净不干净"这件事，本仓**没有 JS 单测层**，
+# 当时它的证据只有"可重跑变异 + 日志"，而报告里把它写成了"常驻判据" —— 那句话是夸大的。
+# 这一族把它变成真的：两条判据都从 TS 源文件现读，各自都演示过能红
+# （工件 `.superpowers/t9/f16_reachability.txt`），而且**测的是形状背后那个真 bug**：
+# `child.kill()` 之后 `child.exitCode` 是 `null`，而 `null !== 0` 成立 ⇒
+# "被我们自己硬杀"会被读成"HUSH 自报拆场不干净"。不是在检查一句好看的注释存在。
+
+_CJK_TEXT_PARSE_RE = re.compile(
+    r"(?:includes|indexOf|startsWith|endsWith|match|search)\(\s*[\"'`][^\"'`]*[一-鿿][^\"'`]*[\"'`]"
+)
+
+_TEARDOWN_TS_REL = ("frontend", "e2e", "global-teardown.ts")
+
+
+def teardown_source() -> str:
+    return (REPO.joinpath(*_TEARDOWN_TS_REL)).read_text(encoding="utf-8", errors="replace")
+
+
+def teardown_rc_comparisons(src: str) -> list[str]:
+    """TS 里"`exitCode` 与 0 比"的那些语句 —— 原样交给判据逐条查守卫，不在这里下结论。"""
+    return [ln.strip() for ln in src.splitlines() if "exitCode" in ln and "!== 0" in ln]
+
+
+def teardown_unguarded_rc_comparisons(src: str) -> list[str]:
+    """其中**没有** `typeof … === 'number'` 守卫的那些（= 会把 null 读成"不干净"的那些）。"""
+    return [ln for ln in teardown_rc_comparisons(src) if "typeof" not in ln or "number" not in ln]
+
+
+def teardown_chinese_text_parsers(src: str) -> list[str]:
+    """把执行器打印的**中文句子**当判据的调用点。执行器改一个词，这里就静默失效（R-H43 同族）。"""
+    return _CJK_TEXT_PARSE_RE.findall(src)
+
+
+def test_f16_teardown_compares_rc_only_after_confirming_it_is_a_number() -> None:
+    """F-16a：判 rc 之前必须先确认真量到了一个数字。
+
+    可红性（同 `startbat_exec_pip_lines` 那一族的规矩）：把 `typeof child.exitCode === 'number' && `
+    这一段从源里摘掉 ⇒ 本条必须红；工件里有那次演示。
+    反向也要成立：如果哪天 TS 侧换成了别的等价写法（例如先取 `const code = child.exitCode ?? -1`），
+    这条会红并要求**显式确认**——那不是回归，是形状变了要重谈；不许直接把断言删掉。
+    """
+    src = teardown_source()
+    comparisons = teardown_rc_comparisons(src)
+    assert comparisons, (
+        "一行 `exitCode … !== 0` 的比较都找不到：这一族判据的前提变了"
+        "（teardown 不再按 rc 判干净？）—— 重写判据，不要让它空真"
+    )
+    unguarded = teardown_unguarded_rc_comparisons(src)
+    assert not unguarded, (
+        f"这几条 rc 比较没有 `typeof … === 'number'` 守卫：{unguarded} —— "
+        "`child.kill()` 之后 exitCode 是 null，而 `null !== 0` 成立，"
+        "于是'我们自己硬杀了它'会被追加成'HUSH 自报拆场不干净（rc=null）'（Task 7 评审 I-4 的原件）"
+    )
+
+
+def test_f16_teardown_does_not_parse_chinese_verdict_text() -> None:
+    """F-16b：不许靠 parse 执行器打印的中文文案来判定成败 —— 读码是设计，解析文案是漂移。
+
+    只查**判定用**的调用（`includes/indexOf/startsWith/endsWith/match/search` 后跟含中文的字面量），
+    不碰"把中文当消息往外印"的那些行（`:82` 那种 push 出去的话是给人读的，不是判据）。
+    """
+    src = teardown_source()
+    hits = teardown_chinese_text_parsers(src)
+    assert not hits, (
+        f"这里把中文文案当成了判据：{hits} —— 执行器改一句话它就静默失效，"
+        "而它失效的方式是'一切正常'（R-H43：文案 parse 的假绿比假红贵）"
+    )

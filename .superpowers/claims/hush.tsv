@@ -182,3 +182,9 @@ t8o-no-false-deprecation-line	grep -c "已标记为 deprecated" start.bat || tru
 # `-c safe.directory=D:/工作/audit`，那个值带中文盘符，写进台账命令行就是 cp936 的雷。
 # ⇒ 将来若新增别的 ignore 目录，这一行**不会**红；那时要加前缀，不许当这条是完备的。
 t9-ledger-no-ignored-paths	grep -v "^#" .superpowers/claims/hush.tsv | grep -cE "\.superpowers/(tmp|sdd)/" || true
+# F-16（Task 9 T9-2 第 3 条）：TS 侧那支从"只有变异日志"升成常驻判据之后，形状也要能在账里看见。
+# 第一条钉**非 0**（比较语句必须至少存在一条，否则后两条的 0 是空真）；后两条钉 0，
+# 它们能红的方式演示在 `.superpowers/t9/mut_f16.py`（读字节→改→跑 pytest→写回→比 md5，两次还原后 md5 未变）。
+t9-f16-rc-comparisons	.venv/Scripts/python.exe -X utf8 -c "import sys; sys.path.insert(0,'tests'); import test_human_journey_findings as t; print(len(t.teardown_rc_comparisons(t.teardown_source())))"
+t9-f16-unguarded-comparisons	.venv/Scripts/python.exe -X utf8 -c "import sys; sys.path.insert(0,'tests'); import test_human_journey_findings as t; print(len(t.teardown_unguarded_rc_comparisons(t.teardown_source())))" || true
+t9-f16-chinese-text-parsers	.venv/Scripts/python.exe -X utf8 -c "import sys; sys.path.insert(0,'tests'); import test_human_journey_findings as t; print(len(t.teardown_chinese_text_parsers(t.teardown_source())))" || true
