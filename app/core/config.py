@@ -203,9 +203,10 @@ def _stable_generated_password() -> str:
     修好之后这个文件**就是**生效的 admin 口令本身（不是"指向别处的凭据"，见模块顶部改口），
     所以"文件里的值与库里哈希不一致"是一条有后果的状态：`app/scripts/bootstrap.py:54-63`
     在 development 下发现哈希不匹配就会把 admin 的哈希**重写成这个值** —— 于是
-    `data/audit.db` 的 md5 会变，钉着它的四处（`tests/conftest.py`、OPERATIONS §8.6、
-    DEPLOYMENT、迁移文件 docstring）与 HUSH 的 `original_db_anchor_check` 都会报红，
-    要**人**重锚。这条后果链下面由响亮告警点名，不由代码替人决定。
+    `data/audit.db` 的 md5 会变，钉着它的那些处与 HUSH 的 `original_db_anchor_check` 都会报红，
+    要**人**重锚（"那些处"有多少、哪些**不许**跟着改：`docs/OPERATIONS.md` §0.7 的四类表 ——
+    这里从前写的"四处 + 一个文件清单"是目测，已被复审推翻两次，不再复述）。
+    这条后果链下面由响亮告警点名，不由代码替人决定。
     """
     pw = _GENERATED_PASSWORD_PREFIX + base64.urlsafe_b64encode(os.urandom(9)).decode("ascii").rstrip("=")
     try:

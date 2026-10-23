@@ -1,0 +1,23 @@
+修复轮 4 · 阴性用例（PIP_SHAPES_DECLARED_BLIND）的可红性演示，2026-10-23 11:4x 控制器亲跑。
+
+为什么要有这份：新增的三条是**阴性**断言（`startbat_exec_pip_lines(bat) == []`，钉的是"今天量不到"）。
+一条恒真的阴性断言就是装饰 —— 判据再怎么坏它都绿。所以按同一套纪律演示它能红。
+
+做法：把一条「该被抓到」的形状（`PIP_SHAPES_MUST_FLAG[0]`）喂进阴性用例用的同一条断言，
+它必须 AssertionError。红 = 这张表真的在比东西；不红 = 它没在比。
+
+命令（与下面输出同一次跑出来，heredoc 走 ASCII 以免撞 cp936）：
+    .venv/Scripts/python.exe -X utf8 - <<'PY'
+    import sys; sys.path.insert(0, "tests")
+    import test_human_journey_findings as t
+    line = t.PIP_SHAPES_MUST_FLAG[0][1]
+    try:
+        assert t.startbat_exec_pip_lines(line) == []
+        print("UNREACHABLE: 阴性断言对可量到的形状也不红 —— 这条是装饰")
+    except AssertionError:
+        print("REACHABLE: 阴性用例可红")
+    PY
+
+输出：
+REACHABLE: 阴性用例可红 —— 被喂进一条该抓到的形状时它红了
+blind table size = 3

@@ -274,7 +274,8 @@ def test_f1_a_foreign_shape_pointer_value_is_honored_but_warned_loudly(tmp_path:
       1. 它现在**就是**生效 admin 口令（不是"一个参考值"）；
       2. 它很可能与库里 admin 的哈希不匹配；
       3. 下一次 development 启动 bootstrap 会把哈希重写成它 → `data/audit.db` 的 md5 变 →
-         钉着这个 md5 的四处与 HUSH 的锚点检查会报红，**要人重锚**。
+         钉着这个 md5 的那些处（口径见 `docs/OPERATIONS.md` §0.7）与 HUSH 的锚点检查会报红，
+         **要人重锚**。
     同时**绝不打印值本身**。
     变异形状：去掉那条 warning（MY-g）→ 这一条红。
     """
@@ -4587,11 +4588,19 @@ def test_breadth_redirect_row_only_says_what_it_read() -> None:
 # ════════════════ Task 8 / U4：真人照 shipped 的 start.bat 与 `.env.example` 起这台机器 ════════════════
 #
 # 这一族判据断的都是**文件本身的形状**（read_text → 解析 → 比），不是任何在跑的服务。
-# 理由不是省事：A/B/C 那颗雷未拍板之前这台机器上**不许**真跑 `start.bat` —— 它会以 development
-# 形态启动，而 `app/main.py:57-58` 在启动时调 `ensure_default_admin`，后者在哈希不匹配时
-# （`app/scripts/bootstrap.py:54-65`，本机 `data/.generated_admin_password` 今天就是那份陈旧值）
-# 直接重写 `data/audit.db` 里 admin 的哈希 ⇒ 钉住它的 **7 个文件 / 11 处**（R-H44）跟着红，
-# 其中两处是活断言（`scripts/hush_server.py:65` 与 `tests/test_hush_server.py:655`）。
+# "为什么不真跑 `start.bat`"分两段，别读成一条：
+#   * **写这条判据时**（A/B/C 未拍板）：`start.bat` 会以 development 形态连**原件库**
+#     `data/audit.db`，而 `app/main.py:57-58` 启动时调 `ensure_default_admin`，后者在哈希不匹配时
+#     （`app/scripts/bootstrap.py:54-65`，本机 `data/.generated_admin_password` 当时正是那份
+#     22 字节轮转值）直接重写 admin 的哈希 ⇒ 钉着那个 md5 的各处跟着红，其中两处是活断言
+#     （`scripts/hush_server.py:65` 与 `tests/test_hush_server.py:655`）。
+#   * **决策 A 执行之后**（2026-10-23）：上面那条"一起来就重写"的前提**已经没了**（口令与库内哈希
+#     现在匹配，取证见 `docs/OPERATIONS.md` §0.7）⇒ 但这一族判据仍然留在文本层，理由换成了更前面那条：
+#     把服务指到原件库就是这套判据要防的动作（`data/audit.db` 永远不是靶），而"纯启动、不登录
+#     到底会不会写那张库"我没有实测过 ⇒ 不许拿"A 做完了"当连原件库的许可证。
+#     真跑证据走 §0.2 那条副本库路径（工件 `.superpowers/t8/t8_boot_witness.txt`）。
+# 这里从前写的"钉住它的 7 个文件 / 11 处（R-H44）"是**手挑文件清单的长度**，不是仓库里的数，
+# 数量口径一律指向 `docs/OPERATIONS.md` §0.7 的四类表，本注释不复述任何"多少处"。
 # 所以"照抄就起不来"这一族缺陷只能在这里钉死，且必须在**文本层**钉死。
 
 
@@ -4766,12 +4775,16 @@ def test_f11_start_bat_never_falls_back_to_the_system_python() -> None:
          "动全局解释器"这件事原样发生（MUT-4 实测这条会红，`mut_4.txt`）。
          第二轮复审又打中两处（`echo … && pip install` 被 echo 豁免 = 假绿；
          `@echo` / `@rem` 被判成执行 = 假红）⇒ 现在按命令段判。
-         **它是行内判据，不是行为级保证**：不跟随行尾 `^` 续行、不解析引号内容、不展开变量值；
-         本仓没有 bat 的行为测试层，这三条只能声明（限制全文在 `startbat_exec_pip_lines`）。
+         **它是行内判据，不是行为级保证**。四条限制（行尾 `^` 续行不跟随、变量值不展开、
+         跨文件 `call other.bat` 不追、只扫交给它的那一个文件）全文在 `startbat_exec_pip_lines`，
+         并且**四条现在各有一条阴性用例钉着** —— 三条在 `PIP_SHAPES_DECLARED_BLIND`，
+         第四条是 `test_f11_fourth_limitation_is_that_it_only_scans_the_file_it_is_given`（用真文件钉 F-13）。
+         第三轮复审 I-1 抓的正是"这里从前写'限制清单逐条配一条用例'而实际只有 1/4 兑现"——
+         那句话本身就是"用散文夸大一道门禁"，比少写一条用例更贵。
          依赖缺失时本脚本现在的处置是"报出该由人执行哪一行"，不是代装。
     """
     bat = (REPO / "start.bat").read_text(encoding="utf-8", errors="replace")
-    # 断言消息**不要把整个文件当消息打出去**（复审 I-5）：`assert x, bat` 在红时把 165 行原文
+    # 断言消息**不要把整个文件当消息打出去**（复审 I-5）：`assert x, bat` 在红时把整份原文
     # 塞进 pytest 报告，而 start.bat 里有默认口令提示行 —— 那条红证因此已经把口令值提交进过工件
     # （`.superpowers/t8/t8_wi1_red.txt:184`）。要打就只打**相关那一行**。
     def _hits(needle: str) -> list[str]:
@@ -4823,7 +4836,9 @@ def startbat_exec_pip_lines(bat: str) -> list[str]:
     与台账行都跑**同一份代码**。
 
     三轮才收敛，每一版各错一侧（编号：`task-8-review.md` I-1/I-2、
-    `task-8-review-fix1.md` N-1、`task-8-review-fix2.md` R-H50）：
+    `task-8-review-fix1.md` N-1、`task-8-review-fix2.md` R-H50；
+    这些复审文件在 `.superpowers/sdd/` 下，那棵树 git-ignored ⇒ 只在本机存在，
+    本判据不读它们，写在这里是报来历不是给证据 —— 证据是下面这些用例本身）：
       v1 正则钉行首 ⇒ `%PY% -m pip install …` 全绿（`start.bat:64` 自己就 `set "PY=…python.exe"`）；
       v2 按"整行首 token"豁免 ⇒ `echo hi && pip install …` 被 echo 豁免（假绿），
          而 `@echo` / `@rem` 判成执行（假红 —— 撞假红的人会去改松判据，不是去修脚本）；
@@ -4907,6 +4922,48 @@ def test_f11_pip_shapes_that_must_be_flagged(label: str, line: str) -> None:
 def test_f11_pip_shapes_that_must_not_be_flagged(label: str, line: str) -> None:
     """假红侧：这一行根本不执行 ⇒ 不许误伤（撞假红的人会去改松判据，所以更要钉在门禁里）。"""
     assert not startbat_exec_pip_lines(line), f"形状 {label} 不执行任何东西，判据却判成执行：{line!r}"
+
+
+# 判据**承认自己看不见**的那几种形状。第三轮复审（`task-8-review-fix3.md` I-1）抓的是这句话：
+# `startbat_exec_pip_lines` 的 docstring 写着"限制清单现在逐条配一条用例钉在下面，不靠散文"，
+# 而当时四份声明里只有 1 条真有用例 —— 那就是"用散文夸大一道门禁"，本仓已经被这类假保证烧过两次。
+# 所以这里补的是**阴性用例**：钉的是"今天量不到"，红它的唯一合法方式是有人真的加深了解析器
+# （那时把形状搬进 `PIP_SHAPES_MUST_FLAG` 并删掉这张表对应那行，同时同步 F-13 的入册状态）。
+PIP_SHAPES_DECLARED_BLIND = [
+    ("caret-continuation", "pip ^\ninstall -r requirements.txt"),
+    ("variable-expansion", 'set "CMD=pip install -r requirements.txt"\ncall %CMD%'),
+    ("cross-file-call", "call other.bat"),
+]
+
+
+@pytest.mark.parametrize(
+    "label, bat", PIP_SHAPES_DECLARED_BLIND, ids=[k for k, _ in PIP_SHAPES_DECLARED_BLIND]
+)
+def test_f11_declared_blind_spots_are_actually_blind(label: str, bat: str) -> None:
+    """这四条限制里的三条（续行 / 变量展开 / 跨文件）今天**确实量不到** —— 用阴性用例钉住这个声明。"""
+    assert startbat_exec_pip_lines(bat) == [], (
+        f"形状 {label} 现在被量到了 —— 说明解析器加深了：这是好事，"
+        "但请把这条从本表移进 PIP_SHAPES_MUST_FLAG，并同步 `startbat_exec_pip_lines` 的限制清单"
+    )
+
+
+def test_f11_fourth_limitation_is_that_it_only_scans_the_file_it_is_given() -> None:
+    """第四条限制"只扫交给它的那一个文件"的用例 = 发现 **F-13** 本体：
+    `scripts/start_all_services.bat` 今天就在真执行 `pip install`（实测 2 段，见下），
+    而 `start.bat` 那条门禁全绿 —— 所以"门禁绿"从来不蕴含"仓库里没有别的 bat 在动全局解释器"。
+
+    这一条同时防两个方向：F-13 被人修好了 ⇒ 这里变 0 而红（要人把 F-13 入册、把断言改成 0，
+    别让一条绿着的旧账冒充新状态）；有人把判据改成"全仓扫所有 .bat" ⇒ 这里也会红（那条改动
+    会把 F-13 变成门禁失败，属于另一件事，需要单独拍板）。
+    """
+    other = (REPO / "scripts" / "start_all_services.bat").read_text(encoding="utf-8", errors="replace")
+    hits = startbat_exec_pip_lines(other)
+    assert len(hits) == 2, (
+        f"F-13 的现量变了（实测 {len(hits)} 段）：{hits} —— "
+        "要么 F-13 已被修掉（那就把它从 KNOWN_GAPS 候选入册为已修，并把这条改成 0），"
+        "要么那个脚本又长了新的执行段（那要新报一条）"
+    )
+    assert all("pip install" in hit for hit in hits), hits
 
 
 def test_f12_start_bat_advertises_the_port_vite_actually_listens_on() -> None:

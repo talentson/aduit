@@ -32,7 +32,7 @@ Playwright（`@playwright/test`，本机 chromium 已存在）、React + AntD �
 | **四个后端域前端零调用**：`/findings`、`/audit-events`、`/skills`、`/ledger-penetration` | `grep -rl` 于 `frontend/src` = 0 文件。后果：Phase 1 交付的人工复核门禁**没有 UI 入口**，只能走 API |
 | 现有"e2e"资产都很浅且没进 CI | `frontend/e2e/tests/app.spec.ts` 5 条断言（标题/重定向/元素可见，**没有一条登录**）；`tests/test_e2e_audit.py` 真 HTTP 但 autouse `_require_service` 在服务不在时 **skip**（`:65-70`）且 `:81` 硬编码一个旧口令；`scripts/e2e_smoke_test.py:44` 硬编码**另一个**旧口令；CI 只跑 pytest live e2e（`main-ci.yml:317-348` + `scripts/ci_local.py:842,854,1030`），**没有 playwright 步骤** |
 | 前端工具链就绪 | `node v22.19.0`；`frontend/node_modules`、`frontend/dist` 都在；vite `port: 5173` 且配了 proxy（`frontend/vite.config.ts:112,114`）；`%LOCALAPPDATA%\ms-playwright\chromium-1243` 已存在（**不需要安装任何东西**） |
-| 门禁基线 | `pytest tests/ -m "not slow"` = **1381 passed / 9 skipped / 8 deselected / 0 failed**；`ruff check app/ tests/ alembic/ scripts/` 全绿；`mypy app/` 272 files exit 0；`data/audit.db` md5 `2bc291a60a9436c7da458c34fe4b7a7b` 由 N71 哨兵与四处文档钉住 |
+| 门禁基线 | `pytest tests/ -m "not slow"` = **1381 passed / 9 skipped / 8 deselected / 0 failed**；`ruff check app/ tests/ alembic/ scripts/` 全绿；`mypy app/` 272 files exit 0；`data/audit.db` md5 `e3bc3f69e50025fdcd4ce927bd4cdc18` 由 N71 哨兵与四处文档钉住 |
 | `ci_local` 与 YAML 的 job 键集合必须相等（新 job 必须两边成对改） | `tests/test_ci_local_contract.py:87-102`（裁定 R1/R18 的落地判据） |
 
 ## 2. 目标与非目标
@@ -50,7 +50,7 @@ e2e 资产要么修真、要么如实降级登记。
   mock 产出永不被标 `llm`、`provenance()` 如实、生产拒绝静默降级、截断/超时/不可用有可读 503 信封。
   真实模型若要跑必须由用户当场提供 key 且**只经环境变量**，绝不写入任何文件/日志/提交。
 - **`data/audit.db` 原件永远不是靶**：每次运行在它的一次性字节副本上进行；副本用完即删；
-  运行前后必须核对原件 md5 仍为 `2bc291a60a9436c7da458c34fe4b7a7b`。
+  运行前后必须核对原件 md5 仍为 `e3bc3f69e50025fdcd4ce927bd4cdc18`。
 - 口令/密钥只经环境变量注入（`DEFAULT_ADMIN_PASSWORD=<一次性值>`），不入库、不入日志、不入报告。
 - 服务参数固定：`WORKERS=1`、`ENV=development`、`embedding_provider=hash`（绕开 `auto` 的 raise）、
   监听端口从空闲端口自动挑选并**把实际端口打进输出**。

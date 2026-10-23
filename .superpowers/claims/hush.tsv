@@ -152,12 +152,20 @@ t8-startbat-no-pip-exec-line	.venv/Scripts/python.exe -X utf8 -c "import sys; sy
 t8-startbat-dots-venv-literal	grep -cF ".venv\Scripts\activate.bat" start.bat
 t8-f12-test-exists	grep -m1 "def test_f12_start_bat_advertises_the_port_vite_actually_listens_on" tests/test_human_journey_findings.py
 t8-f-tests-count	grep -cE "^def test_f(9|10|11|12)_" tests/test_human_journey_findings.py
-t8-md5-pin-files	grep -rl 2bc291a60a9436c7da458c34fe4b7a7b --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=__pycache__ --exclude-dir=.superpowers --exclude-dir=.codeartsdoer --exclude-dir=backups . | wc -l
-t8-md5-pin-occurrences	grep -rc 2bc291a60a9436c7da458c34fe4b7a7b --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=__pycache__ --exclude-dir=.superpowers --exclude-dir=.codeartsdoer --exclude-dir=backups . | awk -F: "{s+=\$2} END {print s}"
+t8-md5-pin-files	grep -rl e3bc3f69e50025fdcd4ce927bd4cdc18 --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=__pycache__ --exclude-dir=.superpowers --exclude-dir=.codeartsdoer --exclude-dir=backups . | wc -l
+t8-md5-pin-occurrences	grep -rc e3bc3f69e50025fdcd4ce927bd4cdc18 --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=__pycache__ --exclude-dir=.superpowers --exclude-dir=.codeartsdoer --exclude-dir=backups . | awk -F: "{s+=\$2} END {print s}"
+# 决策 A（2026-10-23）之后这三行的含义变了：前两行量"**当前钉值**落在几处"，第三行量"**作废值还剩几处**"。
+# 第三行钉 9 = `docs/KNOWN_GAPS.md` 3 + Phase 3 计划 3（两处都落在 R-H9 冻结、另一个会话手上的文件里）
+# + `docs/OPERATIONS.md` 3（§0 的两处实跑读数引文 + §8.6 的作废清单，**按 D 类规矩不许改**）。
+# 它红的两种情况都各自是真事：冻结文件被同步 → 应降到 3；有人 sed 了那 3 处引文 → 也会降到 3，
+# 但那一次是要抓的造假 ⇒ 数字下降必须连理由一起改钉，不许只改数。
+t8-md5-retired-occurrences	grep -rc 2bc291a60a9436c7da458c34fe4b7a7b --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=__pycache__ --exclude-dir=.superpowers --exclude-dir=.codeartsdoer --exclude-dir=backups . | awk -F: "{s+=\$2} END {print s}"
 t8wk-exec-pip-helper	grep -m1 "def startbat_exec_pip_lines" tests/test_human_journey_findings.py
 t8wk-no-whole-file-assert-msg	grep -c "not in bat, bat" tests/test_human_journey_findings.py || true
 t8wk-probe-rc	grep -m1 "^wiK_rc=0" .superpowers/tmp/t8gate/wiK_probe.txt
-t8o-shape-cases	.venv/Scripts/python.exe -X utf8 -c "import sys; sys.path.insert(0, chr(116)+chr(101)+chr(115)+chr(116)+chr(115)); import test_human_journey_findings as t; print(len(t.PIP_SHAPES_MUST_FLAG), len(t.PIP_SHAPES_MUST_NOT_FLAG))"
+# 三个数一起钉：上一版只报了前两张表（11 10），于是"判据承认看不见的形状"那第三张表长在台账外面 ——
+# 复审 M-6/I-1 反复抓的就是"账比判据窄"。第三张表是**阴性**用例（今天量不到），它的条数同样要能漂。
+t8o-shape-cases	.venv/Scripts/python.exe -X utf8 -c "import sys; sys.path.insert(0, chr(116)+chr(101)+chr(115)+chr(116)+chr(115)); import test_human_journey_findings as t; print(len(t.PIP_SHAPES_MUST_FLAG), len(t.PIP_SHAPES_MUST_NOT_FLAG), len(t.PIP_SHAPES_DECLARED_BLIND))"
 # ↑ 单位说清：两条参数化用例各自的形状数（期望执行 11 / 不该执行 10）。**别用 grep -c 数**——
 #   我先试的是 `grep -cE ^[[:space:]]{4}\("[a-z0-9-]+", ` 得到 34，因为本文件里还有别的 4 空格参数表；
 #   又一次"有输出、看着合理、其实量的是别的东西"。

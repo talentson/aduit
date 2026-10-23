@@ -62,7 +62,7 @@ import httpx
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEV_DB = REPO_ROOT / "data" / "audit.db"
 DATA_DIR = REPO_ROOT / "data"
-DEV_DB_EXPECTED_MD5 = "2bc291a60a9436c7da458c34fe4b7a7b"   # 2026-10-21 存量库真修后的好值（N71/N74）
+DEV_DB_EXPECTED_MD5 = "e3bc3f69e50025fdcd4ce927bd4cdc18"   # 2026-10-23 决策 A 换值后的好值（N71/N74；前一钉值 2bc291a6…）
 READY_PATH = "/api/_health_ping"                            # 最外层无认证探针（app/main.py:386）
 # M-1：上面那条按 `app/main.py:388` 的 docstring 明写"不依赖任何外部服务"，所以它只证明**进程活着**。
 # 库连没连上、连的是不是副本，要读 /readyz 的 dependencies.database（app/main.py:459）。

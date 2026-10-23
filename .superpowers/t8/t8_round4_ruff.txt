@@ -1,0 +1,4 @@
+command: .venv/Scripts/python.exe -X utf8 -m ruff check app/ tests/ alembic/ scripts/
+run-at: 2026-10-23 11:43 (Task 8 修复轮 4)
+
+All checks passed!

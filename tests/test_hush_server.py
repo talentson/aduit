@@ -121,7 +121,7 @@ def _poisoned_base() -> dict[str, str]:
 
 
 def test_dev_db_expected_md5_constant_is_a_real_md5() -> None:
-    assert hush.DEV_DB_EXPECTED_MD5 == "2bc291a60a9436c7da458c34fe4b7a7b"
+    assert hush.DEV_DB_EXPECTED_MD5 == "e3bc3f69e50025fdcd4ce927bd4cdc18"
     assert len(hush.DEV_DB_EXPECTED_MD5) == 32
 
 

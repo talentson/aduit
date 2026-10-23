@@ -28,8 +28,10 @@ os.environ.setdefault("DEFAULT_ADMIN_PASSWORD", "Audit@2026!")
 
 
 # ─── N71 的结构性防线：会话级哨兵盯住 data/audit.db ───
-# 好值当前为 2bc291a60a9436c7da458c34fe4b7a7b（2026-10-21 的"存量库真修"产生，前值
-# 34f932625de00348c203cf15c5c78369，更早 77b52d1…；见 docs/KNOWN_GAPS.md N71/N74）。
+# 好值当前为 e3bc3f69e50025fdcd4ce927bd4cdc18（2026-10-23 决策 A 产生的：开发态口令与库内
+# admin 哈希不匹配，bootstrap 一次性重写那一行哈希 ⇒ 库换值；内容无损失，逐表计数改前后一致）。
+# 前值 2bc291a6…（2026-10-21 的"存量库真修"产生，那次是 12 列补成 14 列），更早
+# 34f932625de00348c203cf15c5c78369、77b52d1…；见 docs/KNOWN_GAPS.md N71/N74 与 docs/OPERATIONS.md §0.7。
 # 这里只是**记账**：哨兵不硬编码它，默认以会话开始时的指纹为基线，`AUDIT_DB_EXPECTED_MD5`
 # 设了才以环境变量为准（口径见下面 guard_dev_database 的 docstring）。
 _DEV_DB_RELATIVE = Path("data") / "audit.db"

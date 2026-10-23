@@ -33,7 +33,9 @@ downgrade 依旧只 drop_table（索引随表消失，见上文）。
 **Phase 3 Task 1 修复轮（裁定 R8）给这次就地改写补了出路**：就地改写只对新库生效 ——
 被 dev 模式 `create_all` 塑形过的存量库里 `audit_findings` 已经存在，`create_all` 不会
 ALTER 已有的表，所以那种库里只有 12 列（本仓 `data/audit.db` 曾长期是这个形状，直到
-2026-10-21 靠下面这条补列路真修为 14 列 = md5 `2bc291a60a9436c7da458c34fe4b7a7b`）。
+2026-10-21 靠下面这条补列路真修为 14 列，当时的库指纹 = md5 `2bc291a6…`；那同一个库又在
+2026-10-23 因决策 A（开发态口令与库内 admin 哈希不匹配，bootstrap 一次性重写那行哈希）换了一次值，
+当前钉值写在本仓 `scripts/hush_server.py` 的 `DEV_DB_EXPECTED_MD5`，来历见 `docs/OPERATIONS.md` §0.7）。
 光加"表已存在就跳过建表"的守卫只让
 `alembic upgrade head` 能跑，代码在该形状的库上仍然 500（`app/api/findings.py:203` 与
 报告生成读这两列）。所以 `upgrade()` 现在走 `ensure_columns()`：缺的列用

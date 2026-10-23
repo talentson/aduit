@@ -1,0 +1,48 @@
+决策 A 之后的两处范围现量（2026-10-23 10:5x–11:0x，控制器亲跑）
+命令本体不在这个文件里，也不该在：全值的权威副本只有一份，就是 `.superpowers/claims/hush.tsv`
+的 `t8-md5-pin-files` / `t8-md5-pin-occurrences` / `t8-md5-retired-occurrences` 三行。
+要重测就用那三行，再加一条 tracked 口径的 `git grep -c -F "<全值>" [<某次提交>] -- .`。
+口径：本文件只放数字与清单，散文里不许再抄全值（§0.7 那条"多一处引用，同步面涨一处"）。
+
+== 范围一（工作树文件系统，排除 .superpowers/backups 等）
+-- 新值文件数：7
+-- 新值行数  ：12
+-- 旧值文件数：3
+-- 旧值行数  ：9
+
+== 范围二（tracked，git grep）
+-- 新值文件数：14
+-- 新值行数  ：24
+-- 旧值文件数：37
+-- 旧值行数  ：45
+
+== 范围二里旧值的逐文件计数（作废值还剩在哪）
+docs/KNOWN_GAPS.md:3
+docs/OPERATIONS.md:3
+docs/superpowers/plans/2026-10-20-phase3-landing-readiness.md:3
+-- 其中 .superpowers 合计：34 文件 / 36 行（D 类工件 + B 类台账，一律不动）
+
+== 范围一里新值的逐文件（当前钉值落在哪 7 个文件）
+./docs/DEPLOYMENT.md
+./docs/OPERATIONS.md
+./docs/superpowers/plans/2026-10-21-human-use-simulation.md
+./docs/superpowers/specs/2026-10-21-human-use-simulation-design.md
+./scripts/hush_server.py
+./tests/conftest.py
+./tests/test_hush_server.py
+
+== 台账三行的钉值（B 类，由 claims-check.sh --update 重钉，非手改）
+106:t8-md5-pin-files	7	2026-10-23T02:56:50Z
+107:t8-md5-pin-occurrences	12	2026-10-23T02:57:26Z
+108:t8-md5-retired-occurrences	9	2026-10-23T02:58:02Z
+
+== 后补（2026-10-23 11:5x，本轮全部改动落定并 `git add` 之后重测）
+上面"范围二（tracked）"那一节是在 10:5x 量的，当时修复轮 4 的工件还没进 index ⇒
+新值 **17 文件 / 27 行**、作废值 **37 文件 / 45 行**。
+作废值的分布没有因此变化：非 `.superpowers` 仍是 3 文件 / 9 行
+（`docs/KNOWN_GAPS.md` 3 + `docs/OPERATIONS.md` 3 + Phase 3 计划 3），`.superpowers` 侧 34 文件 / 36 行。
+新值涨的那 3 行 = 本轮新提交的三份读数日志各自逐字印了一次 md5（四文件门禁日志、
+`claims-check.sh` 的两份日志）⇒ **这正是 §0.7 那条"多一处诚实引用，同步面就涨一处"的又一次现场**：
+取证日志该印，散文不该抄。
+范围一（人会去改的那份同步面）没动：新值 7 文件 / 12 行、旧值 3 文件 / 9 行
+（由台账 `t8-md5-pin-files` / `-occurrences` / `t8-md5-retired-occurrences` 三行钉住，重测即 `claims-check.sh`）。

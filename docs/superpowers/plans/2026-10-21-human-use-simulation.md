@@ -15,7 +15,7 @@
 - 覆盖面 = **深度优先**（spec §12.2 用户已定）：主旅程 J1–J9 走到底 + 全域"三查"巡检；**不逐条点 341 个端点**。
 - 修复预算：每个任务 ≤5 条缺陷修复，本轮 P/Q/R 合计 ≤25 条；**超预算只编号登记 + 留复现命令**，绝不放宽判据（spec §8）。
 - 每条发现六段格式：现象（可复制命令）→ 真实响应/堆栈 → 根因（`file:line`）→ 修复 → **改前能红的常驻回归** → KNOWN_GAPS 编号。**没有改前红证据 = 没修好**（spec §8）。
-- **绝不把 `data/audit.db` 当靶**：只在其一次性字节副本上跑；运行前后核对原件 md5 恒为 `2bc291a60a9436c7da458c34fe4b7a7b`（spec §3）。
+- **绝不把 `data/audit.db` 当靶**：只在其一次性字节副本上跑；运行前后核对原件 md5 恒为 `e3bc3f69e50025fdcd4ce927bd4cdc18`（spec §3）。
 - 服务参数固定：`WORKERS=1`、`ENV=development`、`LLM_PROVIDER=mock`（显式）、`EMBEDDING_PROVIDER=hash`（`auto` 今天直接 raise，已实测）、监听端口自动挑空闲端口并把**实际端口**打进输出（spec §3/§7）。
 - **AI 只验"假不得"**：mock 产出永不被标 `llm`、`provenance` 如实、生产拒绝静默降级；不评价输出质量（spec §3）。
 - 不改用户本机的 `.env`（gitignored）；全部用进程环境变量覆盖。要动 `.env` 必须当场征求用户同意（spec §3）。
@@ -65,7 +65,7 @@
 **Interfaces:**
 - Consumes: 无（只依赖 stdlib + httpx）
 - Produces:
-  - `DEV_DB_EXPECTED_MD5: str = "2bc291a60a9436c7da458c34fe4b7a7b"`
+  - `DEV_DB_EXPECTED_MD5: str = "e3bc3f69e50025fdcd4ce927bd4cdc18"`
   - `@dataclass ServerHandle: base_url: str; port: int; db_path: Path; log_path: Path; proc: subprocess.Popen[str]`
   - `pick_free_port() -> int`
   - `make_scratch_db(scratch_dir: Path) -> Path`
@@ -114,7 +114,7 @@ hush = _load()
 
 
 def test_dev_db_expected_md5_constant_is_a_real_md5() -> None:
-    assert hush.DEV_DB_EXPECTED_MD5 == "2bc291a60a9436c7da458c34fe4b7a7b"
+    assert hush.DEV_DB_EXPECTED_MD5 == "e3bc3f69e50025fdcd4ce927bd4cdc18"
     assert len(hush.DEV_DB_EXPECTED_MD5) == 32
 
 
@@ -222,7 +222,7 @@ import httpx
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEV_DB = REPO_ROOT / "data" / "audit.db"
-DEV_DB_EXPECTED_MD5 = "2bc291a60a9436c7da458c34fe4b7a7b"   # 2026-10-21 存量库真修后的好值（N71/N74）
+DEV_DB_EXPECTED_MD5 = "e3bc3f69e50025fdcd4ce927bd4cdc18"   # 2026-10-21 存量库真修后的好值（N71/N74）
 READY_PATH = "/api/_health_ping"                            # 最外层无认证探针（app/main.py:386）
 READY_TIMEOUT_DEFAULT_S = 90.0
 GIT_CONFIG_ENV = {
@@ -1792,7 +1792,7 @@ OPERATIONS 新增一节（标题 `## 0. 这台机器上怎么把系统起起来�
 .venv/Scripts/python.exe -X utf8 -m py_compile scripts/run_human_journey.py scripts/hush_server.py scripts/hush_client.py
 md5sum data/audit.db
 ```
-Expected: **≥1381 passed / 0 failed**；两条 lint/mypy 干净；md5 仍是 `2bc291a60a9436c7da458c34fe4b7a7b`；
+Expected: **≥1381 passed / 0 failed**；两条 lint/mypy 干净；md5 仍是 `e3bc3f69e50025fdcd4ce927bd4cdc18`；
 `git status --porcelain` 无 HUSH 运行期残留。
 
 - [ ] **Step 2: 执行器完整跑一遍并把输出留档**

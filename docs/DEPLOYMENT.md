@@ -153,7 +153,8 @@ docker-compose exec api python scripts/import_seed_knowledge.py
 
 ⚠ 两条边界：
 - 修的是**你指给它的那个库**。`data/audit.db` 是 N74 的形状样本，md5 被
-  `tests/conftest.py` 的会话哨兵钉住（今天的好值 `2bc291a60a9436c7da458c34fe4b7a7b`），
+  `tests/conftest.py` 的会话哨兵钉住（2026-10-23 决策 A 起重钉的好值 `e3bc3f69e50025fdcd4ce927bd4cdc18`，
+  换值原因与账见 `docs/OPERATIONS.md` §0.7），
   脚本与常驻判据都只在它的**副本**上动手。若你确实把某个库当开发库用并就地补了列，
   它的 md5 会变，要按哨兵提示更新 `AUDIT_DB_EXPECTED_MD5`，否则下一条测试会话就红。
 - 补列路径只对**可空列**或空表安全。库里已有行又缺 NOT NULL 列时，

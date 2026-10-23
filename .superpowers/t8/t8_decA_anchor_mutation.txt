@@ -1,0 +1,16 @@
+决策 A 的"锚还咬得动"突变（2026-10-23，控制器亲跑）
+命令：内存里把 `hush_server.DEV_DB_EXPECTED_MD5` 退回改前的值，再用 `tests/test_hush_server.py:655`
+      同一条断言比真库 —— 证明这条锚不是"恰好两边都改了所以绿"，而是任何一方掉队都会红。
+
+$ .venv/Scripts/python.exe -X utf8 -c "…（见本文件末的行内脚本口径）…"
+真实库 md5      = e3bc3f69e50025fdcd4ce927bd4cdc18
+常量（已重锚）   = e3bc3f69e50025fdcd4ce927bd4cdc18
+一致（判据现在绿）= True
+突变后按 :655 同一条断言 → AssertionError: 原件 md5 与钉住的好值不符：e3bc3f69e50025fdcd4ce927bd4cdc18 …
+
+同一文件的常驻门禁读数（改后重跑，非手抄）：
+  pytest tests/test_hush_server.py -q                     → 32 passed, rc=0
+  四文件门禁（executor/findings/server/scripts_importable）→ 381 passed, rc=0（与 A 之前同数 ⇒ 没新增判据）
+  ruff check app/ tests/ alembic/ scripts/                → All checks passed!, rc=0
+  claims-check.sh（台账）                                → PASS=110 DRIFT=0, rc=0
+  [N71 哨兵] 每次 pytest 末行                             → md5=e3bc3f69e50025fdcd4ce927bd4cdc18
