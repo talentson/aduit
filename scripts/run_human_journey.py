@@ -2236,13 +2236,21 @@ BREADTH_READ_LABEL = "读查（§6.1）"
 #: 小计行数这一族的行数按状态码数（`_breadth_http_status`），不按句子匹配。
 #: 状态码与阈值的出处都按**实测行号**写：`app/core/config.py:329`（rate_limit_requests=60）、
 #: `app/core/middleware_setup.py:124-125`（limit=… / window_seconds=60）、
-#: `app/middleware/__init__.py:124`（RateLimiterMiddleware）。
+#: `app/middleware/__init__.py:241`（`if len(timestamps) >= self.limit:` —— 按 IP 存时间戳的滑窗）。
+#: 旧版这一句里写过"HUSH 自己这一趟的请求总数超过那个阈值"与"全落在同一个 60 秒窗口里"，
+#: 还断言"真人一分钟点满 60 次同样会被拒" —— **三句都没量过**（独立复审 R3 I-3）：
+#: 本轮没有任何一处代码量过发请求的次数，而窗口机制是滑窗不是固定窗。已删。
+#: 而更难看的是当时的常驻判据：它断言的是 `"HUSH 自己" in blob` —— 那半个短语恰好只出现在那句假话里，
+#: 于是**改对了会红、改错了永远绿**（一个把假话焊死的断言）。现在的断言见
+#: `tests/test_human_journey_findings.py` 的 `test_breadth_429_*`：钉机制出处 + 钉"不许出现没量过的计数"。
 BREADTH_LIMITER_ATTRIBUTION = (
-    "这一行由产品的每 IP 限流闸拒绝（app/core/config.py:329 rate_limit_requests=60、"
-    "app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 "
-    "RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值，"
-    " 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；"
-    "真人一分钟里点满 60 次同样会被拒，所以这条发现与『谁在点』无关（登记为 F-28；"
+    "这一行由产品的每 IP 限流闸拒绝（阈值 app/core/config.py:329 rate_limit_requests=60、"
+    "窗口 app/core/middleware_setup.py:125 window_seconds=60、判定 "
+    "app/middleware/__init__.py:241 len(timestamps) >= self.limit —— 按 IP 存时间戳的滑窗），"
+    "不是这一域的端点坏了。这里只说机制不说数：本轮没测过本趟发了多少次请求，"
+    "量到的只有本行的状态码 = 429。机制上一个 IP 在窗口秒数内累计到阈值次数即被拒，"
+    "这句是读 :241 那一行所得、未做计时实测，所以也不外推到『真人点多少次会中招』。"
+    "把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因（登记为 F-28；"
     "阈值属产品侧配置，改它要动的是默认值与口径，不是这一行判词）")
 #: 巡检行的"现象（可复制命令）"（spec §8 第一段；R-H37 裁定本轮就补齐 per-row command）。
 #: 点击行给**那一次点击**的形状；不点击的行（没有候选 / 无 UI 入口 / 预算耗尽 / 没有用表）
@@ -2333,8 +2341,10 @@ def _breadth_ui_requests(domain: str, ui_paths: list[str], get_paths: set[str],
       ③ 模板路径、域在 openapi 里存在 → 只是不能直接 GET，按**静态前缀归域保留**，不判产品、
          也**不是线索**；
       ④ 字面路径**在** openapi 里、但只声明了非 GET 方法（本轮真跑 31 条，例如
-         `/api/v1/documents/parse` 只有 `POST`）→ **不是线索**：前端本来就用 `api.post` 调它，
-         方法点对了就点得动，台账在这里只准印事实。
+         `/api/v1/documents/parse` 只有 `POST`）→ **不是线索**：这一族缺的是"可直接 GET 的数据源"，
+         不是 openapi 少东西；**前端用的方法本轮没量**（派生表只留路径不留方法），
+         旧版在这里写"前端本来就用 `api.post` 调它、方法点对了就点得动" —— 两句都是没量过的话，
+         独立复审 R3 I-2 抓的就是它（同一轮的 hint 也一并改）。
 
     这里**两类状态码都不断言**：本轮没有任何一次测量测过"浏览器点它会拿到什么"，
     所以旧 docstring 那句 `浏览器点它会 404` 被撤走（它没被量过），而它的反面"点它拿到 200"
@@ -2356,7 +2366,9 @@ def _breadth_ui_requests(domain: str, ui_paths: list[str], get_paths: set[str],
             verbs = "、".join(declared)
             out.append((BREADTH_GAP_METHOD,
                         f"前端调 {path}，活的 openapi 里有这一条路径、声明的方法只有 {verbs}、没有 GET"
-                        f" —— 前端就是按 {verbs} 调它的，方法点对了就点得动，**这一条不是 openapi 缺东西**"))
+                        f" —— 所以 HUSH 这一查没有可直接 GET 的数据源"
+                        f"（**前端到底按什么方法调它，本轮没量**：派生表只留路径不留方法，"
+                        f"看 `_FRONTEND_CALL_RE` 只捕一个组）"))
             continue
         if template and domain in live_domains:
             out.append((BREADTH_GAP_METHOD,
@@ -2575,8 +2587,9 @@ def _breadth_row_dispatch(client: object, name: str, requests: list[tuple[str, s
                                     "（或它只剩带变量的模板路径，而那个域也不在 openapi 里）"])
             return Check(name, CHECK_BLOCKED,
                          f"{domain}：第三查没有可直接 GET 的数据源 —— " + "；".join(gaps),
-                         hints=["这一行**不是** openapi 缺东西：前端对这些路径用的是非 GET 方法"
-                                "（或带变量的模板路径），HUSH 点不动不等于产品坏了。"
+                         hints=["这一行**不是** openapi 缺东西：量到的是「路径在、只是没声明 GET」"
+                                "或「只有带变量的模板路径」这两种形状，HUSH 因此没有可直接 GET 的数据源"
+                                "（前端自己用什么方法调它，本轮派生表没留方法、也就没量 —— R3 I-2）。"
                                 "它与『活的 openapi 里根本没有这一条』那一族分开写 —— "
                                 "混在一句里就是编出一条没发生过的缺陷（R-H15）"])
         row = breadth_ui_source(client, hits[0][1])    # type: ignore[arg-type]
@@ -2644,8 +2657,10 @@ def breadth_ui_source(client: hush_client.JourneyClient, path: str) -> Check:
         # 复审补的一刀：解释**只写这一行自己那个状态码**。过去把"429 = …，404 = …"两句一起写进
         # detail，于是"按 detail 里含 429 数行"的口径会把一条 404 的 :ui_source 行数进限流族 ——
         # 数错比少写更糟，所以这里按 status 选一句。
-        gloss = ("429 = 被限流闸挡在门外" if status == 429 else
-                 "404 = 活的 openapi 里没有这一条路径" if status == 404 else
+        gloss = ("429 = 被每 IP 滑窗限流闸挡在门外" if status == 429 else
+                 "404 = 这一条是从活的 openapi 的 GET 集里挑出来的候选，产品却对它回 404"
+                 "（与「路径根本不在 openapi 里」那一族不同 —— 那种缺口由缺口行逐条点名）"
+                 if status == 404 else
                  f"HTTP {status} = 既不是 200 也不是 5xx 的另一个形状")
         row.detail += (f"；这一行的 PASS **只**等于『不 500』：这一查没看到该页面在真实数据下的读数"
                        f"（{gloss}），也就是『没跑到那个形状』而不是『跑到了且没问题』")
@@ -3332,14 +3347,19 @@ def main(argv: list[str] | None = None) -> int:
                 # 本轮 Minor 14：这一句过去**没有被包**（外层只有 try/finally 关连接，而 main 的
                 # try 没有 except），畸形 openapi 让 breadth_plan 抛时会直接冲出 main()、台账一行不打
                 # —— R-H31 给 openapi_paths() 写的那条"炸台账"同形，只是搬到了调用侧。
-                # 形状照 `_run_breadth_phase` 的 breadth_crashed：产一行**故意不在声明面里**的响亮行，
-                # 让台账红两次（未登记 + 少产出）。没有用表就一个巡检请求都不点，也不凭空产巡检行。
+                # 形状照 `_run_breadth_phase` 的 breadth_crashed：产一行**故意不在声明面里**的响亮行。
+                # 它让台账红的次数 = **一次**（未登记），不是旧版注释说的"两次（未登记 + 少产出）"：
+                # 用表在这里被清空成 ()，期望集因此不含任何巡检行 ⇒ `missing` 恒为空（R3 I-4 实测）。
+                # ⇒ "少掉的那几十行"在本行的表现是**没有这些行**，而不是"少产出"点名；
+                #   连带 `breadth_summary` 的"恒产出"口径在这一支也不成立（它同样没被产出来）。
                 crashed = f"{type(exc).__name__}: {exc}"
                 plan, breadth_names, breadth_refusal, breadth_routes_count = [], (), "", 0
                 checks.append(Check(
                     "breadth_plan_crashed(派生用表时执行器自己炸了)", CHECK_FAIL, crashed,
-                    hints=["这一行**故意**不在声明面里：让台账红两次（未登记 + 少产出），"
-                           "而不是把那几十行静默吞掉、也不是让调用方吃一个裸异常",
+                    hints=["这一行**故意**不在声明面里 ⇒ 台账会因『未登记』红一次；"
+                           "它**不会**红第二次：用表已清空成 ()，期望集里没有巡检行，"
+                           "`missing` 因此恒为空（R3 I-4）—— 旧版这里写「未登记 + 少产出」是句没量过的话",
+                           "所以缺的那些行的形状是**没有这些行**，读者要按这个形状去找，别等「少产出」点名",
                            "没有用表 ⇒ 巡检一个请求都不点：把『没得点』写成产品缺陷就是编造（R-H31）",
                            "与 breadth_crashed / journey_crashed 的分工见 _run_breadth_phase 的 docstring"]))
                 breadth_running = False

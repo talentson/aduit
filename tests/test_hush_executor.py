@@ -1649,6 +1649,12 @@ def test_main_survives_a_crash_while_deriving_the_breadth_plan(monkeypatch, tmp_
     assert "小计" in out, f"派生炸了却没打出台账：{out[:400]}"
     ledger_line = next((ln for ln in out.splitlines() if "check_ledger_complete" in ln), out)
     assert "未登记" in ledger_line and "breadth_plan_crashed" in ledger_line, ledger_line
+    # 这一支让台账红**一次**（未登记），不是旧版 hint 说的"两次（未登记 + 少产出）"：
+    # 用表在这里被清空成 ()，期望集因此不含任何巡检行 ⇒ `missing` 恒为空（独立复审 R3 I-4）。
+    # 钉这个区别，是因为"红两次"听着像更严格，没有人会去数它到底红了几次。
+    assert "少产出" not in ledger_line and "没跑到" not in ledger_line, ledger_line
+    assert "红一次" in out, [ln for ln in out.splitlines() if "↳" in ln][:4]
+    assert "红两次" not in out, out[:600]
     # 没有用表就**一个巡检请求都不发**（与 refusal 那一支同一口径），也不凭空产出巡检行
     assert "breadth:" not in out, [ln for ln in out.splitlines() if "breadth:" in ln][:3]
     assert jh.BREADTH_SUMMARY not in ledger_line, ledger_line

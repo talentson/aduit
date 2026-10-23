@@ -3977,7 +3977,13 @@ def test_breadth_read_a_429_names_the_limiter_inst_of_blaming_the_domain() -> No
     # 只写在 hint 里现在不算数。排他面同样扩到整行。
     assert jh.BREADTH_LIMITER_ATTRIBUTION in row.detail, blob
     assert "限流" in blob and "60" in blob, blob
-    assert "HUSH 自己" in blob, blob
+    # 这里从前断的是 `"HUSH 自己" in blob` —— 而那半个短语**只出现在那句没量过的话里**
+    # （"HUSH 自己这一趟的请求总数超过那个阈值"）⇒ 断言把假话焊死了：改对会红、改错永远绿。
+    # 换成钉"机制出处 + 不许出现没量过的计数"（独立复审 R3 I-3）。
+    assert "app/middleware/__init__.py:241" in jh.BREADTH_LIMITER_ATTRIBUTION, blob
+    assert "请求总数" not in jh.BREADTH_LIMITER_ATTRIBUTION, blob
+    assert "全落在同一个" not in jh.BREADTH_LIMITER_ATTRIBUTION, blob
+    assert "没测过" in jh.BREADTH_LIMITER_ATTRIBUTION and "状态码 = 429" in jh.BREADTH_LIMITER_ATTRIBUTION, blob
 
     other, _app2 = _breadth_client(list_shape="not_found_404")
     row404 = jh.breadth_read(other, "/api/v1/projects/")
@@ -4258,6 +4264,12 @@ def test_ui_gap_causes_are_separated_only_an_absent_path_is_a_lead() -> None:
     assert len(post_only) == 1, doc_notes
     assert mark not in post_only[0] and "缺陷线索" not in post_only[0], post_only[0]
     assert "POST" in post_only[0] and "没有 GET" in post_only[0], post_only[0]
+    # 只准说自己量到的：openapi 声明了哪些方法 = 量过；**前端用什么方法调它 = 没量**
+    # （派生表 `_FRONTEND_CALL_RE` 只捕路径不捕方法）。旧版印"前端就是按 POST 调它、
+    # 方法点对了就点得动"，两句都没量过 ⇒ 独立复审 R3 I-2。钉三面：不许复原那两句、必须交代没量。
+    assert "点得动" not in post_only[0], post_only[0]
+    assert "前端就是按" not in post_only[0], post_only[0]
+    assert "没量" in post_only[0], post_only[0]
     ghost_row = jh._breadth_name(jh._domain_of(ghost), jh.BREADTH_SUFFIX_UI)
     ghost_notes = [note for method, note in plan[ghost_row] if method == jh.BREADTH_GAP_METHOD]
     assert any(mark in n and ghost in n for n in ghost_notes), ghost_notes
@@ -4575,12 +4587,25 @@ def test_breadth_ui_gloss_names_only_the_status_that_actually_happened() -> None
     assert "404" in four_oh_four.detail, blob
     assert "429" not in four_oh_four.detail, four_oh_four.detail
     assert "没看到" in four_oh_four.detail or "没跑到那个形状" in four_oh_four.detail, blob
+    # 解释也得是量过的样子（独立复审 R3 I-1）：这一行的路径**是从活的 openapi 的 GET 集挑出来的**，
+    # 所以旧版那句"404 = 活的 openapi 里没有这一条路径"是自我矛盾——它把另一族（缺口行）的成因
+    # 贴到了自己脸上。钉"必须说 GET 集" + "不许说没有这一条"。
+    assert "GET 集" in four_oh_four.detail, four_oh_four.detail
+    assert "没有这一条" not in four_oh_four.detail, four_oh_four.detail
 
     throttled = jh.breadth_ui_source(_ui_shape_client(429, "Too Many Requests"), "/api/v1/projects/")
     assert throttled.status == jh.CHECK_PASS, _blob(throttled)
     assert "429" in throttled.detail, throttled.detail
     assert "路径不存在" not in throttled.detail, throttled.detail
     assert "限流闸" in throttled.detail, throttled.detail       # 归因进判词（Important 3）
+
+    # 第三种状态码那一支（R3 M-2）：它过去**一条判据都没有**，把文案换成"被限流闸挡在门外"
+    # 全量 343 条照样绿 —— 而那正是 F6 item 2 要根除的口径错（把 422/405 数进限流族）。
+    other = jh.breadth_ui_source(_ui_shape_client(422, "unprocessable"), "/api/v1/projects/")
+    assert other.status == jh.CHECK_PASS, _blob(other)
+    assert "限流" not in other.detail, other.detail
+    assert "404" not in other.detail and "429" not in other.detail, other.detail
+    assert "既不是 200 也不是 5xx" in other.detail, other.detail
 
 
 def test_breadth_redirect_row_only_says_what_it_read() -> None:
