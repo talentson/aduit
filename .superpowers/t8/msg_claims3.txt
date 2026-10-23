@@ -1,0 +1,11 @@
+chore(claims): Task 8 轮 3 的 2 行 —— 形状数改成"导入模块数列表"，因为 grep 数出 34 是假的
+
+`t8o-shape-cases` 现量 **11 10**（两个参数化列表各自的长度，通过 import 读出来）。
+第一版我用 `grep -cE '"^s{4}("..."'` 得到 34 —— 同文件里还有别的 4 空格参数表被数了进去：
+"有输出、数量看着合理、锚点也真存在"，三条都满足而值是错的。这是本技能第 4 条（可数单位）
+与第 11 条（清单长度不是总体）在同一天里的第三次发作，所以把它连同错法一起钉进台账注释。
+`t8o-no-false-deprecation-line` 钉 **0**：`start.bat` 里"两个旧脚本都已标 deprecated"那句假话
+（现量只有 `dev_start.bat:5` 标了）已改掉，这行希望永远是 0。
+
+整本台账：PASS=109 / DRIFT=0 / NEW=0 / ERROR=0 / EMPTY=0 / ORPHAN=0 / MALFORMED=0 / STALE=0，
+check_rc=0（`.superpowers/tmp/t8gate/claims_r3.txt` 末两行）。
