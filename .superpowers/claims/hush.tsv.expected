@@ -1,113 +1,114 @@
 test-l93	assert jh.exit_code(checks) == jh.EXIT_BLOCKED	2026-10-21T13:34:05Z
 test-l83	jh._RUNTIME.clear()	2026-10-22T00:26:47Z
 exec-l441	command=f"GET {client.base_url}/api/v1/auth/me")	2026-10-22T07:17:11Z
-venv-py	Python 3.12.15	2026-10-23T04:08:53Z
-dev-db-md5	e3bc3f69e50025fdcd4ce927bd4cdc18	2026-10-23T04:08:54Z
-exec-j1-me-command	command=f"GET {client.base_url}/api/v1/auth/me")	2026-10-23T04:08:55Z
-first-test-coord	def test_service_that_cannot_start_is_blocked_not_fail(monkeypatch, tmp_path, synthetic_dev_db) -> None:	2026-10-23T04:08:56Z
-first-test-selfwitness	assert len(calls) == 1, f"spawn_server 被调了 {len(calls)} 次 —— 这条 BLOCKED 来自哪儿？"	2026-10-23T04:08:56Z
-gitignore-l227	data/*.db	2026-10-23T04:08:57Z
-pyproject-l207	branch = true	2026-10-23T04:08:58Z
-importable-l83	})	2026-10-23T04:08:59Z
-main-ci-l232	- name: Run unit tests (scripts/ci_local.py)	2026-10-23T04:09:00Z
-count-test-files	3	2026-10-23T04:09:01Z
-markers-line	addopts = "-v --tb=short --strict-markers"	2026-10-23T04:09:01Z
-addopts-line	addopts = "-v --tb=short --strict-markers"	2026-10-23T04:09:02Z
-ci-pytest-argv	"Run unit tests: pytest --cov (:208-218)", "pytest", "tests/", "-v", "--cov=app", "--cov-report=term-missing", "--cov-branch",	2026-10-23T04:09:03Z
-slow-marker	"slow: 慢速测试(可 -m \"not slow\" 跳过)",	2026-10-23T04:09:04Z
-pop-lines	sys.modules.pop(module_name, None)	2026-10-23T04:09:05Z
-exec-line-def-planned	def planned_names(*, own_service: bool, only: str = "",	2026-10-23T04:09:05Z
-serve-only-line	def expectation_input(only: str, *, serve_only: bool, if serve_only: def _serve_only(*, args: argparse.Namespace, scratch: Path | None) -> bool: `finally` 里跑，结论由 `_emit_serve_only_verdict()` 跟着拆场结果给（I-1：Task 7 的	2026-10-23T04:09:06Z
-t2f-timebox-annot	TIMEBOX = {"total": 30 * 60.0, "journey": 6 * 60.0, "breadth": 20 * 60.0}	2026-10-23T04:09:07Z
-t2f-portref	def port_file_refusal(path: Path) -> str | None:	2026-10-23T04:09:08Z
-t2f-servebool	def _serve_only(*, args: argparse.Namespace, scratch: Path | None) -> bool:	2026-10-23T04:09:09Z
-t2f-verdict	def _emit_serve_only_verdict(checks: list[Check]) -> int:	2026-10-23T04:09:10Z
-t2f-expected-assign	expected = planned_names(	2026-10-23T04:09:10Z
-t2f-portguard	parser.error("--port-file 只在 --serve-only 下有意义（普通模式的 base_url 在台账里，不写文件）")	2026-10-23T04:09:11Z
-t2f-test-absorb	def test_no_argv_shape_may_absorb_an_undeclared_row(	2026-10-23T04:09:12Z
-t2f-test-portfile-usage	def test_port_file_without_serve_only_is_a_usage_error(	2026-10-23T04:09:13Z
-t2f-ticks-line	assert ticks >= 15, f"事件循环被阻塞了：只跳了 {ticks} 次"	2026-10-23T04:09:14Z
-t4-leak-fn	def _leak_note(text: str) -> str:	2026-10-23T04:09:15Z
-t4-scheme-re	_SCHEME_URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")	2026-10-23T04:09:15Z
-t4-seed-fn	def seed_reviewed_finding(db_path: Path, finding_id: str | None = None) -> str:	2026-10-23T04:09:16Z
-t4-selfauth-fn	def seed_selfauthored_finding(db_path: Path, *, project_id: str, created_by: str,	2026-10-23T04:09:17Z
-t4-chain-fn	def chain_selftest(client: hush_client.JourneyClient, *, tamper_hook: object = None) -> list[Check]:	2026-10-23T04:09:18Z
-t4-baduploads	_BAD_UPLOADS: tuple[tuple[str, str, bytes, str, str], ...] = (	2026-10-23T04:09:19Z
-t4-j6b-fn	def j6b_second_approver_available(client: hush_client.JourneyClient) -> Check:	2026-10-23T04:09:20Z
-t4-allowlist	allowed = set(range(1, 8)) | set(range(20, 100))	2026-10-23T04:09:20Z
-t4-perm-grant	(Resource.DATA, Action.APPROVE): {ROLE_REVIEWER, ROLE_ADMIN, ROLE_SUPERADMIN},	2026-10-23T04:09:21Z
-t4-bid-writers	6	2026-10-23T04:09:22Z
-t5-j7-fn	def j7_report_gate_two_states(client: hush_client.JourneyClient) -> Check:	2026-10-23T04:09:23Z
-t5-verdict-fn	def _rejection_verdict(resp: httpx.Response, *, tag: str) -> tuple[str, str, str, list[str]]:	2026-10-23T04:09:24Z
-t5-tamper-fn	def make_tamper_hook() -> Callable[[], str]:	2026-10-23T04:09:25Z
-t5-j8-fn	def j8_chain_selftest(client: hush_client.JourneyClient) -> list[Check]:	2026-10-23T04:09:25Z
-t5-j9-fn	def j9_error_envelopes_readable(client: hush_client.JourneyClient) -> Check:	2026-10-23T04:09:26Z
-t5-step-rows	STEP_ROW_NAMES: dict[str, tuple[str, ...]] = {	2026-10-23T04:09:27Z
-t5-rownames-fn	def row_names_for(step: str) -> tuple[str, ...]:	2026-10-23T04:09:28Z
-t5-planned-rownames	def planned_row_names(only: str) -> tuple[str, ...]:	2026-10-23T04:09:29Z
-t5-close-count	4	2026-10-23T04:09:30Z
-t5-with-connect-exec	0	2026-10-23T04:09:31Z
-t5-close-criterion	def test_the_copy_db_helpers_close_every_connection_they_open(monkeypatch, tmp_path: Path) -> None:	2026-10-23T04:09:31Z
-t5-test-with-connect	0	2026-10-23T04:09:32Z
-t5-journey-subtotal	小计: PASS=13 FAIL=6 BLOCKED=0（用时 5.4s；预算 30 分钟只是对照，本文件没有任何一处按它判红）	2026-10-23T04:09:33Z
-t6-ui-paths	150	2026-10-23T04:09:34Z
-t6-ui-template	52	2026-10-23T04:09:35Z
-t6-ui-domains	22	2026-10-23T04:09:36Z
-t7-proxy-target	'/api': {	2026-10-23T04:09:37Z
-t7-parser-flags	6	2026-10-23T04:09:37Z
-t7-artifacts-ignored	5	2026-10-23T04:09:38Z
-t5-f2-a	def test_f2_blocked_boot_scrubs_the_child_ephemeral_secret_key(	2026-10-23T04:09:39Z
-t5-f2-b	def test_f2_the_scrub_table_comes_from_the_handle_not_from_memory(	2026-10-23T04:09:40Z
-t5f-j9-criteria	6	2026-10-23T04:09:41Z
-t5f-gate-fn	def _exclusive_tamper_verdict(rows: list[Check]) -> list[Check]:	2026-10-23T04:09:42Z
-t5f-recorder-fn	def _recording_tamper_hook(hook: Callable[[], str]) -> Callable[[], str]:	2026-10-23T04:09:42Z
-t5f-needles-line	title_needle = keyword or title	2026-10-23T04:09:43Z
-t5f-where-line	else f"结论 id={fid[:8]}…（那一行没有可用的标题文本，只能按 id 查）")	2026-10-23T04:09:44Z
-t5f-tamper-ran	_RUNTIME["tamper_ran"] = True	2026-10-23T04:09:45Z
-t5f-journey-after-fix	小计: PASS=13 FAIL=6 BLOCKED=0（用时 6.4s；预算 30 分钟只是对照，本文件没有任何一处按它判红）	2026-10-23T04:09:46Z
-t5f-close-count	4	2026-10-23T04:09:47Z
-t5f-with-connect-exec	0	2026-10-23T04:09:47Z
-t5f-j8b-hook-line	rows = chain_selftest(client, tamper_hook=_recording_tamper_hook(hook) if hook else None)	2026-10-23T04:09:48Z
-t6f-leads-sentence	↳ 同一域里前端还调了这些，openapi 里没有对应 GET：前端调 /api/v1/aggregate/project-summary，活的 openapi 里**没有这一条路径**（GET 与任何别的方法都没有） —— 缺陷线索（不许静默丢弃）	2026-10-23T04:09:49Z
-t6f-summary-line	FAIL breadth_summary —— 84 行 / 28 个域：PASS=29 FAIL=23 BLOCKED=32；按查次数 = read=28 unauth_write=28 ui_source=19 no_ui_entry=9 skipped-no-free-route=0；覆盖率（上面那些是 plan 侧行数，不是真点到产品的行数；这一串按产品答没答话分档，四档相加=84 行）：真拿到产品读数(2xx)=17 行、被每 IP 限流闸决定(429)=40 行、其它状态码=10 行、一行请求都没发=17 行；第三查看到真实数据=7 行（:ui_source 共 19 行）；同因族（按成因数，与上面那一串重叠）：由巡检选点规则造成=6 行；用时 4.9s（预算 20 分钟） —— 上面 PASS/FAIL/BLOCKED 是**档位**，不是覆盖率：同一个限流闸在查1 推 FAIL、查3 推 PASS、查2 推 BLOCKED，所以 PASS=29 读不成『29 件事验证过』，FAIL=23 也读不成『23 个产品缺陷』（同因族见上面那一串数）	2026-10-23T04:09:50Z
-t6f-journey-tiers	小计: PASS=42 FAIL=30 BLOCKED=32（用时 10.4s；总预算 30 分钟只是对照，真按时间停下来的是 journey 6 分钟与 breadth 20 分钟这两道闸）	2026-10-23T04:09:51Z
-t7-journey-rows	小计: PASS=42 FAIL=30 BLOCKED=32（用时 10.4s；总预算 30 分钟只是对照，真按时间停下来的是 journey 6 分钟与 breadth 20 分钟这两道闸）	2026-10-23T04:09:52Z
-t7-gate-count	======================= 342 passed in 64.82s (0:01:04) ========================	2026-10-23T04:09:53Z
-t7-min-plan-rows	BREADTH_MIN_PLAN_ROWS = 42	2026-10-23T04:09:53Z
-t7f-no-pass-echo	1	2026-10-23T04:09:54Z
-t7f-pass-length-shape	expect(passFilled.length, '密码框里必须真的装着注入的那串口令（只核长度，红时不印口令）').toBe(	2026-10-23T04:09:55Z
-t7f-teardown-numeric-rc	if (state.started && typeof child.exitCode === 'number' && child.exitCode !== 0) {	2026-10-23T04:09:56Z
-t7f-orphan-advice-fn	export function orphanAdvice(port: number, pids: string[]): string {	2026-10-23T04:09:57Z
-t7f-own-orphan-wording	`这是 HUSH 自己的孤儿后端（硬杀执行器留下的两层树，拆场代码没机会执行）：` +	2026-10-23T04:09:58Z
-t7f-child-type	child?: ChildProcessByStdio<Writable, null, null>	2026-10-23T04:09:59Z
-t7f-old-child-type	0	2026-10-23T04:09:59Z
-t7f-t2-log-exists	1	2026-10-23T04:10:00Z
-t7f-m6-ledger-run	汇总：6 格计划 / RUN=6 / 还原 OK=6 / 歧义或没见红=0	2026-10-23T04:10:01Z
-t7f-spec-row-anchor	const row = page.getByRole('row').filter({ hasText: name })	2026-10-23T04:10:02Z
-t7f-m7c-red-line	at D:\工作\audit\frontend\e2e\tests\audit-journey.spec.ts:107:21	2026-10-23T04:10:03Z
-t7f-m7d-red-line	at D:\工作\audit\frontend\e2e\tests\audit-journey.spec.ts:109:77	2026-10-23T04:10:04Z
-t7f-journey-tier	PASS=42 FAIL=30 BLOCKED=32	2026-10-23T04:10:04Z
-t7f2-root-selection	const rootIdx = ownedIdx[ownedIdx.length - 1]	2026-10-23T04:10:05Z
-t7f2-old-top-expr-gone	0	2026-10-23T04:10:06Z
-t7f2-truncated-field	return { rows, stopped, truncated: stopped === '' && rows.length >= ORPHAN_WALK_LIMIT }	2026-10-23T04:10:07Z
-t7f2-guard-b-text	done.append(f"{pid}:不收（像 HUSH，但不在本轮进程集 {sorted(ROUND)} 里 —— 印出来交给人）")	2026-10-23T04:10:08Z
-t7f2-guard-e-rows	3	2026-10-23T04:10:09Z
-t7f2-journey-true-quote	期望 103 项（从输入派生）；实发 103 项	2026-10-23T04:10:09Z
-t7f3-harvest-owned-root	for pid_row, cmd in reversed(rows): # rows 自下而上 ⇒ 反向第一个匹配 = 最靠上的那一行自家进程	2026-10-23T04:10:10Z
-t7f3-old-topmost-call-sites	0	2026-10-23T04:10:11Z
-t7f3-probe-three-cases	3	2026-10-23T04:10:12Z
-t8-envexample-env-line	ENV=development	2026-10-23T04:10:13Z
-t8-envexample-no-active-admin-pw	0	2026-10-23T04:10:14Z
-t8-startbat-no-system-python-fallback	0	2026-10-23T04:10:15Z
-t8-startbat-no-pip-exec-line	0	2026-10-23T04:10:16Z
-t8-startbat-dots-venv-literal	1	2026-10-23T04:10:17Z
-t8-f12-test-exists	def test_f12_start_bat_advertises_the_port_vite_actually_listens_on() -> None:	2026-10-23T04:10:18Z
-t8-f-tests-count	10	2026-10-23T04:10:18Z
-t8-md5-pin-files	7	2026-10-23T04:10:55Z
-t8-md5-pin-occurrences	12	2026-10-23T04:11:33Z
-t8-md5-retired-occurrences	9	2026-10-23T04:12:09Z
-t8wk-exec-pip-helper	def startbat_exec_pip_lines(bat: str) -> list[str]:	2026-10-23T04:12:10Z
-t8wk-no-whole-file-assert-msg	0	2026-10-23T04:12:11Z
-t8wk-probe-rc	wiK_rc=0	2026-10-23T04:12:12Z
-t8o-shape-cases	11 10 3	2026-10-23T04:12:13Z
-t8o-no-false-deprecation-line	0	2026-10-23T04:12:14Z
+venv-py	Python 3.12.15	2026-10-23T04:57:34Z
+dev-db-md5	e3bc3f69e50025fdcd4ce927bd4cdc18	2026-10-23T04:57:35Z
+exec-j1-me-command	command=f"GET {client.base_url}/api/v1/auth/me")	2026-10-23T04:57:35Z
+first-test-coord	def test_service_that_cannot_start_is_blocked_not_fail(monkeypatch, tmp_path, synthetic_dev_db) -> None:	2026-10-23T04:57:36Z
+first-test-selfwitness	assert len(calls) == 1, f"spawn_server 被调了 {len(calls)} 次 —— 这条 BLOCKED 来自哪儿？"	2026-10-23T04:57:37Z
+gitignore-l227	data/*.db	2026-10-23T04:57:38Z
+pyproject-l207	branch = true	2026-10-23T04:57:39Z
+importable-l83	})	2026-10-23T04:57:40Z
+main-ci-l232	- name: Run unit tests (scripts/ci_local.py)	2026-10-23T04:57:40Z
+count-test-files	3	2026-10-23T04:57:41Z
+markers-line	addopts = "-v --tb=short --strict-markers"	2026-10-23T04:57:42Z
+addopts-line	addopts = "-v --tb=short --strict-markers"	2026-10-23T04:57:43Z
+ci-pytest-argv	"Run unit tests: pytest --cov (:208-218)", "pytest", "tests/", "-v", "--cov=app", "--cov-report=term-missing", "--cov-branch",	2026-10-23T04:57:44Z
+slow-marker	"slow: 慢速测试(可 -m \"not slow\" 跳过)",	2026-10-23T04:57:45Z
+pop-lines	sys.modules.pop(module_name, None)	2026-10-23T04:57:45Z
+exec-line-def-planned	def planned_names(*, own_service: bool, only: str = "",	2026-10-23T04:57:46Z
+serve-only-line	def expectation_input(only: str, *, serve_only: bool, if serve_only: def _serve_only(*, args: argparse.Namespace, scratch: Path | None) -> bool: `finally` 里跑，结论由 `_emit_serve_only_verdict()` 跟着拆场结果给（I-1：Task 7 的	2026-10-23T04:57:47Z
+t2f-timebox-annot	TIMEBOX = {"total": 30 * 60.0, "journey": 6 * 60.0, "breadth": 20 * 60.0}	2026-10-23T04:57:48Z
+t2f-portref	def port_file_refusal(path: Path) -> str | None:	2026-10-23T04:57:49Z
+t2f-servebool	def _serve_only(*, args: argparse.Namespace, scratch: Path | None) -> bool:	2026-10-23T04:57:50Z
+t2f-verdict	def _emit_serve_only_verdict(checks: list[Check]) -> int:	2026-10-23T04:57:50Z
+t2f-expected-assign	expected = planned_names(	2026-10-23T04:57:51Z
+t2f-portguard	parser.error("--port-file 只在 --serve-only 下有意义（普通模式的 base_url 在台账里，不写文件）")	2026-10-23T04:57:52Z
+t2f-test-absorb	def test_no_argv_shape_may_absorb_an_undeclared_row(	2026-10-23T04:57:53Z
+t2f-test-portfile-usage	def test_port_file_without_serve_only_is_a_usage_error(	2026-10-23T04:57:54Z
+t2f-ticks-line	assert ticks >= 15, f"事件循环被阻塞了：只跳了 {ticks} 次"	2026-10-23T04:57:55Z
+t4-leak-fn	def _leak_note(text: str) -> str:	2026-10-23T04:57:55Z
+t4-scheme-re	_SCHEME_URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")	2026-10-23T04:57:56Z
+t4-seed-fn	def seed_reviewed_finding(db_path: Path, finding_id: str | None = None) -> str:	2026-10-23T04:57:57Z
+t4-selfauth-fn	def seed_selfauthored_finding(db_path: Path, *, project_id: str, created_by: str,	2026-10-23T04:57:58Z
+t4-chain-fn	def chain_selftest(client: hush_client.JourneyClient, *, tamper_hook: object = None) -> list[Check]:	2026-10-23T04:57:59Z
+t4-baduploads	_BAD_UPLOADS: tuple[tuple[str, str, bytes, str, str], ...] = (	2026-10-23T04:57:59Z
+t4-j6b-fn	def j6b_second_approver_available(client: hush_client.JourneyClient) -> Check:	2026-10-23T04:58:00Z
+t4-allowlist	allowed = set(range(1, 8)) | set(range(20, 100))	2026-10-23T04:58:01Z
+t4-perm-grant	(Resource.DATA, Action.APPROVE): {ROLE_REVIEWER, ROLE_ADMIN, ROLE_SUPERADMIN},	2026-10-23T04:58:02Z
+t4-bid-writers	6	2026-10-23T04:58:03Z
+t5-j7-fn	def j7_report_gate_two_states(client: hush_client.JourneyClient) -> Check:	2026-10-23T04:58:04Z
+t5-verdict-fn	def _rejection_verdict(resp: httpx.Response, *, tag: str) -> tuple[str, str, str, list[str]]:	2026-10-23T04:58:04Z
+t5-tamper-fn	def make_tamper_hook() -> Callable[[], str]:	2026-10-23T04:58:05Z
+t5-j8-fn	def j8_chain_selftest(client: hush_client.JourneyClient) -> list[Check]:	2026-10-23T04:58:06Z
+t5-j9-fn	def j9_error_envelopes_readable(client: hush_client.JourneyClient) -> Check:	2026-10-23T04:58:07Z
+t5-step-rows	STEP_ROW_NAMES: dict[str, tuple[str, ...]] = {	2026-10-23T04:58:08Z
+t5-rownames-fn	def row_names_for(step: str) -> tuple[str, ...]:	2026-10-23T04:58:09Z
+t5-planned-rownames	def planned_row_names(only: str) -> tuple[str, ...]:	2026-10-23T04:58:09Z
+t5-close-count	4	2026-10-23T04:58:10Z
+t5-with-connect-exec	0	2026-10-23T04:58:11Z
+t5-close-criterion	def test_the_copy_db_helpers_close_every_connection_they_open(monkeypatch, tmp_path: Path) -> None:	2026-10-23T04:58:12Z
+t5-test-with-connect	0	2026-10-23T04:58:13Z
+t5-journey-subtotal	小计: PASS=13 FAIL=6 BLOCKED=0（用时 5.4s；预算 30 分钟只是对照，本文件没有任何一处按它判红）	2026-10-23T04:58:14Z
+t6-ui-paths	150	2026-10-23T04:58:15Z
+t6-ui-template	52	2026-10-23T04:58:16Z
+t6-ui-domains	22	2026-10-23T04:58:17Z
+t7-proxy-target	'/api': {	2026-10-23T04:58:18Z
+t7-parser-flags	6	2026-10-23T04:58:18Z
+t7-artifacts-ignored	5	2026-10-23T04:58:19Z
+t5-f2-a	def test_f2_blocked_boot_scrubs_the_child_ephemeral_secret_key(	2026-10-23T04:58:20Z
+t5-f2-b	def test_f2_the_scrub_table_comes_from_the_handle_not_from_memory(	2026-10-23T04:58:21Z
+t5f-j9-criteria	6	2026-10-23T04:58:22Z
+t5f-gate-fn	def _exclusive_tamper_verdict(rows: list[Check]) -> list[Check]:	2026-10-23T04:58:23Z
+t5f-recorder-fn	def _recording_tamper_hook(hook: Callable[[], str]) -> Callable[[], str]:	2026-10-23T04:58:24Z
+t5f-needles-line	title_needle = keyword or title	2026-10-23T04:58:25Z
+t5f-where-line	else f"结论 id={fid[:8]}…（那一行没有可用的标题文本，只能按 id 查）")	2026-10-23T04:58:25Z
+t5f-tamper-ran	_RUNTIME["tamper_ran"] = True	2026-10-23T04:58:26Z
+t5f-journey-after-fix	小计: PASS=13 FAIL=6 BLOCKED=0（用时 6.4s；预算 30 分钟只是对照，本文件没有任何一处按它判红）	2026-10-23T04:58:27Z
+t5f-close-count	4	2026-10-23T04:58:28Z
+t5f-with-connect-exec	0	2026-10-23T04:58:29Z
+t5f-j8b-hook-line	rows = chain_selftest(client, tamper_hook=_recording_tamper_hook(hook) if hook else None)	2026-10-23T04:58:30Z
+t6f-leads-sentence	↳ 同一域里前端还调了这些，openapi 里没有对应 GET：前端调 /api/v1/aggregate/project-summary，活的 openapi 里**没有这一条路径**（GET 与任何别的方法都没有） —— 缺陷线索（不许静默丢弃）	2026-10-23T04:58:30Z
+t6f-summary-line	FAIL breadth_summary —— 84 行 / 28 个域：PASS=29 FAIL=23 BLOCKED=32；按查次数 = read=28 unauth_write=28 ui_source=19 no_ui_entry=9 skipped-no-free-route=0；覆盖率（上面那些是 plan 侧行数，不是真点到产品的行数；这一串按产品答没答话分档，四档相加=84 行）：真拿到产品读数(2xx)=17 行、被每 IP 限流闸决定(429)=40 行、其它状态码=10 行、一行请求都没发=17 行；第三查看到真实数据=7 行（:ui_source 共 19 行）；同因族（按成因数，与上面那一串重叠）：由巡检选点规则造成=6 行；用时 4.9s（预算 20 分钟） —— 上面 PASS/FAIL/BLOCKED 是**档位**，不是覆盖率：同一个限流闸在查1 推 FAIL、查3 推 PASS、查2 推 BLOCKED，所以 PASS=29 读不成『29 件事验证过』，FAIL=23 也读不成『23 个产品缺陷』（同因族见上面那一串数）	2026-10-23T04:58:31Z
+t6f-journey-tiers	小计: PASS=42 FAIL=30 BLOCKED=32（用时 10.4s；总预算 30 分钟只是对照，真按时间停下来的是 journey 6 分钟与 breadth 20 分钟这两道闸）	2026-10-23T04:58:32Z
+t7-journey-rows	小计: PASS=42 FAIL=30 BLOCKED=32（用时 10.4s；总预算 30 分钟只是对照，真按时间停下来的是 journey 6 分钟与 breadth 20 分钟这两道闸）	2026-10-23T04:58:33Z
+t7-gate-count	======================= 342 passed in 64.82s (0:01:04) ========================	2026-10-23T04:58:34Z
+t7-min-plan-rows	BREADTH_MIN_PLAN_ROWS = 42	2026-10-23T04:58:35Z
+t7f-no-pass-echo	1	2026-10-23T04:58:36Z
+t7f-pass-length-shape	expect(passFilled.length, '密码框里必须真的装着注入的那串口令（只核长度，红时不印口令）').toBe(	2026-10-23T04:58:36Z
+t7f-teardown-numeric-rc	if (state.started && typeof child.exitCode === 'number' && child.exitCode !== 0) {	2026-10-23T04:58:37Z
+t7f-orphan-advice-fn	export function orphanAdvice(port: number, pids: string[]): string {	2026-10-23T04:58:38Z
+t7f-own-orphan-wording	`这是 HUSH 自己的孤儿后端（硬杀执行器留下的两层树，拆场代码没机会执行）：` +	2026-10-23T04:58:39Z
+t7f-child-type	child?: ChildProcessByStdio<Writable, null, null>	2026-10-23T04:58:40Z
+t7f-old-child-type	0	2026-10-23T04:58:41Z
+t7f-t2-log-exists	1	2026-10-23T04:58:41Z
+t7f-m6-ledger-run	汇总：6 格计划 / RUN=6 / 还原 OK=6 / 歧义或没见红=0	2026-10-23T04:58:42Z
+t7f-spec-row-anchor	const row = page.getByRole('row').filter({ hasText: name })	2026-10-23T04:58:43Z
+t7f-m7c-red-line	at D:\工作\audit\frontend\e2e\tests\audit-journey.spec.ts:107:21	2026-10-23T04:58:44Z
+t7f-m7d-red-line	at D:\工作\audit\frontend\e2e\tests\audit-journey.spec.ts:109:77	2026-10-23T04:58:45Z
+t7f-journey-tier	PASS=42 FAIL=30 BLOCKED=32	2026-10-23T04:58:46Z
+t7f2-root-selection	const rootIdx = ownedIdx[ownedIdx.length - 1]	2026-10-23T04:58:47Z
+t7f2-old-top-expr-gone	0	2026-10-23T04:58:47Z
+t7f2-truncated-field	return { rows, stopped, truncated: stopped === '' && rows.length >= ORPHAN_WALK_LIMIT }	2026-10-23T04:58:48Z
+t7f2-guard-b-text	done.append(f"{pid}:不收（像 HUSH，但不在本轮进程集 {sorted(ROUND)} 里 —— 印出来交给人）")	2026-10-23T04:58:49Z
+t7f2-guard-e-rows	3	2026-10-23T04:58:50Z
+t7f2-journey-true-quote	期望 103 项（从输入派生）；实发 103 项	2026-10-23T04:58:51Z
+t7f3-harvest-owned-root	for pid_row, cmd in reversed(rows): # rows 自下而上 ⇒ 反向第一个匹配 = 最靠上的那一行自家进程	2026-10-23T04:58:52Z
+t7f3-old-topmost-call-sites	0	2026-10-23T04:58:53Z
+t7f3-probe-three-cases	3	2026-10-23T04:58:54Z
+t8-envexample-env-line	ENV=development	2026-10-23T04:58:54Z
+t8-envexample-no-active-admin-pw	0	2026-10-23T04:58:55Z
+t8-startbat-no-system-python-fallback	0	2026-10-23T04:58:56Z
+t8-startbat-no-pip-exec-line	0	2026-10-23T04:58:57Z
+t8-startbat-dots-venv-literal	1	2026-10-23T04:58:58Z
+t8-f12-test-exists	def test_f12_start_bat_advertises_the_port_vite_actually_listens_on() -> None:	2026-10-23T04:58:59Z
+t8-f-tests-count	10	2026-10-23T04:59:00Z
+t8-md5-pin-files	7	2026-10-23T04:59:37Z
+t8-md5-pin-occurrences	12	2026-10-23T05:00:14Z
+t8-md5-retired-occurrences	9	2026-10-23T05:00:51Z
+t8wk-exec-pip-helper	def startbat_exec_pip_lines(bat: str) -> list[str]:	2026-10-23T05:00:52Z
+t8wk-no-whole-file-assert-msg	0	2026-10-23T05:00:53Z
+t8wk-probe-rc	wiK_rc=0	2026-10-23T05:00:54Z
+t8o-shape-cases	11 10 3	2026-10-23T05:00:55Z
+t8o-no-false-deprecation-line	0	2026-10-23T05:00:56Z
+t9-ledger-no-ignored-paths	0	2026-10-23T05:00:56Z

@@ -1,0 +1,50 @@
+PASS    boot_server —— http://127.0.0.1:7793 就绪，DB 副本=hush-audit.db（原件一个字节没动）
+PASS    j1_login_two_roles —— 两个身份都登录并读回角色：admin(admin) / auditor(auditor)，id 分属两人
+PASS    j2_project_write_then_read —— 建项目并读回（列表+详情一致），id=e943bcb5…，自动识别类型='general'
+FAIL    j3_upload_and_attach —— 上传成功 id=b8c536db…（副本库，跑完即弃），但**关联**这一半不成立：F-21：同一份文档在**不存在的项目** id（hush-nonexistent-project）下也看得见 → 项目隔离是假的（app/api/document.py:1177-1180 把整个 upload_dir 列为兜底搜索目录）；F-20：列表里这一条的 project_id=''，不是写进去的 'e943bcb5-abdc-43ed-95a7-57f2e2b4ecde'（app/api/document.py:701 把它硬编码成空串，而 frontend/src/stores/documents.ts:75 正是按这个字段过滤 → 真人在项目页刷新就看不见自己刚上传的文件）
+        $ POST http://127.0.0.1:7793/api/v1/documents/upload + GET http://127.0.0.1:7793/api/v1/documents/project/e943bcb5-abdc-43ed-95a7-57f2e2b4ecde
+        ↳ F-4：`POST /documents/upload` 根本没有 project_id 形参（app/api/document.py:226-231 只收 file），前端 documents.ts:94 发的表单字段被丢掉，文件因此永远进不了 project_{id}/ 目录（而 j2 的 auto_scaffold 已经把该目录建好了）
+        ↳ 修它 = 同时改产品行为（上传归属 + 列表过滤 + 兜底扫描三处），已超本任务预算 → 只登记不修
+        ↳ 落盘路径实测：D:\工作\audit\.superpowers\tmp\hush-20261022-180906\uploads\b8c536db-e8cf-4265-82a0-eb887f146579_hush-sample.txt
+FAIL    j3b_upload_zero_byte_rejected —— F-25：坏输入被**静默接受**：HTTP 200；并且**回显了服务端绝对路径 / 原始 OSError 文本**（错误可读 ≠ 把内部路径交给客户端）（{"code":0,"message":"success","data":{"id":"d94ff842-addb-4a71-90ca-21977cc42322","filename":"hush-zero-byte.txt","file_path":"D:\\工作\\audit\\.superpowers\\tmp\\hush-2026）
+        $ POST http://127.0.0.1:7793/api/v1/documents/upload （0 字节 .txt）
+        ↳ spec §5 J3 右半句要求“可读拒绝信封”。接受就是没有拒绝；0 字节的证据文件进了库，后面任何“已读证据”的话都是空的
+FAIL    j3b_upload_overlong_name_rejected —— F-26：服务端把一次输入错误打成 503（服务不可用那一类）；并且**回显了服务端绝对路径 / 原始 OSError 文本**（错误可读 ≠ 把内部路径交给客户端）：{"code":"service_unavailable","message":"文档解析失败（save_upload）：[Errno 22] Invalid argument: 'D:\\\\工作\\\\audit\\\\.superpowers\\\\tmp\\\\hush-20261022-180906\\\\uploads\\\\27d8d3f0-7bc3-40c9-91bc-f5986c
+        $ POST http://127.0.0.1:7793/api/v1/documents/upload （文件名 264 字符）
+        ↳ 4xx 才是“你给的东西不对”；503 让运维去找 SRE，而真人只会觉得自己点了个坏按钮
+PASS    j3b_upload_illegal_type_rejected —— 白名单外类型 .exe 被可读拒绝：HTTP 400，code=400，message='不支持的文件类型: .exe (允许: .7z, .bmp, .csv, .doc, .docx, .dps, .dwg, .dxf, .epub, .et, '
+        $ POST http://127.0.0.1:7793/api/v1/documents/upload （白名单外类型 .exe）
+PASS    j4_mock_provenance_honest —— 来源如实：LLM 端点 source='rule_engine'、provenance.llm_provider='mock'、used_mock=True；本轮真人路径产出 3 条结论（analysis=3 + documents=0）；附看：documents/{id}/analyze 的产物里没有 source/provenance 键（本轮实测没有），它没冒称模型、但也没有任何来源标注 —— 登记为 F-27，不是 N16 回归
+        $ POST http://127.0.0.1:7793/api/v1/analysis/analyze + POST http://127.0.0.1:7793/api/v1/documents/b8c536db-e8cf-4265-82a0-eb887f146579/analyze
+        ↳ 口径：服务按 LLM_PROVIDER=mock 起（scripts/hush_server.py 的 build_server_env），所以 source=llm/hybrid 与 used_mock=true 同时出现就是假溯源
+        ↳ 这一行的 PASS 只管“标签不说谎”；“结论有没有落库”由 j5 那一行判
+FAIL    j5_findings_persisted —— F-6：j4 的真人路径产出了 3 条结论，`GET /findings?project_id=` 却读到 0 行 —— Phase 1 的“结论持久化”在真人路径上不成立
+        $ GET http://127.0.0.1:7793/api/v1/findings?project_id=e943bcb5-abdc-43ed-95a7-57f2e2b4ecde&limit=50
+        ↳ 根因（grep MEASURED）：全仓写 audit_findings 的调用者只有 app/api/bid_review.py:241/254/565/833（record_raw_finding / record_findings）；app/api/document.py 与 app/api/analysis.py 两侧的分析结果只回给客户端、不落库
+        ↳ 别把“没有行”读成“还没有结论”：本轮分析响应里确实有 3 条 issues（j4 那一行点了数）
+        ↳ 后果链：没有落库行 → 复核端点没有可复核的对象 → report_gate 在真人路径上无从触发
+PASS    j6_self_approval_rejected —— seeding：本轮没有真人路径产出的落库结论（F-6），已往**副本库** hush-audit.db 插入 1 条 created_by=admin 的结论行 id=b846d515…（module=hush_seed，非产品产出，只给 J6 一个可复核的对象）；自评被拒：HTTP 403（{"code":"forbidden","message":"不能批准自己产出的结论：这条结论的产出者 created_by=eadab487-6733-46d1-9081-8902f7ee4b48 就是当前登录用户，而「产出者≠批准者」是正式报告门禁的前提（docs/KNOWN_GAPS.md N…）—— Phase 1 的“拒绝自评”在真人路径上成立
+        $ POST http://127.0.0.1:7793/api/v1/findings/b846d515-a2eb-4578-94b0-9d8179170639/review
+FAIL    j6b_second_approver_available —— 真人拿不到第二个可复核身份：bootstrap 的 auditor 被 HTTP 403 拒；新注册账号只能拿到 role='user'，复核被 HTTP 403 拒（响应 message={"code":"forbidden","message":"无权对 data 执行 approve","data":null,"request_id":"40d7466b-36d6-414e-9148-43654274…）。(DATA, APPROVE) 只给 reviewer/admin/superadmin（app/core/permissions.py:112），而 /auth/register 固定建 role=user（app/api/auth.py:167-174），app/api/admin.py 的 11 条端点里没有角色管理 —— **真人无法完成“由另一个人复核”这条法定动作**（F-5 / N51c，本轮按 S 类登记，不新建 RBAC 端点）
+        $ POST /api/v1/auth/register → POST /api/v1/findings/{id}/review
+        ↳ 这一行与 j6 那行合起来才是门禁的完整读数：锁能拦住自批（j6 PASS），但真人今天**没有**合法的钥匙持有人（本行 FAIL）→ 单人部署出不了正式文书
+        ↳ 用 --base-url 连别人的服务时这一行会往**那个库**注册账户；HUSH 默认自起自拆副本库，别把它指到按 .env 起的原件库上
+FAIL    j7_report_gate_two_states —— 门禁两态本身成立（未复核 409 被拒、复核后出报告并下载 2986 字节、溯源段齐全），但 F-7：那条让门禁拦下文书的结论**在文书里查无该结论** —— 标题片段 '未按规定招标即先行发包' 与 id=b846d515… 在 2986 字节全文里一次都没出现（needle 集合=['未按规定招标即先行发包', 'b846d515-a2eb-4578-94b0-9d8179170639']）。文书汇总的是 `evidences` + `work_papers`，正文不读 `audit_findings`（N52/N55 的真人路径现场版）：门禁为它拦过人，出文之后又把它整条抹掉
+        $ GET http://127.0.0.1:7793/api/v1/reports/305fd47e-c417-499d-a6ea-0e29160389d5/download
+        ↳ seeding 1 条已复核结论（副本库 hush-audit.db，非门禁绕过）：id=b846d515… reviewed_by='hush-seed'，同时验到 reviewed_by/reviewed_at 两列存在（R21）。这行结论的**产出**来源：module=hush_seed 且 detail_json 带 seeded_by —— **HUSH 种的**，不是产品产出
+        ↳ 复核对象是 **HUSH 自己种的 fixture 行**（这一句的依据是下面那条 seeding 声明里按 module/detail_json 读出来的来源，不是这里猜的）→ 这一行只验门禁与文书流水线，**不代表**产品能给真人结论出正式文书
+        ↳ 根因（读到源码）：app/api/report_v2.py:410-444 只 select Evidence/WorkPaper；app/services/report_generation_service.py 的正文不读 audit_findings，只有“依据与局限”那一节印它的**计数**（所以缺的是条目，不是溯源段）
+        ↳ 按预算处置：改报告体的聚合口径 = 跨层改动（N52 本体），超出本任务 ≤5 条 → 只登记不修
+PASS    j8_chain_continuous —— 链连续：total=3，verify ok
+PASS    j8b_chain_tamper_is_detected —— 篡改被点名：broken_at=2 reason=hash_mismatch
+        ↳ 这一行的 PASS 只等于“改一行会被发现”；它不代替 j8 那一行的连续性结论
+PASS    j9_error_envelopes_readable —— 6 类真人误操作全部给出可读拒绝信封（no-token=401, bad-token=401, garbage-pagination=422, unknown-id=404, empty-name=422, oversize-name=422；每条都是真状态码 + 非空 message + 无内部路径回显）
+        $ http://127.0.0.1:7793/api/v1/projects/（六类误操作各打一次）
+        ↳ 这一行只断"答得成人话"，不断档位该是 401 还是 422：具体状态码由产品自己的校验层定，HUSH 不许替它发明期望值
+PASS    teardown_clean —— shutdown 拿到的那个直接 child pid=36056 已离场（rc=1）
+PASS    teardown_scratch_removed —— hush-20261022-180906 已删除（`remove_scratch_dir` 本轮只被调用一次，R-H6）
+PASS    teardown_no_repo_writes —— git 面没多出行，且原件库家族 2 项指纹纹丝不动（I-6 的两面证据都取到了）
+PASS    check_ledger_complete(项数不许变少) —— 期望 18 项（从输入派生）；实发 18 项
+
+小计: PASS=13 FAIL=6 BLOCKED=0（用时 6.4s；预算 30 分钟只是对照，本文件没有任何一处按它判红）
+结论: 有 FAIL —— 见上，逐条有名有姓。

@@ -53,7 +53,7 @@ t5-close-count	grep -c "con.close()" scripts/run_human_journey.py || true
 t5-with-connect-exec	grep -c "with sqlite3.connect(" scripts/run_human_journey.py || true
 t5-close-criterion	grep -m1 "def test_the_copy_db_helpers_close_every_connection_they_open" tests/test_human_journey_findings.py
 t5-test-with-connect	grep -c "with _sql.connect(" tests/test_human_journey_findings.py || true
-t5-journey-subtotal	grep -m1 "^小计" .superpowers/tmp/cli_t5_close3.txt
+t5-journey-subtotal	grep -m1 "^小计" .superpowers/evidence/cli_t5_close3.txt
 # 下面四行是 Task 6/7 的派生表实测（控制器 2026-10-22 亲跑；口径 = brief R-H15/R-H24 的命令）
 t6-ui-paths	grep -rhoE "\.(get|post|put|delete|patch)\(\s*[^a-zA-Z0-9]/[A-Za-z0-9/_.\$\{\}-]+" frontend/src --include=*.ts | sed -E 's/^[^(]*\(.//' | sed 's#^#/api/v1#' | sort -u | wc -l
 t6-ui-template	grep -rhoE "\.(get|post|put|delete|patch)\(\s*[^a-zA-Z0-9]/[A-Za-z0-9/_.\$\{\}-]+" frontend/src --include=*.ts | sed -E 's/^[^(]*\(.//' | sed 's#^#/api/v1#' | sort -u | grep -c '${' || true
@@ -72,16 +72,16 @@ t5f-recorder-fn	grep -m1 "def _recording_tamper_hook" scripts/run_human_journey.
 t5f-needles-line	grep -m1 "title_needle = keyword or title" scripts/run_human_journey.py
 t5f-where-line	grep -m1 "else f\"结论 id={fid\[:8\]}…（那一行没有可用的标题文本" scripts/run_human_journey.py
 t5f-tamper-ran	grep -m1 '_RUNTIME\["tamper_ran"\] = True' scripts/run_human_journey.py
-t5f-journey-after-fix	grep -m1 "^小计" .superpowers/tmp/cli_t5_fix4.txt
+t5f-journey-after-fix	grep -m1 "^小计" .superpowers/evidence/cli_t5_fix4.txt
 t5f-close-count	grep -c "con.close()" scripts/run_human_journey.py || true
 t5f-with-connect-exec	grep -c "with sqlite3.connect(" scripts/run_human_journey.py || true
 t5f-j8b-hook-line	grep -m1 "rows = chain_selftest(client, tamper_hook=_recording_tamper_hook" scripts/run_human_journey.py
-t6f-leads-sentence	grep -m1 "活的 openapi 里\*\*没有这一条路径\*\*" .superpowers/tmp/t6_controller_verify3.txt || true
-t6f-summary-line	grep -m1 "^FAIL    breadth_summary" .superpowers/tmp/t6_controller_verify3.txt
-t6f-journey-tiers	grep -m1 "^小计" .superpowers/tmp/t6_controller_verify3.txt
+t6f-leads-sentence	grep -m1 "活的 openapi 里\*\*没有这一条路径\*\*" .superpowers/evidence/t6_controller_verify3.txt || true
+t6f-summary-line	grep -m1 "^FAIL    breadth_summary" .superpowers/evidence/t6_controller_verify3.txt
+t6f-journey-tiers	grep -m1 "^小计" .superpowers/evidence/t6_controller_verify3.txt
 # Task 6 收尾锚点（2026-10-23）
-t7-journey-rows	grep -m1 "^小计" .superpowers/tmp/t6fix_f6_cli.txt
-t7-gate-count	grep -m1 "passed" .superpowers/tmp/t6fix_gate.txt
+t7-journey-rows	grep -m1 "^小计" .superpowers/evidence/t6fix_f6_cli.txt
+t7-gate-count	grep -m1 "passed" .superpowers/evidence/t6fix_gate.txt
 t7-min-plan-rows	grep -m1 "BREADTH_MIN_PLAN_ROWS = " scripts/run_human_journey.py
 t7f-no-pass-echo	grep -E "toHaveValue" frontend/e2e/tests/audit-journey.spec.ts | grep -vcE "^[[:space:]]*([*]|//)"
 # ↑ 单位说清：**非注释行里 toHaveValue 的个数**（今天 = 1，只有用户名那一句）。
@@ -95,11 +95,11 @@ t7f-orphan-advice-fn	grep -m1 "export function orphanAdvice" frontend/e2e/hush-p
 t7f-own-orphan-wording	grep -m1 "这是 HUSH 自己的孤儿后端" frontend/e2e/hush-port.ts
 t7f-child-type	grep -m1 "ChildProcessByStdio<Writable, null, null>" frontend/e2e/global-setup.ts
 t7f-old-child-type	grep -c "ChildProcessWithoutNullStreams" frontend/e2e/global-setup.ts || true
-t7f-t2-log-exists	ls .superpowers/tmp/t7/T2_playwright.log 2>/dev/null | wc -l
-t7f-m6-ledger-run	grep -m1 "汇总：" .superpowers/tmp/t7/mutation_ledger_fix1.log
+t7f-t2-log-exists	ls .superpowers/evidence/t7_T2_playwright.log 2>/dev/null | wc -l
+t7f-m6-ledger-run	grep -m1 "汇总：" .superpowers/evidence/t7_mutation_ledger_fix1.log
 t7f-spec-row-anchor	grep -m1 "const row = page.getByRole" frontend/e2e/tests/audit-journey.spec.ts
-t7f-m7c-red-line	grep -m1 "audit-journey.spec.ts:107" .superpowers/tmp/t7/mut_M7c_playwright.log
-t7f-m7d-red-line	grep -m1 "audit-journey.spec.ts:109" .superpowers/tmp/t7/mut_M7d_playwright.log
+t7f-m7c-red-line	grep -m1 "audit-journey.spec.ts:107" .superpowers/evidence/t7_mut_M7c_playwright.log
+t7f-m7d-red-line	grep -m1 "audit-journey.spec.ts:109" .superpowers/evidence/t7_mut_M7d_playwright.log
 # 2026-10-23 重指向：这条原来读 `.superpowers/tmp/t7fix1_gate_journey.txt` —— `tmp/` 被 gitignore，
 # 全新克隆（或 `git clean -dx`）上那行不是"漂"而是 ERROR。现在读 tracked 的同一条读数
 # （决策 A 之后那一次整跑，档位与历史三次一致：42/30/32 ⇒ 重锚没掩盖也没打开任何一行）。
@@ -133,7 +133,7 @@ t7f2-old-top-expr-gone	grep -c "chain.rows\[chain.rows.length - 1\]" frontend/e2
 t7f2-truncated-field	grep -m1 "truncated: stopped" frontend/e2e/hush-port.ts
 t7f2-guard-b-text	grep -m1 "像 HUSH，但不在本轮进程集" .superpowers/t7/wiE_own_orphan.py
 t7f2-guard-e-rows	grep -c "\"E 反证" .superpowers/t7/wiG_orphan_guard.py || true
-t7f2-journey-true-quote	grep -m1 -o "期望 103 项（从输入派生）；实发 103 项" .superpowers/tmp/t7fix3/gate_journey.txt
+t7f2-journey-true-quote	grep -m1 -o "期望 103 项（从输入派生）；实发 103 项" .superpowers/evidence/t7fix3_gate_journey.txt
 t7f3-harvest-owned-root	grep -m1 "for pid_row, cmd in reversed(rows)" .superpowers/t7/mut_wi3_teardown.py
 t7f3-old-topmost-call-sites	grep -c "topmost_ancestor(pid)" .superpowers/t7/mut_wi3_teardown.py || true
 t7f3-probe-three-cases	grep -oE 'case\("[0-9]' .superpowers/t7/wiJ_harvest_guard.py | wc -l
@@ -175,3 +175,10 @@ t8o-shape-cases	.venv/Scripts/python.exe -X utf8 -c "import sys; sys.path.insert
 #   我先试的是 `grep -cE ^[[:space:]]{4}\("[a-z0-9-]+", ` 得到 34，因为本文件里还有别的 4 空格参数表；
 #   又一次"有输出、看着合理、其实量的是别的东西"。
 t8o-no-false-deprecation-line	grep -c "已标记为 deprecated" start.bat || true
+# 台账不许引用 gitignored 的树（`.superpowers/tmp/` 与 `.superpowers/sdd/`）。这就是独立复审 I-5
+# （"所谓全新克隆模拟只挪开了 2 个文件，其实还有 12 行读的是 tmp/"）的永久回防：任何新行一旦去读
+# 那两棵树，这一行立刻非 0（钉 0）。`|| true` 是因为 `grep -c` 零命中时 exit 1（安全侧失败）。
+# 边界要说实话：它按**目录名黑名单**判，不是真去查 `git ls-files` —— 这台机器上 git 需要
+# `-c safe.directory=D:/工作/audit`，那个值带中文盘符，写进台账命令行就是 cp936 的雷。
+# ⇒ 将来若新增别的 ignore 目录，这一行**不会**红；那时要加前缀，不许当这条是完备的。
+t9-ledger-no-ignored-paths	grep -v "^#" .superpowers/claims/hush.tsv | grep -cE "\.superpowers/(tmp|sdd)/" || true

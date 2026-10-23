@@ -86,13 +86,26 @@ def dev_db_family_untouched_across_the_round():
     口径是 size/mtime/md5 + `-wal`；这一条多算了 `ctime_ns`、`-shm`，以及**原件旁边被拉出来的
     任何新名字**（`db_family_fingerprint` 按前缀扫，不按固定三个名）。更要紧的是它落在
     `scripts/hush_server.py` 里 —— Task 2 的执行器不是跑在 pytest 里，它只能调用函数版。
+
+    **它的边界（2026-10-23 实测出来的，以前没人写过，读判据的人必须知道）**：这条比的是**净差**
+    —— 基线在收集时取一次（见 `_DEV_DB_AT_IMPORT`），teardown 再取一次。所以"某条用例把原件库
+    打开又干净关掉"这种**过程**，只要开场与收场都没有旁路文件，它在净差上是**看不见的**；
+    反过来，只要上一场操作在 `data/` 里留下了 `-wal`/`-shm`，这一场就会因为"残渣被回收"而红。
+    ⇒ 它红 ≠ 一定有写；它绿 ≠ 一定没人打开过原件库。要抓"谁打开了原件库"得换机制
+    （会话级 autouse 包一层 `sqlite3.connect`/`aiosqlite.connect`，命中原件路径就记下测试与行号），
+    那是 Task 9 的可选做，不是把这条放宽的理由。
     """
     yield
     drift = hush.fingerprint_drift(_DEV_DB_AT_IMPORT, hush.db_family_fingerprint(hush.DEV_DB))
     assert drift == [], (
         f"整轮守卫：{hush.DEV_DB} 的家族在这趟 pytest 会话里被写动了 —— {drift}。"
-        "HUSH 只许读写一次性副本。若漂移项是 mtime/ctime 而 md5 没变，也要当写动作处理："
-        "先查是哪条用例把原件当了靶（副本必须落在 scratch_dir 里，见 make_scratch_db 的 M-4 把关）。"
+        "HUSH 只许读写一次性副本。若漂移项是 mtime/ctime 而 md5 没变，也要当写动作处理。"
+        "两条排查方向按漂移项的形状分，别再只按第一条想："
+        "①漂移项里有**主文件的 md5** ⇒ 真有一次写落到原件上，先查是哪条用例把原件当了靶"
+        "（副本必须落在 scratch_dir 里，见 make_scratch_db 的 M-4 把关）；"
+        "②只有 `-wal`/`-shm` **出现或消失**而主文件 md5 未变 ⇒ 多半不是本趟写的，"
+        "而是上一场手工动作（例如直接对原件库跑 bootstrap）留下的旁路文件被这一场回收了 —— "
+        "现量见 docs/OPERATIONS.md §0.8 那条（决策 A 之后第一次全量跑的 ERROR 就是这个形状）。"
     )
 
 

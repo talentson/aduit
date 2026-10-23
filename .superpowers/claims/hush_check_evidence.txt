@@ -1,0 +1,113 @@
+venv-py              PASS            Python 3.12.15
+dev-db-md5           PASS            e3bc3f69e50025fdcd4ce927bd4cdc18
+exec-j1-me-command   PASS            command=f"GET {client.base_url}/api/v1/auth/me")
+first-test-coord     PASS            def test_service_that_cannot_start_is_blocked_not_fail(monkeypat
+first-test-selfwitness PASS            assert len(calls) == 1, f"spawn_server 被调了 {len(calls)} 次 —— 这条
+gitignore-l227       PASS            data/*.db
+pyproject-l207       PASS            branch = true
+importable-l83       PASS            })
+main-ci-l232         PASS            - name: Run unit tests (scripts/ci_local.py)
+count-test-files     PASS            3
+markers-line         PASS            addopts = "-v --tb=short --strict-markers"
+addopts-line         PASS            addopts = "-v --tb=short --strict-markers"
+ci-pytest-argv       PASS            "Run unit tests: pytest --cov (:208-218)", "pytest", "tests/", "
+slow-marker          PASS            "slow: 慢速测试(可 -m \"not slow\" 跳过)",
+pop-lines            PASS            sys.modules.pop(module_name, None)
+exec-line-def-planned PASS            def planned_names(*, own_service: bool, only: str = "",
+serve-only-line      PASS            def expectation_input(only: str, *, serve_only: bool, if serve_o
+t2f-timebox-annot    PASS            TIMEBOX = {"total": 30 * 60.0, "journey": 6 * 60.0, "breadth": 2
+t2f-portref          PASS            def port_file_refusal(path: Path) -> str | None:
+t2f-servebool        PASS            def _serve_only(*, args: argparse.Namespace, scratch: Path | Non
+t2f-verdict          PASS            def _emit_serve_only_verdict(checks: list[Check]) -> int:
+t2f-expected-assign  PASS            expected = planned_names(
+t2f-portguard        PASS            parser.error("--port-file 只在 --serve-only 下有意义（普通模式的 base_url 在台
+t2f-test-absorb      PASS            def test_no_argv_shape_may_absorb_an_undeclared_row(
+t2f-test-portfile-usage PASS            def test_port_file_without_serve_only_is_a_usage_error(
+t2f-ticks-line       PASS            assert ticks >= 15, f"事件循环被阻塞了：只跳了 {ticks} 次"
+t4-leak-fn           PASS            def _leak_note(text: str) -> str:
+t4-scheme-re         PASS            _SCHEME_URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
+t4-seed-fn           PASS            def seed_reviewed_finding(db_path: Path, finding_id: str | None
+t4-selfauth-fn       PASS            def seed_selfauthored_finding(db_path: Path, *, project_id: str,
+t4-chain-fn          PASS            def chain_selftest(client: hush_client.JourneyClient, *, tamper_
+t4-baduploads        PASS            _BAD_UPLOADS: tuple[tuple[str, str, bytes, str, str], ...] = (
+t4-j6b-fn            PASS            def j6b_second_approver_available(client: hush_client.JourneyCli
+t4-allowlist         PASS            allowed = set(range(1, 8)) | set(range(20, 100))
+t4-perm-grant        PASS            (Resource.DATA, Action.APPROVE): {ROLE_REVIEWER, ROLE_ADMIN, ROL
+t4-bid-writers       PASS            6
+t5-j7-fn             PASS            def j7_report_gate_two_states(client: hush_client.JourneyClient)
+t5-verdict-fn        PASS            def _rejection_verdict(resp: httpx.Response, *, tag: str) -> tup
+t5-tamper-fn         PASS            def make_tamper_hook() -> Callable[[], str]:
+t5-j8-fn             PASS            def j8_chain_selftest(client: hush_client.JourneyClient) -> list
+t5-j9-fn             PASS            def j9_error_envelopes_readable(client: hush_client.JourneyClien
+t5-step-rows         PASS            STEP_ROW_NAMES: dict[str, tuple[str, ...]] = {
+t5-rownames-fn       PASS            def row_names_for(step: str) -> tuple[str, ...]:
+t5-planned-rownames  PASS            def planned_row_names(only: str) -> tuple[str, ...]:
+t5-close-count       PASS            4
+t5-with-connect-exec PASS            0
+t5-close-criterion   PASS            def test_the_copy_db_helpers_close_every_connection_they_open(mo
+t5-test-with-connect PASS            0
+t5-journey-subtotal  PASS            小计: PASS=13 FAIL=6 BLOCKED=0（用时 5.4s；预算 30 分钟只是对照，本文件没有任何一处按它判红）
+t6-ui-paths          PASS            150
+t6-ui-template       PASS            52
+t6-ui-domains        PASS            22
+t7-proxy-target      PASS            '/api': {
+t7-parser-flags      PASS            6
+t7-artifacts-ignored PASS            5
+t5-f2-a              PASS            def test_f2_blocked_boot_scrubs_the_child_ephemeral_secret_key(
+t5-f2-b              PASS            def test_f2_the_scrub_table_comes_from_the_handle_not_from_memor
+t5f-j9-criteria      PASS            6
+t5f-gate-fn          PASS            def _exclusive_tamper_verdict(rows: list[Check]) -> list[Check]:
+t5f-recorder-fn      PASS            def _recording_tamper_hook(hook: Callable[[], str]) -> Callable[
+t5f-needles-line     PASS            title_needle = keyword or title
+t5f-where-line       PASS            else f"结论 id={fid[:8]}…（那一行没有可用的标题文本，只能按 id 查）")
+t5f-tamper-ran       PASS            _RUNTIME["tamper_ran"] = True
+t5f-journey-after-fix PASS            小计: PASS=13 FAIL=6 BLOCKED=0（用时 6.4s；预算 30 分钟只是对照，本文件没有任何一处按它判红）
+t5f-close-count      PASS            4
+t5f-with-connect-exec PASS            0
+t5f-j8b-hook-line    PASS            rows = chain_selftest(client, tamper_hook=_recording_tamper_hook
+t6f-leads-sentence   PASS            ↳ 同一域里前端还调了这些，openapi 里没有对应 GET：前端调 /api/v1/aggregate/project-su
+t6f-summary-line     PASS            FAIL breadth_summary —— 84 行 / 28 个域：PASS=29 FAIL=23 BLOCKED=32；
+t6f-journey-tiers    PASS            小计: PASS=42 FAIL=30 BLOCKED=32（用时 10.4s；总预算 30 分钟只是对照，真按时间停下来的是
+t7-journey-rows      PASS            小计: PASS=42 FAIL=30 BLOCKED=32（用时 10.4s；总预算 30 分钟只是对照，真按时间停下来的是
+t7-gate-count        PASS            ======================= 342 passed in 64.82s (0:01:04) =========
+t7-min-plan-rows     PASS            BREADTH_MIN_PLAN_ROWS = 42
+t7f-no-pass-echo     PASS            1
+t7f-pass-length-shape PASS            expect(passFilled.length, '密码框里必须真的装着注入的那串口令（只核长度，红时不印口令）').toBe
+t7f-teardown-numeric-rc PASS            if (state.started && typeof child.exitCode === 'number' && child
+t7f-orphan-advice-fn PASS            export function orphanAdvice(port: number, pids: string[]): stri
+t7f-own-orphan-wording PASS            `这是 HUSH 自己的孤儿后端（硬杀执行器留下的两层树，拆场代码没机会执行）：` +
+t7f-child-type       PASS            child?: ChildProcessByStdio<Writable, null, null>
+t7f-old-child-type   PASS            0
+t7f-t2-log-exists    PASS            1
+t7f-m6-ledger-run    PASS            汇总：6 格计划 / RUN=6 / 还原 OK=6 / 歧义或没见红=0
+t7f-spec-row-anchor  PASS            const row = page.getByRole('row').filter({ hasText: name })
+t7f-m7c-red-line     PASS            at D:\工作\audit\frontend\e2e\tests\audit-journey.spec.ts:107:21
+t7f-m7d-red-line     PASS            at D:\工作\audit\frontend\e2e\tests\audit-journey.spec.ts:109:77
+t7f-journey-tier     PASS            PASS=42 FAIL=30 BLOCKED=32
+t7f2-root-selection  PASS            const rootIdx = ownedIdx[ownedIdx.length - 1]
+t7f2-old-top-expr-gone PASS            0
+t7f2-truncated-field PASS            return { rows, stopped, truncated: stopped === '' && rows.length
+t7f2-guard-b-text    PASS            done.append(f"{pid}:不收（像 HUSH，但不在本轮进程集 {sorted(ROUND)} 里 —— 印出来交
+t7f2-guard-e-rows    PASS            3
+t7f2-journey-true-quote PASS            期望 103 项（从输入派生）；实发 103 项
+t7f3-harvest-owned-root PASS            for pid_row, cmd in reversed(rows): # rows 自下而上 ⇒ 反向第一个匹配 = 最靠上的
+t7f3-old-topmost-call-sites PASS            0
+t7f3-probe-three-cases PASS            3
+t8-envexample-env-line PASS            ENV=development
+t8-envexample-no-active-admin-pw PASS            0
+t8-startbat-no-system-python-fallback PASS            0
+t8-startbat-no-pip-exec-line PASS            0
+t8-startbat-dots-venv-literal PASS            1
+t8-f12-test-exists   PASS            def test_f12_start_bat_advertises_the_port_vite_actually_listens
+t8-f-tests-count     PASS            10
+t8-md5-pin-files     PASS            7
+t8-md5-pin-occurrences PASS            12
+t8-md5-retired-occurrences PASS            9
+t8wk-exec-pip-helper PASS            def startbat_exec_pip_lines(bat: str) -> list[str]:
+t8wk-no-whole-file-assert-msg PASS            0
+t8wk-probe-rc        PASS            wiK_rc=0
+t8o-shape-cases      PASS            11 10 3
+t8o-no-false-deprecation-line PASS            0
+t9-ledger-no-ignored-paths PASS            0
+----
+PASS=111 DRIFT=0 NEW=0 ERROR=0 EMPTY=0 ORPHAN=0 MALFORMED=0 STALE=0  (expect file: .superpowers/claims/hush.tsv.expected; STALE_DAYS=14)
