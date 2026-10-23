@@ -94,7 +94,10 @@ DECLARED_CHECKS: tuple[str, ...] = tuple(dict.fromkeys(JOURNEY_CHECKS + TEARDOWN
 #: 复审 N-3 盯的是"写着预算却没有一处按它动作"：常驻判据
 #: `test_timebox_journey_key_is_actually_consumed` 与 `test_timebox_breadth_key_is_actually_consumed`
 #: 各把这两个键改成一个不可能的数，看执行器是否真的停下来。数取自 spec §7（逐字）。
-TIMEBOX = {"total": 30 * 60.0, "journey": 6 * 60.0, "breadth": 20 * 60.0}
+TIMEBOX = {"total_reference_only": 30 * 60.0, "journey": 6 * 60.0, "breadth": 20 * 60.0}
+#: ↑ 第三个键**不是闸**（它唯一的用处是 `:3232` 那行打印，且那句话自己写着"只是对照"）；
+#: 以前它叫 `total`，放在叫 TIMEBOX 的字典里就会被后来人读成"到 30 分钟会停"（Task 8 复审结转项，
+#: 裁定 R-H36 的残余）。改名 = 让名字不再撒谎；打印出去的文案一个字没变。
 #: `teardown_clean` 的边界提示（R-H7 → Task 7 的 R-H29）：结论只覆盖它拿到的那个 child。
 R_H7_HINT = (
     "这一行只断 `shutdown()` 拿到的那个直接 child；后代收割与「拆完端口真的没人听」的复核在 "
@@ -3229,7 +3232,7 @@ def _emit(checks: list[Check], started: float, *, as_json: bool) -> None:
         for hint in c.hints:
             print(f"        ↳ {hint}")
     print(f"\n小计: PASS={counts[CHECK_PASS]} FAIL={counts[CHECK_FAIL]} BLOCKED={counts[CHECK_BLOCKED]}"
-          f"（用时 {time.monotonic() - started:.1f}s；总预算 {TIMEBOX['total'] / 60:.0f} 分钟只是对照，"
+          f"（用时 {time.monotonic() - started:.1f}s；总预算 {TIMEBOX['total_reference_only'] / 60:.0f} 分钟只是对照，"
           f"真按时间停下来的是 journey {TIMEBOX['journey'] / 60:.0f} 分钟与 "
           f"breadth {TIMEBOX['breadth'] / 60:.0f} 分钟这两道闸）")
     if code == EXIT_FAIL:
