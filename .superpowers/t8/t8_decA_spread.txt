@@ -46,3 +46,9 @@ docs/superpowers/plans/2026-10-20-phase3-landing-readiness.md:3
 取证日志该印，散文不该抄。
 范围一（人会去改的那份同步面）没动：新值 7 文件 / 12 行、旧值 3 文件 / 9 行
 （由台账 `t8-md5-pin-files` / `-occurrences` / `t8-md5-retired-occurrences` 三行钉住，重测即 `claims-check.sh`）。
+
+== 再后补（2026-10-23 12:0x，"台账两行读 tmp/" 那件结掉之后）
+把两行重指向 tracked 工件并新增两份日志之后：tracked 新值 **18 文件 / 28 行**（`.superpowers` 侧 11 文件 / 16 行），
+旧值仍 **37 文件 / 45 行**，范围一仍 7/12 与 3/9。
+多出来的还是"检查日志自己印了一遍全值"（`hush_check_simfreshclone.txt`）——
+同一条警告在同一天第三次现场成立；我删掉了另外两份内容重复的检查日志，就是为了不再印第四遍。

@@ -100,7 +100,10 @@ t7f-m6-ledger-run	grep -m1 "汇总：" .superpowers/tmp/t7/mutation_ledger_fix1.
 t7f-spec-row-anchor	grep -m1 "const row = page.getByRole" frontend/e2e/tests/audit-journey.spec.ts
 t7f-m7c-red-line	grep -m1 "audit-journey.spec.ts:107" .superpowers/tmp/t7/mut_M7c_playwright.log
 t7f-m7d-red-line	grep -m1 "audit-journey.spec.ts:109" .superpowers/tmp/t7/mut_M7d_playwright.log
-t7f-journey-tier	grep -m1 "^小计" .superpowers/tmp/t7fix1_gate_journey.txt | grep -oE "PASS=[0-9]+ FAIL=[0-9]+ BLOCKED=[0-9]+"
+# 2026-10-23 重指向：这条原来读 `.superpowers/tmp/t7fix1_gate_journey.txt` —— `tmp/` 被 gitignore，
+# 全新克隆（或 `git clean -dx`）上那行不是"漂"而是 ERROR。现在读 tracked 的同一条读数
+# （决策 A 之后那一次整跑，档位与历史三次一致：42/30/32 ⇒ 重锚没掩盖也没打开任何一行）。
+t7f-journey-tier	grep -m1 "^小计" .superpowers/t8/t8_decA_journey.txt | grep -oE "PASS=[0-9]+ FAIL=[0-9]+ BLOCKED=[0-9]+"
 # ↑ 重锚（评审 N-6 说的"钉了墙上时钟"）：原来那行 `grep -m1 "^小计"` 钉进去的是整句，末尾带
 #   `用时 11.7s` —— 那是**易失值**，任何一次重跑都会 DRIFT，报警不是信息（本技能明写的一条）。
 #   **但第一次重锚我自己改错了**：写成 `grep -oE "PASS=…" | head -1` 会取到
@@ -162,7 +165,9 @@ t8-md5-pin-occurrences	grep -rc e3bc3f69e50025fdcd4ce927bd4cdc18 --exclude-dir=.
 t8-md5-retired-occurrences	grep -rc 2bc291a60a9436c7da458c34fe4b7a7b --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=__pycache__ --exclude-dir=.superpowers --exclude-dir=.codeartsdoer --exclude-dir=backups . | awk -F: "{s+=\$2} END {print s}"
 t8wk-exec-pip-helper	grep -m1 "def startbat_exec_pip_lines" tests/test_human_journey_findings.py
 t8wk-no-whole-file-assert-msg	grep -c "not in bat, bat" tests/test_human_journey_findings.py || true
-t8wk-probe-rc	grep -m1 "^wiK_rc=0" .superpowers/tmp/t8gate/wiK_probe.txt
+# 同一条理由（tmp/ 是 gitignored）⇒ 探针**重跑**到 tracked 工件 `.superpowers/t8/t8_wiK_probe.txt` 再指它，
+# 而不是把旧 tmp 文件搬过去：搬过来的是一份不能重跑的尸体，重跑出来的才是"这条判据今天还成立"。
+t8wk-probe-rc	grep -m1 "^wiK_rc=0" .superpowers/t8/t8_wiK_probe.txt
 # 三个数一起钉：上一版只报了前两张表（11 10），于是"判据承认看不见的形状"那第三张表长在台账外面 ——
 # 复审 M-6/I-1 反复抓的就是"账比判据窄"。第三张表是**阴性**用例（今天量不到），它的条数同样要能漂。
 t8o-shape-cases	.venv/Scripts/python.exe -X utf8 -c "import sys; sys.path.insert(0, chr(116)+chr(101)+chr(115)+chr(116)+chr(115)); import test_human_journey_findings as t; print(len(t.PIP_SHAPES_MUST_FLAG), len(t.PIP_SHAPES_MUST_NOT_FLAG), len(t.PIP_SHAPES_DECLARED_BLIND))"
