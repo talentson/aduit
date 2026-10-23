@@ -70,6 +70,65 @@
 
 ---
 
+### 2.5 凭据值（不是运行产物，但同一条红线：不许进仓库，也不许进"红的时候会被归档"的地方）
+
+现量于 `f7a73c8`（2026-10-23，Task 9 复审轮之后）。重量方法在最后一行，**别抄这里的数**。
+
+| 面 | 含测试默认 admin 口令**值本身**的位置 | 处置 |
+|---|---|---|
+| 文档（`README.md`、`docs/*.md`、`*.bat`） | **0 处** | 本轮清出：DEPLOYMENT 的"默认登录"、README:124-125、PRODUCTION_CHECKLIST 那条勾 —— 全部改成给出处不贴值 |
+| tracked 工件（`.superpowers/` 下已入库的） | **0 处** | 两处已脱敏（`t8_wi1_red.txt`、`msg_wiK.txt`），只换那一个值、留文件头声明；原值仍在 git 历史（不重写历史、不 amend） |
+| tracked 非文档面（`git ls-files` 全量，不估） | **18 个文件 / 24 行**：代码测试 14/20、CI 定义 1/1（`.github/workflows/main-ci.yml`）、启动脚本 3/3（`start*.ps1/.sh`） | 这些值是要真登录的功能常量（含 R-H9 冻结的 `scripts/ci_local.py`）⇒ 收敛它需要 env 化改造，**登记为发现 F-17，不在本轮动** |
+| —— 更正 | 本行第一版写的是"**13 个文件 / 19 行**"，那是我只扫 `README/docs/scripts/tests/app/*.bat` 的**选择集**，漏了 `.github/`、`rebuild_graph.py` 与三个 `start*` 脚本 | **同一课又犯一次**：从枚举出来的输入清单算出的数是下界，不是总体（`evidence-grade-report` 检查 11）。总量必须从 `git ls-files` 起算 —— 就是下面那段命令的写法 |
+| 本机 gitignored（`.superpowers/sdd/`、`tmp/`） | **116 个文件** | 不入库（`git clean -dx` 或换机器就没了）；里面还有 `.diff` 与 `hermetic_*` 整树快照 —— 这正是那两棵树**必须**保持 ignored 的理由 |
+
+规则三条，都是本轮被逼出来的：
+
+1. **断言消息里不许有整份文件，也不许有值本身。** `assert needle not in text, bat` 在红时把
+   `bat` 原样打进报告；而 pytest 的断言重写连 `assert x not in raw, raw` 这种写法也会把
+   **左操作数的原值**印出来 ⇒ 泄漏类判据一律"**先算布尔、消息只放类别与摘要**"
+   （`tests/test_hush_executor.py` 的 JSON 红线那一段是参考姿势，摘要求 sha256 前 12 位即可）。
+2. **一个值的权威副本只有一份。** 开发库 md5 那类"要被钉住的值"只准待在
+   `.superpowers/claims/hush.tsv` 的命令里（当前 3 行 + `.expected` 的钉值），
+   散文、代码块、复验命令都只指它、用截断形式（如 `e3bc…`）——
+   每多一处诚实引用，下一次换值就多一处要同步（2026-10-23 一天内现场成立四次）。
+3. **值本身出现在 `docs/` 里，即使是否认句式也算泄漏。** README 从前写
+   "因此不存在'默认密码 `<值>`'这种全局固定凭据" —— 一手否认一手印值，读起来还像是有依据。
+   改成不引值的说法，出处交给源码行。
+
+重量（复制即用；不打印值，只报各面的命中文件数与行数）：
+
+```bash
+.venv/Scripts/python.exe -X utf8 - <<'PY'
+import pathlib, subprocess
+
+src = pathlib.Path("tests/conftest.py").read_text(encoding="utf-8")
+line = next(l for l in src.splitlines() if 'setdefault("DEFAULT_ADMIN_PASSWORD"' in l)
+V = line.split('"DEFAULT_ADMIN_PASSWORD",')[1].strip().rstrip(")").strip('"')
+print("值长度 =", len(V), "（不打印值本身）")
+files = subprocess.run(["git", "-c", "safe.directory=*", "ls-files"],
+                       capture_output=True, text=True, encoding="utf-8").stdout.splitlines()
+rows = []
+for rel in files:
+    p = pathlib.Path(rel)
+    if p.is_file() and V in p.read_text(encoding="utf-8", errors="replace"):
+        rows.append((rel, p.read_text(encoding="utf-8", errors="replace").count(V)))
+for f, n in sorted(rows):
+    print(f"  {f} : {n}")
+print("tracked 含值文件 =", len(rows), "/ 行 =", sum(n for _, n in rows))
+print("文档面 =", sum(1 for f, _ in rows if f.startswith(("docs/", "README")) or f.endswith(".bat")))
+PY
+```
+
+> 这段在 `f7a73c8` 上跑过：输出 `tracked 含值文件 = 18 / 行 = 24`、`文档面 = 0`，与上面那张表对得上。
+> `safe.directory='*'` 只在这台机器需要（D: 盘归另一个 SID，见 `local-windows-exec`）；
+> 正常克隆上把它去掉即可。**总体从 `git ls-files` 起算，不要从一份目录清单起算。**
+> 第一版这里写的是一段正则（`re.search(...)`），从文档里抄出来会抛 `unterminated character set` ——
+> 也就是我自己技能里那条「命令要当场跑一遍再发布」的反例，被我自己犯了一次；已换成不依赖正则的取法。
+
+
+---
+
 ## 3. 目录组织
 
 | 类别 | 路径 | 说明 |
@@ -150,7 +209,8 @@ test -f docs/REPO_HYGIENE.md && echo "DOC OK"
 |---|---|---|
 | 2026-05-15 | 初版（仅简单规则） | 旧 `docs/REPO_HYGIENE.md` |
 | 2026-06-17 | R0+ 重构后大幅扩展 | QW-1 v2 |
+| 2026-10-23 | 新增 §2.5「凭据值」：文档面与 tracked 工件面清到 0 处，代码/测试面 13 文件 19 行登记为 F-17；断言消息与「红的时候会被归档」那条红线写进规则 | Task 9 两路复审（`t9_review_R1_machinery.md` I-5 / `t9_review_R2_claims.md` I-5） |
 
 ---
 
-*维护：平台组 | 最后更新：2026-06-17*
+*维护：平台组 | 最后更新：2026-10-23（§2.5 凭据值红线）*
