@@ -3,7 +3,8 @@ REM ============================================================================
 REM 审计系统 v8 - 统一启动脚本 (Windows)
 REM ==============================================================================
 REM 此脚本是 Windows 平台的唯一推荐启动入口。
-REM 旧脚本 (dev_start.bat, start_all_services.bat) 已标记为 deprecated。
+REM 只有 dev_start.bat 自己标了 deprecated；start_all_services.bat **今天仍在真跑 pip install**
+REM （:159 与 :172 两行，都带 >nul 2>&1），它没有标废弃，本脚本也不代表它已被取代 —— 见 KNOWN_GAPS 候选 F-13。
 REM
 REM 功能:
 REM   1. 检查 .env 文件 (不存在则从 .env.example 复制)
