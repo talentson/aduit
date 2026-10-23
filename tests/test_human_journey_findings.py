@@ -4761,9 +4761,13 @@ def test_f11_start_bat_never_falls_back_to_the_system_python() -> None:
       ③′ ③ 单独也**咬不动**：实测 MUT-3（`mut_3.txt`）把老目录名那一整行删掉后 ③ 仍然绿，
           因为 `"venv\\Scripts\\activate.bat"` 是 `".venv\\Scripts\\activate.bat"` 的**子串**。
           所以再断一次"带左引号的老目录名"，那一处才是真正的兼容分支。
-      ④ 不许存在"直接执行的 pip"那一行：①②③ 只钉住文案与目录名，把
+      ④ 不许存在会被执行的 pip 安装**段**（不是"行"）：①②③ 只钉文案与目录名，把
          `pip install -r requirements.txt` 留着、只把 echo 改掉，①②③ 会一起绿而
          "动全局解释器"这件事原样发生（MUT-4 实测这条会红，`mut_4.txt`）。
+         第二轮复审又打中两处（`echo … && pip install` 被 echo 豁免 = 假绿；
+         `@echo` / `@rem` 被判成执行 = 假红）⇒ 现在按命令段判。
+         **它是行内判据，不是行为级保证**：不跟随行尾 `^` 续行、不解析引号内容、不展开变量值；
+         本仓没有 bat 的行为测试层，这三条只能声明（限制全文在 `startbat_exec_pip_lines`）。
          依赖缺失时本脚本现在的处置是"报出该由人执行哪一行"，不是代装。
     """
     bat = (REPO / "start.bat").read_text(encoding="utf-8", errors="replace")
@@ -4783,33 +4787,64 @@ def test_f11_start_bat_never_falls_back_to_the_system_python() -> None:
         "MUT-3 实测删掉兼容分支后它仍然绿")
     # ④ 「不许存在被执行的那一行 pip」。判据本体抽在模块级
     # （`startbat_exec_pip_lines`），因为判别式探针要跑**同一份代码**，不是抄一份。
-    # 旧写法把正则钉在**行首**（`^(call\s+)?(pip|python -m pip)`），复审 M-A 实测：
+    # 旧写法把正则钉在**行首**（`^(call\s+)?(pip|python -m pip)`），两轮复审各打中一次（编号是 I-1 与 N-1；
     # 恢复成 `%PY% -m pip install -r requirements.txt` 这种**再自然不过**的形状
     # ——`start.bat:64` 自己就 `set "PY=%VENV_DIR%\Scripts\python.exe"` —— 三条判据全绿，
     # 而"把依赖装进当前 PATH 上的解释器"这件事原样发生 ⇒ ④ 是一条有已知绕口的护栏。
-    # 改成按**行为**判：这一行会执行 pip 安装就算；唯一豁免是"这行根本不会执行"
+    # 改成按**命令段**判（`&&`/`||`/`|`/`&`/`do`/`then` 切段），段首不执行就不算；唯一豁免是"这行根本不会执行"
     # （REM / :: / echo 文案 / set 赋值），`if … pip install` 那种一行式不豁免。
+    # 第二轮那版的两个错（`echo … && pip install` 被 echo 豁免掉 = 假绿；`@echo` / `@rem`
+    # 被判成执行 = 假红）连同本判据的三条限制（不跟随 `^` 续行、不解析引号、不展开变量），
+    # 只写在 `startbat_exec_pip_lines` 自己的 docstring 里 —— 判据说什么、不说什么，只该有一处。
     assert not startbat_exec_pip_lines(bat), (
-        f"start.bat 里存在**被执行**的 pip 行（会把依赖装进当前 PATH 上的解释器）："
+        f"start.bat 里存在**会被执行**的 pip 安装段（会把依赖装进当前 PATH 上的解释器）："
         f"{startbat_exec_pip_lines(bat)}"
     )
 
 
-def startbat_exec_pip_lines(bat: str) -> list[str]:
-    """④ 的判据本体：**这一行会不会执行 pip 安装**。抽成模块级函数，
-    是为了让判别式探针 (`/.superpowers/t8/wiK_pip_guard.py`) 跑的是**同一份代码**，
-    而不是抄一份可能走样的副本 —— 探针与判据分叉过一次的项目不止这一个。
+_PIP_SEGMENT_SPLIT = re.compile(r"&&|\|\||\|(?!\|)|&|\bdo\b|\bthen\b")
+_PIP_INVOCATION = re.compile(
+    r"(?:\bpip\d*(?:\.exe)?\b"              # pip / pip3 / pip3.13 / pip.exe
+    r"|-m\s+pip\b"                          # python -m pip、%PY% -m pip
+    r")",
+    re.IGNORECASE,
+)
+_NONEXEC_TOKEN = re.compile(r"^(?:@)?(REM\b|::|echo\b|set\b)", re.IGNORECASE)
 
-    豁免只给"这一行根本不会执行"的形态：`REM` / `::` 注释、`echo` 文案、`set` 赋值。
-    `if … pip install …` 那种一行式**不豁免**（它真会执行）。
+
+def startbat_exec_pip_lines(bat: str) -> list[str]:
+    """④ 的判据本体：**这一段会不会执行一次 pip 安装**。抽成模块级函数，
+    是为了让判别式探针（`.superpowers/t8/wiK_pip_guard.py`）与台账行跑**同一份代码**，
+    而不是各抄一份可能走样的副本。
+
+    为什么不是"行首匹配"也不是"整行匹配"（两轮复审各打中一次）：
+      * 行首版被 `%PY% -m pip install …` 绕过（`start.bat:64` 自己就 `set "PY=…python.exe"`）；
+      * 整行版把 `echo hi && pip install …` 当成 echo 豁免掉了 —— 而 `&&` 右边**真的会执行**，
+        同时把 `@echo` / `@rem` 这种关掉的行判成执行（假红，下一轮就有人把判据改松）。
+    所以按**命令段**切（`&&` / `||` / `|` / `&` / `do` / `then`），
+    每段自己看：段首是 `REM`/`::`/`echo`/`set`（可带 `@`）就不执行；
+    否则段里同时出现"一次 pip 调用"与 `install` 就算。
+
+    **明确不覆盖的（别把这条当行为级保证）**：它只看一行之内，不跟随行尾 `^` 续行；
+    不解析引号里的内容（`echo "pip install"` 会被算进去 —— 宁可假红也不假绿）；
+    不展开变量真实值（`call %CMD%` 里藏什么它看不见）。
+    本仓没有 bat 的行为测试层，这三条限制只能这样声明，不能靠判据本身兜。
     """
     hits: list[str] = []
-    for ln in bat.splitlines():
-        s = ln.strip()
-        if re.match(r"^(REM\b|::|echo\b|set\b)", s, re.IGNORECASE):
+    for raw in bat.splitlines():
+        line = raw.strip()
+        if not line:
             continue
-        if re.search(r"\bpip\b\s+install\b|-m\s+pip\s+install\b", s, re.IGNORECASE):
-            hits.append(s)
+        executed = False
+        for seg in _PIP_SEGMENT_SPLIT.split(line):
+            s = seg.strip()
+            if not s or _NONEXEC_TOKEN.match(s):
+                continue
+            if _PIP_INVOCATION.search(s) and re.search(r"\binstall\b", s, re.IGNORECASE):
+                executed = True
+                break
+        if executed:
+            hits.append(line[:160])
     return hits
 
 

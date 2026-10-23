@@ -1,0 +1,39 @@
+test(hush): Task 8 修复轮 2 —— ④ 的第二版又错在两侧：`&&` 右边被 echo 豁免（假绿），@echo 被误判（假红）
+
+复审 `task-8-review-fix1.md` 的 N-1 打中了。**我上一轮的修法本身是一次未验证的推广**：
+我把"豁免"写成"整行的首个 token 是 REM/::/echo/set 就不算"，
+于是 `echo [WARN] 没装依赖 && pip install -r requirements.txt` 被 `echo` 豁免掉 ——
+而 `&&` 右边**真的会执行**，这正是我上一轮口口声声要堵的那件事（假绿）；
+同时 `@echo` / `@rem` 这种关掉回显的行因为没有豁免 `@` 前缀而被判成执行（假红）。
+**假红比假绿更危险**：遇到假红的下一个人会直接把判据改松。
+
+自己复跑一遍确认（不是转述评审）：把上一轮的判据本体导出来喂 9 个形状 ——
+`pip.exe install` / `pip3 install` / `pip --index-url … install` / `echo … && pip install` /
+`set … && pip install` 五种**全部放过**，`@echo` / `@rem` 两种**全部误伤**。
+
+改成按**命令段**判：先按 `&&` / `||` / `|` / `&` / `do` / `then` 切段，
+每段自己看——段首是 `REM`/`::`/`echo`/`set`（**允许 `@` 前缀**）就不执行；
+否则段里同时出现一次 pip 调用（`pip` / `pip3` / `pip.exe` / `python -m pip` / `%VAR% -m pip`，
+`pip` 与 `install` 之间允许有 `--index-url` 之类参数）与 `install` 就算执行。
+（`pip3.13` 先只在消息里断过一次，已补成探针用例：现量 flagged=True、同一写法放进 REM 行则 False。）
+
+判别式 `wiK_pip_guard.py` 扩到 17 个形状，并且**跑的是判据本体**（`startbat_exec_pip_lines`）
+而不是抄一份；对照物只有旧规则本身。现量（`.superpowers/tmp/t8gate/wiK_probe2.txt`，`wiK_rc=0`）：
+  * 11 种"会执行"的形状全部抓到（含刚补的 `pip3.13`、`for … do python -m pip install`、`if not exist … pip install`）；
+  * 6 种"不执行"的形状零误伤（含上一轮误伤的 `@echo` / `@rem`）；
+  * 真 `start.bat` 0 命中；
+  * 两个"买到了什么"的断言分别要求：比第一轮（行首锚）多抓 **6** 种、
+    比第二轮（整行豁免）多抓 **5** 种 —— 任一为空就报不OK，防止"改了但没买到"被当成修好。
+**判据覆盖不到的三条限制就地声明**（写在本体 docstring，别处不复述）：
+行内判据，不跟随行尾 `^` 续行、不解析引号里的内容、不展开变量真实值（`call %CMD%` 看不见）。
+本仓没有 bat 的行为层，这三条只能声明，不能假装判据兜住了 ——
+上一轮我正是在"声明过窄"之后紧接着写了一句"任何会执行的行都算"，那是新的过强说法。
+
+台账行 `t8-startbat-no-pip-exec-line`（评审 N-3）也改了：它原来钉 `grep -cE "^[[:space:]]*(call )?pip install"`，
+比改后的判据**更松** —— 合成的 `%PY%` 恢复版上台账给 0/PASS 而判据给 1 命中，
+那就是"绿得比实际多"。现在这一行**直接调用判据本体**（值 = 会被执行的安装段数，现量 0）：
+代价是慢 1-2s 且依赖 tests/ 可导入，换来的是台账与判据不可能各说一套。
+
+门禁：四文件 rc=0 **360 passed in 84.61s**（不新增判据）、ruff rc=0、
+台账 PASS=107 / DRIFT=0 / 其余全 0（check_rc=0），`data/audit.db` = 2bc291a60a9436c7da458c34fe4b7a7b，
+:8000 无监听，并发五件未 staged。

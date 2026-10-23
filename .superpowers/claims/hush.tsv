@@ -141,7 +141,14 @@ t7f3-probe-three-cases	grep -oE 'case\("[0-9]' .superpowers/t7/wiJ_harvest_guard
 t8-envexample-env-line	grep -m1 "^ENV=" .env.example
 t8-envexample-no-active-admin-pw	grep -c "^DEFAULT_ADMIN_PASSWORD=" .env.example || true
 t8-startbat-no-system-python-fallback	grep -c "使用系统 Python" start.bat || true
-t8-startbat-no-pip-exec-line	grep -cE "^[[:space:]]*(call )?pip install" start.bat || true
+t8-startbat-no-pip-exec-line	.venv/Scripts/python.exe -X utf8 -c "import sys; sys.path.insert(0, 'tests'); from test_human_journey_findings import startbat_exec_pip_lines as f; print(len(f(open('start.bat', encoding='utf-8', errors='replace').read())))"
+# ↑ 重锚（2026-10-23，复审 N-3）。原来这行钉的是 `grep -cE "^[[:space:]]*(call )?pip install"`，
+#   而判据本体已改成"按命令段判" ⇒ **台账行比仓库里真正的护栏更松**：
+#   在合成的 `%PY% -m pip install` 恢复版上，台账行给 0/PASS，判据给 1 命中。
+#   那叫"绿得比实际多"，是假安全的一种。现在这行**直接调用判据本体**（同一份代码，不会各说一套），
+#   钉的值 = start.bat 里会被执行的 pip 安装段数，期望 **0**。
+#   代价：这行依赖 `.venv` 且 tests/ 可导入（比一条 grep 慢 1-2s）；
+#   换来的是"台账与判据不可能漂移" —— 契约跟着实现走，比实现被契约描述强。
 t8-startbat-dots-venv-literal	grep -cF ".venv\Scripts\activate.bat" start.bat
 t8-f12-test-exists	grep -m1 "def test_f12_start_bat_advertises_the_port_vite_actually_listens_on" tests/test_human_journey_findings.py
 t8-f-tests-count	grep -cE "^def test_f(9|10|11|12)_" tests/test_human_journey_findings.py
