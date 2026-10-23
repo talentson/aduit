@@ -35,7 +35,14 @@ curl http://localhost:8000/api/_health_ping
 
 # 5. 默认登录
 # 用户名: admin
-# 密码: Audit@2026! (启动日志会显示)
+# 口令：**本手册不贴值**（`docs/` 是入库的，凭证不落任何会被归档的地方）。给出处：
+#   - 开发态：`data/.generated_admin_password` —— F-1/N62 修后它是开发态权威口令（OPERATIONS §6.1b）
+#   - 测试态：`tests/conftest.py` 里 `os.environ.setdefault("DEFAULT_ADMIN_PASSWORD", …)` 那一行
+#   - 生产态：必须由环境变量 `DEFAULT_ADMIN_PASSWORD` 给出，否则 `app/core/config.py` 拒绝启动
+# 上一版这一行印着口令值，还说"启动日志会显示" —— 两句都是假的：
+# 值不该进文档（HUSH 在 `start.bat` 里刚删掉同一句话，发现 F-1），而 F-1 之后生成一次即持久复用，
+# 启动日志只说"已在 … 生成开发态 admin 口令并持久复用"，**不印值**（`README` 甚至否认存在默认口令，
+# 与那句互相打脸 —— 独立复审 R2 I-5）。
 ```
 
 ## 生产部署

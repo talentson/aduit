@@ -663,6 +663,11 @@ def assemble_ledger(
     ordered = [first[n] for n in expected] + [first[n] for n in first if n not in expected]
     return ordered, missing, duplicated, extra
 
+# ↑ 本片段是**规划当时的设计形状**，不是当前源码：`assemble_ledger()` 后来经 Task 1 复审与四轮修复，
+#   合成功率、hints 与合成行文案都变了（合成 BLOCKED 那句现在明说"两种成因都可能，
+#   期望集从输入派生所以只报事实不猜成因"）。读实现请打开 scripts/run_human_journey.py
+#   搜 `def assemble_ledger(` —— 别按这里的行号或字面串去找代码，两者都会漂。
+
 
 def exit_code(checks: list[Check]) -> int:
     statuses = [c.status for c in checks]

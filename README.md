@@ -121,8 +121,10 @@ pytest tests/ --cov=app             # 覆盖率（pyproject 设 fail_under=80）
 | 未设置（开发/测试环境） | **随机生成**，写入 `data/.generated_admin_password`，同时打印警告日志 |
 | 未设置（`ENV=production`） | **拒绝启动**，必须显式设置 |
 
-⚠️ 因此不存在"默认密码 `Audit@2026!`"这种全局固定凭据。若你的 `.env` 里
-`DEFAULT_ADMIN_PASSWORD=Audit@2026!`，那是你自己配置的值；项目本身不再内置它。
+⚠️ 因此不存在"某个写死在全仓的默认密码"这种全局固定凭据。若你的 `.env` 里把
+`DEFAULT_ADMIN_PASSWORD` 设成了某个具体值，那是你自己配置的；项目本身不再内置它。
+（本 README 从前在这里贴过那个出厂值 —— 文档不该印凭据值，同一条口径见 `docs/DEPLOYMENT.md`
+ 的「默认登录」一节；需要那个形状的人读 `tests/conftest.py` 里 setdefault 的那一行即可。）
 
 本地开发获取密码：
 

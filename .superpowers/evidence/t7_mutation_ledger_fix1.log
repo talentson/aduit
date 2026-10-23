@@ -1,0 +1,21 @@
+M1 摘掉 boot_checks 的占用检查（顺延就能藏过去）
+    -> rc=1 :: E   AssertionError: 被占的靶必须是结论态非 0，实得 rc=0：# HUSH serve-only ready http://127.0.0.1:59999（写进 C:\Users\admin\AppData\Local\Temp\pytest-of-admin\pytest-1227\test_serve_only_refuses_an_occ0\port；stdin 关闭即拆场） / ============================== 1 failed in 0.76s ==============================
+    M1 摘掉 boot_checks 的占用检查（顺延就能藏过去） [还原] -> OK
+M2 --port 给了却仍用 pick_free_port（打印 P、绑 Q）
+    -> rc=1 :: E   AssertionError: spawn 收到的端口不是 --port 给的那个：bound=[59998], wanted=6052 / ============================== 1 failed in 1.24s ==============================
+    M2 --port 给了却仍用 pick_free_port（打印 P、绑 Q） [还原] -> OK
+M3 port-file 写的不是真绑上的 base_url
+    -> rc=1 :: E   AssertionError: http://127.0.0.1:0 / ============================== 1 failed in 1.29s ==============================
+    M3 port-file 写的不是真绑上的 base_url [还原] -> OK
+M4 摘掉后代收割（只拆直接 child）
+    -> rc=1 :: E   hush_server_under_test.ServerLifecycleError: 拆场后 :6071 仍有进程在 LISTENING（netstat PID 40592）—— 直接 child pid=45512 已离场，所以这是**后代残留**（R-H7 说的那个形状）；harvest_tree=True，登记的子孙=['42240', '38396', '40592'] / ============================= 1 failed in 11.66s ==============================
+    M4 摘掉后代收割（只拆直接 child） [还原] -> OK
+M5 摘掉拆完的端口复核（残留被吞成绿）
+    -> rc=1 :: E   Failed: DID NOT RAISE <class 'hush_server_under_test.ServerLifecycleError'> / ============================== 1 failed in 0.97s ==============================
+    M5 摘掉拆完的端口复核（残留被吞成绿） [还原] -> OK
+M6 端口量不到时当成『没人监听』（None 折成 []）
+    -> rc=1 :: E   AssertionError: netstat 不可用必须报『量不到』，不许报『没人监听』 / ============================== 1 failed in 0.65s ==============================
+    M6 端口量不到时当成『没人监听』（None 折成 []） [还原] -> OK
+
+汇总：6 格计划 / RUN=6 / 还原 OK=6 / 歧义或没见红=0
+判定：六格都是 RUN + 还原 OK，可以当台账引用。

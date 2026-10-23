@@ -1,0 +1,48 @@
+[hush] 自带 chromium 不在盘上（期望 C:\Users\admin\AppData\Local\ms-playwright\chromium-1223\chrome-win64\chrome.exe），改用已安装的 Edge（channel: msedge）
+# HUSH serve-only ready http://127.0.0.1:8000（写进 C:\Users\admin\AppData\Local\Temp\hush-e2e-TWqQph\base_url；stdin 关闭即拆场）
+[hush] 后端就绪 http://127.0.0.1:8000（探针 /api/_health_ping 答 200）
+
+Running 1 test using 1 worker
+
+[1A[2K[hush] 自带 chromium 不在盘上（期望 C:\Users\admin\AppData\Local\ms-playwright\chromium-1223\chrome-win64\chrome.exe），改用已安装的 Edge（channel: msedge）
+
+[1A[2K[1/1] e2e\tests\audit-journey.spec.ts:45:1 › 审计员能真的登录、真的建项目、真的在列表里看到它
+[1A[2K  1) e2e\tests\audit-journey.spec.ts:45:1 › 审计员能真的登录、真的建项目、真的在列表里看到它 ───────────────────────────────
+
+    Error: 新建之后总数应当 +1（起点 1）
+
+    [2mexpect([22m[31mreceived[39m[2m).[22mtoBe[2m([22m[32mexpected[39m[2m) // Object.is equality[22m
+
+    Expected: [32m2[39m
+    Received: [31m1[39m
+
+      107 |   await expect(row).toHaveCount(1, { timeout: 30_000 })
+      108 |   await expect(row.first()).toBeVisible()
+    > 109 |   expect(await totalOfProjectsPage(page), `新建之后总数应当 +1（起点 ${totalBefore}）`).toBe(totalBefore + 1)
+          |                                                                             ^
+      110 |
+      111 |   // 6) 留证：截图只写路径 + md5 进报告，不贴进正文（R-H27）。
+      112 |   mkdirSync(ARTIFACTS, { recursive: true })
+        at D:\工作\audit\frontend\e2e\tests\audit-journey.spec.ts:109:77
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    e2e\test-results\audit-journey-审计员能真的登录、真的建项目、真的在列表里看到它\test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    e2e\test-results\audit-journey-审计员能真的登录、真的建项目、真的在列表里看到它\video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: e2e\test-results\audit-journey-审计员能真的登录、真的建项目、真的在列表里看到它\error-context.md
+
+
+# HUSH 拆场结论: PASS
+[hush] 拆场干净：:8000 已无人监听，scratch C:\Users\admin\AppData\Local\Temp\hush-e2e-TWqQph 已删
+[1A[2K  1 failed
+    e2e\tests\audit-journey.spec.ts:45:1 › 审计员能真的登录、真的建项目、真的在列表里看到它 ────────────────────────────────
+
+---STDERR---
+
+---PORT-HYGIENE---
+$ netstat -ano | grep '127.0.0.1:8000' | grep LISTENING
+（空 = :8000 已无人监听）

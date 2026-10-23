@@ -198,7 +198,7 @@ HUSH 与本任务都不碰）。
 | Redis | 本机 `:6379` 无监听 | `/readyz` 的 `cache` 那一支字段是 `items/max_size/approx_bytes/sweep_running` —— 那是**进程内** `app/infrastructure/cache.py:40 class Cache`，不是 Redis 客户端的形状 | ❌ 不算，Redis 没参与 |
 
 ⚠️ **这一族的账必须按实测写**：本轮 32 行 BLOCKED 逐条分类下来是
-**15 行每 IP 限流闸 429**（`app/core/config.py:328 rate_limit_requests=60` +
+**15 行每 IP 限流闸 429**（`app/core/config.py:329 rate_limit_requests=60` +
 `app/core/middleware_setup.py:125 window_seconds=60`，即 F-28 那一族）、
 **9 行"该域无 UI 入口"（S 类）**、**4 行"没有无路径参数的写候选"**、
 **3 行"第三查没有可直接 GET 的对象"**、**1 行"没有无路径参数的 GET 候选"** ——
@@ -276,7 +276,7 @@ python scripts/quick_start.py
 
 SIX_B = """  不想让它生效，就用 `DEFAULT_ADMIN_PASSWORD` 环境变量显式给一个。
   **（2026-10-23 复测更正：上面这句"四处钉值 / 更新四处"是目测，真值是 7 个文件 / 11 处，
-  其中 `scripts/hush_server.py:65` 与 `tests/test_hush_server.py:124/:655` 是**活断言**、
+  其中 `scripts/hush_server.py:65` 与 `tests/test_hush_server.py:137/:655` 是**活断言**、
   另有 3 处在 R-H9 冻结的 `docs/KNOWN_GAPS.md` 里；逐处清单与 A/B/C 三个处置见 §0.7。
   "一次提交重钉"的规矩不变，但次数按 11 处核对。）**
 """

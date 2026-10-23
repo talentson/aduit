@@ -19,11 +19,14 @@
   * 硬约束：口令/密钥只准待在进程环境里，绝不进 stdout/JSON/报告。
 
 这里**不测** J1–J9 的旅程内容（Task 3–6），也不测 hush_server 自己的生命周期
-（tests/test_hush_server.py，27 条）。测的是"执行器会不会说谎"。
+（`tests/test_hush_server.py`；条数以 `--collect-only` 现量为准，2026-10-23 是 **32 collected** ——
+上一版写死"27 条"，那个数在 Task 7 加用例时就成了假话，复审 R1 I-2 抓的就是它）。
+测的是"执行器会不会说谎"。
 """
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import socket
@@ -57,7 +60,7 @@ def _load(name: str, rel: str):
 # 但"以真名登记"= 把 `sys.modules["hush_server"]` 留给同一会话的后续 import（评审 Min-7）。
 # Task 3 起执行器还 `import hush_client`（同一个 scripts/ 目录、同一份污染面），名字一并进还原表。
 # 下面成对的 `_PRIOR_MODULES` + 模块级 autouse 用例负责在会话收尾还原，姿势对齐
-# tests/test_scripts_importable.py:86 的 `sys.modules.pop(module_name, None)`；
+# tests/test_scripts_importable.py:104 的 `sys.modules.pop(module_name, None)`；
 # 实测判据见 .superpowers/tmp/ 里的探针跑法（修复轮 1 报告"小账 3"）。
 _LOADED_NAMES = ("hush_server", "hush_client", "jh_under_test")
 _PRIOR_MODULES = {name: sys.modules[name] for name in _LOADED_NAMES if name in sys.modules}
@@ -818,12 +821,30 @@ def test_main_json_output_is_machine_readable_and_secret_free(
     assert names.count(jh.BREADTH_SUMMARY) == 1, names
     assert client.server.openapi_requests >= 1, "巡检的 plan 没有从假服务端端出的 openapi 派生"
     assert payload["counts"][jh.CHECK_PASS] == len(payload["checks"])
-    assert sentinel not in raw and "SENTINEL" not in raw, raw
-    assert jh.AUDITOR_DEMO_PASSWORD not in raw, raw
-    if client.server.registrations:
-        assert str(client.server.registrations[-1]["password"]) not in raw, "本轮生成的口令漏进 JSON 报告"
-    # detail 也只准有语义，不准有 token（access_token 是凭据，跟口令同一条红线）
-    assert "tok-admin" not in raw and "access_token" not in raw, raw
+    # 泄漏类断言一律"**先算布尔、消息里只放类别与摘要**"（独立复审 R1 M-5）：
+    # pytest 的断言重写会把 `x not in raw` 的**左操作数原值**打进红 trace，而这些用例
+    # 恰好只在"真泄漏那一刻"红 —— 那一刻的输出会被归档留证，等于用例自己完成泄漏。
+    # 同文件 :763-765 早就立过这条规矩（绝不把口令抄进断言消息），这三行当时没跟着改。
+    def _digest(value: str) -> str:
+        return hashlib.sha256(value.encode("utf-8")).hexdigest()[:12]
+
+    registered_password = (
+        str(client.server.registrations[-1]["password"]) if client.server.registrations else ""
+    )
+    leak_candidates = (
+        ("父环境哨兵口令", sentinel),
+        ("SENTINEL 键名", "SENTINEL"),
+        ("演示账号口令", jh.AUDITOR_DEMO_PASSWORD),
+        ("本轮注册生成的一次性口令", registered_password),
+        ("admin token 值", "tok-admin"),
+        ("access_token 字段名", "access_token"),
+    )
+    leaked = [label for label, needle in leak_candidates if needle and needle in raw]
+    assert not leaked, (
+        f"JSON 报告里出现了不该有的东西：{leaked} —— 按红线只报**类别 + 摘要**，不印原值："
+        f"哨兵={_digest(sentinel)} 演示口令={_digest(jh.AUDITOR_DEMO_PASSWORD)} "
+        f"注册口令={_digest(registered_password)}"
+    )
 
 
 def test_reusing_a_dead_base_url_is_blocked_never_green(monkeypatch) -> None:

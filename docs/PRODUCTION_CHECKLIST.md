@@ -21,7 +21,10 @@
 - [ ] `LOG_DISABLE_EMOJI=true`
 
 ### 安全
-- [ ] 默认 admin 密码已修改(`Audit@2026!` → 新强密码)
+- [ ] 默认 admin 口令已改为强口令（出厂值**不在本清单贴出**：形状参考 `tests/conftest.py` 里
+      `DEFAULT_ADMIN_PASSWORD` 的 `setdefault` 那一行。这一项验收问的是「改过了没有」，
+      可量的判据是 `data/.generated_admin_password` 与库里 admin 哈希一致、且能登录
+      —— 见 `docs/OPERATIONS.md` §6.1b）
 - [ ] 防火墙:仅 80/443 对外,8000 仅内网
 - [ ] HTTPS 证书已配置(Let's Encrypt / 企业 CA)
 - [ ] 数据库连接使用 SSL

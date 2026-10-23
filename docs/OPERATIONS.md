@@ -87,7 +87,9 @@
      这三条限制只能这样声明 —— 判据说什么、不说什么，全文只写在
      `tests/test_human_journey_findings.py::startbat_exec_pip_lines` 一处，别处不复述。
      判别式 `.superpowers/t8/wiK_pip_guard.py`（探针跑的是判据本体，不是抄一份）现量：
-     10 种执行形状全部抓到、6 种非执行形状零误伤、`start.bat` 本体 0 命中；
+     形状表的条数**不在这里复述**（本文从前写"10 / 6 / 5"，那是第三轮扩充之前的数，
+     独立复审 R2 I-4 抓到文档与探针读数打脸）：唯一口径是台账行 `t8o-shape-cases`，
+     现量 **11 / 10 / 3** = 该抓的全部抓到、不该误伤的零误伤、判据承认看不见的三条各有阴性用例。
      比第一轮那版（行首锚）多抓 **6** 种、比第二轮那版（整行豁免）多抓 **5** 种，`wiK_rc=0`。
    * **也脆**：反过来，把无害文案改一个字也会红 —— ① 禁的是 `使用系统 Python` 这个**字符串**，
      所以谁在错误提示里写一句"不会使用系统 Python"（语义正是我们要的行为）就会把 F-11 弄红；
@@ -248,7 +250,7 @@ HUSH 与本任务都不碰）。
 | Redis | 本机 `:6379` 无监听 | `/readyz` 的 `cache` 那一支字段是 `items/max_size/approx_bytes/sweep_running` —— 那是**进程内** `app/infrastructure/cache.py:40 class Cache`，不是 Redis 客户端的形状 | ❌ 不算，Redis 没参与 |
 
 ⚠️ **这一族的账必须按实测写**：本轮 32 行 BLOCKED 逐条分类下来是
-**15 行每 IP 限流闸 429**（`app/core/config.py:328 rate_limit_requests=60` +
+**15 行每 IP 限流闸 429**（`app/core/config.py:329 rate_limit_requests=60` +
 `app/core/middleware_setup.py:125 window_seconds=60`，即 F-28 那一族）、
 **9 行"该域无 UI 入口"（S 类）**、**4 行"没有无路径参数的写候选"**、
 **3 行"第三查没有可直接 GET 的对象"**、**1 行"没有无路径参数的 GET 候选"** ——
@@ -337,7 +339,7 @@ git grep -c -F "2bc291a…" -- .                                                
 
 | 类 | 数量（**改前**现量） | 是什么 | 库变了要不要动 |
 |---|---|---|---|
-| **A｜会因库变而失败的活码** | 2 个文件里的 2 行：`scripts/hush_server.py:65`（`DEV_DB_EXPECTED_MD5` 常量）与 `tests/test_hush_server.py:124`（字面量比对）。**另有两处相关但不含字面量**：`test_hush_server.py:655` 拿 `data/audit.db` 真 md5 与常量比（库一变它就红），`tests/conftest.py:31` 只是**注释**里写了这个值（哨兵默认取会话开始时的指纹，可覆盖路径是 `AUDIT_DB_EXPECTED_MD5`，`:33` 自己就写"不硬编码" —— 我上一版把它算成"期望值"，那句是错的，现在归到 A-注释） | 门禁本体 | **要**：改那 2 行字面量 + 顺手改 conftest 那条注释 |
+| **A｜会因库变而失败的活码** | 2 个文件里的 2 行：`scripts/hush_server.py:65`（`DEV_DB_EXPECTED_MD5` 常量）与 `tests/test_hush_server.py:137`（字面量比对）。**另有两处相关但不含字面量**：`test_hush_server.py:668` 拿 `data/audit.db` 真 md5 与常量比（库一变它就红），`tests/conftest.py:31` 只是**注释**里写了这个值（哨兵默认取会话开始时的指纹，可覆盖路径是 `AUDIT_DB_EXPECTED_MD5`，`:33` 自己就写"不硬编码" —— 我上一版把它算成"期望值"，那句是错的，现在归到 A-注释） | 门禁本体 | **要**：改那 2 行字面量 + 顺手改 conftest 那条注释 |
 | **B｜台账钉值** | 2 个文件 / 3 行：`hush.tsv` 命令里 2 处 + `hush.tsv.expected` 1 处 | 声明式账本 | **要，但不是手改**：跑 `claims-check.sh --update` 重钉，手改会让"命令与钉值"脱钩。**注意这本 checker 在仓库外**（`~/.qoder-cn/skills/evidence-grade-report/scripts/`）⇒ 新克隆的机器上没有它，此时正确动作是**删掉那 3 行钉值**（宁可少一行账，不要一行假的），并把"是否把 checker vendored 进仓库"交给 Task 9 决定 |
 | **C｜说明性文字** | 20 行：本手册 5、`docs/DEPLOYMENT.md` 1、`docs/KNOWN_GAPS.md` 3、迁移 docstring 1、Phase 3 计划 3、HUSH 计划 5、HUSH 规格 2 | 文档 | **要**（不改就是错的说明书）；其中 6 行（KNOWN_GAPS 3 + Phase 3 计划 3）落在 **R-H9 冻结、另一个会话手上**的两个文件里 |
 | **D｜历史工件** | 30 个文件 / 31 行（= `.superpowers/` 的 34 行减去 B 类那 3 行）：其中 20 行是 `[N71 哨兵]` 输出、11 行是我在报告/消息草稿/一次性脚本里抄的字面量 | 当时那一遍的原始输出 | **不许动**（动了就是改证据）。新增说明只写文档，别再抄全值 |

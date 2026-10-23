@@ -5,7 +5,9 @@
  * 都从这里取同一个值 —— 两边各写一个 8000 然后祈祷，就是这套旅程变成假门禁的那条缝。
  *
  * 为什么不是"globalSetup 里 set 一个 env、vite 去读"（实测 playwright@1.60.0）：
- * `node_modules/playwright/lib/runner/index.js` 的 `createGlobalSetupTasks()` 把
+ * `frontend/node_modules/playwright/lib/runner/index.js:5828` 的 `createGlobalSetupTasks()` 把
+ * （路径必须带 `frontend/` 前缀 —— 本仓根下**没有** `node_modules/playwright`，
+ *  上一版这里只写了后半截，从仓库根解析这条路是不存在的；复审 R1 M-2）
  * `createPluginSetupTasks(config)`（也就是 webServer → vite）排在 `config.globalSetups` **之前**，
  * 所以 globalSetup 再改 `process.env` 已经来不及传给 vite。
  * 结论：供数点必须是"同一个模块 + 同一个默认值"，要换端口就在 shell 里给 `HUSH_API_PORT=…`

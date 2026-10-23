@@ -10,10 +10,15 @@
   * 期望项从**输入**派生（本轮模式 + 打算跑哪些步骤），**不许**从已产出的行回填 —— 否则少产出
     一行时台账会自报"完整"（R37/WI2 与终审 C-1 两次都是这个病）。
 
-本文件当前是 Task 3 的形状：`Check`/台账/退出码/CLI/`--serve-only`/`--json`/`--base-url` +
-"起服务 → 跑主旅程 J1–J3 → 拆场"这条闭环。`run_breadth()`（全域三查）仍在 Task 6 接线。
-J1–J3 的步骤表是 `JOURNEY_STEPS`：**期望集**由 `main()` 把 `planned_steps()` 的结果喂给
-`planned_names(only=…)`（从输入派生），**产出集**由 `run_journey()` 逐个调用同一张表 ——
+本文件当前的形状（Task 9 收尾时重写这一段；上一版还写着"本文件当前是 Task 3 的形状 …
+`run_breadth()`（全域三查）仍在 Task 6 接线" —— 那是 Task 3 当天的真话，后来一直没人跟着代码走）：
+`Check`/台账/退出码/CLI/`--serve-only`/`--json`/`--base-url` +
+"起服务 → 跑主旅程 J1–J9 → 全域三查 → 拆场"这一条闭环，`JOURNEY_STEPS` 是 J1–J9 的步骤表，
+`run_breadth()` 自 Task 6 起已接线并在每轮整跑里真跑。台账完整性判据自己给数：
+收尾整跑印出 `期望 103 项（从输入派生）；实发 103 项` 与 `小计: PASS=42 FAIL=30 BLOCKED=32`
+（工件 `.superpowers/t9/t9_closeout_journey.txt`）。
+J1–J9 的**期望集**由 `main()` 把 `planned_steps()` 的结果喂给 `planned_names(only=…)`（从输入派生），
+**产出集**由 `run_journey()` 逐个调用同一张表 ——
 同源、两处各写一次：摘掉任何一处，台账都会在"没跑到/未登记"上点名，而不是安静地少一行。
 
 三条来自 Task 1 评审的下游约束（不是建议，是本文件的判据，见 tests/test_hush_executor.py）：
@@ -95,7 +100,7 @@ DECLARED_CHECKS: tuple[str, ...] = tuple(dict.fromkeys(JOURNEY_CHECKS + TEARDOWN
 #: `test_timebox_journey_key_is_actually_consumed` 与 `test_timebox_breadth_key_is_actually_consumed`
 #: 各把这两个键改成一个不可能的数，看执行器是否真的停下来。数取自 spec §7（逐字）。
 TIMEBOX = {"total_reference_only": 30 * 60.0, "journey": 6 * 60.0, "breadth": 20 * 60.0}
-#: ↑ 第三个键**不是闸**（它唯一的用处是 `:3232` 那行打印，且那句话自己写着"只是对照"）；
+#: ↑ 第三个键**不是闸**（它唯一的用处是 `:3235` 那行打印，且那句话自己写着"只是对照"）；
 #: 以前它叫 `total`，放在叫 TIMEBOX 的字典里就会被后来人读成"到 30 分钟会停"（Task 8 复审结转项，
 #: 裁定 R-H36 的残余）。改名 = 让名字不再撒谎；打印出去的文案一个字没变。
 #: `teardown_clean` 的边界提示（R-H7 → Task 7 的 R-H29）：结论只覆盖它拿到的那个 child。
@@ -350,8 +355,10 @@ def assemble_ledger(
     missing = [name for name in expected if name not in first]
     extra = [name for name in first if name not in expected]
     for name in missing:
-        first[name] = Check(name, CHECK_BLOCKED, "本轮没跑到：所在检查组在它之前就被打断",
-                            hints=["缺什么看上一组的结论行"])
+        first[name] = Check(name, CHECK_BLOCKED, "本轮没跑到：期望集里有这个名字而产出集里没有",
+                            hints=["两种成因都可能：所在检查组在它之前被打断，或这个名字压根没被接线/拼错"
+                                   "（期望集是从输入派生的，所以这里只报'没跑到'这个事实，不猜成因）",
+                                   "缺什么看上一组的结论行"])
     ordered = [first[name] for name in expected] + [first[name] for name in first if name not in expected]
     ledger_ok = not missing and not duplicated and not extra
     ordered.append(Check(
@@ -385,8 +392,9 @@ def exit_code(checks: list[Check]) -> int:
 
 def _creds(overrides: tuple[str, str, str, str] | None = None) -> tuple[str, str, str, str]:
     """admin 口令取自 `_RUNTIME["admin_password"]`（R-H1：父进程内存，绝不落文件/日志）；
-    auditor 是 bootstrap 的演示账号，口令是源码字面量 `Auditor@2026!`
-    （`app/scripts/bootstrap.py:101`）—— 这条本身是发现，登记为 **F-3**。
+    auditor 是 bootstrap 的演示账号，口令是**源码字面量**——本文件里那个值只写一处
+    （`AUDITOR_DEMO_PASSWORD` 常量本体），这里刻意**不复述**它：复述一遍就多一个会漂、
+    会被断言消息带出去的地方（出处 `app/scripts/bootstrap.py:101`）。这条本身是发现，登记为 **F-3**。
 
     `overrides` 给常驻回归注入四元组（真实运行时恒为 None）：**任何**分支都不许把口令
     拼进返回值之外的地方，j1 的结论文本也因此只可能含用户名。
@@ -426,7 +434,7 @@ def _http_outcome(name: str, exc: BaseException) -> Check:
 
 
 def _rethrow_http_failure(exc: BaseException) -> None:
-    """内层"读回"点的唯一姿势：传输族**原样上抛**，其余折成一句成因。
+    """内层"读回"点的唯一姿势：传输族**原样上抛**，其余**什么都不做**（由调用点自己折判词）。
 
     判据语义：`_http_outcome` 是唯一的分类出口，异常类型是唯一的判据来源。
     这里若自己把 `TransportError`/`TimeoutExceeded` 写成"读不回来 = FAIL"，同一步里
@@ -438,7 +446,11 @@ def _rethrow_http_failure(exc: BaseException) -> None:
     """
     if isinstance(exc, hush_client.HTTP_FAILURES):
         raise exc
-    return f"{type(exc).__name__}: {exc}"
+    # 曾经这里 `return f"{type(exc).__name__}: {exc}"`，而函数注解写的是 `-> None`，
+    # 且**全部 11 个调用点都丢弃返回值**（复审 R1 M-3）：一个死值 + 一个比代码大的注解，
+    # 再加一句"其余折成一句成因"的 docstring —— 三样各自无害，合起来就是在教后来人
+    # "这个返回值有用"。调用点各自折的那句才是真判词，所以删掉这里，不"改成有人用"。
+    return None
 
 
 def _rows_of(data: dict, label: str) -> list[dict]:
@@ -695,7 +707,7 @@ def _j3_upload_and_attach(client: hush_client.JourneyClient) -> Check:
         mine = [r for r in pool_items if r.get("id") == doc_id]
         if not mine:
             problems.append("F-20：`GET /documents/` 的列表里找不到这份文档"
-                            "（app/api/document.py:646 只扫 upload_dir 顶层，落进子目录的文件在列表里不存在）")
+                            "（app/api/document.py:650 只扫 upload_dir 顶层，落进子目录的文件在列表里不存在）")
         elif str(mine[0].get("project_id") or "") != str(pid):
             problems.append(f"F-20：列表里这一条的 project_id={mine[0].get('project_id')!r}，不是写进去的 {pid!r}"
                             "（app/api/document.py:701 把它硬编码成空串，而 frontend/src/stores/documents.ts:75"
@@ -707,7 +719,7 @@ def _j3_upload_and_attach(client: hush_client.JourneyClient) -> Check:
                      command=f"POST {client.base_url}/api/v1/documents/upload + "
                              f"GET {client.base_url}/api/v1/documents/project/{pid}",
                      hints=["F-4：`POST /documents/upload` 根本没有 project_id 形参"
-                            "（app/api/document.py:226-231 只收 file），前端 documents.ts:94 发的表单字段被丢掉，"
+                            "（app/api/document.py:226-231 只收 file），前端 documents.ts:95 发的表单字段被丢掉，"
                             "文件因此永远进不了 project_{id}/ 目录（而 j2 的 auto_scaffold 已经把该目录建好了）",
                             "修它 = 同时改产品行为（上传归属 + 列表过滤 + 兜底扫描三处），已超本任务预算 → 只登记不修",
                             f"落盘路径实测：{file_path or '(响应里没有 file_path)'}"])
@@ -1333,7 +1345,12 @@ def _bad_upload(client: hush_client.JourneyClient, case: tuple[str, str, bytes, 
     return row
 
 
-#: 演示账号口令是**源码字面量**（F-3 的证据；只在这里出现一次，绝不进任何输出/日志）。
+#: 演示账号口令是**源码字面量**（F-3 的证据），本文件里值本身只写**这一行**，
+#: 绝不进任何输出/日志/JSON。上一版这里写"只在这里出现一次"而同文件 :393 的 docstring
+#: 正抄着同一个值 —— 注释与事实相反（独立复审 R1 M-4），现在 docstring 只给出处。
+#: 复验（不在这个注释里重复那个值，否则这条注释自己就成了第二处）：
+#:     .venv/Scripts/python.exe -X utf8 -c "import re,pathlib; s=pathlib.Path('scripts/run_human_journey.py').read_text(encoding='utf-8'); v=re.search(r'AUDITOR_DEMO_PASSWORD = \"([^\"]+)\"', s).group(1); print('值在本文件出现次数 =', s.count(v))"
+#: ⇒ 2026-10-23 现量 **1**。变大就是有人又把口令抄进了文案/日志，那是 F-3 那一族，不是风格问题。
 AUDITOR_DEMO_PASSWORD = "Auditor@2026!"
 
 
@@ -2217,11 +2234,11 @@ BREADTH_READ_LABEL = "读查（§6.1）"
 #: 各自那句"档位为什么还是这一档"另附一行 hint —— 归因统一不等于档位统一：
 #: 查1 仍 FAIL（§6.1 要 2xx）、查3 仍 PASS（§6.3 只判不 500）、查2 仍 BLOCKED（§6.2 要 401/403）。
 #: 小计行数这一族的行数按状态码数（`_breadth_http_status`），不按句子匹配。
-#: 状态码与阈值的出处都按**实测行号**写：`app/core/config.py:328`（rate_limit_requests=60）、
+#: 状态码与阈值的出处都按**实测行号**写：`app/core/config.py:329`（rate_limit_requests=60）、
 #: `app/core/middleware_setup.py:124-125`（limit=… / window_seconds=60）、
 #: `app/middleware/__init__.py:124`（RateLimiterMiddleware）。
 BREADTH_LIMITER_ATTRIBUTION = (
-    "这一行由产品的每 IP 限流闸拒绝（app/core/config.py:328 rate_limit_requests=60、"
+    "这一行由产品的每 IP 限流闸拒绝（app/core/config.py:329 rate_limit_requests=60、"
     "app/core/middleware_setup.py:125 window_seconds=60、app/middleware/__init__.py:124 "
     "RateLimiterMiddleware），不是这一域的端点坏了：HUSH 自己这一趟的请求总数超过那个阈值，"
     " 而它们全落在同一个 60 秒窗口里 —— 把 429 读成『这个域读不出来』就是 R-H20 点名的那种误归因；"
@@ -2492,7 +2509,7 @@ def breadth_routes(client: object) -> tuple[list[tuple[str, str]], str]:
     """读活的 openapi：成功 = `(routes, "")`，失败 = `([], 判词)`，**绝不往外抛**（R-H31）。
 
     存在理由：`hush_client.openapi_paths()` 在 404 时抛的是**裸 `AssertionError`**
-    （`scripts/hush_client.py:201`）。让它从 `main()` 冒出去会被 `_run_journey_phase` 的崩溃兜底
+    （`scripts/hush_client.py:223`）。让它从 `main()` 冒出去会被 `_run_journey_phase` 的崩溃兜底
     收成 `journey_crashed(执行器自己炸了)` —— Task 5 已经证明那个形状会把**产品/前置**的问题
     写成**执行器**的事故，还顺手停掉后面所有步骤。超时那一族仍然是 FAIL（spec §7"超时 = FAIL"），
     所以这里分开处理，而不是把所有异常一律说成 BLOCKED。
@@ -2944,7 +2961,7 @@ def build_breadth_plan(client: object) -> tuple[list[tuple[str, list[tuple[str, 
     它已经由 `breadth_plan` 逐域折成 BLOCKED 的 `:ui_source` 行了（R-H15），再把它当"没有用表"
     传下去会让 `run_breadth` 一个域都不点、并把那句判词印成"openapi 拿不到"（**说错成因**），
     还会让 plan 里那 50 来行以"没跑到"点名（**说错事实**）。判据
-    `test_main_a_refusal_to_derive_the_frontend_table_still_runs_every_row` 钉这一条。
+    `test_main_a_frontend_table_refusal_still_runs_every_breadth_row` 钉这一条。
     """
     routes, refusal = breadth_routes(client)
     if refusal:

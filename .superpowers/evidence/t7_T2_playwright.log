@@ -1,0 +1,35 @@
+$ cd frontend && playwright test e2e/tests/audit-journey.spec.ts --reporter=line
+[hush] 自带 chromium 不在盘上（期望 C:\Users\admin\AppData\Local\ms-playwright\chromium-1223\chrome-win64\chrome.exe），改用已安装的 Edge（channel: msedge）
+# HUSH serve-only ready http://127.0.0.1:8000（写进 C:\Users\admin\AppData\Local\Temp\hush-e2e-kKSnNI\base_url；stdin 关闭即拆场）
+[hush] 后端就绪 http://127.0.0.1:8000（探针 /api/_health_ping 答 200）
+
+Running 1 test using 1 worker
+
+[1A[2K[hush] 自带 chromium 不在盘上（期望 C:\Users\admin\AppData\Local\ms-playwright\chromium-1223\chrome-win64\chrome.exe），改用已安装的 Edge（channel: msedge）
+
+[1A[2K[1/1] e2e\tests\audit-journey.spec.ts:45:1 › 审计员能真的登录、真的建项目、真的在列表里看到它
+# HUSH 拆场结论: PASS
+[1A[2KError: HUSH 拆场结论：HUSH 自己报拆场不干净（rc=1）：见 stdout 那一行「# HUSH 拆场结论: …」点名的项
+
+   at ..\global-teardown.ts:118
+
+  116 |
+  117 |   if (problems.length) {
+> 118 |     throw new Error(`HUSH 拆场结论：${problems.join(' ; ')}`)
+      |           ^
+  119 |   }
+  120 |   console.log(`[hush] 拆场干净：:${port} 已无人监听，scratch ${state.dir || '(没建)'} 已删`)
+  121 | }
+    at globalTeardown (D:\工作\audit\frontend\e2e\global-teardown.ts:118:11)
+
+[1A[2K  1 passed (12.2s)
+  1 error was not a part of any test, see above for details
+
+---STDERR---
+
+
+---PORT-HYGIENE---
+$ netstat -ano | grep '127.0.0.1:8000' | grep LISTENING
+（空 = :8000 已无人监听）
+本轮进程集登记（判据 b 的依据）= ['10536', '11448', '13820', '14176', '15616', '15996', '16228', '16620', '16668', '17720', '19612', '19852', '20208', '20924', '24808', '25668', '26164', '26916', '27424', '28040', '30352', '31696', '32480', '33512', '35384', '37652', '38136', '38232', '38656', '39464', '39952', '40604', '40800', '40820', '40900', '41608', '42860', '43780', '45632', '46980', '47480', '48912', '49064', '49288', '49540', '49596', '50368', '52408', '7176', '9092', '9452', '9524']
+rc=1

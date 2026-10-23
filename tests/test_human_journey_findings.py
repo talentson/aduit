@@ -543,7 +543,7 @@ class _FakeApp:
             return httpx.Response(404, json={"code": "not_found", "message": "资源不存在", "data": None})
         if shape == "throttled_429":
             # 真跑里量的到的形状（task-6 报告 WI-5a）：一次全域巡检把 84 行压在同一个 IP 上，
-            # `RateLimiterMiddleware`（app/core/config.py:328 `rate_limit_requests: int = 60`，
+            # `RateLimiterMiddleware`（app/core/config.py:329 `rate_limit_requests: int = 60`，
             # 窗口 60 秒，`app/core/middleware_setup.py:125`）从第 61 个请求起回 429。
             return httpx.Response(429, json={"code": 429, "message": "Too Many Requests", "data": None})
         if shape == "unavailable_503":
@@ -978,7 +978,7 @@ def test_j3_upload_and_attach_passes_when_the_association_is_real() -> None:
 
 
 def test_j3_sends_project_id_the_way_the_ui_does() -> None:
-    """J3 的姿势抄的是 `frontend/src/stores/documents.ts:94`：multipart 里带 `project_id` 字段。
+    """J3 的姿势抄的是 `frontend/src/stores/documents.ts:95`：multipart 里带 `project_id` 字段。
 
     真人就是这么点的。不带这个字段，F-4（端点根本没有 project_id 形参、字段被丢掉）就永远不会显形，
     而"上传成功"仍然绿 —— 那正是本任务最怕的那种空心判据。
@@ -1647,7 +1647,7 @@ def test_unwrap_list_is_the_explicit_list_exit_and_refuses_a_dict() -> None:
         ({"project_list_data": [{"id": _FakeApp.PID, "name": "就在列表里"}]},
          "GET /api/v1/projects/", "list（长度 1）", "写后读不一致"),
         # 探针 P1 的第二条（最坏的那条）：文档**确实在**池里且归属正确，旧代码却顺手写下
-        # "F-20：GET /documents/ 的列表里找不到这份文档（app/api/document.py:646 …）" ——
+        # "F-20：GET /documents/ 的列表里找不到这份文档（app/api/document.py:650 …）" ——
         # 一条没发生过的发现连同 file:line 一起进台账。
         ({"pool_data": [{"id": _FakeApp.DOC, "project_id": _FakeApp.PID}]},
          "GET /api/v1/documents/", "list（长度 1）", "找不到这份文档"),
@@ -3118,24 +3118,45 @@ def test_the_copy_db_helpers_close_every_connection_they_open(monkeypatch, tmp_p
 #: WI-5b-3 的两条**独立**判据。为什么不复用上面那条：它按设计只数**产品侧助手**（`jh.sqlite3.connect`）
 #: 开过的连接，并在数之前 `opened.clear()` 把夹具开的清掉 —— 把夹具并入那个计数会改掉那条判据
 #: 证明的事（"seeding 与 tamper 这两个助手"），所以这里另立两条，各自写清证到什么、证不到什么。
-def _FORBIDDEN_CONNECT_PATTERN() -> str:
-    """`with sqlite3.connect(…)` 这种"只提交、不关连接"的写法（拼出来是为了本文件不自匹配）。"""
-    return "with " + "_sql" + ".connect("
+def _unclosed_connect_with_lines(text: str) -> list[int]:
+    """本文件里 `with <任何东西>.connect(` 的**语句**行号（按 AST，不看别名，也不被文案骗）。
+
+    上一版这里是一个拼出来的**字符串**判据（`"with " + "_sql" + ".connect("`），
+    独立复审 R1 M-6 抓的是它的两件事：① 它只认 `_sql` 这一个别名拼法，将来谁写
+    `import sqlite3` 后用 `with sqlite3.connect(...)` 就从它眼皮底下溜过去，而它的 docstring
+    声称覆盖"本文件每一处"；② 本文件里 `with sqlite3.connect(` 这个**形状**在文案里出现 3 次
+    （解释旧病的那几句），所以简单把字符串换成宽式正则会让判据对着散文判红。
+    AST 一次解决这两头：它只看语句，别名无所谓，也不会被 docstring 骗。
+    边界（照旧要说）：`con = sqlite3.connect(...)` 后面 manually close 那种**不带 with** 的写法
+    不在这一条的视野里 —— 那条由下面那条 spy 判据管"关没关"。
+    """
+    import ast
+
+    hits: list[int] = []
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.With):
+            for item in node.items:
+                ce = item.context_expr
+                if isinstance(ce, ast.Call) and isinstance(ce.func, ast.Attribute) and ce.func.attr == "connect":
+                    hits.append(node.lineno)
+    return hits
 
 
 def test_the_findings_file_no_longer_writes_the_unclosed_connect_pattern() -> None:
     """**写法**那一面（WI-5b-3，第 7 处到第 1 处都算）：本文件里不许再出现那种"带 connect 的 with"。
 
-    证到的事：本文件**每一处**（含用例体内联的那几处，它们没法被当助手调用）都不再用那条
-    "只提交不关"的写法 —— 一次全文扫描，覆盖整个文件。
-    **证不到的事**：某处真的把连接关了（那是下面那条的事）；也不证 Windows 何时释放句柄。
-    变异自证 X2：把旧写法重新种回本文件 → 这一条红。
+    证到的事：本文件**每一处** `with …connect(` 语句（含用例体内联的那几处，它们没法被当助手调用）
+    都不再用那条"只提交不关"的写法 —— 按 AST 扫，别名换什么都照样抓。
+    **证不到的事**：某处真的把连接关了（那是下面那条的事）；也不证 Windows 何时释放句柄；
+    不带 `with` 的 `connect()` 也不在这里（见谓词 docstring 的边界）。
+    变异自证 X2：把旧写法（**任一**别名拼法）重新种回本文件 → 这一条红；
+    现量演示：`with sqlite3.connect(...)` 与 `with _sql.connect(...)` 两段注码 → 命中 [2, 4]，
+    而"文案里提到 `with sqlite3.connect(`" → 命中 []（散文不误伤）。
     """
-    source = Path(__file__).resolve().as_posix()
-    text = Path(source).read_text(encoding="utf-8")
-    pattern = _FORBIDDEN_CONNECT_PATTERN()
-    assert pattern not in text, (
-        f"本文件又出现了 {pattern}… —— `with sqlite3.connect(...)` 只管提交事务**不关连接**；"
+    text = Path(__file__).resolve().read_text(encoding="utf-8")
+    hits = _unclosed_connect_with_lines(text)
+    assert not hits, (
+        f"本文件第 {hits} 行又是 `with ….connect(` —— 那种写法只管提交事务**不关连接**；"
         "Task 5 就是它让 HUSH 握着自己要删的副本库、teardown_scratch_removed 连红 4 次")
     assert text.count("con.close()") >= 7, text.count("con.close()")   # 反面自证：显式关连接确实在写
 
@@ -4593,7 +4614,7 @@ def test_breadth_redirect_row_only_says_what_it_read() -> None:
 #     `data/audit.db`，而 `app/main.py:57-58` 启动时调 `ensure_default_admin`，后者在哈希不匹配时
 #     （`app/scripts/bootstrap.py:54-65`，本机 `data/.generated_admin_password` 当时正是那份
 #     22 字节轮转值）直接重写 admin 的哈希 ⇒ 钉着那个 md5 的各处跟着红，其中两处是活断言
-#     （`scripts/hush_server.py:65` 与 `tests/test_hush_server.py:655`）。
+#     （`scripts/hush_server.py:65` 与 `tests/test_hush_server.py:668`）。
 #   * **决策 A 执行之后**（2026-10-23）：上面那条"一起来就重写"的前提**已经没了**（口令与库内哈希
 #     现在匹配，取证见 `docs/OPERATIONS.md` §0.7）⇒ 但这一族判据仍然留在文本层，理由换成了更前面那条：
 #     把服务指到原件库就是这套判据要防的动作（`data/audit.db` 永远不是靶），而"纯启动、不登录

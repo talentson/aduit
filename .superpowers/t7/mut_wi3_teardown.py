@@ -6,7 +6,7 @@
   2. 应有工件 `tmp/t7/T2_playwright.log` 不存在。这一遍把它跑出来。
 
 T1（超时硬杀）：`EXIT_TIMEOUT_MS` 90_000 → 1 ⇒ 等不到退出 ⇒ 走硬杀那一支。
-   本轮改动（global-teardown.ts:71 加了 `typeof child.exitCode === 'number'`）之后的判据是：
+   本轮改动（global-teardown.ts:80 加了 `typeof child.exitCode === 'number'`）之后的判据是：
    抛错里**只有**「我不得不硬杀」与「拆场后 :8000 仍有进程在监听」两条，**不再出现 rc=null**
    —— 硬杀之后 `exitCode` 是 null，旧代码拿它当"非 0 rc"，凭空指控一行根本不会出现的 stdout。
 T2（rc 被强制成 1、文案仍印 PASS）：`_emit_serve_only_verdict` 的 `code = exit_code(checks)` → `code = 1`

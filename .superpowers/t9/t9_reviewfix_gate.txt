@@ -1,0 +1,20 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.15, pytest-8.4.2, pluggy-1.7.0
+rootdir: D:\工作\audit
+configfile: pyproject.toml
+plugins: anyio-4.15.1, platformdirs-4.13.3, asyncio-0.26.0, cov-4.1.0, timeout-2.4.0, xdist-3.8.0
+asyncio: mode=Mode.AUTO, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 387 items
+
+tests\test_hush_executor.py ............................................ [ 11%]
+.....                                                                    [ 12%]
+tests\test_human_journey_findings.py ................................... [ 21%]
+........................................................................ [ 40%]
+........................................................................ [ 58%]
+........................................................................ [ 77%]
+...........................................                              [ 88%]
+tests\test_hush_server.py ................................               [ 96%]
+tests\test_scripts_importable.py ............                            [100%]
+
+[N71 哨兵] CLEAN：D:\工作\audit\data\audit.db 会话首尾指纹一致（md5=e3bc3f69e50025fdcd4ce927bd4cdc18）
+======================= 387 passed in 89.32s (0:01:29) ========================

@@ -1,3 +1,5 @@
+# 【脱敏记录 2026-10-23】本文件原有一处印着测试默认 admin 口令的**值**（由 `assert …, bat` 那种「把整份文件当断言消息」的旧写法在红时打出来，同一族缺陷已在代码里修成只印命中行 —— 见 tests/test_human_journey_findings.py 的 F-11 一族）。
+# 本轮只把那个值换成占位串，其余一字未动；原值仍在 git 历史里（本次不重写历史、不 amend）。登记为发现 **F-17**（tracked 面 2 个文件 / 代码测试面 13 个文件 19 行）。
 test(hush): Task 8 修复轮 WI-K —— F-11 的 ④ 改成按行为判，断言消息不再外印整份脚本
 
 复审 task-8-review.md 的 I-3 与 I-5 两条，都是我这本判据自己的形状问题。
@@ -30,7 +32,7 @@ test(hush): Task 8 修复轮 WI-K —— F-11 的 ④ 改成按行为判，断�
 `E     echo   默认账户: admin / Audit@20xx…`（值在这里不复述）。
 **顺带更正我自己的一条错话**：我在 `5627523` 的提交消息里写那个变体值"此前只存在于未跟踪的
 工具缓存、tracked 路径里从来没有它"—— 那是**我把 `grep -rl … | head -4` 的截断输出当成了全集**。
-现量 `git grep -l -F "Audit@2026!"` = **22 个已跟踪文件**（README、.github/workflows/main-ci.yml、
+现量 `git grep -l -F "<REDACTED-凭据值·原文是测试默认 admin 口令>"` = **22 个已跟踪文件**（README、.github/workflows/main-ci.yml、
 docs/DEPLOYMENT.md、scripts/*.py 等），`Auditor@2026!` 是 3 个。所以那不是首次披露，
 是我拿一条被截断的清单下了一个全称结论 —— 与本轮我在台账计数上犯的"清单长度≠总体大小"
 是同一个毛病的第二种形态（一个是 wc，一个是 head）。提交不能 amend，故在此公开更正。
