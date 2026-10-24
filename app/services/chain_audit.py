@@ -652,6 +652,63 @@ async def verify_chain(session: AsyncSession, secret: str | None = None) -> Chai
     )
 
 
+async def record_standalone_event(
+    *,
+    action: str,
+    status_code: int,
+    reason: str,
+    user_id: str | None = None,
+    username: str | None = None,
+    resource: str = "auth",
+    path: str = "",
+    method: str = "",
+    payload: dict[str, Any] | None = None,
+) -> bool:
+    """用**自己的一小节事务**往链上写一条事件，专供"这笔请求马上就要以异常结束"的路径。
+
+    为什么蹭不上请求的 session（这是 D1-B 的全部起因）：登录失败分支上，`raise
+    HTTPException(401, ...)` 就发生在成功分支那一句 `audit_logger.log_in_transaction()` 之前，
+    而留痕与请求同事务 —— 请求以异常收尾时整笔回滚，留痕跟着一起消失。D1 实验室实测：
+    3 轮错口令之后链上 **0 行**关于失败的记录，只有 `login/200`
+    （`.superpowers/evidence/d1_lab_run2.txt` 的 Q1）。
+    而"有人拿错口令试了三次"恰恰是审计取证最需要留下的那一类事件。
+
+    为什么这里**绝不向调用方抛**：认证结论（"这次没通过"）比留痕成功更重要。写失败就
+    响亮记 error + 返回 False，由调用方决定要不要给响应打 degraded 标记；把它升级成 500，
+    等于让审计系统因为自己的记录设施出故障而拒绝说出"这次认证失败了"。
+
+    锁的安全性：失败分支上请求事务只做过 SELECT（`app/core/brute_force.py` 的锁定计数是
+    **进程内存**，不写库），WAL 下读者不挡写者，所以第二连接提交不会触发
+    `ChainAuditLogger` docstring 里那条"已建读快照再写 → database is locked"。
+    成功路径仍然必须用 `log_in_transaction()`（同事务、要么都在要么都不在），
+    别把它也改成这条 —— 那会把"这次登录成功"与它的留痕拆成两次提交。
+    """
+    from app.core.container import get_container  # 延迟导入：core 不在导入期依赖 services
+
+    body: dict[str, Any] = dict(payload or {})
+    body["outcome"] = reason
+    try:
+        async with get_container().database().transaction() as session:
+            await ChainAuditLogger().log(
+                session,
+                action=action,
+                user_id=user_id,
+                username=username,
+                resource=resource,
+                path=path,
+                method=method,
+                status_code=status_code,
+                payload=body,
+            )
+        return True
+    except Exception as e:  # noqa: BLE001 - 这一支就是要兜住一切，理由见上面 docstring
+        logger.error(
+            "链上独立留痕失败：action=%s status=%s —— %s（认证结论不受影响）",
+            action, status_code, e, exc_info=True,
+        )
+        return False
+
+
 __all__ = [
     "REASON_CHAIN_HEAD_NOT_FIRST",
     "REASON_HASH_MISMATCH",
@@ -661,6 +718,7 @@ __all__ = [
     "REASON_TAIL_BELOW_COUNTER",
     "ChainAuditLogger",
     "ChainReport",
+    "record_standalone_event",
     "resolve_secret",
     "verify_chain",
 ]

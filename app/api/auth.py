@@ -49,6 +49,7 @@ from app.core.token_blacklist import get_blacklist
 # R61: audit log - lazy import to avoid module-missing crash; see _get_audit_logger() in login()
 from app.core.utils import to_uuid_str
 from app.infrastructure.models import User
+from app.services.chain_audit import record_standalone_event
 
 logger = get_logger("audit.auth")
 router = APIRouter()
@@ -234,6 +235,12 @@ async def login(
         guard.record_failure(user_key, scope="login")
         guard.record_failure(ip_key, scope="login_ip")
         logger.warning("登录失败 - 用户不存在: username=%s ip=%s", body.username, ip)
+        # D1-B：留痕必须**在 raise 之前**、且走独立事务 —— 请求以异常收尾时整笔回滚，
+        # 蹭请求 session 的话这一行会跟着消失（链上以前只有成功的登录）。
+        await record_standalone_event(
+            action="login_failed", status_code=401, reason="user_not_found",
+            username=body.username, method="POST", path="/api/v1/auth/login",
+        )
         raise HTTPException(401, "用户名或密码错误")
 
     if not verify_password(body.password, user.hashed_password):
@@ -243,10 +250,22 @@ async def login(
         if result.get("locked"):
             logger.warning("账户被锁定: username=%s ip=%s until=%d", body.username, ip, int(result.get("locked_until", 0)))
         logger.warning("登录失败 - 密码错误: username=%s ip=%s", body.username, ip)
+        await record_standalone_event(
+            action="login_failed", status_code=401, reason="bad_password",
+            user_id=str(user.id), username=user.username, method="POST",
+            path="/api/v1/auth/login",
+            payload={"locked": bool(result.get("locked")),
+                     "failures": int(result.get("failures") or 0)},
+        )
         raise HTTPException(401, "用户名或密码错误")
 
     if not user.is_active:
         logger.warning("登录失败 - 账户已禁用: username=%s ip=%s", body.username, ip)
+        await record_standalone_event(
+            action="login_failed", status_code=403, reason="account_disabled",
+            user_id=str(user.id), username=user.username, method="POST",
+            path="/api/v1/auth/login",
+        )
         raise HTTPException(403, "账户已被禁用")
 
     # R93: 登录成功,清除失败计数

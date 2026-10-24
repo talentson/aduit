@@ -116,13 +116,74 @@
 这台机器上替谁决定的）。母密钥的可读性那条账也**没有**被 D1-A 消掉：
 `data/.secret_key` 仍是 `Users:(I)(RX)`，与库同目录；消掉的只是"一次泄漏三种能力"。
 
+## D1-B 也落了地（认证失败进链；同一轮）
+
+三条失败分支各留一行，且**必须在 raise 之前**：
+
+| 分支 | 链上动作 | status | payload 里的原因词 |
+|---|---|---|---|
+| 用户不存在 | `login_failed` | 401 | `user_not_found`（这是账号枚举唯一的信号来源，以前彻底没有） |
+| 口令错误 | `login_failed` | 401 | `bad_password` + `locked` + `failures`（后两个来自 `brute_force` 的返回，落进被 HMAC 覆盖的 `payload_json`，所以"锁没锁"这件事本身也进链了） |
+| 账户被禁用 | `login_failed` | 403 | `account_disabled` |
+
+为什么单独开一小节事务、而不是蹭请求的 session：失败分支下面紧跟 `raise`，请求事务整笔回滚，
+留痕一起消失（这正是 Q1 实测到"失败 0 行"的机制）。可行性也不是拍的：失败分支上请求只做过
+SELECT —— `app/core/brute_force.py` 的锁定计数是**进程内存**（`OrderedDict` + `threading.Lock`，
+不写库），WAL 下读者不挡写者，所以第二个连接提交不会触发 `ChainAuditLogger` docstring 里那条
+"已建读快照再写 → database is locked"。成功路径**仍然**必须走 `log_in_transaction()`：
+把"这次登录成功"和它的留痕拆成两次提交是另一种错。
+
+契约与判据（`tests/test_chain_failure_trail.py`，4 条）：
+- 三种失败各 1 行，`action` 用**另一个词** `login_failed`（与成功的 `login` 区分开 ——
+  混用的话"链上有几次登录"这种最朴素的问法会答错）；
+- 独立留痕也必须经过 `next_event_seq()`：用例断言 `audit_seq_counter == 链尾`，
+  否则 D1 的尾部守卫会因为产品自己的新写法而误报（这一条是两条守卫互相检查的地方）；
+- **留痕写失败不许改变认证结论**：把 `ChainAuditLogger.log` 换成必抛的实现后，登录仍是 401、
+  链上仍是 0 行 —— 没有 500。这条在两种版本下都绿，它钉的是"最自然的那个错误修复"。
+- 变异自证（改行为不是改字符串）：把 `record_standalone_event` 整体改成 `return False` ⇒
+  `3 failed, 1 passed`，红的正是三条覆盖判据；按字节还原比 md5 一致。
+  第一版我用"逐行注释调用点"做变异，paren 配对算错，产出的是 `4 errors`（SyntaxError）——
+  那什么都证明不了，已换成上面这一种。
+
+顺手量到、**尚未处置**的一条（它是 D2 的材料，不是这条的尾巴）：
+登录锁定状态只在**进程内存**里（`app/core/brute_force.py`：`OrderedDict` + `threading.Lock`，不写库）。
+两个后果：进程重启 = 所有失败计数与锁定一起清零（换一个会话就重置了破密预算）；
+多 worker = 每进程各算各的（把尝试摊到几个 worker 上就稀释了阈值）。
+
+worker 这一头的实际形状，逐条量过（我第一版写成"今天 dev/prod 都是 workers 1"，被仓库当场推翻）：
+- `app/core/config.py:459` `workers` 默认 1、`ge=1`，说明写着"仅 PostgreSQL 可以 >1，
+  SQLite 下 >1 直接拒绝启动"，拒绝点在 `app/main.py:294`（`RuntimeError`）；
+- 但 `Dockerfile:118` 是把 `--workers ${WORKERS}` 直接交给 uvicorn 的（`ARG WORKERS=1`），
+  `app/main.py:321` 自己就承认"应用进程**看不到**那个数字" —— 也就是说容器路径上那道
+  SQLite 拒绝**不生效**，两个数字由两条独立途径决定；
+- `docs/DEPLOYMENT.md:234` 的示例甚至写的是 `--workers 4`；
+- 本机 `.env:5` 实测是 `WORKERS=2`（这个值我不动，只报它的存在与含义）。
+
+⇒ "锁定是每进程的"这件事在今天的文档化部署形状下**可达**，不是理论。它属于"安全状态不落库"
+这一族，和等保那条"审计记录须留存 ≥6 个月"是同一张账 —— 交给 D2（状态机与并发）与 D5（合规）
+一起定处置，不在本轮顺手改，因为把它做成跨进程共享（DB 表或 Redis）是一次有并发语义的改动，
+不该塞在一条留痕修复的尾巴上。
+### 锚点口径：这一份报告里的行号已经不可信，改成内容锚点
+
+D1-B 往 `app/api/auth.py` 加了 18 行，本报告初版引用的 `auth.py:246/292/746/617` 那几个号
+**当场全漂**（292→311、746→765，JWT/MFA 那几处也各往后挪）。这不是报告的错，是"用行号当锚点"
+这件事的性质：一次插入就让所有下游引用失效。已把上面几处改成内容锚点（函数名 + 那句代码本身），
+只保留两类行号：读数本身（`0aba914fe6c3` 这类）与「这一行本身就是证据」的场合。
+复审文件 `D1_review_R1.md` 里的行号**不改** —— 那是它在 `97203cd` 上量到的现场，
+按 §0.7 的分类属于历史工件（引文类），改了就是把别人的读数改成现在的世界。
+
+
 ## 密钥保管：三条实测，不是读代码的印象
 
 1. **一个密钥同时服务三件事**（进程内直接比摘要，值不打印）：
    `resolve_secret()` 摘要 `0aba914fe6c3` == `settings.secret_key` 摘要 `0aba914fe6c3`，
-   同一个值又是 JWT HS256 的签名密钥（`app/api/auth.py:104/109/338/420`、
-   `app/api/deps.py:107`）又是 Fernet 密钥的派生种子（`app/core/security.py:23-25`
-   `sha256(secret_key)` → 加密 MFA TOTP 种子，`auth.py:617/664/728`）。
+   同一个值又是 JWT HS256 的签名密钥（凡是把 `settings.secret_key` 传进
+   `create_access_token/create_refresh_token/decode_token/create_mfa_temp_token` 的地方，
+   在 `app/api/auth.py` 与 `app/api/deps.py`）又是 Fernet 密钥的派生种子
+   （当时 `app/core/security.py` 的 `_get_fernet` 直接 `sha256(secret_key)` →
+   加密 MFA TOTP 种子，即 `encrypt_mfa_secret/decrypt_mfa_secret` 的调用点）。
+   —— 这里**故意不写行号**：同一天 D1-B 往 `auth.py` 加了 18 行，本文件初版给的
+   292/746/617 那几个号当场全漂（详见下面「锚点口径」那一节）。
    ⇒ 任一条路泄漏 = 三种能力同时到手：mint 任意身份的 token、**重签整条审计链**、
    解出所有人的 TOTP 种子。
 2. **密钥就在它保护的数据旁边**：`_SECRET_KEY_FILE = REPO_ROOT/data/.secret_key`
@@ -138,14 +199,18 @@
 
 ## 覆盖面的人群（两个口径，都给出来）
 
-- **代码侧**：可执行的链写入点共 **6 处** —— `auth.py:292`（登录）、`auth.py:746`（MFA 验证）、
-  `findings.py:251`（人工复核）、`knowledge_bulk.py:60/99`、`admin.py:64`。
-  分母用 `app/api` 里 `@router.(get|post|put|patch|delete)(` 的出现次数 = **340**
-  （这是"注册路由数"的近似口径，不是精确值：前缀与 include_router 的装配没算进来）。
+- **代码侧**：可执行的链写入点，**D1-B 落地前 6 处**（`auth.py` 登录成功 + MFA 验证各一处
+  `log_in_transaction`、`findings.py` 的人工复核、`knowledge_bulk.py` 两处、`admin.py` 一处），
+  **落地后 9 处**（`auth.py` 的三条失败分支各加一个 `record_standalone_event`）。
+  两个数都是同一条 `git grep` 量出来的，路由分母仍是 **340**（重新数过，没变）。
+  口径写清：这是"api 层的调用点"，不是"端点数"；一个端点里可以有多处，也可以一处都没有。
+  覆盖面这条判据的**权威形式是下面 Q1 的行为侧读数**，不是这个计数 ——
+  计数会随重构变，行为读数才随产品变。
 - **行为侧（更硬）**：Q1 那一次真的用了产品，11 个有后果的事件里只有 2 个进了链。
-  失败登录为什么不在：`app/api/auth.py:246` 在写留痕（同文件 292 行）之前就
-  `raise HTTPException(401)` —— 留痕与请求同事务，而请求在这里就以异常结束了。
-  429（登录守卫按账号计数触发）同样不落链。
+  失败登录为什么不在：失败分支的 `raise HTTPException(401, ...)` 就在成功分支那句
+  `audit_logger.log_in_transaction()` **之前** —— 留痕与请求同事务，而请求在这里就以异常
+  结束了，写也等于没写。429（登录守卫按账号计数触发）同样不落链。
+  这一条现已由 D1-B 改掉（三条失败分支各留一行），剩下的 `429` 与 `MFA 中间态` 见下面。
 
 ## 我没有验的（按 题目要求，写清缺什么）
 
@@ -153,8 +218,9 @@
   （`_row_hash` 覆盖含 `payload_json` 在内的 11 个字段，复核行也一样），
   但**这一条是外推，不是实测**。要实测需要先在副本库里 seed 一条由本人产出的结论再走
   `/api/v1/findings/{fid}/review`（执行器 `j6` 有现成姿势，`run_human_journey.py:1060-1076`）。
-- **MFA 中间态**：`auth.py:257-271` 在留痕之前就 return，所以"待 MFA 的成功登录"应当也不落链；
-  本轮库里没有 MFA 用户，没跑 ⇒ UNVERIFIED。
+- **MFA 中间态**：带 `"mfa_required": True` 的那个 return 在留痕写入之前，所以
+  "待 MFA 的成功登录"应当也不落链；本轮库里没有 MFA 用户（`users` 实测 2 行、
+  `mfa_enabled=1` 为 0 行），没跑 ⇒ UNVERIFIED。这一条 D1-B 也**没有**处理。
 - **PG 侧**：只在 SQLite 副本上做的。PG 上号由 `audit_seq_counter` 发、且
   `pg_advisory_xact_lock` 罩住写入，Q5 的"重排序号"要额外改那张表的水位 —— 没测。
 - `POST /auth/register` 两轮都是 **422**：我的 payload 里某个字段不合校验，但**具体是哪个我没读
