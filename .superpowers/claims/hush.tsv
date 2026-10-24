@@ -217,3 +217,12 @@ t9-code-cited-evidence-all-tracked	git -c safe.directory='*' grep -hoE "\.superp
 # 把 `select(AuditSeqCounter)` 那一次读取删掉（= verify_chain 又不读水位了）⇒ 第二条变 0。末尾 `|| true` 是因为 `grep -c` 在 0 命中时 exit 1 —— 不加它这两条会报 ERROR 而不是 DRIFT，两种都响，但 DRIFT 才是这件事的真实分类（值变了，不是命令坏了）。
 d1-guard-reason-fires	grep -c "reason = REASON_TAIL_BELOW_COUNTER" app/services/chain_audit.py || true
 d1-verify-reads-counter	grep -c "select(AuditSeqCounter)" app/services/chain_audit.py || true
+# D1-A（密钥域分离，2026-10-24）：一钥三用改成一把母钥匙 + 三把按用途派生的子钥匙。
+# 钉的是**派生调用点本身**，不是 `derive_purpose_key` 的出现次数（那个还包括定义与标签常量，
+# 删掉一个真实调用点它照样剩一堆）。可红性实测过：把 `resolve_secret` 退回 `return resolved`
+# ⇒ 第一条变 0，且 `tests/test_key_domain_separation.py` 两条红（含那条行为判据）。
+# 三个数今天各是 1 / 4 / 1；它们**只该随重构变，不该随功能变** —— 变大要问一句
+# '是不是又多了一处绕过派生直接拿母密钥的地方'。
+d1a-chain-key-derived	grep -c "return derive_purpose_key(resolved, PURPOSE_AUDIT_CHAIN)" app/services/chain_audit.py || true
+d1a-jwt-key-derived-sites	grep -c "derive_purpose_key(secret_key, PURPOSE_JWT_HS256)" app/core/security.py || true
+d1a-mfa-key-derived	grep -c "derive_purpose_key(secret_key, PURPOSE_MFA_ENCRYPT)" app/core/security.py || true

@@ -120,3 +120,6 @@ t9-code-cites-invisible-artifact	0	2026-10-24T06:28:31Z
 t9-code-cited-evidence-all-tracked	0	2026-10-24T06:28:31Z
 d1-guard-reason-fires	1	2026-10-24T07:34:12Z
 d1-verify-reads-counter	1	2026-10-24T07:34:12Z
+d1a-chain-key-derived	1	2026-10-24T08:36:34Z
+d1a-jwt-key-derived-sites	4	2026-10-24T08:36:34Z
+d1a-mfa-key-derived	1	2026-10-24T08:36:34Z

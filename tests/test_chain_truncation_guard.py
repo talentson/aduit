@@ -25,6 +25,7 @@ from app.services.chain_audit import (
     REASON_TAIL_BELOW_COUNTER,
     ChainAuditLogger,
     _row_hash,
+    resolve_secret,
     verify_chain,
 )
 
@@ -69,7 +70,11 @@ async def test_deleting_the_tail_row_is_reported_below_counter() -> None:
         rows = (await session.scalars(select(AuditEvent).order_by(AuditEvent.seq))).all()
         # 判别性的一段：余下每一行的 HMAC 都仍然自洽 ⇒ 老判据一条都不会红。
         # 没有这一句，"守卫抓住了"就可能是"守卫顺手抓了个本来就红的东西"。
-        assert all(_row_hash(r, SECRET) == r.hash for r in rows), [r.seq for r in rows]
+        # 注意这里比的是 `resolve_secret(SECRET)` 而不是 `SECRET`：D1-A 之后链密钥是母密钥的
+        # **派生值**，写侧存的就是派生值算出来的摘要（这一句改错，本用例会以
+        # "每一行都不符"的形状红掉 —— 是它替我抓到了那次过期的假设）。
+        chain_key = resolve_secret(SECRET)
+        assert all(_row_hash(r, chain_key) == r.hash for r in rows), [r.seq for r in rows]
         assert rows[0].prev_hash == "" and rows[1].prev_hash == rows[0].hash
         rep = await verify_chain(session, secret=SECRET)
     assert rep.ok is False, rep

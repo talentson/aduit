@@ -44,6 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
+from app.core.security import PURPOSE_AUDIT_CHAIN, derive_purpose_key
 from app.infrastructure.audit_models import AuditEvent, AuditSeqCounter
 
 logger = get_logger("audit.chain")
@@ -213,15 +214,26 @@ class ChainReport:
 
 
 def resolve_secret(secret: str | None = None) -> str:
-    """密钥解析：显式传入优先，否则用 settings.secret_key（生产已有 fail-close 校验）。
+    """链用的密钥 = 母密钥按 `PURPOSE_AUDIT_CHAIN` **派生**出来的那把（不是母密钥本身）。
+
+    为什么必须派生（D1 复审实测到的耦合）：改之前这里直接返回 `settings.secret_key`，
+    而那同一个值又签 JWT（HS256）、又是 Fernet 的派生种子 —— 于是泄漏 JWT 签名密钥就等于
+    "能重签整条审计链 + 能解出所有人存库的 TOTP 种子"。域分离之后，任何一条子密钥泄漏
+    都只放开它自己那一件事。母密钥的可读性仍然要紧（`data/.secret_key` 的 ACL 那条账没消），
+    消掉的是"一次泄漏三种能力"。
 
     空密钥一律拒绝（R9）——`secret=""` 正是 app/security/audit.py 那条链形同虚设的原因。
-    本函数**绝不打印密钥**。
+    本函数**绝不打印密钥**（母密钥或子密钥都不打印）。
+
+    这次改动等价于"换了签名密钥"，所以已存行会全行 `suspected_key_change`。本机实测过人群：
+    三个带 `audit_events` 表的库（`data/audit.db` + `backups/` 两个恢复点）**都是 0 行**，
+    184MB 的 5 月备份根本没有这张表 ⇒ 今天不使任何已存行失效。已经在跑的实例如果链上有行，
+    需要一次整链重签 —— 那属 N49（`hash_version` / 密钥指纹）那笔账，不在本次范围。
     """
     resolved = (get_settings().secret_key if secret is None else secret) or ""
     if not resolved.strip():
         raise ValueError("审计链密钥不能为空，否则 HMAC 形同虚设")
-    return resolved
+    return derive_purpose_key(resolved, PURPOSE_AUDIT_CHAIN)
 
 
 class UnsupportedDatabaseDialect(RuntimeError):

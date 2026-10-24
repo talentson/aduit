@@ -80,6 +80,42 @@
 `verify_chain` 的"看不见"清单里，也写进 CLI 的提示语（要防住持密钥 + 全库写权限的对手，
 仍然只有 N47(a) 那条：把 Merkle root 定期外发到链写不了的地方）。
 
+## D1-A 也落了地（同一天，紧接上一条）
+
+一钥三用消掉了：`app/core/security.py` 新增 `derive_purpose_key()`（HKDF-SHA256，
+三个 info 标签 `PURPOSE_AUDIT_CHAIN` / `PURPOSE_JWT_HS256` / `PURPOSE_MFA_ENCRYPT`），
+`resolve_secret()` 返回派生值而不是母密钥，四个 JWT 出入口与 `_get_fernet` 同样按用途派生。
+**没有改那 9 处 `settings.secret_key` 的调用点**（auth.py / deps.py 传的仍然是母密钥，
+派生发生在被调函数内部）—— 这是刻意的最小 diff：宽改调用点不会更正确，只会更容易撞并发会话。
+
+- 代价逐条量过，不是"应该没事"：
+  * 链侧：三个带 `audit_events` 表的库（`data/audit.db` + `backups/` 两个恢复点）**都是 0 行**，
+    184MB 的 5 月备份根本没有这张表 ⇒ 不使任何已存行失效。已有部署若链上有行，
+    会全行 `suspected_key_change`，需要整链重签（属 N49 那笔 `hash_version` 的账）。
+  * MFA 侧：`users` 2 行、`mfa_secret` 非空 **0 行** ⇒ 今天没有存量密文会被解不开。
+    这条改动**只发生在运行时**，所以把它写成了一条用例
+    （`test_old_fernet_derivation_is_declared_broken_not_silently_accepted`：旧派生必须解不开新密文），
+    而不是留在"应该没人受影响"的印象里。
+- 判据：`tests/test_key_domain_separation.py` 5 条。行为那条的判别对是
+  `全部行 == hmac(派生链密钥)` 且 `全部行 != hmac(母密钥)` —— 只断言
+  `verify_chain(secret=母)` 通过是**抓不到 revert 的**，因为 `resolve_secret` 会把参数再派生一次，
+  两边自洽。这个坑是我自己写完第一版才发现的，已写进用例的注释。
+- 变异自证：把 `resolve_secret` 退回 `return resolved` →
+  `2 failed, 8 passed`（红的是 `test_resolve_secret_no_longer_hands_back_the_master` 与那条行为判据），
+  按字节还原比 md5 一致。顺带这一改**抓红了我一小时前的自己**：
+  `tests/test_chain_truncation_guard.py` 里 `_row_hash(r, SECRET)` 的假设过期了，改成
+  `resolve_secret(SECRET)` 后才自洽 —— 一个守卫改到密钥模型时，另一个守卫立刻替你把旧假设揪出来，
+  这正是把它们都做成用例而不是文档的价值。
+- 台账三条：`d1a-chain-key-derived`=1、`d1a-jwt-key-derived-sites`=4、`d1a-mfa-key-derived`=1。
+  钉的是**调用点本身**，不是 `derive_purpose_key` 的出现次数（那个还包含函数定义与标签常量，
+  删掉一处真实调用点它照样剩一堆）。
+
+仍然没做、且需要人来定的两件事：**D1-B**（失败/拒绝/特权写进链 —— 难点是留痕与请求同事务，
+失败请求回滚会把留痕一起吞掉，而 `log_action()` 的缓冲要到下一条调用才落库）与
+**D1-C**（外部锚点 —— 本机没有 docker、没有外发凭据，锚点放哪儿是运维决策，不是我能在
+这台机器上替谁决定的）。母密钥的可读性那条账也**没有**被 D1-A 消掉：
+`data/.secret_key` 仍是 `Users:(I)(RX)`，与库同目录；消掉的只是"一次泄漏三种能力"。
+
 ## 密钥保管：三条实测，不是读代码的印象
 
 1. **一个密钥同时服务三件事**（进程内直接比摘要，值不打印）：

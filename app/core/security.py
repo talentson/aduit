@@ -12,6 +12,8 @@ from datetime import UTC, datetime, timedelta
 
 import bcrypt
 from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from jose import JWTError, jwt
 
 # R51-R60: Explicit bcrypt cost factor.
@@ -19,11 +21,40 @@ from jose import JWTError, jwt
 # slowing brute-force attacks. 12 is a balanced default (~250ms per verify).
 BCRYPT_COST_FACTOR: int = 12
 
+# 域分离的标签。它们不是秘密（写在这里、进仓库），秘密只有一个 `SECRET_KEY`；
+# 标签的作用是让"一把钥匙开三把锁"变成"一把母钥匙、三把互不相干的子钥匙"：
+# 任何一条路上泄漏了**子钥匙**（比如某个日志把签名密钥打出来），另外两把仍然安全。
+# D1 复审实测过耦合的后果：改之前 `resolve_secret()` 与 `settings.secret_key` 同值，
+# 所以泄漏 JWT 密钥 = 能重签整条审计链 = 能解出所有人存在库里的 TOTP 种子。
+PURPOSE_JWT_HS256 = b"audit-platform-jwt-hs256-v1"
+PURPOSE_MFA_ENCRYPT = b"audit-platform-mfa-secret-enc-v1"
+PURPOSE_AUDIT_CHAIN = b"audit-platform-audit-chain-v1"
+
+
+def derive_purpose_key(master: str, purpose: bytes) -> str:
+    """HKDF-SHA256 从母密钥派生**某一用途**的密钥（64 个 hex 字符，纯文本好比较/好打印）。
+
+    salt 用零而不是省略：HKDF 的 extract 阶段在 salt=None 时按全零处理，写死成 b""
+    是为了"今天的派生"和"以后有人换 salt"这两件事在字节上可区分，而不是靠记忆。
+    """
+    if not master.strip():
+        raise ValueError("派生子密钥需要非空母密钥")
+    material = HKDF(
+        algorithm=hashes.SHA256(), length=32, salt=b"", info=purpose
+    ).derive(master.encode("utf-8"))
+    return material.hex()
+
 
 def _get_fernet(secret_key: str) -> Fernet:
-    """从应用secret_key派生Fernet密钥。"""
-    key = base64.urlsafe_b64encode(hashlib.sha256(secret_key.encode("utf-8")).digest())
-    return Fernet(key)
+    """从应用 secret_key 派生 Fernet 密钥（走域分离，不再与 JWT / 审计链共用母值）。
+
+    ⚠️ 这一改会让**旧密文解不开**：`decrypt_mfa_secret()` 那条已有的降级路径就是为此准备的
+    （响亮告警 + 让用户重设 MFA，不静默返回垃圾）。本机实测 `users` 2 行、
+    `mfa_secret` 非空 **0 行** ⇒ 今天不丢任何人的 MFA。已经在跑的实例若库里存过密文，
+    需要一次重加密（未做，属另一笔账）。
+    """
+    derived = derive_purpose_key(secret_key, PURPOSE_MFA_ENCRYPT)
+    return Fernet(base64.urlsafe_b64encode(bytes.fromhex(derived)))
 
 
 def encrypt_mfa_secret(plain_secret: str, app_secret_key: str) -> str:
@@ -108,7 +139,8 @@ def create_access_token(
         "exp": now + timedelta(minutes=expires_delta),
         "type": "access",
     })
-    return jwt.encode(to_encode, secret_key, algorithm=algorithm)
+    return jwt.encode(to_encode, derive_purpose_key(secret_key, PURPOSE_JWT_HS256),
+                      algorithm=algorithm)
 
 
 def create_refresh_token(
@@ -127,12 +159,14 @@ def create_refresh_token(
         "exp": now + timedelta(days=expires_delta),
         "type": "refresh",
     })
-    return jwt.encode(to_encode, secret_key, algorithm=algorithm)
+    return jwt.encode(to_encode, derive_purpose_key(secret_key, PURPOSE_JWT_HS256),
+                      algorithm=algorithm)
 
 
 def decode_token(token: str, secret_key: str, expected_type: str = "access", algorithm: str = "HS256") -> dict:
     try:
-        payload = jwt.decode(token, secret_key, algorithms=[algorithm])
+        payload = jwt.decode(token, derive_purpose_key(secret_key, PURPOSE_JWT_HS256),
+                             algorithms=[algorithm])
         if payload.get("type") != expected_type:
             raise JWTError("Invalid token type")
         return payload
@@ -201,4 +235,5 @@ def create_mfa_temp_token(user_id: str, secret_key: str, expires_minutes: int = 
         "exp": now + timedelta(minutes=expires_minutes),
         "type": "mfa_pending",
     }
-    return jwt.encode(to_encode, secret_key, algorithm="HS256")
+    return jwt.encode(to_encode, derive_purpose_key(secret_key, PURPOSE_JWT_HS256),
+                      algorithm="HS256")
