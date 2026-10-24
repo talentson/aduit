@@ -1,0 +1,575 @@
+# 说明：32 位 md5 一律截断成前 8 位（全值只准待在台账命令里，本仓 §0.7 的 B/C 类口径）
+# 干净树全量读数：detached worktree @ HEAD e9a9bb9（无并发会话的未提交改动、无 data/audit.db）
+# venv 用的是仓库那个 .venv，但 app/ 解析到工作树（已实测 app.__file__ 指向 _scratch_cleanwt）
+# cmd: python -X utf8 -m pytest tests/ -m "not slow" -q -p no:cacheprovider
+# start: 2026-10-25 03:31:15
+
+============================= test session starts =============================
+platform win32 -- Python 3.12.15, pytest-8.4.2, pluggy-1.7.0
+rootdir: C:\Users\admin\_scratch_cleanwt
+configfile: pyproject.toml
+plugins: anyio-4.15.1, platformdirs-4.13.3, asyncio-0.26.0, cov-4.1.0, timeout-2.4.0, xdist-3.8.0
+asyncio: mode=Mode.AUTO, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 1827 items / 8 deselected / 1819 selected
+
+tests\test_api.py ..........                                             [  0%]
+tests\test_api_smoke.py ..................                               [  1%]
+tests\test_audit_batch_tolerance.py .....                                [  1%]
+tests\test_audit_chain.py .............................................. [  4%]
+..............                                                           [  5%]
+tests\test_backup_api.py ..........                                      [  5%]
+tests\test_backup_db_snapshot.py ...                                     [  5%]
+tests\test_bank_flow_parser.py ............................              [  7%]
+tests\test_bid_artifact_persistence.py ..............................    [  9%]
+tests\test_bid_collusion_algorithms.py ................................. [ 10%]
+..................                                                       [ 11%]
+tests\test_bid_review_artifact_endpoints.py ............................ [ 13%]
+.........                                                                [ 13%]
+tests\test_case_library.py .............                                 [ 14%]
+tests\test_chain_concurrency.py s..ss.sss..s.s.s                         [ 15%]
+tests\test_chain_failure_trail.py ....                                   [ 15%]
+tests\test_chain_truncation_guard.py .....                               [ 15%]
+tests\test_check_hooks.py ....................                           [ 17%]
+tests\test_chroma_health.py .......                                      [ 17%]
+tests\test_ci_local_contract.py ...................                      [ 18%]
+tests\test_core.py .....................................                 [ 20%]
+tests\test_crossref.py ..................                                [ 21%]
+tests\test_data_collector_csv.py ....                                    [ 21%]
+tests\test_database_init_mode.py ...                                     [ 21%]
+tests\test_dbconn_manager.py ......                                      [ 22%]
+tests\test_dbconn_uses_settings.py .....                                 [ 22%]
+tests\test_dev_db_sentinel.py ....                                       [ 22%]
+tests\test_devops.py .....................                               [ 23%]
+tests\test_docs_have_no_literal_credentials.py ..                        [ 23%]
+tests\test_domain_rules.py ................                              [ 24%]
+tests\test_e2e_core.py ........                                          [ 25%]
+tests\test_e2e_smoke.py .........                                        [ 25%]
+tests\test_error_handler.py .......                                      [ 26%]
+tests\test_finding_creator_required.py .......                           [ 26%]
+tests\test_finding_persistence.py ...................................... [ 28%]
+........................................................................ [ 32%]
+                                                                         [ 32%]
+tests\test_fk_reality.py .......                                         [ 32%]
+tests\test_health.py ....................                                [ 34%]
+tests\test_human_journey_findings.py ................................... [ 36%]
+........................................................................ [ 39%]
+........................................................................ [ 43%]
+........................................................................ [ 47%]
+...........................................                              [ 50%]
+tests\test_hush_executor.py ............................................ [ 52%]
+.....                                                                    [ 52%]
+tests\test_hush_server.py .........................F......               [ 54%]
+tests\test_key_domain_separation.py .....                                [ 54%]
+tests\test_knowledge_rag.py ............................................ [ 57%]
+.                                                                        [ 57%]
+tests\test_knowledge_seed_reset.py ....                                  [ 57%]
+tests\test_ledger_penetration.py .....                                   [ 57%]
+tests\test_llm_enhancements.py ......................................... [ 60%]
+.                                                                        [ 60%]
+tests\test_llm_output_schema.py .................                        [ 61%]
+tests\test_llm_provenance.py ............                                [ 61%]
+tests\test_lock.py .......                                               [ 62%]
+tests\test_masking_api.py .............................                  [ 63%]
+tests\test_migration_idempotent_replay.py .......                        [ 64%]
+tests\test_migration_only_guard.py ........                              [ 64%]
+tests\test_observability.py ..............................               [ 66%]
+tests\test_ocr_backends.py ............................                  [ 67%]
+tests\test_parse_offload.py .........................................    [ 70%]
+tests\test_performance.py .....................................          [ 72%]
+tests\test_privileged_actions_chain.py ........                          [ 72%]
+tests\test_r13_exception_layering.py ..........                          [ 73%]
+tests\test_r14_config_centralization.py ............                     [ 73%]
+tests\test_r15_logging_request_id.py ..........                          [ 74%]
+tests\test_report_approval_gate.py ..................................... [ 76%]
+.............................................................            [ 79%]
+tests\test_report_severity_projection.py ...                             [ 79%]
+tests\test_reports.py .........................................          [ 82%]
+tests\test_repositories.py ...........                                   [ 82%]
+tests\test_review_concurrency.py ......                                  [ 83%]
+tests\test_routing_registry.py ........                                  [ 83%]
+tests\test_sampling.py ...........................                       [ 84%]
+tests\test_scripts_importable.py ............                            [ 85%]
+tests\test_secret_key_order.py .......                                   [ 86%]
+tests\test_security.py ........................................          [ 88%]
+tests\test_security_audit.py .......................                     [ 89%]
+tests\test_security_authorization.py ................................... [ 91%]
+...                                                                      [ 91%]
+tests\test_sse_events.py ...                                             [ 91%]
+tests\test_state_api.py ...........                                      [ 92%]
+tests\test_sync_tasks_real.py .....                                      [ 92%]
+tests\test_uow_and_secrets.py ...........                                [ 93%]
+tests\test_vector_reindex.py ........................                    [ 94%]
+tests\test_vector_wiring.py .............................                [ 96%]
+tests\test_verify_backup.py ...........................                  [ 97%]
+tests\test_windows_launcher_encoding.py ..                               [ 97%]
+tests\test_workflow.py .........................................E        [100%]
+
+=================================== ERRORS ====================================
+______________ ERROR at teardown of TestImports.test_all_imports ______________
+tests\test_hush_server.py:100: in dev_db_family_untouched_across_the_round
+    assert drift == [], (
+E   AssertionError: 整轮守卫：C:\Users\admin\_scratch_cleanwt\data\audit.db 的家族在这趟 pytest 会话里被写动了 —— ['audit.db.exists: False → True', 'audit.db.size: 0 → 348160', 'audit.db.mtime_ns: 0 → 1792870286993935900', 'audit.db.ctime_ns: 0 → 1792870286551807500', 'audit.db.md5:  → e6b2f9f3…(截断，全值见台账/原件)']。HUSH 只许读写一次性副本。若漂移项是 mtime/ctime 而 md5 没变，也要当写动作处理。两条排查方向按漂移项的形状分，别再只按第一条想：①漂移项里有**主文件的 md5** ⇒ 真有一次写落到原件上，先查是哪条用例把原件当了靶（副本必须落在 scratch_dir 里，见 make_scratch_db 的 M-4 把关）；②只有 `-wal`/`-shm` **出现或消失**而主文件 md5 未变 ⇒ 多半不是本趟写的，而是上一场手工动作（例如直接对原件库跑 bootstrap）留下的旁路文件被这一场回收了 —— 现量见 docs/OPERATIONS.md §0.8 那条（决策 A 之后第一次全量跑的 ERROR 就是这个形状）。
+E   assert ['audit.db.ex...2a4d8804abe0'] == []
+E     
+E     Left contains 5 more items, first extra item: 'audit.db.exists: False → True'
+E     Use -v to get more diff
+-------------------------- Captured stdout teardown ---------------------------
+2026-10-25 03:51:22,029 [WARNING] audit.config [-]: .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+================================== FAILURES ===================================
+____________ test_original_db_family_is_anchored_to_the_pinned_md5 ____________
+tests\test_hush_server.py:668: in test_original_db_family_is_anchored_to_the_pinned_md5
+    assert main[5] == hush.DEV_DB_EXPECTED_MD5, f"原件 md5 与钉住的好值不符：{main[5]}"
+E   AssertionError: 原件 md5 与钉住的好值不符：e6b2f9f3…(截断，全值见台账/原件)
+E   assert 'e6b2f9f332f0...f2a4d8804abe0' == 'e3bc3f69e500...ce927bd4cdc18'
+E     
+E     - e3bc3f69…(截断，全值见台账/原件)
+E     + e6b2f9f3…(截断，全值见台账/原件)
+-------------------------- Captured stdout teardown ---------------------------
+2026-10-25 03:40:57,565 [WARNING] audit.config [-]: .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+============================== warnings summary ===============================
+tests/test_audit_chain.py::test_tampering_is_detected
+  D:\工作\audit\.venv\Lib\site-packages\_pytest\threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-115 (_connection_worker_thread)
+  
+  Traceback (most recent call last):
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 66, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_result, future, result)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  During handling of the above exception, another exception occurred:
+  
+  Traceback (most recent call last):
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1075, in _bootstrap_inner
+      self.run()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1012, in run
+      self._target(*self._args, **self._kwargs)
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 75, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_exception, future, e)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/test_audit_chain.py::test_cli_rotated_secret_says_key_change_not_tampering
+  D:\工作\audit\.venv\Lib\site-packages\_pytest\threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-121 (_connection_worker_thread)
+  
+  Traceback (most recent call last):
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 66, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_result, future, result)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  During handling of the above exception, another exception occurred:
+  
+  Traceback (most recent call last):
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1075, in _bootstrap_inner
+      self.run()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1012, in run
+      self._target(*self._args, **self._kwargs)
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 75, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_exception, future, e)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/test_audit_chain.py::test_oversized_fields_are_clipped_not_lost
+  D:\工作\audit\.venv\Lib\site-packages\_pytest\threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-128 (_connection_worker_thread)
+  
+  Traceback (most recent call last):
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 66, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_result, future, result)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  During handling of the above exception, another exception occurred:
+  
+  Traceback (most recent call last):
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1075, in _bootstrap_inner
+      self.run()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1012, in run
+      self._target(*self._args, **self._kwargs)
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 75, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_exception, future, e)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/test_audit_chain.py::test_empty_chain_is_reported_as_empty_not_compliant
+  D:\工作\audit\.venv\Lib\site-packages\_pytest\threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-185 (_connection_worker_thread)
+  
+  Traceback (most recent call last):
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 66, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_result, future, result)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  During handling of the above exception, another exception occurred:
+  
+  Traceback (most recent call last):
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1075, in _bootstrap_inner
+      self.run()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1012, in run
+      self._target(*self._args, **self._kwargs)
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 75, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_exception, future, e)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/test_audit_chain.py::test_mirror_stays_off_when_the_switch_is_off
+  D:\工作\audit\.venv\Lib\site-packages\_pytest\threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-234 (_connection_worker_thread)
+  
+  Traceback (most recent call last):
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 66, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_result, future, result)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  During handling of the above exception, another exception occurred:
+  
+  Traceback (most recent call last):
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1075, in _bootstrap_inner
+      self.run()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1012, in run
+      self._target(*self._args, **self._kwargs)
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 75, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_exception, future, e)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/test_bid_artifact_persistence.py::test_each_kind_round_trips_through_the_database[compliance_result]
+  D:\工作\audit\.venv\Lib\site-packages\_pytest\threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-283 (_connection_worker_thread)
+  
+  Traceback (most recent call last):
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 66, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_result, future, result)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  During handling of the above exception, another exception occurred:
+  
+  Traceback (most recent call last):
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1075, in _bootstrap_inner
+      self.run()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1012, in run
+      self._target(*self._args, **self._kwargs)
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 75, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_exception, future, e)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/test_bid_artifact_persistence.py::test_each_kind_round_trips_through_the_database[report]
+  D:\工作\audit\.venv\Lib\site-packages\_pytest\threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-286 (_connection_worker_thread)
+  
+  Traceback (most recent call last):
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 66, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_result, future, result)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  During handling of the above exception, another exception occurred:
+  
+  Traceback (most recent call last):
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1075, in _bootstrap_inner
+      self.run()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1012, in run
+      self._target(*self._args, **self._kwargs)
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 75, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_exception, future, e)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/test_finding_persistence.py::test_blank_project_id_is_rejected[   ]
+  D:\工作\audit\.venv\Lib\site-packages\_pytest\threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-760 (_connection_worker_thread)
+  
+  Traceback (most recent call last):
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 66, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_result, future, result)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  During handling of the above exception, another exception occurred:
+  
+  Traceback (most recent call last):
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1075, in _bootstrap_inner
+      self.run()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1012, in run
+      self._target(*self._args, **self._kwargs)
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 75, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_exception, future, e)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/test_finding_persistence.py::test_blank_project_id_is_rejected[None]
+  D:\工作\audit\.venv\Lib\site-packages\_pytest\threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-761 (_connection_worker_thread)
+  
+  Traceback (most recent call last):
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 66, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_result, future, result)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  During handling of the above exception, another exception occurred:
+  
+  Traceback (most recent call last):
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1075, in _bootstrap_inner
+      self.run()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1012, in run
+      self._target(*self._args, **self._kwargs)
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 75, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_exception, future, e)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/test_finding_persistence.py::test_blank_project_id_is_rejected[None]
+  D:\工作\audit\.venv\Lib\site-packages\_pytest\threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-759 (_connection_worker_thread)
+  
+  Traceback (most recent call last):
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 66, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_result, future, result)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  During handling of the above exception, another exception occurred:
+  
+  Traceback (most recent call last):
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1075, in _bootstrap_inner
+      self.run()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1012, in run
+      self._target(*self._args, **self._kwargs)
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 75, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_exception, future, e)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/test_key_domain_separation.py::test_old_fernet_derivation_is_declared_broken_not_silently_accepted
+  D:\工作\audit\.venv\Lib\site-packages\_pytest\threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-1018 (_connection_worker_thread)
+  
+  Traceback (most recent call last):
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 66, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_result, future, result)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  During handling of the above exception, another exception occurred:
+  
+  Traceback (most recent call last):
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1075, in _bootstrap_inner
+      self.run()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1012, in run
+      self._target(*self._args, **self._kwargs)
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 75, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_exception, future, e)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/test_key_domain_separation.py::test_old_fernet_derivation_is_declared_broken_not_silently_accepted
+  D:\工作\audit\.venv\Lib\site-packages\_pytest\threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-1015 (_connection_worker_thread)
+  
+  Traceback (most recent call last):
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 66, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_result, future, result)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  During handling of the above exception, another exception occurred:
+  
+  Traceback (most recent call last):
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1075, in _bootstrap_inner
+      self.run()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1012, in run
+      self._target(*self._args, **self._kwargs)
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 75, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_exception, future, e)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/test_report_approval_gate.py::test_writing_skill_passes_the_gate_and_says_so
+  D:\工作\audit\.venv\Lib\site-packages\_pytest\threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-1584 (_connection_worker_thread)
+  
+  Traceback (most recent call last):
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 66, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_result, future, result)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  During handling of the above exception, another exception occurred:
+  
+  Traceback (most recent call last):
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1075, in _bootstrap_inner
+      self.run()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1012, in run
+      self._target(*self._args, **self._kwargs)
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 75, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_exception, future, e)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/test_vector_reindex.py::test_sync_all_vectors_returns_the_four_counts
+  D:\工作\audit\.venv\Lib\site-packages\_pytest\threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-1811 (_connection_worker_thread)
+  
+  Traceback (most recent call last):
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 66, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_result, future, result)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  During handling of the above exception, another exception occurred:
+  
+  Traceback (most recent call last):
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1075, in _bootstrap_inner
+      self.run()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\threading.py", line 1012, in run
+      self._target(*self._args, **self._kwargs)
+    File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\core.py", line 75, in _connection_worker_thread
+      future.get_loop().call_soon_threadsafe(set_exception, future, e)
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 844, in call_soon_threadsafe
+      self._check_closed()
+    File "C:\Users\admin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\asyncio\base_events.py", line 545, in _check_closed
+      raise RuntimeError('Event loop is closed')
+  RuntimeError: Event loop is closed
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+[N71 哨兵] SKIPPED：C:\Users\admin\_scratch_cleanwt\data\audit.db 不存在（CI 或空检出上没有开发库），本会话无事可盯（不是绿，是没东西可盯）
+=========================== short test summary info ===========================
+FAILED tests/test_hush_server.py::test_original_db_family_is_anchored_to_the_pinned_md5
+ERROR tests/test_workflow.py::TestImports::test_all_imports - AssertionError:...
+= 1 failed, 1809 passed, 9 skipped, 8 deselected, 14 warnings, 1 error in 1206.13s (0:20:06) =
+suite_rc=1
+end: 2026-10-25 03:51:26
