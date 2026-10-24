@@ -86,3 +86,138 @@ AssertionError: 整轮守卫：…\data\audit.db 的家族在这趟 pytest 会�
 - 造库者未归因（上面第 4 条）。
 - 我没跑 `--deselect` 版本去拿"如果排除这四条，干净树是否 1806/1806 全绿"这个数——
   那条要再来 20 分钟，留给 D6 第二步一起做（它同时也是判据 3 的基线）。
+
+## 第二轮（2026-10-25 04:00– ）：造库者已归因，治本已装，判据已写并在跑
+
+### 归因：那条用例根本不用 fixture
+
+造库陷阱装好后**第一趟 3.06 秒就点出名**（`.superpowers/evidence/d6_tripwire_clean_hunt_x1.txt`）：
+
+```
+[N71 造库陷阱] 抓到：tests/test_api.py::TestAuthAPI::test_login_missing_fields 把开发库建了出来
+```
+
+机制在同一份输出里可证：`Database initialized: sqlite+aiosqlite:///./data/audit.db` +
+`create_all checkfirst=True, env=development`，落下来的文件 size=348160 —— 与第一轮整轮守卫报的
+那个数**逐字节同名**。而 `tests/test_api.py:33-37` 的形状是 `setup_method` 里自己
+`reset_container()` + `create_app()` + `TestClient(self.app)`：**它不请求任何 fixture**，
+所以 `isolated_settings` 那条隔离路径对它完全不存在。
+
+第一轮我用"提到 `get_container()/init_db/create_all/bootstrap` 且不请求
+`isolated_settings`/`client` 的文件"筛嫌疑集，5 个文件逐个单跑都没造出库。这里要写的不是
+"运气不好"，而是**筛子的口径决定了它必然漏**：那条用例既没有 `isolated_settings`，
+也没有 `client` **fixture** —— 它有的只是一个叫 `client` 的实例属性。按 fixture 名筛，
+永远筛不到"绕开 fixture"的门。仪器换成人问"谁让文件出现的"之后，答案立刻自己出来。
+
+### 陷阱从"抓到第一个就闭嘴"改成"一趟抓完"
+
+`tests/conftest.py`：抓到之后**把残渣删掉**再抛，于是第二、第三个造库者也会各自现形；
+删不掉（句柄被占）就置 `stuck` 并闭嘴，不给后面每条用例都造一个红。可达前提不变：
+只有"会话开始时该文件不存在"才会武装 ⇒ 被删的永远是本趟自己造的残渣，
+删掉它恰恰是把检出恢复成它被检出时的状态。常驻 14 条见
+`.superpowers/evidence/d6_tripwire_unit2.txt`（EXIT=0），其中一条专门钉"能连抓两个"，
+一条钉 `stuck` 才闭嘴，一条钉"本机（开局有库）一律不响"。
+
+正向对照（证明这装置**能红**，不是只"能跑"）：在干净 worktree 里放一条故意写
+`data/audit.db` 的临时用例 ⇒ EXIT=1、当场点名、摘要打「抓到」（
+`.superpowers/evidence/d6_tripwire_positive_control.txt`）；跑完我把那条对照用例和它造的库
+一起删了，两棵树都核过 md5。
+
+### 治本：在任何 `app.*` 被 import 之前钉住进程级 `DATABASE_URL`
+
+`tests/conftest.py` 模块级：
+
+```python
+_SESSION_DB_DIR = Path(tempfile.mkdtemp(prefix="audit_session_db_"))
+_DATABASE_URL_PRESET = bool(os.environ.get("DATABASE_URL", "").strip())
+os.environ.setdefault("DATABASE_URL", f"sqlite+aiosqlite:///{_SESSION_DB_DIR / 'audit.db'}")
+```
+
+为什么这一条比哨兵强：哨兵盯的是**结果**（开发库有没有被写），而所有门都要经过
+**进程环境里的这一个键**，所以它不需要我知道有几扇门。用 `setdefault` 而不是赋值：
+显式导出过 `DATABASE_URL` 的场合（CI 的 PG job、手工 `DATABASE_URL=… pytest` 的 PG 对照）
+必须原样生效，否则"在真 PG 上跑"会被悄悄降级成"在临时 SQLite 上跑" —— 那是另一种假绿。
+`.env` 里那条指向开发库的值为什么这次拦不住：pydantic-settings 里 `os.environ` 优先于
+`env_file`，所以在 conftest 顶部 setdefault 一次，`.env` 就决定不了测试连哪里了。
+摘要新增 `[N71 钉库]` 一行，写明走了哪条（尊重外部值 / 钉到一次性目录）。
+
+工作树全量读数（同口径 `pytest tests/ -m "not slow"`，
+`.superpowers/evidence/d6_pinned_full_main.txt`）：
+
+| | passed | skipped | deselected | warnings | 用时 | rc |
+|---|---|---|---|---|---|---|
+| 钉前（`d5_suite_round1.txt`，HEAD `e9a9bb9`） | 1810 | 9 | 8 | 7 | 23:53 | 0 |
+| 钉后（HEAD `944a4a4`） | **1820** | 9 | 8 | 12 | 22:59 | **0** |
+
+- `passed` +10 = 本轮新增的 10 条用例（陷阱 8 + `test_conftest_pinned_…` + `能连抓两个`），算术闭合。
+- `skipped` 没涨 ⇒ 钉库没有把任何用例喂成跳过（那本来是最容易发生的假绿形状）。
+- `[N71 哨兵] CLEAN`，且 `data/audit.db` 的 mtime 仍是 **2026-10-23 10:29:46** ——
+  以前只是"打开但净差为零"，这趟是**连打开都没有打开**。
+- `warnings` 7→12：**我不写成"不是我的"**。按文件重归因（`awk '/warnings summary/,/Docs:/'`）
+  两趟的 blamed 文件整批换人（`test_finding_persistence` 2→0、`test_bid_artifact_persistence`
+  1→4、`test_knowledge_rag` 0→2、`test_vector_reindex` 0→2，我改的两个文件都是 0），
+  这与台账里"同一族 aiosqlite 连接活过事件循环、归因每次跑都漂"的记录一致；
+  但钉库让每个会话多开一个引擎，因此这一族**可能是我加的**。登记为待查，不靠放宽任何判据抹掉。
+
+### 判据：`scripts/prove_fresh_checkout_tests.py`
+
+三件事缺一不算绿：名单外的红 ⇒ exit 1；登记过的红**转绿** ⇒ exit 1（放宽用例的典型形状）；
+造库陷阱响**或根本没武装** ⇒ exit 1。跑不成 ⇒ exit 2（BLOCKED ≠ 通过，与 `ci_local` 同口径）。
+名单在 `scripts/fresh_checkout_known_reds.json`，每条必须有 reason，条目数上限 4 ——
+"把新红登记进去"不许成为消音手段。**当前名单是空的**，因为空名单的含义是"我还没测过
+干净树上有什么红"，而不是"那里没有红"。
+
+它自己抓到的第一个 bug 值得写下来：**默认路径 100% BLOCKED** —— 我原来用
+`tempfile.mkdtemp()` 生成落点，而它会把目录**建出来**，紧接着 `make_worktree` 对
+"已存在的目标"一律拒绝（那是"我不了解这棵树"的防线）。第一次真跑就红在这里。
+修法是分配路径但不创建。这就是"存在过的仪器 ≠ 跑过的仪器"。
+
+已经执行过的部分（不是全部）：CLI 可跑；`--help` 正常；三个决策函数在合成输出上逐条验过，
+含"中间混进一句 `5 passed`"的干扰行不被当汇总；worktree 管道单独验过 ——
+建得出来、`git status --porcelain` 为空、`import app` 解析到
+`C:/Users/admin/_scratch_plumbing_wt/app/__init__.py`（**这棵树内部**，不是仓库那棵 ——
+editable 安装最容易造出"看着是干净树、跑的却是别处代码"，所以这条现在是脚本里的硬前提）、
+`data/audit.db` 不存在、跑完 worktree 被删干净。
+
+## 第三轮（同日夜）：判据真跑了一趟，红得有价值，其中一条红在它自己
+
+`python -X utf8 scripts/prove_fresh_checkout_tests.py`（HEAD `944a4a4`，05:01 落盘，
+摘要见 `.superpowers/evidence/d6_fresh_checkout_run1_excerpt.txt`；原件 3,690,872 字节
+**不入库** —— `check-added-large-files --maxkb=2048` 会把它拦下，这条限制本身就是仓库自己的
+判据，绕它等于改判据）：
+
+```
+读数: {'failed': 4, 'passed': 1812, 'skipped': 13, 'deselected': 8}  pytest rc=1
+判据红：4 条名单外的失败/错误
+  新增  tests/test_dev_db_sentinel.py::test_teardown_hook_is_silent_on_a_normal_machine
+  新增  tests/test_hush_server.py::test_readyz_proves_the_database_is_connected_and_it_is_the_scratch_copy
+  新增  tests/test_hush_server.py::test_server_session_leaves_no_listening_port_and_no_scratch_dir
+  新增  tests/test_hush_server.py::test_server_session_removes_the_scratch_dir_when_the_spawn_fails
+```
+
+两边总数对得上（1812+4+13=1829 = 工作树 1820+9），差别全在这 4 条。
+
+**第一条是仪器自己红在机器前提上。** 那条用例断的是
+`assert _CREATION_TRIPWIRE["armed"] is False` —— 而"开局没有开发库"的那棵树里陷阱
+**本来就该是武装的**，所以我为了"证明没人造库"装的仪器，在唯一需要它的那棵树上红了。
+改成与本机无关的形状（武装且文件不存在 ⇒ 静默；没武装 ⇒ 静默；两种都在函数体内摆好状态再还原）。
+这条值得留着当例子：**判据不许携带"这台机器"的隐含前提**，否则它恰好在自己该起作用的地方失效。
+
+另外 3 条是 HUSH 的产品前提：它们在干净树里红在
+`ServerLifecycleError: …data\audit.db 不存在，拿不到真实形状（未验证，不等于通过）` ——
+拒绝本身是对的，但其中一条的**红法**是错的：`test_server_session_removes_the_scratch_dir_when_the_spawn_fails`
+断的是 `"子进程起不来"`，实际拿到的是"拷不到库"，也就是说它把成因记错了
+（原始 traceback 在摘要件第 46-48 行）。处置：三条改为**请求一个显式前提**
+`real_dev_db`（没有真库 ⇒ 可见的跳过，沿用本仓 `tests/test_migration_idempotent_replay.py:85-86`
+的口径），并把那条跳过分支自己钉住（`test_real_dev_db_precondition_both_branches`；
+`@pytest.fixture` 包装过的东西 pytest 禁止直接调用，所以判断抽成 `_require_real_dev_db()`）。
+
+跳过这件事不能让它是**免费**的：名单文件里新增 `max_skipped`，观测跳过数超过它就判红。
+上限此刻钉在 **16**（= 实测 13 + 这 3 条转跳过），抬它必须改这个数并写理由。
+产品侧没因此变弱：执行器在没有真库时仍然**拒绝跑**，那条拒绝由
+`tests/test_hush_executor.py` 用注入的 DEV_DB 常驻钉着。
+
+本机全量读数（同口径，`.superpowers/evidence/d6_pinned_full_main2.txt`）：
+**1821 passed / 9 skipped / 8 deselected / 0 failed / rc=0**（22:47）
+= 上一轮 1820 + 本轮新增那条前提用例；`[N71 哨兵] CLEAN`、开发库 mtime 仍是 10-23 10:29。
+干净树那一趟（预期 1814 / 0 / 16）在下一个提交里读。

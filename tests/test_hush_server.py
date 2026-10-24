@@ -109,6 +109,49 @@ def dev_db_family_untouched_across_the_round():
     )
 
 
+def _require_real_dev_db() -> Path:
+    """三条"真起一个服务"的用例要的是**真实形状**的库 —— 没有就说未验证，不许拿空库冒充。
+
+    抽成普通函数而不是只在 fixture 里写：`@pytest.fixture` 包装过的东西 pytest 禁止直接调用
+    （2026-10-25 实测报 "Fixture called directly"），而"没有就跳"这一支必须有用例能钉住它。
+    口径沿用本仓已有的写法（`tests/test_migration_idempotent_replay.py:85-86`）：**可见的跳过**，
+    理由里写"未验证，不等于通过"。跳过面由 D6 判据里的 `max_skipped` 上限栅栏住，
+    不许哪天悄悄变宽。
+    产品侧没有因此变弱：执行器（`scripts/hush_executor`）在没有真库时仍然**拒绝跑**，
+    而那条拒绝由 `tests/test_hush_executor.py` 用注入的 DEV_DB 常驻钉着。
+    """
+    if not hush.DEV_DB.exists():
+        pytest.skip(f"{hush.DEV_DB} 不存在：拿不到真实形状（未验证，不等于通过）")
+    return Path(hush.DEV_DB)
+
+
+@pytest.fixture(scope="session")
+def real_dev_db() -> Path:
+    """`_require_real_dev_db` 的 fixture 形（2026-10-25 D6 干净检出判据量到的三条红走这里）。"""
+    return _require_real_dev_db()
+
+
+def test_real_dev_db_precondition_both_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """"没有真库就跳过"这一支自己也得有用例钉着 —— 否则哪天它悄悄不跳了（或反过来永远在跳），
+    只有那一棵干净检出的树知道，而那棵树一次要跑 25 分钟。
+
+    出处（实测，2026-10-25 05:01 那趟 `scripts/prove_fresh_checkout_tests.py`）：干净树
+    1812 passed / 4 failed / 13 skipped，其中 3 条红就是本文件那三条要真实形状的用例，
+    红在 `ServerLifecycleError: … 不存在，拿不到真实形状` —— 拒绝是对的，
+    但"别人 clone 下来跑不绿"不该是永久状态，所以改成可见的跳过，上限记在名单里。
+    三条用例**请求**这个 fixture 这件事，仍由那棵真实的干净检出证（本机有开发库，
+    跑不出跳过那一支）。
+    """
+    monkeypatch.setattr(hush, "DEV_DB", tmp_path / "nope" / "audit.db")
+    with pytest.raises(pytest.skip.Exception):
+        _require_real_dev_db()
+
+    present = tmp_path / "audit.db"
+    present.write_bytes(b"shaped")
+    monkeypatch.setattr(hush, "DEV_DB", present)
+    assert _require_real_dev_db() == present
+
+
 def _poisoned_base() -> dict[str, str]:
     """一个**故意投毒**的父环境：真 `os.environ` 的形状 + HUSH 绝不该继承的东西。
 
@@ -467,7 +510,9 @@ def test_shutdown_terminates_the_child_it_was_given(tmp_path: Path) -> None:
     assert handle.proc.poll() is not None, "子进程还活着就是残留"
 
 
-def test_server_session_leaves_no_listening_port_and_no_scratch_dir(tmp_path: Path) -> None:
+def test_server_session_leaves_no_listening_port_and_no_scratch_dir(
+    tmp_path: Path, real_dev_db: Path
+) -> None:
     """I-7 的第二半 + M-2：真起一个 uvicorn，出去之后端口没人听、scratch 没了，
     而且**用例体自己崩了也必须拆干净**。
 
@@ -476,6 +521,8 @@ def test_server_session_leaves_no_listening_port_and_no_scratch_dir(tmp_path: Pa
     为什么"端口没人接"这条不是凑数：探针 #6 实测真服务的**监听套接字在子进程手上**
     （uv 的 `.venv/Scripts/python.exe` 重定向器 → 真解释器），所以端口能连上 = 孩子还活着，
     这一条断的是树的可观测后果，而不是一句口号。
+    末参数 `real_dev_db` 是**前提**不是摆设：`server_session` 内部拷的就是它，
+    没有真库时这条应当**跳过**（可见的未验证）而不是红成一个缺陷 —— 见该 fixture。
     """
     scratch = tmp_path / "hush-real-run"
 
@@ -507,8 +554,14 @@ def test_server_session_leaves_no_listening_port_and_no_scratch_dir(tmp_path: Pa
     assert time.monotonic() - started < 120.0, "真起停烧了超过 120s，超时口径得重估"
 
 
-def test_server_session_removes_the_scratch_dir_when_the_spawn_fails(tmp_path: Path) -> None:
-    """M-2 的另一半：连 `Popen` 都失败了，scratch 也不许留下（否则下一轮 ls 到一堆目录）。"""
+def test_server_session_removes_the_scratch_dir_when_the_spawn_fails(
+    tmp_path: Path, real_dev_db: Path
+) -> None:
+    """M-2 的另一半：连 `Popen` 都失败了，scratch 也不许留下（否则下一轮 ls 到一堆目录）。
+
+    `real_dev_db` 是前提：`server_session` 第一步就是拷库，拷不到会在"spawn 失败"之前就抛，
+    那时断 `"子进程起不来"` 会红在错误的理由上 —— 台账会记错成因。
+    """
     scratch = tmp_path / "hush-spawn-fails"
     with pytest.raises(hush.ServerLifecycleError) as exc:
         with hush.server_session(
@@ -521,7 +574,9 @@ def test_server_session_removes_the_scratch_dir_when_the_spawn_fails(tmp_path: P
     assert not scratch.exists(), f"起服务失败后 scratch 没被拆掉：{list(scratch.iterdir())}"
 
 
-def test_readyz_proves_the_database_is_connected_and_it_is_the_scratch_copy(tmp_path: Path) -> None:
+def test_readyz_proves_the_database_is_connected_and_it_is_the_scratch_copy(
+    tmp_path: Path, real_dev_db: Path
+) -> None:
     """M-1：就绪 ≠ 连上副本库。`/api/_health_ping` 的 docstring 明写"不依赖任何外部服务"。
 
     实测两半（`app/main.py:388` 与 `:459`）：
@@ -535,7 +590,7 @@ def test_readyz_proves_the_database_is_connected_and_it_is_the_scratch_copy(tmp_
     """
     scratch = tmp_path / "hush-readyz"
     scratch.mkdir()
-    db = hush.make_scratch_db(scratch)
+    db = hush.make_scratch_db(scratch, source=real_dev_db)
     assert db.name == "hush-audit.db"
     copy_before = hush.db_family_fingerprint(db)
     orig_before = hush.db_family_fingerprint(hush.DEV_DB)

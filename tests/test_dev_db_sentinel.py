@@ -200,14 +200,31 @@ def test_teardown_hook_catches_a_second_creator_after_the_first(tmp_path: Path) 
         _CREATION_TRIPWIRE.update(saved)
 
 
-def test_teardown_hook_is_silent_on_a_normal_machine() -> None:
-    """本机（开局就有开发库）必须一条都不喊：哨兵没武装 ⇒ 钩子恒返回 None。"""
+def test_teardown_hook_is_silent_while_the_dev_db_is_absent(tmp_path: Path) -> None:
+    """武装着、但文件不存在 ⇒ 钩子必须一声不响（这才是"干净检出正常跑"那一整趟的形状）。
+
+    这条原来断的是 `_CREATION_TRIPWIRE["armed"] is False`，而那句话只在"这台机器开局就有
+    开发库"时成立：D6 的干净检出判据（`scripts/prove_fresh_checkout_tests.py`）第一趟就把
+    它抓出来了 —— 干净树上陷阱**本来就该是武装的**，于是我自己的仪器红在自己的机器前提上。
+    现在两条路径都在函数体内把状态摆好并还原，与本机有没有开发库无关：
+    钩子跑的时机（fixture finalizer 之前）也一并绕开 —— 结束时全局已还原。
+    """
 
     class _Item:
         nodeid = "tests/test_dev_db_sentinel.py::test_x"
 
-    assert _CREATION_TRIPWIRE["armed"] is False, "前面的用例漏了还原全局，这条红才有意义"
-    assert pytest_runtest_teardown(_Item()) is None  # type: ignore[arg-type]
+    saved = dict(_CREATION_TRIPWIRE)
+    try:
+        armed_quietly = tmp_path / "audit.db"
+        arm_creation_tripwire(armed_quietly)  # 故意不创建它
+        assert armed_quietly.exists() is False
+        assert pytest_runtest_teardown(_Item()) is None  # type: ignore[arg-type]
+
+        _CREATION_TRIPWIRE.update(armed=False, path=str(armed_quietly), culprits=[], stuck=False)
+        assert pytest_runtest_teardown(_Item()) is None  # type: ignore[arg-type]
+    finally:
+        _CREATION_TRIPWIRE.clear()
+        _CREATION_TRIPWIRE.update(saved)
 
 
 def test_conftest_pinned_the_url_away_from_the_dev_db() -> None:

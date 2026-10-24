@@ -4,7 +4,7 @@ r"""干净检出判据：同一份提交，在一棵**没有开发库**的树里
 而前者是所有人报数用的口径 —— 差别只在"这台机器此刻有没有那个被 md5 钉住的 `data/audit.db`"。
 这件事靠某人某晚心血来潮建一棵 worktree 才发现，下次就会忘。本脚本把那个动作变成判据。
 
-判据是三件事，缺任何一件都不算绿：
+判据是四件事，缺任何一件都不算绿：
 
 1. **名单外的红 ⇒ exit 1**。已知红的集合显式写在 `scripts/fresh_checkout_known_reds.json`，
    每条必须带 `reason`；出现名单外的失败/错误，或名单里的某条**变绿了**（⇒ 有人偷偷放宽了
@@ -13,6 +13,11 @@ r"""干净检出判据：同一份提交，在一棵**没有开发库**的树里
    是最省事的消音方式，这条把它变成需要改脚本常量、因此需要一次评审的动作。
 3. **造库陷阱必须一声不响**：干净树里 `data/audit.db` 开局不存在，所以 conftest 会武装它。
    输出里出现「抓到」⇒ 还有用例把真实路径当靶，exit 1（并原样印出被点名的用例）。
+   输出里既没「抓到」也没「已武装，本趟未触发」⇒ 陷阱压根没武装，那这棵树不是我以为的
+   那棵树，读数不可信 ⇒ 也 exit 1。
+4. **不许拿跳过消音**：`max_skipped` 是名单文件里显式登记的跳过上限，观测值超过它就 exit 1。
+   这条是 2026-10-25 自己挣来的：HUSH 那三条在干净树上红过之后被改成"可见的未验证"，
+   而"把红改成 skip"如果没人看着，就是下一个假绿入口。
 
 退出码：0 = 三件都成立；1 = 判据红（含名单本身不合法：无理由 / 条目数超上限）；
 2 = 没能真正执行（缺 git / 建不出 worktree / 超时 / 那棵树不干净 / 那棵树里已经有开发库）
@@ -106,7 +111,7 @@ def assert_imports_resolve_here(dest: Path, python: str) -> str:
     return resolved
 
 
-def load_known_reds() -> dict[str, str]:
+def load_known_reds() -> tuple[dict[str, str], int]:
     if not KNOWN_REDS_FILE.exists():
         raise RuntimeError(f"缺 {KNOWN_REDS_FILE}：名单必须由人显式登记（文件不存在 ≠ 名单为空）")
     try:
@@ -120,6 +125,12 @@ def load_known_reds() -> dict[str, str]:
     entries = raw.get("known_reds")
     if not isinstance(entries, dict):
         raise RuntimeError(f"{KNOWN_REDS_FILE.name} 里必须有一个对象形的 known_reds（拿到的是 {type(entries).__name__}）")
+    fence = raw.get("max_skipped")
+    if not isinstance(fence, int) or isinstance(fence, bool) or fence < 0:
+        raise RuntimeError(
+            f"{KNOWN_REDS_FILE.name} 里必须有非负整数 max_skipped —— "
+            "跳过集合不设上限，就等于给『把红改成跳过』留了一扇没人看的门"
+        )
     out: dict[str, str] = {}
     for key, value in entries.items():
         if not str(value).strip():
@@ -127,7 +138,7 @@ def load_known_reds() -> dict[str, str]:
         out[key] = str(value)
     if len(out) > MAX_KNOWN_REDS:
         raise ValueError(f"名单有 {len(out)} 条，超过上限 {MAX_KNOWN_REDS}：登记新红不是消音的手段")
-    return out
+    return out, fence
 
 
 def parse_counts(text: str) -> dict[str, int]:
@@ -157,10 +168,11 @@ def main() -> int:
     parser.add_argument("--worktree", default="", help="worktree 落点（默认系统临时目录下的新目录）")
     parser.add_argument("--keep", action="store_true", help="跑完不删 worktree（默认删）")
     parser.add_argument("--python", default=sys.executable, help="套件用哪个解释器（默认本脚本自己那个）")
+    parser.add_argument("--out", default="", help="把干净树那趟套件的合并输出另存一份（读数的原件）")
     args = parser.parse_args()
 
     try:
-        known = load_known_reds()
+        known, max_skipped = load_known_reds()
     except ValueError as exc:
         # 名单本身不合法（无理由 / 变长）是**判据红**，不是"没跑成"：它正是有人想消音的形状。
         print(f"判据红：{exc}")
@@ -171,7 +183,14 @@ def main() -> int:
 
     try:
         sha = head_sha()
-        dest = Path(args.worktree) if args.worktree else Path(tempfile.mkdtemp(prefix="audit_fresh_checkout_"))
+        # 不能直接用 tempfile.mkdtemp()：它**会把目录建出来**，而 `make_worktree` 对
+        # "已存在的目标"一律拒绝（那是"我不了解这棵树"的防线，不是可以绕过的实现细节）。
+        # 2026-10-25 第一次真跑就红在这上面：默认路径 100% BLOCKED。
+        dest = (
+            Path(args.worktree)
+            if args.worktree
+            else Path(tempfile.gettempdir()) / f"audit_fresh_checkout_{sha[:12]}_{os.getpid()}"
+        )
     except RuntimeError as exc:
         print(f"BLOCKED：{exc}")
         return 2
@@ -179,7 +198,7 @@ def main() -> int:
     created_here = not args.worktree
     print(f"提交: {sha}")
     print(f"检出: {dest}")
-    print(f"名单: {len(known)} 条已知红")
+    print(f"名单: {len(known)} 条已知红，跳过上限 {max_skipped}")
     try:
         try:
             make_worktree(dest, sha)
@@ -206,8 +225,12 @@ def main() -> int:
         if not args.keep and created_here and dest.exists():
             run(["git", "worktree", "remove", "--force", str(dest)], cwd=REPO, env=git_env())
             shutil.rmtree(dest, ignore_errors=True)
+            run(["git", "worktree", "prune"], cwd=REPO, env=git_env())
 
     text = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    if args.out:
+        Path(args.out).write_text(text, encoding="utf-8", newline="\n")
+        print(f"原始输出: {args.out}")
     counts = parse_counts(text)
     failing = parse_failing(text)
     print(f"读数: {counts}  pytest rc={proc.returncode}")
@@ -225,6 +248,13 @@ def main() -> int:
         print(f"判据红：{len(revived)} 条登记过的已知红**变绿了**（放宽用例的典型形状）")
         for nodeid in revived:
             print(f"  转绿  {nodeid}  ← 名单写的是：{known[nodeid]}")
+    observed_skips = counts.get("skipped", 0)
+    if observed_skips > max_skipped:
+        verdict = 1
+        print(
+            f"判据红：跳过从上限 {max_skipped} 涨到 {observed_skips} —— "
+            "把红改成 pytest.skip 是最省力的消音，所以跳过集合必须有上限，且上限要人来抬"
+        )
     if TRIPWIRE_CAUGHT in text:
         verdict = 1
         print("判据红：造库陷阱响了 —— 还有用例在干净检出里把真实路径当靶")
@@ -237,7 +267,10 @@ def main() -> int:
               "陷阱没武装 ⇒ 这棵树不是我以为的那棵树，读数不可信")
 
     if verdict == 0:
-        print(f"绿：名单内 {len(failing)} 条已知红，无名单外红，造库陷阱全程未触发")
+        print(
+            f"绿：观测红 {len(failing)} 条且全在名单内，跳过 {observed_skips} ≤ 上限 {max_skipped}，"
+            "造库陷阱已武装且全程未触发"
+        )
     return verdict
 
 

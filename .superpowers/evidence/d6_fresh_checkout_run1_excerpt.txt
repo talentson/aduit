@@ -1,0 +1,71 @@
+# D6 判据第一趟真跑（2026-10-25 05:01）——从 3.7 MB 原始输出里摘出的判据相关部分
+# 原件不落库的原因：.pre-commit-config.yaml 的 check-added-large-files 上限是 --maxkb=2048，原件 3690872 字节。
+
+提交: 944a4a4855ca4064c0af7fb05215391a94891311
+检出: C:\Users\admin\AppData\Local\Temp\audit_fresh_checkout_944a4a4855ca_42636
+名单: 0 条已知红
+app 解析到: C:/Users/admin/AppData/Local/Temp/audit_fresh_checkout_944a4a4855ca_42636/app/__init__.py
+原始输出: C:/Users/admin/_scratch_fresh1.txt
+读数: {'failed': 4, 'passed': 1812, 'skipped': 13, 'deselected': 8}  pytest rc=1
+判据红：4 条名单外的失败/错误
+  新增  tests/test_dev_db_sentinel.py::test_teardown_hook_is_silent_on_a_normal_machine
+  新增  tests/test_hush_server.py::test_readyz_proves_the_database_is_connected_and_it_is_the_scratch_copy
+  新增  tests/test_hush_server.py::test_server_session_leaves_no_listening_port_and_no_scratch_dir
+
+=== 四条红的原始失败形状 ===
+
+================================== FAILURES ===================================
+______________ test_teardown_hook_is_silent_on_a_normal_machine _______________
+tests\test_dev_db_sentinel.py:209: in test_teardown_hook_is_silent_on_a_normal_machine
+    assert _CREATION_TRIPWIRE["armed"] is False, "前面的用例漏了还原全局，这条红才有意义"
+E   AssertionError: 前面的用例漏了还原全局，这条红才有意义
+E   assert True is False
+-------------------------- Captured stdout teardown ---------------------------
+2026-10-25 04:47:38,390 [WARNING] audit.config [-]: .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+_______ test_server_session_leaves_no_listening_port_and_no_scratch_dir _______
+tests\test_hush_server.py:488: in test_server_session_leaves_no_listening_port_and_no_scratch_dir
+    with hush.server_session(scratch_dir=scratch, admin_password=FAKE_ADMIN_PASSWORD, ready_timeout_s=90.0) as h:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+..\..\..\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\contextlib.py:137: in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+scripts\hush_server.py:412: in server_session
+    db_path = make_scratch_db(scratch_dir)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+scripts\hush_server.py:305: in make_scratch_db
+    raise ServerLifecycleError(f"{source} 不存在，拿不到真实形状（未验证，不等于通过）")
+E   hush_server_under_test.ServerLifecycleError: C:\Users\admin\AppData\Local\Temp\audit_fresh_checkout_944a4a4855ca_42636\data\audit.db 不存在，拿不到真实形状（未验证，不等于通过）
+-------------------------- Captured stdout teardown ---------------------------
+2026-10-25 04:51:14,673 [WARNING] audit.config [-]: .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+______ test_server_session_removes_the_scratch_dir_when_the_spawn_fails _______
+tests\test_hush_server.py:520: in test_server_session_removes_the_scratch_dir_when_the_spawn_fails
+    assert "子进程起不来" in str(exc.value), str(exc.value)
+E   AssertionError: C:\Users\admin\AppData\Local\Temp\audit_fresh_checkout_944a4a4855ca_42636\data\audit.db 不存在，拿不到真实形状（未验证，不等于通过）
+E   assert '子进程起不来' in 'C:\\Users\\admin\\AppData\\Local\\Temp\\audit_fresh_checkout_944a4a4855ca_42636\\data\\audit.db 不存在，拿不到真实形状（未验证，不等于通过）'
+E    +  where 'C:\\Users\\admin\\AppData\\Local\\Temp\\audit_fresh_checkout_944a4a4855ca_42636\\data\\audit.db 不存在，拿不到真实形状（未验证，不等于通过）' = str(ServerLifecycleError('C:\\Users\\admin\\AppData\\Local\\Temp\\audit_fresh_checkout_944a4a4855ca_42636\\data\\audit.db 不存在，拿不到真实形状（未验证，不等于通过）'))
+E    +    where ServerLifecycleError('C:\\Users\\admin\\AppData\\Local\\Temp\\audit_fresh_checkout_944a4a4855ca_42636\\data\\audit.db 不存在，拿不到真实形状（未验证，不等于通过）') = <ExceptionInfo ServerLifecycleError('C:\\Users\\admin\\AppData\\Local\\Temp\\audit_fresh_checkout_944a4a4855ca_42636\\data\\audit.db 不存在，拿不到真实形状（未验证，不等于通过）') tblen=4>.value
+-------------------------- Captured stdout teardown ---------------------------
+2026-10-25 04:51:14,699 [WARNING] audit.config [-]: .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+___ test_readyz_proves_the_database_is_connected_and_it_is_the_scratch_copy ___
+tests\test_hush_server.py:538: in test_readyz_proves_the_database_is_connected_and_it_is_the_scratch_copy
+    db = hush.make_scratch_db(scratch)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+scripts\hush_server.py:305: in make_scratch_db
+    raise ServerLifecycleError(f"{source} 不存在，拿不到真实形状（未验证，不等于通过）")
+E   hush_server_under_test.ServerLifecycleError: C:\Users\admin\AppData\Local\Temp\audit_fresh_checkout_944a4a4855ca_42636\data\audit.db 不存在，拿不到真实形状（未验证，不等于通过）
+
+=== 汇总行 ===
+29105:ERROR    audit.knowledge_service:knowledge_service.py:1099 向量批量写入失败(batch 68): 嵌入器仍处于构建冷却期（provider=hash）：ServiceUnavailableError: 嵌入模型加载超时（embedder.build.hash，超过 0 秒未完成）。请检查嵌入后端（模型文件/Ollama 端点）是否可用后重试；服务本身仍在运行。索引会先进入 30s 冷却，不会每个请求重试一次加载。；30s 后重试。
+29106:ERROR    audit.knowledge_service:knowledge_service.py:1099 向量批量写入失败(batch 69): 嵌入器仍处于构建冷却期（provider=hash）：ServiceUnavailableError: 嵌入模型加载超时（embedder.build.hash，超过 0 秒未完成）。请检查嵌入后端（模型文件/Ollama 端点）是否可用后重试；服务本身仍在运行。索引会先进入 30s 冷却，不会每个请求重试一次加载。；30s 后重试。
+29107:ERROR    audit.knowledge_service:knowledge_service.py:1099 向量批量写入失败(batch 70): 嵌入器仍处于构建冷却期（provider=hash）：ServiceUnavailableError: 嵌入模型加载超时（embedder.build.hash，超过 0 秒未完成）。请检查嵌入后端（模型文件/Ollama 端点）是否可用后重试；服务本身仍在运行。索引会先进入 30s 冷却，不会每个请求重试一次加载。；30s 后重试。
+29108:ERROR    audit.error:error_handler.py:143 request_id=7e810d02-b67c-4545-8565-eeb72fe3fcf6 | AppError code=service_unavailable status=503 method=POST path=/api/v1/knowledge/reindex user_id=743eb780-6cdb-430d-8756-c2a313caeb28 category=internal | 向量索引重建失败：71 个批次全部失败，0 条写入。最后原因：嵌入器仍处于构建冷却期（provider=hash）：ServiceUnavailableError: 嵌入模型加载超时（embedder.build.hash，超过 0 秒未完成）。请检查嵌入后端（模型文件/Ollama 端点）是否可用后重试；服务本身仍在运行。索引会先进入 30s 冷却，不会每个请求重试一次加载。；30s 后重试。 | details={'service': 'vector_store', 'failed_batches': 71, 'op': 'sync_all_vectors', 'requested': 3525, 'collection_count': 1}
+31232:FAILED tests/test_dev_db_sentinel.py::test_teardown_hook_is_silent_on_a_normal_machine
+31233:FAILED tests/test_hush_server.py::test_server_session_leaves_no_listening_port_and_no_scratch_dir
+31234:FAILED tests/test_hush_server.py::test_server_session_removes_the_scratch_dir_when_the_spawn_fails
+31235:FAILED tests/test_hush_server.py::test_readyz_proves_the_database_is_connected_and_it_is_the_scratch_copy
