@@ -814,13 +814,28 @@ async def delete_report(
     session: AsyncSession = Depends(get_db_transaction),
     svc: ReportGenerationService = Depends(get_report_service),
 ):
-    """删除报告。"""
+    """删除报告。
+
+    留痕必须**比被删的那一行活得久**：`Report` 是硬删，链上这一行是它存在过的唯一证据，
+    所以可指认的字段必须在删除**之前**读出来放进 payload（只有 id 的留痕等于没留 ——
+    一年后没人知道那个 uuid 是哪份文书、属于哪个项目）。
+    """
+    victim = await svc.get_report(session, str(report_id))
+    if victim is None:
+        raise not_found("报告", report_id)
+    snapshot = {
+        "title": str(victim.title or ""),
+        "project_id": str(victim.project_id or ""),
+        "format": str(victim.format or ""),
+        "status_before_delete": str(victim.status or ""),
+        "byte_size": int(victim.byte_size or 0),
+        "version": int(victim.version or 0),
+    }
     ok = await svc.delete_report(session, report_id)
     if not ok:
         raise not_found("报告", report_id)
-    # 硬删之前先取回可指认的字段：报告行没了之后，链上这一行是它存在过的唯一证据（N43）
     await _log_document_event(
         session, request, user, action="report_deleted", report_id=report_id,
-        project_id=None, status="deleted",
+        project_id=snapshot["project_id"], status="deleted", extra=snapshot,
     )
     return api_success(data={"deleted": True, "id": report_id})

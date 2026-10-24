@@ -87,6 +87,23 @@ async def _seed_draft_report(pid: str, rid: str) -> None:
         ))
 
 
+async def _report_payloads(action: str) -> list[dict]:
+    """链上某个 action 的全部 `payload_json`（解码后）。"""
+    import json
+
+    async with get_container().database().session() as session:
+        raw = (await session.execute(
+            select(AuditEvent.payload_json).where(AuditEvent.action == action)
+        )).scalars().all()
+    out = []
+    for item in raw:
+        try:
+            out.append(json.loads(item) if item else {})
+        except (ValueError, TypeError):
+            out.append({})
+    return out
+
+
 async def _water_level() -> tuple[int | None, int | None]:
     async with get_container().database().session() as session:
         counter = (await session.scalars(
@@ -135,9 +152,17 @@ async def test_delete_leaves_evidence_after_the_row_is_gone(
     assert gone is None, "报告没被删掉，这条用例的后半段就没意义了"
 
     events = await _report_events()
-    assert any(a == "report_deleted" and x == rid for _, a, x in [(e[0], e[1], e[2]) for e in events]) or \
-        any(a == "report_deleted" for a, _, _ in events), f"删除没有留痕：{events}"
+    assert any(a == "report_deleted" for a, _, _ in events), f"删除没有留痕：{events}"
     assert f"report:{rid}" in {r for _, r, _ in events}, events
+
+    # 留痕必须能指认**那是哪一份文书**：只有 uuid 的那一行等于没留 —— 一年后没人知道
+    # 它属于哪个项目、标题是什么。（这是我写第一版时自己漏掉的：payload 只有 id。）
+    identified = await _report_payloads("report_deleted")
+    assert identified, "report_deleted 没有 payload"
+    row = identified[0]
+    assert row.get("title") == "D5 正式文书", row
+    assert row.get("project_id") == pid, row
+    assert row.get("status_before_delete") in ("draft", "final", "archived"), row
 
 
 async def test_denied_self_approval_is_recorded(client: TestClient, auth_headers) -> None:

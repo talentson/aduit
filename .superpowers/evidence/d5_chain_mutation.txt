@@ -6,3 +6,11 @@
   findings.py      摘掉留痕 -> rc=1  1 failed in 5.09s
   auth.py          摘掉留痕 -> rc=1  1 failed in 4.83s
 全部还原完毕（任一 '!!' 都要立刻人工看）
+
+# ── 追加：report_deleted 的 payload 退化（薄 payload = 只有 id，指认不出是哪份文书）──
+# 日期: 2026-10-25 02:10:09
+=========================== short test summary info ===========================
+FAILED tests/test_privileged_actions_chain.py::test_delete_leaves_evidence_after_the_row_is_gone
+1 failed in 4.67s
+rc = 1
+[还原] md5 一致 = True

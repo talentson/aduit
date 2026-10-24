@@ -56,6 +56,22 @@ SUMMARY privileged ops=22 ops_that_left_chain_row=3 chain_rows_this_run=3
 `audit_seq_counter.value` 必须仍等于链尾 `seq`，否则 D1 的 `tail_below_counter` 判据会把它
 读成"尾部被人删过"。
 
+### 1b. 我自己第一版就漏掉的东西（写下来，因为它正是这类修复的典型失败模式）
+
+我写完 `report_deleted` 之后，注释写着"硬删之前先取回可指认的字段"，代码里传的却是
+`project_id=None` 且 payload 只有一个 uuid。⇒ 那一行留痕**证明不了它证明过什么**：
+一年后拿到链上这条 `report_deleted`，没人知道那个 uuid 是哪份文书、属于哪个项目、
+是什么状态时被删的 —— 而这正是"硬删之后唯一剩余证据"必须承担的工作。
+是准备派复审、逐条读自己的断言时发现的，不是跑测试发现的（测试当时是绿的：它只断言
+"链上有 report_deleted 这一行"）。
+
+补法：删除前先 `svc.get_report()` 取快照，把 `title / project_id / format /
+status_before_delete / byte_size / version` 一并写进 payload；断言从"有这一行"升级成
+"这一行能指认那是哪份文书"。可红性做了退化证明：把 payload 退回薄版本 ⇒ 该用例
+`1 failed`、rc=1，写回后 md5 一致（`.superpowers/evidence/d5_chain_mutation.txt` 末段）。
+
+教训一句话：**"有没有写"是一个太弱的问题，"写了的那一行能不能干成它被指派的工作"才是问题。**
+
 同轮补的两条同类留痕：**被 403 拒绝的自批尝试**（`finding_review_denied`，独立短事务）与
 **登出**（`logout`，它是"这段时间是谁在用这个账户"的右端点）。
 
