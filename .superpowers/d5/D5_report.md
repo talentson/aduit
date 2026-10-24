@@ -204,8 +204,15 @@ PG 侧本轮未测。
 `test_review_concurrency + test_report_approval_gate + test_finding_creator_required +
 test_api + test_hush_executor + test_human_journey_findings` = **464 passed / 0 failed**（5:15）；
 `ruff` All checks passed；`mypy` 四个改动文件 exit 0；N71 哨兵 CLEAN、主库 md5 未动。
-⚠️ 这一轮仍然**没有**全量套件的落盘读数（两次自造争抢 + 混树，见
-`.superpowers/d4/D4_report.md` §9b），所以「这棵树整体绿」这句话我没资格说。
+全量同口径套件（D4 + D5 两轮改动之后一起跑，`HEAD 7755bc9`，落盘
+`.superpowers/evidence/d5_suite_round1.txt`）：**1810 passed / 9 skipped / 8 deselected /
+0 failed / 0 error rc=0**（23:53），N71 哨兵 CLEAN。
+算术对得上：上一份入库基线是 1788 passed（`d2rev_suite_round2.txt`），
+本轮新增 5 个测试文件、收集 **22** 条（3+2+2+8+7，`--collect-only` 实测），
+1788 + 22 = 1810 ⇒ 没有用例在中途消失。
+⚠️ 但这仍然是**混树读数**：工作树里此刻还有并发会话未提交的 `tests/test_audit_chain.py`
+等五个文件，所以这句话只能读成"这台机器此刻这棵树跑成 1810 绿"，不能读成"D5 的 HEAD 是绿的"。
+要拿后一个数，得把我的提交单独 `git archive` 导出干净树再跑一次。
 
 **复审其余各条的处置**：N-R1-2/3/4/5 与「证据改写与删除不入链」仍登记未修；
 幂等重放 0 留痕按复审的判断**不改**；`Resource.USER` 那句已降级（§6 表第 2 行）。
