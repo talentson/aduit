@@ -72,7 +72,7 @@ from app.services.finding_service import (
     SEVERITY_ALIASES,
     normalize_severity,
 )
-from app.services.report_gate import assert_reportable
+from app.services.report_gate import assert_reportable_traced
 from app.services.report_generation_service import ReportGenerationService
 
 logger = get_logger("audit.report_v2_api")
@@ -349,7 +349,7 @@ async def generate_report(
         raise not_found("项目", body.project_id)
     # 门禁（完成定义 #6 / R2）：这个请求体带 project_id，所以它也在正式报告路径里，
     # 结论未经人工复核就不能出文书。底稿类文书不在本模块，不受影响。
-    await assert_reportable(session, project_id=pid)
+    await assert_reportable_traced(session, project_id=pid, user=user, request=request)
     report = await svc.generate_report(
         session,
         project_id=pid,
@@ -452,7 +452,7 @@ async def generate_from_project(
         # 放在汇总与生成之前：门禁失败要先把幂等预留释放掉，否则同一个
         # idempotency_key 会一直卡在"处理中"，复核完之后带同一个键重试只能拿到 400。
         try:
-            await assert_reportable(session, project_id=pid)
+            await assert_reportable_traced(session, project_id=pid, user=user, request=request)
         except AppError:
             if cache_key:
                 idem_store.abort(cache_key)
@@ -776,7 +776,9 @@ async def finalize_report(
         raise not_found("报告", report_id)
     report_project_id = str(existing.project_id or "").strip()
     if report_project_id:
-        await assert_reportable(session, project_id=report_project_id)
+        await assert_reportable_traced(
+            session, project_id=report_project_id, user=user, request=request
+        )
     r = await svc.finalize_report(session, report_id)
     if not r:
         raise not_found("报告", report_id)

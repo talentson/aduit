@@ -131,3 +131,52 @@ async def assert_reportable(session: AsyncSession, *, project_id: str) -> None:
                 "counted_severity_values": sorted(HIGH_SEVERITY_VALUES),
             },
         )
+
+
+async def assert_reportable_traced(
+    session: AsyncSession,
+    *,
+    project_id: str,
+    user: dict | None = None,
+    request: object = None,
+) -> None:
+    """门禁 + **拒绝留痕**：拦下来时先往链上写一条 `report_generation_blocked`，再把同一个异常抛回去。
+
+    为什么需要这一层（D5 复审 N-R1-2）：`login_failed` 和自批 403 都已经在链上，唯独
+    "有人试图把未复核的高危结论印成对外正式文书"这一条最该留痕的拒绝是**全无痕**的
+    （复审 C2–C6 实测 0 行）。而 D1-B 立"拒绝也要有痕"这条门的理由恰恰是
+    "有人试过推门"这件事本身要可取证 —— 声称了却只兑现一半，等于把最重的那次推门漏掉。
+
+    为什么抛**原异常**而不是重建一个带 `trail` 的：409 的 `message`/`details` 是这套门禁
+    对外的契约（`tests/test_report_approval_gate.py` 逐键钉着），一件附带事项（留痕）失败
+    不该改写主结论的表达。所以只有在留痕**写不上**时才往 `exc.details` 里加一位
+    `trail="degraded"` —— 那是 D5 第二轮定下的口径：写不上可以，静默不行。
+
+    `request`/`user` 允许为空：留痕失败不该再叠一层故障，取不到就留空，
+    而不是把一次正常拒绝升级成 500。
+    """
+    from app.core.exceptions import AppError
+    from app.services.chain_audit import record_standalone_event  # 局部导入，避开 core↔services 成环
+
+    try:
+        await assert_reportable(session, project_id=project_id)
+    except AppError as exc:
+        written = await record_standalone_event(
+            action="report_generation_blocked",
+            status_code=int(exc.status_code or 409),
+            reason="report_gate",
+            user_id=str((user or {}).get("id") or "") or None,
+            username=(user or {}).get("username"),
+            resource="report",
+            path=str(getattr(getattr(request, "url", None), "path", "") or ""),
+            method=str(getattr(request, "method", "") or ""),
+            payload={
+                "project_id": project_id,
+                "gate_message": exc.message,
+                "gate_details": dict(exc.details or {}),
+                "trail_required": True,
+            },
+        )
+        if not written:
+            exc.details = {**(exc.details or {}), "trail": "degraded"}
+        raise

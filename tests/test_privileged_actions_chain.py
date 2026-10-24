@@ -165,6 +165,87 @@ async def test_delete_leaves_evidence_after_the_row_is_gone(
     assert row.get("status_before_delete") in ("draft", "final", "archived"), row
 
 
+async def test_gate_refusal_leaves_a_chain_row(client: TestClient, auth_headers) -> None:
+    """门禁 409 必须在链上留下 `report_generation_blocked`（D5 复审 N-R1-2）。
+
+    复审判的形状是**拒绝面的不对称**：`login_failed` 与自批 403 都已经进链，唯独
+    "有人试图把未复核的高危结论印成对外文书"这条最该取证的路径全无痕（C2–C6 实测 0 行）。
+    而 D1-B 立"拒绝也要有痕"的理由就是"有人试过推门"这件事本身 —— 声称了只兑现一半，
+    等于把最重的那一次推门漏掉。
+
+    断言落在 **action 字符串**上（复审点名的口径）：把这条改成"数链上总行数"或"看日志里有
+    没有 blocked 字样"，都是可以被放宽的写法。
+
+    留痕走 `record_standalone_event`（自己的短事务）而不是请求事务：这个请求以 409 收尾，
+    同事务写的痕会跟着一起回滚 —— 那正是 D1-B 的起因，也是这条用例真正在证的东西。
+    """
+    pid = "d5c30000-0000-4000-8000-000000000001"
+    async with get_container().database().transaction() as session:
+        session.add(Project(id=pid, name="D5 门禁推门项目", created_by=USER))
+        await record_raw_finding(
+            session,
+            project_id=pid,
+            module="d5",
+            kind="issue",
+            title="未批先建",
+            detail={"status": "completed"},
+            severity="high",
+            source_meta=RULE_META,
+            user_id=USER,
+        )
+
+    blocked = client.post(f"{REPORTS}/from-project/{pid}", headers=auth_headers)
+    assert blocked.status_code == 409, blocked.text[:300]
+
+    actions = await _chain_actions()
+    assert actions.count("report_generation_blocked") == 1, (
+        f"门禁拦下了却没在链上留下一次尝试：{sorted(set(actions))}"
+    )
+    payloads = await _payloads_for("report_generation_blocked")
+    assert payloads, "report_generation_blocked 没有 payload"
+    row = payloads[0]
+    assert row.get("project_id") == pid, row
+    assert row.get("trail_required") is True, row
+    assert "未经复核" in str(row.get("gate_message")), row
+    # 被拦的人要能看清门禁数的是什么：留痕不许只写一句"被拦了"
+    assert (row.get("gate_details") or {}).get("high_total") == 1, row
+
+    # 留痕不许改写对外契约（`tests/test_report_approval_gate.py:387` 与 `:413` 逐键比着同一个 409 的 body）
+    body = blocked.json()
+    assert "1 条高危结论未经复核" in body["message"], body["message"]
+    assert body["data"]["high_total"] == 1 and body["data"]["high_reviewed"] == 0, body["data"]
+    # 写上了就不该在响应里制造一个新键：`trail` 只在写不上时出现
+    assert "trail" not in body["data"], body["data"]
+
+
+async def test_allowed_generation_writes_no_block_row(client: TestClient, auth_headers) -> None:
+    """放行路径不许留"被拦"痕 —— 否则这条判据变成"反正会有行"的空真。"""
+    pid = "d5c30000-0000-4000-8000-000000000002"
+    async with get_container().database().transaction() as session:
+        session.add(Project(id=pid, name="D5 无结论项目", created_by=USER))
+
+    ok = client.post(f"{REPORTS}/from-project/{pid}", headers=auth_headers)
+    assert ok.status_code == 200, ok.text[:300]
+    assert "report_generation_blocked" not in await _chain_actions()
+
+
+async def _payloads_for(action: str) -> list[dict]:
+    """链上某个 action 的全部 payload（解码）—— 上面那条用例要用，放在引用之后定义不影响，
+    pytest 收集时才解析名字。（本文件已有 `_report_payloads`，那个按 `resource` 过滤报告，
+    这里的 `report_generation_blocked` 的 resource 是 `report` 而不是 `report:<id>`。）"""
+    import json
+
+    async with get_container().database().session() as session:
+        raw = (await session.execute(
+            select(AuditEvent.payload_json).where(AuditEvent.action == action)
+        )).scalars().all()
+    out: list[dict] = []
+    for item in raw:
+        try:
+            out.append(json.loads(item) if item else {})
+        except (ValueError, TypeError):
+            out.append({})
+    return out
 async def test_denied_self_approval_is_recorded(client: TestClient, auth_headers) -> None:
     """"有人试图批准自己产出的结论"这件事必须被记住，而不是当场 403 之后什么都不剩。
 

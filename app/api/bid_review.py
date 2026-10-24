@@ -122,7 +122,7 @@ from app.services.finding_service import (
     record_findings,
     record_raw_finding,
 )
-from app.services.report_gate import assert_reportable
+from app.services.report_gate import assert_reportable_traced
 
 logger = get_logger("audit.api.bid_review")
 
@@ -1301,7 +1301,9 @@ async def create_report(
         )).scalar_one_or_none()
         if project_row is None:
             raise not_found("项目", declared_project_id)
-        await assert_reportable(session, project_id=declared_project_id)
+        await assert_reportable_traced(
+            session, project_id=declared_project_id, user=user, request=request
+        )
     else:
         logger.warning(
             "bid-review 审查报告在没有项目句柄的情况下产出（门禁无法判断，已知绕过 N55）: title=%r user=%s",

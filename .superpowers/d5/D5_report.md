@@ -225,7 +225,7 @@ test_api + test_hush_executor + test_human_journey_findings` = **464 passed / 0 
 |---|---|---|
 | N-R1-3 `created_by` 超长 | 从"截断 + 警告"改成**一律拒绝**（`app/services/finding_service.py:189-198`），并把我自己那条口径写反的用例翻成 `test_overlong_producer_is_refused_not_truncated`，含边界：正好 36 字符必须放行 | **已跑**：`pytest tests/test_finding_creator_required.py` 7 条绿，并在全量里 `1821 passed / 0 failed / rc=0`（`.superpowers/evidence/d6_pinned_full_main2.txt`） |
 | N-R1-6 前端丢掉服务端原话 | `frontend/src/utils/errorHandler.ts`：401/403/404/500/503/default 六支统一走 `serverMessage()`，服务端没说话才退回写死串；新增 `frontend/src/utils/errorHandler.test.ts` 13 条 | **已跑**：eslint EXIT=0（0 errors）、`tsc --noEmit` EXIT=0 且 `--listFiles` 列出 2109 个文件（空输出不算证据）、`vitest run` 86 passed / 1 skipped（基线 73+1，+13 正是新增那条） |
-| N-R1-2 门禁 409 / 矩阵 403 不留痕 | 未动 | — |
+| N-R1-2 门禁 409 / 矩阵 403 不留痕 | **门禁这一半已写**：`app/services/report_gate.py::assert_reportable_traced` 写 `report_generation_blocked`（独立短事务，因为 409 会让请求事务回滚），四个调用点改走这层；新用例`test_gate_refusal_leaves_a_chain_row` 把断言落在 action 字符串上。**矩阵 403 那一半登记未做**：它的闸在 `app/core/permissions.py:181` 的 `require_action`（403 抛在 :194），是所有端点共用的依赖，改动半径远大于本轮预算，且它需要自己的一组权限用例 —— 按『超出只登记不放宽标准』留给下一轮 | **已跑**：定向 `pytest tests/test_privileged_actions_chain.py tests/test_report_approval_gate.py` → **108 passed / EXIT=0**（4:39，含新增两条）；全量 `pytest tests/ -m "not slow"` → **1823 passed / 9 skipped / 8 deselected / 0 failed / rc=0**（23:07，= 上一轮 1821 + 这 2 条）；`tests/test_report_approval_gate.py:387`/`:413` 那两条逐键比对 409 body 的用例仍绿 ⇒ 留痕没把 `trail` 漏进成功路径 |
 | N-R1-1 残留（拒绝条数=链上条数、每条拒绝的耗时上限） | 未动，但先纠正**判据本身**：见下面那条现量 | — |
 | N-R1-4 进程内幂等 vs R103 的承诺 | 产品决定，未动 | — |
 
