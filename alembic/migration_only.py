@@ -1,7 +1,6 @@
 """迁移专属对象的 autogenerate 豁免登记表（N72）.
 
-背景（全部是 PG 17.11 上的实测，见
-`.superpowers/sdd/2026-10-19-trustworthy-audit-phase2/task-6a-report.md`）：
+背景（全部是 PG 17.11 上的实测；当轮报告在本机 gitignored 的过程目录里、**未入库**，所以下面把三条读数逐条抄在本文，不靠那个路径）：
 `alembic check` 的比对规则是"库里有、`Base.metadata` 没有 => 建议 DROP"。
 本仓有一族对象是迁移用 raw `op.execute` 直接建在库上的，模型里根本没有声明：
 

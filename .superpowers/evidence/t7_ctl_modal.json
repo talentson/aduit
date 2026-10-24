@@ -1,0 +1,87 @@
+{
+  "title": "新建审计项目",
+  "inputs": [
+    {
+      "id": "name",
+      "placeholder": "例如：XX区2025年度预算执行及决算草案审计",
+      "type": "text"
+    },
+    {
+      "id": "audit_type",
+      "placeholder": "",
+      "type": "search"
+    },
+    {
+      "id": "audit_object",
+      "placeholder": "例如：XX区财政局",
+      "type": "text"
+    },
+    {
+      "id": "audit_period",
+      "placeholder": "例如：2025年度",
+      "type": "text"
+    },
+    {
+      "id": "fiscalYear",
+      "placeholder": "",
+      "type": "search"
+    },
+    {
+      "id": "leadAuditor",
+      "placeholder": "请输入主审人姓名",
+      "type": "text"
+    }
+  ],
+  "labels": [
+    {
+      "text": "项目名称",
+      "htmlFor": "name"
+    },
+    {
+      "text": "项目描述",
+      "htmlFor": "description"
+    },
+    {
+      "text": "审计项目类型",
+      "htmlFor": null
+    },
+    {
+      "text": "确认/调整审计类型",
+      "htmlFor": "audit_type"
+    },
+    {
+      "text": "被审计单位/对象",
+      "htmlFor": "audit_object"
+    },
+    {
+      "text": "审计期间",
+      "htmlFor": "audit_period"
+    },
+    {
+      "text": "审计范围",
+      "htmlFor": "audit_scope"
+    },
+    {
+      "text": "财政年度",
+      "htmlFor": "fiscalYear"
+    },
+    {
+      "text": "主审人",
+      "htmlFor": "leadAuditor"
+    },
+    {
+      "text": "团队成员",
+      "htmlFor": "teamMembers"
+    }
+  ],
+  "buttons": [
+    {
+      "text": "取 消",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-default ant-btn-color-default ant-btn-variant-outlined"
+    },
+    {
+      "text": "确 定",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-primary ant-btn-color-primary ant-btn-variant-solid"
+    }
+  ]
+}

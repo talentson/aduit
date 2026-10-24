@@ -5,8 +5,9 @@
  * `/api` 由 vite 代理到**同一个** P（两处都从 `../hush-port` 取数）—— 所以这条绿说的
  * 是"真人用我们这台构建走通了"，不是"8000 上恰好有个服务"（R-H25）。
  *
- * 定位器全部来自本机真跑端出来的 DOM（`.superpowers/tmp/t7/ctl_login.json`、
- * `ctl_projects.json`、`ctl_modal.json`，由临时侦察用例 `_recon.spec.ts` 留档，该文件不入库）：
+ * 定位器全部来自本机真跑端出来的 DOM（`.superpowers/evidence/t7_ctl_login.json`、
+ * `.superpowers/evidence/t7_ctl_projects.json`、
+ * `.superpowers/evidence/t7_ctl_modal.json`，由临时侦察用例 `_recon.spec.ts` 留档，该文件不入库）：
  *   * 登录框是 AntD `Form.Item name=...` 的 Input，**没有跟输入框绑定的 label**
  *     （真 DOM 里唯一的 `<label>` 是「记住用户名」，`for` 为空），placeholder 才是它的名字
  *     （`用户名` / `密码`），id 是 `username` / `password`。

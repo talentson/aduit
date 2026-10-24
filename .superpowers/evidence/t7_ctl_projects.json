@@ -1,0 +1,194 @@
+{
+  "buttons": [
+    {
+      "text": "刷新",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-default ant-btn-color-default ant-btn-variant-outlined"
+    },
+    {
+      "text": "",
+      "cls": "ant-tabs-nav-more"
+    },
+    {
+      "text": "新建项目",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-primary ant-btn-color-primary ant-btn-variant-solid"
+    },
+    {
+      "text": "重置筛选",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-default ant-btn-color-default ant-btn-variant-outlined"
+    },
+    {
+      "text": "分析",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "上传资料",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "生成通知",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "生成方案",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "分析",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "上传资料",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "生成通知",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "生成方案",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "分析",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "上传资料",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "生成通知",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "生成方案",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "分析",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "上传资料",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "生成通知",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "生成方案",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "分析",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "上传资料",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "生成通知",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "生成方案",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "分析",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "上传资料",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "生成通知",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "生成方案",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "分析",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "上传资料",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "生成通知",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "生成方案",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "分析",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "上传资料",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "生成通知",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "生成方案",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "分析",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "上传资料",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "生成通知",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "生成方案",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "分析",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "上传资料",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "生成通知",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "生成方案",
+      "cls": "ant-btn css-dev-only-do-not-override-mncuj7 ant-btn-link ant-btn-color-link ant-btn-variant-link ant-btn-sm"
+    },
+    {
+      "text": "",
+      "cls": "ant-pagination-item-link"
+    },
+    {
+      "text": "",
+      "cls": "ant-pagination-item-link"
+    },
+    {
+      "text": "",
+      "cls": "css-dev-only-do-not-override-mncuj7 ant-float-btn ant-float-btn-primary ant-float-btn-circle"
+    }
+  ],
+  "rows": 10,
+  "firstRow": "\t\nXX市2025年度本级预算执行及决算草案审计\n预算执行及决算草案审计\n对2025年度市本级预算执行、决算草案的真实合法效益进行审计\n\t草稿\t0\t2026/07/26 03:10\t\n分析\n上传资料\n生成通知\n生成方案"
+}

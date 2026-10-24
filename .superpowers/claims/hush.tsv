@@ -162,14 +162,15 @@ t8-startbat-no-pip-exec-line	.venv/Scripts/python.exe -X utf8 -c "import sys; sy
 t8-startbat-dots-venv-literal	grep -cF ".venv\Scripts\activate.bat" start.bat
 t8-f12-test-exists	grep -m1 "def test_f12_start_bat_advertises_the_port_vite_actually_listens_on" tests/test_human_journey_findings.py
 t8-f-tests-count	grep -cE "^def test_f(9|10|11|12)_" tests/test_human_journey_findings.py
-t8-md5-pin-files	grep -rl e3bc3f69e50025fdcd4ce927bd4cdc18 --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=__pycache__ --exclude-dir=.superpowers --exclude-dir=.codeartsdoer --exclude-dir=backups . | wc -l
-t8-md5-pin-occurrences	grep -rc e3bc3f69e50025fdcd4ce927bd4cdc18 --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=__pycache__ --exclude-dir=.superpowers --exclude-dir=.codeartsdoer --exclude-dir=backups . | awk -F: "{s+=\$2} END {print s}"
+# 2026-10-24：这三行补 `--exclude-dir=.worktrees`。起因不是它们错了，是它们**红了**：7→14、12→24、9→18 全是精确翻倍。查出来的原因是这台机器上多了一个嵌套工作树 `.worktrees/phase4-maintainability-deps`（分支同指 82bb5ce），而这三行的人群是 `grep -r … .` —— 于是它们量的不再是「仓库里有几处这个值」，而是「这台盘上恰好有几个 checkout」，一个我不该钉的量（技能里「别钉易变量」那条）。同一趟查清另外四行没有这个病：`t4-bid-writers` 与 `t6-ui-*` 点名了 `app/api/bid_review.py` 或 `frontend/src`，嵌套树不在其内 ⇒ 不给它们加排除项，加了就是修一个不存在的问题。
+t8-md5-pin-files	grep -rl e3bc3f69e50025fdcd4ce927bd4cdc18 --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=__pycache__ --exclude-dir=.superpowers --exclude-dir=.codeartsdoer --exclude-dir=backups --exclude-dir=.worktrees . | wc -l
+t8-md5-pin-occurrences	grep -rc e3bc3f69e50025fdcd4ce927bd4cdc18 --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=__pycache__ --exclude-dir=.superpowers --exclude-dir=.codeartsdoer --exclude-dir=backups --exclude-dir=.worktrees . | awk -F: "{s+=\$2} END {print s}"
 # 决策 A（2026-10-23）之后这三行的含义变了：前两行量"**当前钉值**落在几处"，第三行量"**作废值还剩几处**"。
 # 第三行钉 9 = `docs/KNOWN_GAPS.md` 3 + Phase 3 计划 3（两处都落在 R-H9 冻结、另一个会话手上的文件里）
 # + `docs/OPERATIONS.md` 3（§0 的两处实跑读数引文 + §8.6 的作废清单，**按 D 类规矩不许改**）。
 # 它红的两种情况都各自是真事：冻结文件被同步 → 应降到 3；有人 sed 了那 3 处引文 → 也会降到 3，
 # 但那一次是要抓的造假 ⇒ 数字下降必须连理由一起改钉，不许只改数。
-t8-md5-retired-occurrences	grep -rc 2bc291a60a9436c7da458c34fe4b7a7b --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=__pycache__ --exclude-dir=.superpowers --exclude-dir=.codeartsdoer --exclude-dir=backups . | awk -F: "{s+=\$2} END {print s}"
+t8-md5-retired-occurrences	grep -rc 2bc291a60a9436c7da458c34fe4b7a7b --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=__pycache__ --exclude-dir=.superpowers --exclude-dir=.codeartsdoer --exclude-dir=backups --exclude-dir=.worktrees . | awk -F: "{s+=\$2} END {print s}"
 t8wk-exec-pip-helper	grep -m1 "def startbat_exec_pip_lines" tests/test_human_journey_findings.py
 t8wk-no-whole-file-assert-msg	grep -c "not in bat, bat" tests/test_human_journey_findings.py || true
 # 同一条理由（tmp/ 是 gitignored）⇒ 探针**重跑**到 tracked 工件 `.superpowers/t8/t8_wiK_probe.txt` 再指它，
@@ -204,3 +205,8 @@ t9-f16-chinese-text-parsers	.venv/Scripts/python.exe -X utf8 -c "import sys; sys
 # 边界两条：目录形式的引用不在它视野里（用 `-f` 判），`2>/dev/null` 是因为
 # `safe.directory='*'` 会在 stderr 打一条 "not absolute" 警告 —— 那条警告不是读数的一部分。
 t9-ledger-untracked-inputs	echo $(( $(grep -v '^#' .superpowers/claims/hush.tsv | grep -oE '\.superpowers/[A-Za-z0-9_./-]+' | sort -u | while read -r p; do [ -f "$p" ] && echo x; done | wc -l) - $(grep -v '^#' .superpowers/claims/hush.tsv | grep -oE '\.superpowers/[A-Za-z0-9_./-]+' | sort -u | while read -r p; do [ -f "$p" ] && git -c safe.directory='*' ls-files --error-unmatch "$p" >/dev/null 2>&1 && echo x; done | wc -l) ))
+# 引用可见性（2026-10-24 收尾）：tracked 的**代码与测试**不许把一个取证工件当证据引，而那个工件在 fresh clone 上打不开。量出来的人群是 60 行（全仓 `.superpowers/(tmp|sdd)/` 共 92 行），处置分三类：REPOINT（工件按字节相同复制进 `.superpowers/evidence/`，md5 逐条比过）/ RELABEL（一次性探针**脚本**与过程报告不入库，句子改成「未入库」，不再留一个读者打不开的路径）/ RUNTIME（`.superpowers/tmp/` 作为运行期目录本身的说法是对的，一行不碰）。
+# 行 A 钉 **0**：代码/测试侧指向 tmp|sdd 的**具体工件路径**，排除执行器自己那份运行期输出（`hush-*`、`hush-full.json` —— 它们运行时写出来，不是被引的证据）。排除项写在命令里，所以这条不是「0 命中就等于没判据」：不排除时它数到 3，那 3 行全是运行期语句。可红性演示：往 tests/ 加一行引用 `.superpowers/tmp/foo.txt` ⇒ 非 0。
+t9-code-cites-invisible-artifact	git -c safe.directory='*' grep -nE "\.superpowers/(tmp|sdd)/[A-Za-z0-9_.-]+" -- scripts tests alembic frontend 2>/dev/null | grep -vE "hush-(\*|full)" | wc -l
+# 行 B 钉 **0**：代码/文档引用的每一个 `.superpowers/evidence/<文件>` 都必须既在盘上、又在索引里。它抓的是 R2 I-1 那个第四种状态（文件在、读得到、从没入库），而且**这次真的红过**：复制完 12 个工件、还没 `git add` 时它是 10。边界要说清：裸文件名（不带 `evidence/` 前缀）的引用它看不见 —— 所以 spec 头部那两处裸名字当场补成全路径。
+t9-code-cited-evidence-all-tracked	git -c safe.directory='*' grep -hoE "\.superpowers/evidence/[A-Za-z0-9_.-]+" -- scripts tests alembic frontend docs 2>/dev/null | sort -u | while read -r p; do { [ -f "$p" ] && git -c safe.directory='*' ls-files --error-unmatch "$p" >/dev/null 2>&1; } || echo x; done | wc -l

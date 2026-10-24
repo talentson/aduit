@@ -61,7 +61,7 @@ def _load(name: str, rel: str):
 # Task 3 起执行器还 `import hush_client`（同一个 scripts/ 目录、同一份污染面），名字一并进还原表。
 # 下面成对的 `_PRIOR_MODULES` + 模块级 autouse 用例负责在会话收尾还原，姿势对齐
 # tests/test_scripts_importable.py:104 的 `sys.modules.pop(module_name, None)`；
-# 实测判据见 .superpowers/tmp/ 里的探针跑法（修复轮 1 报告"小账 3"）。
+# 实测判据来自修复轮 1 的一次性探针跑法，探针与读数都在本机 gitignored 的 scratch 树里、**未入库**（入库边界见 docs/REPO_HYGIENE.md §2.5）。
 _LOADED_NAMES = ("hush_server", "hush_client", "jh_under_test")
 _PRIOR_MODULES = {name: sys.modules[name] for name in _LOADED_NAMES if name in sys.modules}
 
@@ -1695,7 +1695,7 @@ def test_breadth_rows_are_printed_in_the_order_they_were_clicked(
 
 
 def test_port_flag_is_not_swallowed_by_argparse_abbreviation() -> None:
-    """red-before 实测（2026-10-23，.superpowers/tmp/t7/red_before_port.txt）：
+    """red-before 实测（2026-10-23，.superpowers/evidence/t7_red_before_port.txt）：
 
     没有 `--port` 的当天，`--serve-only --port 8123 --port-file X` 会被 argparse 的**前缀匹配**
     静默当成 `--port-file 8123`，于是服务照起、起在随机空闲端口 6713、port-file 写了、退出码 0。

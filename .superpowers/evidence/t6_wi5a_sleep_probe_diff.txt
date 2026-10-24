@@ -1,0 +1,7 @@
+两个读数的 breadth 行数 84 84 名字集合相同 = True
+档位不同的行数 = 0 []
+判词不同的行数 = 0 []
+总用时 a(0.05s) = 11.4  b(0s) = 6.1
+counts a = {'PASS': 42, 'FAIL': 30, 'BLOCKED': 32}  b = {'PASS': 42, 'FAIL': 30, 'BLOCKED': 32}
+exit a = 1  b = 1
+breadth_summary 判词 a: None None

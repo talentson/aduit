@@ -1,0 +1,3 @@
+# HUSH serve-only ready http://127.0.0.1:6713（写进 .superpowers\tmp\t7\probe_port.txt；stdin 关闭即拆场）
+# HUSH 拆场结论: PASS
+rc=0

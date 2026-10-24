@@ -1,0 +1,158 @@
+[boot] PASS boot_server —— http://127.0.0.1:12584 就绪，DB 副本=hush-audit.db（原件一个字节没动）
+[step] PASS    j1_login_two_roles —— 两个身份都登录并读回角色：admin(admin) / auditor(auditor)，id 分属两人
+[step] PASS    j2_project_write_then_read —— 建项目并读回（列表+详情一致），id=efffe3fe…，自动识别类型='general'
+[step] FAIL    j3_upload_and_attach —— 上传成功 id=246bf624…（副本库，跑完即弃），但**关联**这一半不成立：F-21：同一份文档在**不存在的项目** id（hush-nonexistent-project）下也看得见 → 项目隔离是假的（app/api/document.py:1177-1180 把整个 upload_dir 列为兜底搜索目录）；F-20：列表里这一条的 project_id=''，不是写进去的 'efffe3fe-d3b3-4a3b-b0b9-0c0edb4286f5'（app/api/document.py:701 把它硬编码成空串，而 frontend/src/stores/documents
+[step] FAIL    j3b_upload_zero_byte_rejected —— F-25：坏输入被**静默接受**：HTTP 200；并且**回显了服务端绝对路径 / 原始 OSError 文本**（错误可读 ≠ 把内部路径交给客户端）（{"code":0,"message":"success","data":{"id":"0fb0cccf-6c36-4e64-a5a8-d88f7c3149d0","filename":"hush-zero-byte.txt","file_path":"D:\\工作\\audit\\.superpowers\\tmp\\hush-prob）
+[step] FAIL    j3b_upload_overlong_name_rejected —— F-26：服务端把一次输入错误打成 503（服务不可用那一类）；并且**回显了服务端绝对路径 / 原始 OSError 文本**（错误可读 ≠ 把内部路径交给客户端）：{"code":"service_unavailable","message":"文档解析失败（save_upload）：[Errno 22] Invalid argument: 'D:\\\\工作\\\\audit\\\\.superpowers\\\\tmp\\\\hush-probe-20261022-154239\\\\uploads\\\\90bfee8a-d2ef-495c-a325-
+[step] PASS    j3b_upload_illegal_type_rejected —— 白名单外类型 .exe 被可读拒绝：HTTP 400，code=400，message='不支持的文件类型: .exe (允许: .7z, .bmp, .csv, .doc, .docx, .dps, .dwg, .dxf, .epub, .et, '
+[step] PASS    j4_mock_provenance_honest —— 来源如实：LLM 端点 source='rule_engine'、provenance.llm_provider='mock'、used_mock=True；本轮真人路径产出 3 条结论（analysis=3 + documents=0）；附看：documents/{id}/analyze 的产物里没有 source/provenance 键（本轮实测没有），它没冒称模型、但也没有任何来源标注 —— 登记为 F-27，不是 N16 回归
+[step] FAIL    j5_findings_persisted —— F-6：j4 的真人路径产出了 3 条结论，`GET /findings?project_id=` 却读到 0 行 —— Phase 1 的“结论持久化”在真人路径上不成立
+[step] PASS    j6_self_approval_rejected —— seeding：本轮没有真人路径产出的落库结论（F-6），已往**副本库** hush-audit.db 插入 1 条 created_by=admin 的结论行 id=4f18fa05…（module=hush_seed，非产品产出，只给 J6 一个可复核的对象）；自评被拒：HTTP 403（{"code":"forbidden","message":"不能批准自己产出的结论：这条结论的产出者 created_by=eadab487-6733-46d1-9081-8902f7ee4b48 就是当前登录用户，而「产出者≠批准者」是正式报告门禁的前提（docs/KNOWN_GAPS.md N…）
+[step] FAIL    j6b_second_approver_available —— 真人拿不到第二个可复核身份：bootstrap 的 auditor 被 HTTP 403 拒；新注册账号只能拿到 role='user'，复核被 HTTP 403 拒（响应 message={"code":"forbidden","message":"无权对 data 执行 approve","data":null,"request_id":"837426a4-5708-468d-b771-7837d056…）。(DATA, APPROVE) 只给 reviewer/admin/superadmin（app/core/permissions.py:112），而 /auth/register 固
+
+[RUNTIME] project_id=efffe3fe finding_id=4f18fa05 finding_seeded=4f18fa05 db=hush-audit.db
+
+### findings?project_id=
+HTTP 200 | content-type='application/json' | len=687
+{"code":0,"message":"success","data":{"items":[{"id":"4f18fa05-612b-4c6e-99f8-b1164a48a032","project_id":"efffe3fe-d3b3-4a3b-b0b9-0c0edb4286f5","module":"hush_seed","kind":"issue","title":"HUSH seeding：未按规定招标即先行发包（重大）","severity":"high","source":"rule_engine","llm_provider":"mock","reviewed":false,"reviewed_by":null,"reviewed_at":null,"created_by":"eadab487-6733-46d1-9081-8902f7ee4b48","created_at":"2026-10-22T07:42:45","detail":{"issue":"HUSH seeding：未按规定招标即先行发包（重大）","seeded_by":"HUSH Task 4"}}],"total":1},"meta":{"envelopes_excluded":true,"excluded_kinds":["detection_run"],"kind_filter":null,"include_runs":false}}
+
+### POST /reports/from-project/{pid} （未复核，状态一）
+HTTP 409 | content-type='application/json' | len=580
+{"code":"conflict","message":"存在 1 条高危结论未经复核，不能生成正式报告","data":{"high_total":1,"high_reviewed":0,"counted_kinds":"除信封行以外的全部结论行","excluded_kinds":["detection_run"],"excluded_kinds_note":"这些 kind 是一次运行/记录的元数据信封（detection_run 等），按 Task 3 的口径不是审计结论，/api/v1/findings 默认也不返回它们；要让门禁为它们停下必须显式改成结论行","counted_severity_values":["high","严重","重大","高"]},"request_id":"22823a9e-b76b-4a60-9401-2803391bad26"}
+
+### POST /reports/ （带 project_id 体，状态一）
+HTTP 422 | content-type='application/json' | len=184
+{"code":422,"message":"请求参数验证失败","data":[{"field":"body.project_name","message":"Field required","type":"missing"}],"request_id":"23f969a0-0c54-4d1d-bc91-42999f6a382b"}
+
+[seed_reviewed_finding] seeding 1 条已复核结论（副本库 hush-audit.db，非门禁绕过）：id=4f18fa05… reviewed_by='hush-seed'，同时验到 reviewed_by/reviewed_at 两列存在（R21）。这行结论的**产出**来源：module=hush_seed 且 detail_json 带 seeded_by —— **HUSH 种的**，不是产品产出
+[RUNTIME] finding_seeded_source= module=hush_seed 且 detail_json 带 seeded_by —— **HUSH 种的**，不是产品产出
+
+### POST /reports/from-project/{pid} （复核后，状态二）
+HTTP 200 | content-type='application/json' | len=687
+{"code":0,"message":"success","data":{"id":"3603a2bd-85a9-4b0f-9970-2aa0ef49b17a","project_id":"efffe3fe-d3b3-4a3b-b0b9-0c0edb4286f5","title":"HUSH 主旅程 1022-154245 审计报告","summary":"本次审计共发现 0 项问题,涉及总金额 0.00 元。其中高风险 0 项。","risk_level":"low","format":"markdown","byte_size":2986,"issues_count":0,"high_severity_count":0,"medium_severity_count":0,"total_amount":0.0,"status":"draft","version":1,"generated_by":"eadab487-6733-46d1-9081-8902f7ee4b48","created_at":"2026-10-22T07:42:45.864604+00:00","updated_at":"2026-10-22T07:42:45.864604+00:00","task_id":"report-efffe3fe-479188a9"},"meta":{"task_id":"report-efffe3fe-479188a9"}}
+[report id] 3603a2bd-85a9-4b0f-9970-2aa0ef49b17a
+
+### GET /reports/{rid}
+HTTP 200 | content-type='application/json' | len=3651
+{"code":0,"message":"success","data":{"id":"3603a2bd-85a9-4b0f-9970-2aa0ef49b17a","project_id":"efffe3fe-d3b3-4a3b-b0b9-0c0edb4286f5","title":"HUSH 主旅程 1022-154245 审计报告","summary":"本次审计共发现 0 项问题,涉及总金额 0.00 元。其中高风险 0 项。","risk_level":"low","format":"markdown","byte_size":2986,"issues_count":0,"high_severity_count":0,"medium_severity_count":0,"total_amount":0.0,"status":"draft","version":1,"generated_by":"eadab487-6733-46d1-9081-8902f7ee4b48","created_at":"2026-10-22T07:42:45.864604","updated_at":"2026-10-22T07:42:45.864604","content":"# HUSH 主旅程 1022-154245 审计报告\n\n> 报告类型:审计报告 | 项目:HUSH 主旅程 1022-154245 | 风险等级:LOW\n> 生成时间:2026-10-22T07:42:45.863513+00:00\n> 编制人:eadab487-6733-46d1-9081-8902f7ee4b48\n\n## 一、项目概况\n\n- **项目名称**:HUSH 主旅程 1022-154245\n- **项目 ID**:`efffe3fe`\n- **风险等级**:LOW\n- **问题总数**:0 个(高风险 0、中风险 0、低风险 0)\n- **涉及总金额**:0.00 元\n\n## 二、审计摘要\n\n本次审计共发现 0 项问题,涉及总金额 0.00 元。其中高风险 0 项
+
+### GET /reports/{rid}/download
+HTTP 200 | content-type='text/markdown; charset=utf-8' | len=2986
+# HUSH 主旅程 1022-154245 审计报告
+
+> 报告类型:审计报告 | 项目:HUSH 主旅程 1022-154245 | 风险等级:LOW
+> 生成时间:2026-10-22T07:42:45.863513+00:00
+> 编制人:eadab487-6733-46d1-9081-8902f7ee4b48
+
+## 一、项目概况
+
+- **项目名称**:HUSH 主旅程 1022-154245
+- **项目 ID**:`efffe3fe`
+- **风险等级**:LOW
+- **问题总数**:0 个(高风险 0、中风险 0、低风险 0)
+- **涉及总金额**:0.00 元
+
+## 二、审计摘要
+
+本次审计共发现 0 项问题,涉及总金额 0.00 元。其中高风险 0 项。
+
+## 三、问题分布
+
+### 3.1 严重度分布
+
+### 3.2 分类分布
+
+## 四、问题详情
+
+未发现明显问题,建议人工复核。
+## 五、审计结论
+
+本次审计共识别 0 个问题。其中高风险 0 个,中风险 0 个,低风险 0 个。涉及总金额 0.00 元。
+整体风险等级为 **LOW**,建议持续关注并完善内部控制。
+
+## 六、整改建议
+
+1. **建立整改台账**:对识别的问题逐项建立整改台账,明确责任人和整改时限。
+2. **强化内部控制**:针对暴露的控制缺陷,完善相关制度和流程。
+3. **加强培训**:对相关人员开展合规培训,提高风险防范意识。
+4. **跟踪落实**:建立问题整改跟踪机制,定期报告整改进度。
+
+## 文书依据与局限（系统自动生成）
+
+> 本节由系统在生成文书时按**当时代里查得到的数据**自动拼装。出现 `未知` 表示系统确实不知道，**不表示这一项没有问题**；要把它当结论采信，请回到 `audit_findings` / `evidences` / `work_papers` 人工核对。
+
+- **正文条目来自哪里**：本项目 `evidences` 表的全部行（汇总时**没有**按 status 过滤，未确认的行也会印进正文）+ `work_pap
+  marker '来源': True
+  marker '保证': False
+  marker '未知': True
+  marker '门禁': True
+  marker '依据与局限': True
+  marker '复核': True
+
+### GET /reports/ 列表
+HTTP 200 | content-type='application/json' | len=2338
+{"code":0,"message":"success","data":{"items":[{"id":"3603a2bd-85a9-4b0f-9970-2aa0ef49b17a","project_id":"efffe3fe-d3b3-4a3b-b0b9-0c0edb4286f5","title":"HUSH 主旅程 1022-154245 审计报告","summary":"本次审计共发现 0 项问题,涉及总金额 0.00 元。其中高风险 0 项。","risk_level":"low","format":"markdown","byte_size":2986,"issues_count":0,"high_severity_count":0,"medium_severity_count":0,"total_amount":0.0,"status":"draft","version":1,"generated_by":"eadab487-6733-46d1-9081-8902f7ee4b48","created_at":"2026-10-22T07:42:45.864604","updated_at":"2026-10-22T07:42:45.864604"},{"id":"75647235-073e-4593-bed6-3c4bc10d41ad","project_id":"70a8706d-9ff2-452a-ab0f-cd46e8b3b230","title":"R56-G205国道改建工程跟踪审计 审计报告","summary":"本次审计共发现 6 项问题,涉及总金额 66,930,500.00 元。其中高风险 0 项。","risk_level":"high","format":"markdown","byte_size":3531,"issues_count":6,"high_severity_count":0,"medium_severity_count":0,"total_amount":66930500.0,"status":"draft","ve
+
+### POST /audit-events/verify（第一次）
+HTTP 200 | content-type='application/json' | len=155
+{"code":0,"message":"success","data":{"ok":true,"broken_at":null,"total":3,"empty":false,"reason":null},"meta":{"checked_by":"admin","scope":"full_table"}}
+
+### GET /audit-events?limit=200
+HTTP 200 | content-type='application/json' | len=1857
+{"code":0,"message":"success","data":{"items":[{"seq":3,"ts":"2026-10-22T07:42:45.805177+00:00","action":"login","user_id":"9fe47da8-407d-4a9f-b122-11409ecc3549","username":"hush_rev_1022154245","resource":"","path":"/api/v1/auth/login","method":"POST","status_code":200,"payload":{"entry_id":"de55c7f0-6075-4710-b462-e6cd7df7ea23","entry_timestamp_iso":"2026-10-22T07:42:45.803178+00:00","ip":"127.0.0.1","user_agent":"python-httpx/0.28.1","request_id":null,"duration_ms":0.0},"prev_hash":"a4bb5c8eb162def8dbd7b6e1aca47d26dfc981d86219a899971879fa5a4fd63d","hash":"1269c92fa9d0be6b2ca0060a41c31ad6ac0be038374bd04ed68860c6b98348d4"},{"seq":2,"ts":"2026-10-22T07:42:45.242250+00:00","action":"login","user_id":"3322ee63-2684-45d1-988f-58c394f27deb","username":"auditor","resource":"","path":"/api/v1/auth/login","method":"POST","status_code":200,"payload":{"entry_id":"7b8414c0-5151-4009-aa57-6bae0d25a
+
+[tables] True
+[audit_events rows] 3
+[first rows] [(1, 'login', '{"entry_id": "280f49c2-2eeb-4220-9a50-9b'), (2, 'login', '{"entry_id": "7b8414c0-5151-4009-aa57-6b'), (3, 'login', '{"entry_id": "de55c7f0-6075-4710-b462-e6')]
+[tamper] update seq=2 rowcount=1
+
+### POST /audit-events/verify（篡改后）
+HTTP 200 | content-type='application/json' | len=164
+{"code":0,"message":"success","data":{"ok":false,"broken_at":2,"total":3,"empty":false,"reason":"hash_mismatch"},"meta":{"checked_by":"admin","scope":"full_table"}}
+
+### J9 no-token（不带 Authorization）
+HTTP 401 | content-type='application/json' | len=128
+{"code":401,"message":"Missing or invalid authorization header","data":null,"request_id":"86323827-fa4f-4de5-a69c-b7fd7411dea0"}
+
+### J9 no-token-limit0（不带 Authorization）
+HTTP 401 | content-type='application/json' | len=128
+{"code":401,"message":"Missing or invalid authorization header","data":null,"request_id":"fb1a1ba4-1ffb-4da6-84de-969835d14d39"}
+
+### J9 bad-token
+HTTP 200 | content-type='application/json' | len=43527
+{"code":0,"message":"success","data":{"items":[{"id":"efffe3fe-d3b3-4a3b-b0b9-0c0edb4286f5","name":"HUSH 主旅程 1022-154245","status":"draft","description":"HUSH 自动建的一次性项目，跑完即弃","created_by":"eadab487-6733-46d1-9081-8902f7ee4b48","created_at":"2026-10-22T07:42:45.280346","updated_at":"2026-10-22T07:42:45.281494","document_count":0,"evidence_count":0,"issue_count":0,"audit_type":"general","audit_object":"HUSH 目标单位","audit_period":"2026-01-01~2026-12-31","audit_scope":null,"folder_plan":{"type_key":"general","type_name":"通用审计","description":"无法归入上述类型的通用审计项目，提供基础资料与成果目录。","plan_template_key":"general","material_folders":[{"code":"m01_auth","name":"01_立项与授权","group":"materials","purpose":"审计通知书、授权文件","doc_categories":["通知书","授权","立项"],"dir":"01_标准审计材料/01_立项与授权"},{"code":"m02_basic","name":"02_基础资料","group":"materials","purpose":"被审计单位基本情况、制度文件","doc_categories":["基本情况","制度","简介","资料"],"dir":"01
+
+### J9 garbage-limit
+HTTP 200 | content-type='application/json' | len=43527
+{"code":0,"message":"success","data":{"items":[{"id":"efffe3fe-d3b3-4a3b-b0b9-0c0edb4286f5","name":"HUSH 主旅程 1022-154245","status":"draft","description":"HUSH 自动建的一次性项目，跑完即弃","created_by":"eadab487-6733-46d1-9081-8902f7ee4b48","created_at":"2026-10-22T07:42:45.280346","updated_at":"2026-10-22T07:42:45.281494","document_count":0,"evidence_count":0,"issue_count":0,"audit_type":"general","audit_object":"HUSH 目标单位","audit_period":"2026-01-01~2026-12-31","audit_scope":null,"folder_plan":{"type_key":"general","type_name":"通用审计","description":"无法归入上述类型的通用审计项目，提供基础资料与成果目录。","plan_template_key":"general","material_folders":[{"code":"m01_auth","name":"01_立项与授权","group":"materials","purpose":"审计通知书、授权文件","doc_categories":["通知书","授权","立项"],"dir":"01_标准审计材料/01_立项与授权"},{"code":"m02_basic","name":"02_基础资料","group":"materials","purpose":"被审计单位基本情况、制度文件","doc_categories":["基本情况","制度","简介","资料"],"dir":"01
+
+### J9 garbage-page_size
+HTTP 422 | content-type='application/json' | len=221
+{"code":422,"message":"请求参数验证失败","data":[{"field":"query.page_size","message":"Input should be greater than or equal to 1","type":"greater_than_equal"}],"request_id":"2bd78ec4-d172-467b-8881-a59b02fd5246"}
+
+### J9 garbage-page
+HTTP 422 | content-type='application/json' | len=216
+{"code":422,"message":"请求参数验证失败","data":[{"field":"query.page","message":"Input should be greater than or equal to 1","type":"greater_than_equal"}],"request_id":"8ea1b28d-dbb9-478a-9afb-c9d374c0cd84"}
+
+### J9 unknown-id
+HTTP 404 | content-type='application/json' | len=173
+{"code":"not_found","message":"项目不存在","data":{"resource":"项目","id":"00000000-0000-0000-0000-000000000000"},"request_id":"6405d5ed-4049-43ad-9d1e-4785b9b26ce7"}
+
+### J9 坏 token（乱填）
+HTTP 401 | content-type='application/json' | len=108
+{"code":401,"message":"Invalid credentials","data":null,"request_id":"a613c599-5b6a-4a8e-9797-44415721aa5d"}
+
+### J9 empty-name
+HTTP 422 | content-type='application/json' | len=211
+{"code":422,"message":"请求参数验证失败","data":[{"field":"body.name","message":"String should have at least 2 characters","type":"string_too_short"}],"request_id":"ea23616e-250f-40d5-9a46-8860387b49e5"}
+
+### J9 oversize-name
+HTTP 422 | content-type='application/json' | len=211
+{"code":422,"message":"请求参数验证失败","data":[{"field":"body.name","message":"String should have at most 200 characters","type":"string_too_long"}],"request_id":"c63a5f38-ba53-48a8-94b9-553a8db70a4f"}
+
+### J9 空体 POST /reports/
+HTTP 422 | content-type='application/json' | len=256
+{"code":422,"message":"请求参数验证失败","data":[{"field":"body.project_id","message":"Field required","type":"missing"},{"field":"body.project_name","message":"Field required","type":"missing"}],"request_id":"a1ac5a1f-dd54-4a05-8837-7ea9f8746b74"}
+[teardown] PASS teardown_clean —— shutdown 拿到的那个直接 child pid=42760 已离场（rc=1）
+[teardown] FAIL teardown_scratch_removed —— scratch 目录没删干净：D:\工作\audit\.superpowers\tmp\hush-probe-20261022-154239（15s 重试窗口耗尽）；残留清单 hush-audit.db, hush-audit.db-shm, hush-audit.db-wal
+[teardown] BLOCKED teardown_no_repo_writes —— 取不到“没写脏”的证据（git 不可用或 data/ 读不了）—— 未验证不等于通过

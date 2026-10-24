@@ -24,7 +24,7 @@
       2. 直接 child 按原路 terminate → kill；随后对登记到的后代各发一次终止信号；
       3. **复核端口**：`port_listener_pids(handle.port)` 在窗口内仍是非空 → 抛
          `ServerLifecycleError` 并把 PID 与子孙清单一起写进异常文本。
-    实测根据（修复轮 1 探针 #3/#4/#6，脚本在 `.superpowers/tmp/hushfix1/`）：真起来的
+    实测根据（修复轮 1 探针 #3/#4/#6；那批探针脚本是一次性的，留在本机 gitignored 的 scratch 树里**未入库**，读数抄在上面这几行里）：真起来的
       uvicorn(`--workers 1`) **确实有两层进程** —— `.venv/Scripts/python.exe`（uv 的重定向器，
       就是 `handle.proc.pid`）→ 真解释器 `cpython-3.12`，而**监听套接字在孩子手上**（netstat 实测归属）；
       人工造的"父 → 孙"里，父被 terminate 之后**孙仍在 LISTENING**。今天真服务拆得干净靠的是

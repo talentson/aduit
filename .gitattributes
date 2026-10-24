@@ -46,3 +46,6 @@ Dockerfile.prod text eol=lf
 *.zip binary
 *.db binary
 *.sqlite3 binary
+
+# 取证工件：字节完整性优先，不做行尾归一（理由见 docs/REPO_HYGIENE.md §2.6 第 4 条）
+.superpowers/evidence/** -text

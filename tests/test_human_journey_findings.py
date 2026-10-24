@@ -409,7 +409,7 @@ class _FakeApp:
     def _ok(self, data: object) -> httpx.Response:
         return httpx.Response(200, json={"code": 0, "message": "success", "data": data})
 
-    #: J9 六类真人误操作的**实测**响应（探针 `.superpowers/tmp/probe_t5.txt` 逐条抄下来的原文形状）
+    #: J9 六类真人误操作的**实测**响应（探针 `.superpowers/evidence/probe_t5.txt` 逐条抄下来的原文形状）
     _MEASURED_ERRORS: dict[str, tuple[int, dict]] = {
         "no-token": (401, {"code": 401, "message": "Missing or invalid authorization header", "data": None}),
         "bad-token": (401, {"code": 401, "message": "Invalid credentials", "data": None}),
@@ -1208,7 +1208,7 @@ def test_the_ledger_only_cites_ids_that_belong_to_this_round() -> None:
     Task 4/5/6/8** 的号（`plan:1145/1153/1196`、`:1328/1335`、`:1482`、`:1732`），本轮原先占了
     它们并把 `F-8` 在同一提交里用了两次。冲突入册之后要改 3 处文档 + 用例文案才解得掉，
     而它可以被一次复制粘贴重新引入 —— 所以这里要有牙，不能只靠
-    `.superpowers/tmp/probe-t3-fix1/F_NUMBERS.md` 那张对照表。
+    `.superpowers/evidence/probe-t3-fix1_F_NUMBERS.md` 那张对照表。
 
     断的是**对外文本**而不是源码全文，是有意的：本文件的 docstring 必然要提到那些号
     （正是在解释这次迁移），扫全文会把这种自指读成违规。真正会被抄走、会造成号段事故的
@@ -2562,7 +2562,7 @@ def _j7_ready(tmp_path: Path, *, module: str = "bid_review", **shapes: object) -
 def test_f7_unreviewed_report_request_is_refused_with_a_real_status_code(tmp_path: Path) -> None:
     """F-7 的第一问（Task 5 预登记号）：**未复核**时报告必须被真状态码拦住，不许 200。
 
-    2026-10-22 探针实测（`.superpowers/tmp/probe_t5.txt`）：`POST /api/v1/reports/from-project/{pid}`
+    2026-10-22 探针实测（`.superpowers/evidence/probe_t5.txt`）：`POST /api/v1/reports/from-project/{pid}`
     在本项目有 1 条未复核高危结论时回 **HTTP 409** + `{"code":"conflict","message":"存在 1 条高危
     结论未经复核，不能生成正式报告",…}` —— 这一支是**成立**的（brief 预登记的"200+success=false"
     那一族今天在报告侧没有发生，所以这里断的是"它一旦发生就必须红"）。
@@ -2664,7 +2664,7 @@ def test_f7_the_second_state_also_has_to_actually_produce_a_document(
 def test_f7_report_body_that_never_mentions_the_reviewed_conclusion_is_a_named_fail(tmp_path: Path) -> None:
     """F-7（N52 的**现场版**）：门禁为那一行结论拦下过文书，复核后生成的那份文书里却没有它的任何一个字。
 
-    实测（探针 `.superpowers/tmp/probe_t5.txt`，MEASURED）：本项目有 1 条 high 结论（未复核 → 409 拦下），
+    实测（探针 `.superpowers/evidence/probe_t5.txt`，MEASURED）：本项目有 1 条 high 结论（未复核 → 409 拦下），
     标成已复核之后 200 出报告、下载 2986 字节，正文里写的是
     `本次审计共发现 0 项问题,涉及总金额 0.00 元` 与 `未发现明显问题,建议人工复核`，
     而那条结论的标题（`连号发票疑似重复报销`）与其 id 在全文**一次都没有出现**。
@@ -2818,7 +2818,7 @@ def test_j7_guard_does_not_claim_a_product_reading_it_never_took(tmp_path: Path)
 def test_j7_the_f7_row_also_carries_the_measured_vocabulary(tmp_path: Path) -> None:
     """真跑今天走的是 F-7 那一支（FAIL）—— 词表读数不许只在 PASS 那一支里出现（WI-5b-2）。
 
-    本轮真旅程的 j7 行就是这条形状（`.superpowers/tmp/t6_wi5b2_journey.txt` 里那一行 FAIL），
+    本轮真旅程的 j7 行就是这条形状（`.superpowers/evidence/t6_wi5b2_journey.txt` 里那一行 FAIL），
     所以"改了判词但真跑里看不见"这种只能在这一支上验：注入一份产品自报的集合，
     F-7 那一行的 hint 里必须原样带着它。
     变异自证 V6：把 F-7 的 hints 退回不带 `vocab_hints` 的那一份 → 这一条红。
@@ -3897,7 +3897,7 @@ def _has_suffix(names: list[str], suffix: str) -> bool:
 
 def test_frontend_api_routes_is_derived_not_transcribed() -> None:
     """R-H15：**这张表必须派生、不许手抄**（抄一次就烂）。派生面必须非空，而且三条我从
-    `.superpowers/tmp/t6_frontend_paths.txt`（控制器那条命令的工件）里亲眼读到的路径必须在里面 ——
+    `.superpowers/evidence/t6_frontend_paths.txt`（控制器那条命令的工件）里亲眼读到的路径必须在里面 ——
     只断"非空"的话，一张硬编码三行的假表也能绿。"""
     paths, refusal = jh.frontend_api_routes()
     assert refusal == "", refusal
@@ -4230,7 +4230,7 @@ def test_breadth_floor_constant_is_measured_not_guessed() -> None:
     的地板支走 FAIL。判据语义面（变大不许红、变小必须红）在本文件下面那条
     `test_breadth_floor_is_a_lower_bound_only_and_a_grown_product_stays_green` 里钉。
 
-    实测锚点（2026-10-22 本轮，工件 .superpowers/tmp/t6_controller_verify2.txt）：
+    实测锚点（2026-10-22 本轮，工件 .superpowers/evidence/t6_controller_verify2.txt）：
     活的 openapi 派生 **84 行** = 28 个域 × 3 行，地板值 42 = 当时取的一半；
     这一句只作为**注释里的历史数**保留，不再是判据。
     """
@@ -4806,7 +4806,7 @@ def test_f11_start_bat_never_falls_back_to_the_system_python() -> None:
     六条断言的分工（①②③ 是 brief A 段原文，②′③′④ 是本实现补的牙，每条都附变异实测）：
       ① "使用系统 Python" 不许出现（今天 1 处 ⇒ 红）；
       ② 必须提到 `.venv`（今天 0 处 ⇒ 红）；
-      ②′ 但 ② 单独**咬不动**：实测 MUT-5（`.superpowers/tmp/t8/mut_5.txt`）把探测行
+      ②′ 但 ② 单独**咬不动**：实测 MUT-5（`.superpowers/evidence/t8_mut_5.txt`）把探测行
           `if exist ".venv\\Scripts\\activate.bat"` 换成只认 `venv` 之后 ①②③④ 全绿 ——
           `.venv` 这个词还留在错误分支的 echo 文案里。A 段要的是"探测两处都认"，
           所以这里断的是**存在性探测那一行**，不是"提没提过这个词"。
@@ -5018,7 +5018,7 @@ def test_f12_start_bat_advertises_the_port_vite_actually_listens_on() -> None:
 
     为什么 F-10 不够：F-10 断的是"别宣传 8080"，它挡得住今天这一处错，挡不住下一次 ——
     有人把 vite 换成 3000 而 start.bat 的三行提示不动，F-10 全绿，真人照旧点不开。
-    实测分工（MUT-1，`.superpowers/tmp/t8/mut_1.txt`）：只把 vite 的 `port:` 改成 3000 ⇒
+    实测分工（MUT-1，`.superpowers/evidence/t8_mut_1.txt`）：只把 vite 的 `port:` 改成 3000 ⇒
     **只有 F-12 红、F-10 绿**；只把 start.bat 的一行提示改回 8080 ⇒ 两条一起红
     （MUT-2）。这就是"哪个红证明哪件事"，与 C 段要求分账的口径一致。
 

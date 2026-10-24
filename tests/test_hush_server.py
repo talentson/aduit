@@ -395,7 +395,7 @@ def test_remove_scratch_dir_deletes_a_normal_directory(tmp_path: Path) -> None:
 def test_remove_scratch_dir_is_loud_when_the_window_runs_out_and_lists_residue(tmp_path: Path) -> None:
     """I-3(b) + M-5：真删不掉的残留要响亮，并把残留文件名逐个列进异常文本。
 
-    构造方式不是猜的：本轮探针（.superpowers/tmp/hushfix1/probe23）实测 Windows 上
+    构造方式不是猜的：本轮探针 #23（一次性脚本，留在本机 gitignored 的 scratch 树里，未入库）实测 Windows 上
     只读文件能让 `rmtree(ignore_errors=True)` 无效、目录始终还在；POSIX 上则靠只读子目录
     达到同样效果。两种一起造，两个平台都有真残留。评审变异 C（把 raise 换成 return）
     在旧判据下 17 条全绿 —— 那正是 D3 改动保护的那条语义没人守。

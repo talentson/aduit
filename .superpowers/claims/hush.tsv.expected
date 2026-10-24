@@ -116,3 +116,5 @@ t9-f16-rc-comparisons	1	2026-10-23T06:48:24Z
 t9-f16-unguarded-comparisons	0	2026-10-23T06:48:25Z
 t9-f16-chinese-text-parsers	0	2026-10-23T06:48:26Z
 t9-ledger-untracked-inputs	0	2026-10-23T06:48:28Z
+t9-code-cites-invisible-artifact	0	2026-10-24T06:28:31Z
+t9-code-cited-evidence-all-tracked	0	2026-10-24T06:28:31Z

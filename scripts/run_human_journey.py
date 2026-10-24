@@ -1367,7 +1367,7 @@ _GATE_REFUSE_STATUS: tuple[int, ...] = (403, 409)
 #: 而判词却把它写成"产品自己在 409 里报的集合"，那是**没读过的自称**（评审 M7 / WI-5b-2）。
 #: ⚠ 就地读的边界（申报，不是搪塞）：这个字段只在**门禁真的拦下**（409）时才出现在 body 里；
 #: 状态一另一种答案（200 成功信封 = 门禁让路）的 body 里根本没有这个键
-#: （两份实测原文同一份探针工件：`.superpowers/tmp/probe_t5.txt` 第 21 行是带这个键的 409、
+#: （两份实测原文同一份探针工件：`.superpowers/evidence/probe_t5.txt` 第 21 行是带这个键的 409、
 #: 第 32 行是不带它的 200）。
 #: 若把守卫也改成"读不到就 BLOCKED"，`test_f7_gate_being_bypassed_is_a_named_fail` 那一族
 #: （挣到的 FAIL）就会降成 BLOCKED —— 那是 FAIL 变少，Task 5 的 R-H23.4 明令禁止。
@@ -1430,7 +1430,7 @@ def _j7_report_gate_two_states(client: hush_client.JourneyClient) -> Check:
     """J7（spec §5）：正式报告门禁的**两态都要被真问过** —— 未复核必须被真状态码拒掉，
     复核之后必须真出一份**下载得回来**的文书。
 
-    形状（2026-10-22 探针实测，`.superpowers/tmp/probe_t5.txt`）：
+    形状（2026-10-22 探针实测，`.superpowers/evidence/probe_t5.txt`）：
       未复核 → `HTTP 409 {"code":"conflict","message":"存在 1 条高危结论未经复核，不能生成正式报告"…}`
       已复核 → `HTTP 200` + 报告 id；`GET /reports/{id}/download` → 200 / text/markdown / 2986 字节。
     所以"拒绝被包成 200 + success=false"那一族（技能通道今天的病）在报告侧**没有**发生；
@@ -1862,7 +1862,7 @@ def j8_chain_selftest(client: hush_client.JourneyClient) -> list[Check]:
 # ═════════════════ Task 5 WI-3：J9 真人误操作的错误信封 ═════════════════
 
 #: 六个**真人真会犯**的错（spec §5 J9 / §9"错误可读"）。形状口径 2026-10-22 探针实测
-#: （`.superpowers/tmp/probe_t5.txt`）：401 / 401 / 422 / 404 / 422 / 422，每条都是
+#: （`.superpowers/evidence/probe_t5.txt`）：401 / 401 / 422 / 404 / 422 / 422，每条都是
 #: `{code, message, data, request_id}` + 真状态码（`app/api/error_handler.py` 的统一信封）。
 #:
 #: ⚠ 偏离申报 D-T5-3（brief 的第四个字段是 stale 的）：brief 的 `garbage-pagination` 用
@@ -2758,7 +2758,7 @@ def breadth_read(client: hush_client.JourneyClient, path: str) -> Check:
         # 429 那一族必须把**成因**说全，而且要说在**机读得到的位置**（本轮 Important 3；
         # 档位不动，FAIL 还是 FAIL —— 这条线是 R-H20 早就预料到的："撞限流会把'被拒'误读成鉴权缺陷"）。
         # 本轮 WI-5a 实测：84 行里 40 行撞上 429，而把 `BREADTH_SLEEP_S` 从 0.05 改成 0 再跑一遍，
-        # 读数**一字不差**（`.superpowers/tmp/t6_wi5a_sleep_probe_diff.txt`：档位不同的行数 = 0）——
+        # 读数**一字不差**（`.superpowers/evidence/t6_wi5a_sleep_probe_diff.txt`：档位不同的行数 = 0）——
         # 所以节流不是杠杆，一分钟窗口内的请求总数才是（阈值出处的实测行号见
         # `BREADTH_LIMITER_ATTRIBUTION` 上面那段）。归因那句话三查共用同一个字面，别再各写一份。
         if status == 429:
