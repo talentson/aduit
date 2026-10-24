@@ -1,0 +1,38 @@
+spawned pid=54136 port=19004
+health -> 200
+GET /openapi.json -> 404 paths=0
+endpoints whose OpenAPI operation mentions role/is_active anywhere = 0
+paths containing 'user' (case-insensitive): []
+all 0 method+path lines -> openapi_paths.txt
+login(admin) -> 200
+probe GET    /api/v1/users                            -> 404
+probe POST   /api/v1/users                            -> 404
+probe PUT    /api/v1/users/whatever                   -> 404
+probe PATCH  /api/v1/users/whatever                   -> 404
+probe DELETE /api/v1/users/whatever                   -> 404
+probe PUT    /api/v1/admin/users/whatever             -> 404
+probe POST   /api/v1/admin/users                      -> 404
+probe PATCH  /api/v1/auth/profile                     -> 405
+probe PUT    /api/v1/auth/profile                     -> 200
+probe PUT    /api/v1/admin/roles                      -> 404
+probe POST   /api/v1/admin/permissions/grant          -> 404
+probes produced chain rows: []
+POST /auth/register (body asks role=reviewer) -> 200
+   body: {"code": 0, "message": "success", "data": {"access_token": "<REDACTED-JWT len=200>
+GET /auth/me as the new account -> 200 role=user
+admin created finding id_present=True created_by_is_admin=eadab487-6733-46d1-9081-8902f7ee4b48
+CONTROL admin self-approve its own row -> 403 (expect 403)
+role=user account tries review -> 403 (expect 403: no APPROVE grant)
+   body: {"code": "forbidden", "message": "无权对 data 执行 approve", "data": null, "request_id": "f44436e3-767a-4ebf-b9e3-f4870635a07c"}
+RAW SQL (NOT a product path): UPDATE users SET role='reviewer' rowcount=1
+chain rows produced by that role change = []
+login as the promoted account -> 200
+GET /auth/me after promotion -> 200 role=reviewer
+SECOND principal reviews admin's row -> 200
+   body: {"code": 0, "message": "success", "data": {"id": "6a8a8dc2-a11a-47c1-8b79-57c9bf8c4b7f", "project_id": "8c25944c-3ec8-4d41-a086-82c9ca444963", "module": "bid_review", "kind": "collusion", "title": "D5V3 结论 010533", "severity": "high", "sour
+admin generates formal report -> 200
+admin finalizes -> 200
+chain rows produced since register() = ['login', 'finding_reviewed']
+actions now on chain: [["login", 2], ["finding_reviewed", 1]]
+distinct actions: ["finding_reviewed", "login"]
+server shut down

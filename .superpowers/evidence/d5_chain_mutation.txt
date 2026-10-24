@@ -1,0 +1,8 @@
+# D5 链覆盖修复的行为退化证明（把三处新留痕的 action 分别改掉 = 链上少那个动作、业务照常）
+# 跑法: .venv/Scripts/python.exe -X utf8 <mutation harness>；字节改→跑→写回→md5 比对，不碰 git
+# date: 2026-10-25 01:54:50
+
+  report_v2.py     摘掉留痕 -> rc=1  1 failed in 4.89s
+  findings.py      摘掉留痕 -> rc=1  1 failed in 5.09s
+  auth.py          摘掉留痕 -> rc=1  1 failed in 4.83s
+全部还原完毕（任一 '!!' 都要立刻人工看）

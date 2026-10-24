@@ -52,6 +52,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_db_transaction, get_report_service
 from app.api.response import api_success
+from app.core.audit_log import get_chain_logger
 from app.core.errors import bad_request, not_found
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
@@ -65,6 +66,7 @@ from app.core.task_progress import (
 )
 from app.core.utils import to_uuid_str
 from app.infrastructure.models import Project, Report
+from app.services.chain_audit import record_standalone_event
 from app.services.finding_service import (
     DEFAULT_SEVERITY,
     SEVERITY_ALIASES,
@@ -277,6 +279,51 @@ def _to_template_response(t) -> TemplateResponse:
 # 报告生成
 # ──────────────────────────────────────────────────────────
 
+async def _log_document_event(
+    session: AsyncSession,
+    request: Request,
+    user: dict,
+    *,
+    action: str,
+    report_id: object,
+    project_id: object = None,
+    status: str | None = None,
+    via: str | None = None,
+    extra: dict | None = None,
+) -> None:
+    """把**正式文书的一生**写进防篡改链（D5 V2 / 2026-10-25）。
+
+    为什么必须在这里，而不是"日志里有就行"：D5 用一次真审计会话逐动作数链
+    （`.superpowers/d5/verify/scratch/v2b-20261025-010157/out_v2b.txt`），
+    22 个特权动作只有 3 行留痕（login / finding_reviewed / create），
+    而报告的生成、定稿、归档、下载、删除**一个都没有**。这条链存在的唯一理由是
+    "审计轨迹落库之后不能被悄悄改"，可产品对外承担责任的那份物件的一生，
+    今天链上一个字都没有 —— 谁能生成一份文书又把它删掉，库里与链上都不留痕迹。
+
+    写入与留痕**同一事务**（沿用 `finding_reviewed` 的口径）：拒绝把"业务成功了但痕迹没写上"
+    这种形状留给运维去猜。删除也留痕：`Report` 是硬删，链上这一行是它存在过的唯一剩余证据。
+    """
+    await get_chain_logger().log(
+        session,
+        action=action,
+        user_id=str(user.get("id") or ""),
+        username=user.get("username"),
+        resource=f"report:{report_id}",
+        path=request.url.path,
+        method=request.method,
+        status_code=200,
+        payload={
+            "report_id": str(report_id),
+            "project_id": str(project_id or ""),
+            "status_after": status or "",
+            "via": via or "",
+            "actor": {"id": str(user.get("id") or ""), "username": user.get("username"),
+                      "role": user.get("role")},
+            **(extra or {}),
+        },
+    )
+
+
 @router.post("/", summary="R46 生成报告")
 async def generate_report(
     request: Request,
@@ -326,6 +373,10 @@ async def generate_report(
             "但注意这些条目**不来自 evidences/work_papers，也没有对应的 audit_findings 行**，"
             "所以门禁看不见它们）"
         ),
+    )
+    await _log_document_event(
+        session, request, user, action="report_generated", report_id=report.id,
+        project_id=pid, status=report.status, via="manual",
     )
     return api_success(data=_to_report_response(report).model_dump())
 
@@ -471,6 +522,10 @@ async def generate_from_project(
             idem_store.finish(cache_key, response=resp, status_code=200)
         # R188: 任务完成推送
         await tracker.complete({"report_id": resp.get("id"), "task_id": task_id})
+        await _log_document_event(
+            session, request, user, action="report_generated", report_id=resp.get("id"),
+            project_id=pid, status=str(resp.get("status") or ""), via="from-project",
+        )
         return api_success(
             data=resp,
             meta={"idempotent": False, "idempotency_key": idempotency_key, "task_id": task_id} if idempotency_key else {"task_id": task_id},
@@ -652,6 +707,25 @@ async def download_report(
     # R56 修复: 中文文件名用 RFC 5987 编码(latin-1 header 不支持中文)
     from urllib.parse import quote
     quoted = quote(filename, safe="")
+    # 下载是**读**，这个端点注的是只读 `get_db`，蹭不上请求事务 —— 所以走 D1-B 那扇
+    # 独立短事务的门；它绝不抛，写不上就响亮 error + False，不许把一次成功下载变成 500。
+    await record_standalone_event(
+        action="report_downloaded",
+        status_code=200,
+        reason="delivered",
+        user_id=str(user.get("id") or ""),
+        username=user.get("username"),
+        resource=f"report:{report_id}",
+        path=request.url.path,
+        method=request.method,
+        payload={
+            "report_id": str(report_id),
+            "format": fmt,
+            "byte_size": len((r.content or "").encode("utf-8")),
+            "actor": {"id": str(user.get("id") or ""), "username": user.get("username"),
+                      "role": user.get("role")},
+        },
+    )
     return Response(
         content=r.content or "",
         media_type=media_types.get(fmt, "text/plain; charset=utf-8"),
@@ -706,6 +780,10 @@ async def finalize_report(
     r = await svc.finalize_report(session, report_id)
     if not r:
         raise not_found("报告", report_id)
+    await _log_document_event(
+        session, request, user, action="report_finalized", report_id=r.id,
+        project_id=r.project_id, status=r.status,
+    )
     return api_success(data=_to_report_response(r).model_dump())
 
 
@@ -721,6 +799,10 @@ async def archive_report(
     r = await svc.archive_report(session, report_id)
     if not r:
         raise not_found("报告", report_id)
+    await _log_document_event(
+        session, request, user, action="report_archived", report_id=r.id,
+        project_id=r.project_id, status=r.status,
+    )
     return api_success(data=_to_report_response(r).model_dump())
 
 
@@ -736,4 +818,9 @@ async def delete_report(
     ok = await svc.delete_report(session, report_id)
     if not ok:
         raise not_found("报告", report_id)
+    # 硬删之前先取回可指认的字段：报告行没了之后，链上这一行是它存在过的唯一证据（N43）
+    await _log_document_event(
+        session, request, user, action="report_deleted", report_id=report_id,
+        project_id=None, status="deleted",
+    )
     return api_success(data={"deleted": True, "id": report_id})

@@ -42,10 +42,12 @@ repos:
       # 它们把 `t7_ctl_login.json` 从 9284ad4b… 改成 a61f2659…、`t8_mut_1.txt` 从 27a1f25f… 改成
       # 8f17d31a…，于是「与工作树原件 md5 相同」那句声明当场变假。证据目录的字节完整性优先于
       # 整洁 —— 这里只豁免 `.superpowers/evidence/`，其余文件照旧被修。
+      # 2026-10-25 同一口径再扩一处：`.superpowers/d5/verify/scratch/` 是陌生 agent
+      # 跑出来的逐动作原始表（out_v*.txt），补一个换行就会让入库字节与磁盘字节不一致、md5 核不上。
       - id: end-of-file-fixer
-        exclude: ^\.superpowers/evidence/
+        exclude: ^(\.superpowers/evidence/|\.superpowers/d5/verify/scratch/)
       - id: trailing-whitespace
-        exclude: ^\.superpowers/evidence/
+        exclude: ^(\.superpowers/evidence/|\.superpowers/d5/verify/scratch/)
       - id: check-yaml
       - id: check-json
       - id: check-toml

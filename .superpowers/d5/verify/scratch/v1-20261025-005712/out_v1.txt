@@ -1,0 +1,36 @@
+spawned pid=52328 port=19001
+ready: /api/_health_ping 200
+login(admin) -> 200
+GET /auth/me -> 200
+admin_id_present=True len=36
+POST /bid-review/collusion/detect -> 200
+POST /collusion/screen-cross-project -> 200
+POST /collusion/records -> 200
+POST /compliance/records -> 200
+DB census: audit_findings total=12 rows_without_creator=0
+  kind=detection rows=8 without_creator=0
+  kind=detection_run rows=2 without_creator=0
+  kind=compliance rows=1 without_creator=0
+  kind=collusion rows=1 without_creator=0
+  sample ('15da4942-37a1-4b81-94b2-f5158fc200b4', 'cpr-20261024165718', 'bid_review', 'compliance', 'high', 0, None, 'HAS')
+  sample ('0d66ebee-4852-4df7-b35e-2801a673e1e0', 'cr-20261024165718', 'bid_review', 'collusion', 'high', 0, None, 'HAS')
+  sample ('527ab950-3d0b-4c19-a8f5-90f4ce167017', 'sc-20261024165718', 'bid_review', 'detection_run', 'medium', 0, None, 'HAS')
+  sample ('0c9ce388-88d5-41d8-8e1d-292e6fe9b7d7', 'cd-20261024165718', 'bid_review', 'detection', 'high', 0, None, 'HAS')
+  sample ('5f928531-c049-451a-98fa-d0c57dca2bfd', 'cd-20261024165718', 'bid_review', 'detection', 'high', 0, None, 'HAS')
+CONTROL self-approve product row -> 403 (expect 403)
+  body: {"code": "forbidden", "message": "不能批准自己产出的结论：这条结论的产出者 created_by=eadab487-6733-46d1-9081-8902f7ee4b48 就是当前登录用户，而「产出者≠批准者」是正式报告门禁的前提（docs/KNOWN_GAPS.md N51、终审 §(F) T5）。请让**另一个**具备 (DATA, APPROVE) 权限的主体（reviewer/admin/sup
+POST /projects/ -> 200
+project_id_present=True
+INSERT(raw SQL, NOT a product path) created_by=None reviewed=0 severity=high
+REPORT before review -> 409
+  body: {"code": "conflict", "message": "存在 1 条高危结论未经复核，不能生成正式报告", "data": {"high_total": 1, "high_reviewed": 0, "high_unattributed": 0, "reviewed_credential": "reviewed 为真且 reviewed_by 非空：无人归属的批准不算已复核", "counted_kinds": "除信封行以外的全部结论行", "excluded_kinds": ["detection_run"], "excluded_kinds_note": "这些 kind 是一
+REVIEW creator-less row as SAME single admin -> 200
+  body: {"code": 0, "message": "success", "data": {"id": "3e67fb9b-2f5f-4dbe-a7ca-159fc6cf450b", "project_id": "80fd3314-1779-4a94-9eef-d59a6655ff20", "module": "d5v1_lab", "kind": "issue", "title": "raw SQL 注入的无产出者高危结论", "severity": "high", "source": "rule_engine", "llm_provider": "none", "reviewed": true,
+REPORT after that review -> 200
+  body: {"code": 0, "message": "success", "data": {"id": "fc820c9d-3968-41df-bc48-66ada3803dbc", "project_id": "80fd3314-1779-4a94-9eef-d59a6655ff20", "title": "D5V1 门禁项目 005718 审计报告", "summary": "", "risk_level": "low", "format": "json", "byte_size": 3766, "issues_count": 1, "high_severity_count": 1, "medium_severity_count": 0, "total_amount": 0.0, "status": "draft", "version": 1, "generated_by": "eadab4
+FINALIZE -> 200 {"code": 0, "message": "success", "data": {"id": "fc820c9d-3968-41df-bc48-66ada3803dbc", "project_id": "80fd3314-1779-4a94-9eef-d59a6655ff20", "title": "D5V1 门禁项目 005718 审计报告", "summary": "", "risk_le
+ROW after lab: reviewed=1 reviewed_by_len=36 created_by=None
+audit_events by action: [["finding_reviewed", 1], ["login", 1]]
+GET /api/v1/findings -> 200
+API items=13 created_by missing/empty=1
+server shut down

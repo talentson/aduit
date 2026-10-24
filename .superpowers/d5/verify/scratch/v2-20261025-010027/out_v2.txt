@@ -1,0 +1,33 @@
+spawned pid=39328 port=19002
+baseline audit_events rows in fresh copy = 0
+--- this run, op by op ---
+POST /auth/login (admin)                             http=200   new_chain_rows=['login']
+POST /projects/ (create project)                     http=200   new_chain_rows=[]
+PUT  /projects/{id} (update project)                 http=200   new_chain_rows=[]
+POST /projects/{id}/evidences (create evidence)      http=200   new_chain_rows=[]
+DELETE /projects/evidences/{id} (delete evidence)    http=200   new_chain_rows=[]
+POST /bid-review/collusion/detect (detection run)    http=200   new_chain_rows=[]
+  findings for project: http=200 n=8
+POST /findings/{id}/review (human review)            http=403   new_chain_rows=[]
+POST /reports/ (generate formal report)              http=409   new_chain_rows=[]
+POST /reports/{id}/finalize (定稿)                     http=422   new_chain_rows=[]
+POST /reports/from-project/{id} (auto generate)      http=409   new_chain_rows=[]
+DELETE /reports/{id} (delete report)                 http=422   new_chain_rows=[]
+PUT  /system/settings/{key} (system_settings write)  http=200   new_chain_rows=[]
+DELETE /system/settings/{key}                        http=200   new_chain_rows=[]
+POST /auth/register (new account)                    http=422   new_chain_rows=[]
+POST /admin/api-keys (create API key, log_action path) http=200   new_chain_rows=['create']
+POST /admin/api-keys/revoke                          http=200   new_chain_rows=[]
+POST /bid-review/collusion/records (finding write)   http=200   new_chain_rows=[]
+DELETE /bid-review/collusion/records/{ref} (HARD delete findings) http=200   new_chain_rows=[]
+POST /auth/logout                                    http=200   new_chain_rows=[]
+POST /auth/login (bad password, unknown user)        http=401   new_chain_rows=['login_failed']
+POST /audit-events/verify (re-verify the chain itself) http=401   new_chain_rows=[]
+DELETE /projects/{id} (delete project, cascade)      http=401   new_chain_rows=[]
+
+SUMMARY privileged ops attempted=22 ops_that_left_a_chain_row=3 chain_rows_written_this_run=3
+actions on chain (whole table): [["create", 1], ["login", 1], ["login_failed", 1]]
+ACTIONS_NOT_ON_CHAIN for: ["POST /projects/ (create project)", "PUT  /projects/{id} (update project)", "POST /projects/{id}/evidences (create evidence)", "DELETE /projects/evidences/{id} (delete evidence)", "POST /bid-review/collusion/detect (detection run)", "POST /findings/{id}/review (human review)", "POST /reports/ (generate formal report)", "POST /reports/{id}/finalize (定稿)", "POST /reports/from-project/{id} (auto generate)", "DELETE /reports/{id} (delete report)", "PUT  /system/settings/{key} (system_settings write)", "DELETE /system/settings/{key}", "POST /auth/register (new account)", "POST /admin/api-keys/revoke", "POST /bid-review/collusion/records (finding write)", "DELETE /bid-review/collusion/records/{ref} (HARD delete findings)", "POST /auth/logout", "POST /audit-events/verify (re-verify the chain itself)", "DELETE /projects/{id} (delete project, cascade)"]
+reports rows in db = 3
+server shut down
+post-shutdown audit_events by action: [["create", 1], ["login", 1], ["login_failed", 1]]

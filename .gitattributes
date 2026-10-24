@@ -49,3 +49,5 @@ Dockerfile.prod text eol=lf
 
 # 取证工件：字节完整性优先，不做行尾归一（理由见 docs/REPO_HYGIENE.md §2.6 第 4 条）
 .superpowers/evidence/** -text
+# D5 verify 的原始逐动作表同一条口径：入库字节 = 磁盘字节，md5 可核
+.superpowers/d5/verify/scratch/** -text

@@ -1,0 +1,22 @@
+# D5 verify ledger — tab-separated: id / one-line claim / verdict / command-or-anchor / severity(1-5)
+# 单一判据（本轮唯一那条"能红且不是作者能改的"）：
+#   cd 'D:/工作/audit' && .venv/Scripts/python.exe -X utf8 .superpowers/d5/verify/lab_v2b.py
+#   然后 select count(*) from audit_events where path like '%/reports%'  —— 今天=0，要求>=5
+#   （生成/定稿/归档/下载/删除各一行）；作者无法靠改文档措辞让它变绿，只能真的往那条路径上写链。
+#   该判据的当前值已实测（不是断言）：report-lifecycle chain rows = 0，rows = []，total rows = 3
+#   （查询对象：scratch/v2b-20261025-010157/hush-audit.db —— 四份副本交付前都还在，
+#    只对其做了 wal_checkpoint(TRUNCATE)+VACUUM 并清掉旁路文件；原始逐动作读数在 out_v2b.txt）
+F1	一次真审计会话做完 22 个特权动作，链上只有 3 行（login/finding_reviewed/create），报告全生命周期 0 留痕	MEASURED	.superpowers/d5/verify/scratch/v2b-20261025-010157/out_v2b.txt（lab_v2b.py: SUMMARY privileged ops=22 ops_that_left_chain_row=3）	5
+F2	`created_by` 为空的高危结论行可由单人 admin 一步批准并出正式文书（403 不触发，门禁两位凭据全满足）	MEASURED	.superpowers/d5/verify/scratch/v1-20261025-005712/out_v1.txt（REVIEW->200 / REPORT->200 / FINALIZE->200；对照 CONTROL->403）	4
+F3	`(DATA, APPROVE)` 的授予在产品内无路可走：0 端点改 role/is_active（11 条路由 404/405），唯一路径是裸 SQL 且该授权动作 0 行入链	MEASURED	.superpowers/d5/verify/scratch/v3-20261025-010528/out_v3.txt + app/core/permissions.py:121-124（Resource.USER 仅定义、0 引用）	4
+F4	证据的改写/删除与审计结论的硬删除全部不入链（N43 的"无痕删除"同时是"链上不可见"）	MEASURED	lab_v2b.py 逐动作表：PUT/DELETE /projects/evidences/{id} 与 DELETE /bid-review/collusion/records/{ref} → new_chain_rows=[]	4
+F5	链上留痕品质不均：缓冲路径（admin.py:64 / knowledge_bulk.py:60,99）写的行 ip/user_agent 为 null，且 >5s 或满 50 条才落链；登出与 403 拒绝 0 行（ActionType 里 logout/permission_denied 有词无调用点）	MEASURED	dump_chain.py scratch/v2b-*/hush-audit.db（seq=3 create 行 payload_json "ip": null）；app/core/audit_log.py:57-60 + app/api/auth.py:420-466	3
+
+# ── 只登记（不进缺陷预算，不在本轮修） ──
+R1	产品内 4 个写入点都带归属（12 行 / 0 行无归属），但库里 created_by 无 NOT NULL、无外键、无 CHECK —— 这条性质只靠调用方自觉	MEASURED	lab_v1.py DB census + 原件只读盘点 probe_db_census.py（created_by VARCHAR(36) 裸列）	登记
+R2	`docs/USER_MANUAL.md:104-108` 角色表无 `reviewer`，而 reviewer 是四档 APPROVE 的第一位持有者；§2.5 注册不提角色	MEASURED	USER_MANUAL.md:104-108,:129-141 对照 app/core/permissions.py:112	登记
+R3	"如何开出第二个具备 APPROVE 权的账户"在运维/用户文档 0 命中，只存在于 KNOWN_GAPS.md:257 的一句"只能由 DBA 手工置位"	MEASURED	grep -rn "DBA|手工置位|UPDATE users" docs/DEPLOYMENT.md docs/OPERATIONS.md docs/USER_MANUAL.md docs/ONBOARDING.md docs/PRODUCTION_CHECKLIST.md README.md → 0 命中	登记
+R4	`app/security/audit.py` 那套同名 AuditLogger 仍被中间件调用（注入尝试→InMemorySink，0 落库），verify_hash_chain 生产 0 调用点	MEASURED	app/middleware/security.py:136 + app/security/audit.py:253,366	登记
+R5	`bootstrap.ensure_demo_data` 在开发/测试或 DEBUG=true 时建 auditor 账户，口令写死在源码（Auditor@2026!）；生产形态未复测（不该为验证改 env）	MEASURED(开发态)/UNVERIFIED(生产态)	app/scripts/bootstrap.py:99,102-109 + scratch/v3-*/hush-audit.db users 行	登记
+R6	PostgreSQL 侧的链与门禁行为本轮未测（约定：5433 便携集群不拉起）；本机所有读数只在 SQLite/WAL 上取得	UNVERIFIED	scripts/hush_server.py:334-347（DATABASE_URL 指向副本 sqlite）	登记
+R7	knowledge_bulk 的 create/delete（同一扇缓冲门）本轮没跑通，只有 admin.py:64 那条证明这扇门能落链；"崩溃/硬杀丢缓冲"(N50) 未复现	UNVERIFIED	lab_v2b.py §3 未测项	登记

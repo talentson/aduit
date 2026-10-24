@@ -262,3 +262,14 @@ d4-backup-snapshot-tests-pass	D:/工作/audit/.venv/Scripts/python.exe -X utf8 -
 d4-chromadb-absent-in-repo-venv	D:/工作/audit/.venv/Scripts/python.exe -X utf8 -c "import chromadb" 2>&1 | grep -c ModuleNotFoundError || true
 d4-bat-codepage-switches	grep -l "chcp 65001" start.bat start_redis.bat scripts/dev_start.bat scripts/start_all_services.bat scripts/stop_service.bat | wc -l
 d4-onboarding-launcher-name	grep -c "start-all.sh" docs/ONBOARDING.md || true
+
+# ── D5（2026-10-25 领域与合规符合性）─────────────────────────────
+# 两行都**真跑用例**，读的是机器判定，不是我的文字：
+#  1) 正式文书的一生（生成/定稿/归档/下载/删除）、被 403 拒掉的自批尝试、登出 —— 都必须
+#     在防篡改链上，且新写入不许把 D1 的水位等式（counter == 链尾 seq）写坏；
+#     同批里还有"结论必须有产出者"（`created_by` 为空让『产出者≠批准者』永不触发）。
+#     D5 实测改前：22 个特权动作只有 3 行留痕，报告 5 个动作全灭
+#     （`.superpowers/d5/verify/scratch/v2b-20261025-010157/out_v2b.txt`）。
+#  2) 文档不贴凭据值 + 启动器切代码页 + 文档指的命令存在。
+d5-chain-and-creator-guards-pass	D:/工作/audit/.venv/Scripts/python.exe -X utf8 -m pytest tests/test_privileged_actions_chain.py tests/test_finding_creator_required.py -o addopts="" -q -p no:cacheprovider 2>&1 | grep -cE "[0-9]+ passed" || true
+d5-doc-and-launcher-guards-pass	D:/工作/audit/.venv/Scripts/python.exe -X utf8 -m pytest tests/test_docs_have_no_literal_credentials.py tests/test_windows_launcher_encoding.py -o addopts="" -q -p no:cacheprovider 2>&1 | grep -cE "[0-9]+ passed" || true

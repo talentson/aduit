@@ -79,6 +79,7 @@ MAX_LIST_LIMIT = 500
 DEFAULT_REF_LIMIT = 200
 # audit_findings.project_id 的列宽（与模型、迁移一致）
 PROJECT_ID_MAX_LEN = 36
+CREATED_BY_MAX_LEN = 36  # audit_findings.created_by 的列宽（String(36)）
 # 按 ID 分批删除时的块大小：一次 `IN (...)` 的变量数有上限（SQLite 旧版本 999），
 #  PostgreSQL 的占位符数量也会随块大小线性增长，所以分块而不是一条巨型 IN。
 DELETE_CHUNK_SIZE = 500
@@ -160,6 +161,39 @@ def _clamp_limit(limit: int) -> int:
     "无限制"，负数会悄悄退化成全表扫描。
     """
     return max(1, min(int(limit), MAX_LIST_LIMIT))
+
+
+def _normalize_creator_id(created_by: str | None) -> str:
+    """结论必须有**产出者**：空 / 纯空白一律拒绝落库（D5 V1）。
+
+    为什么这道闸必须在这里而不是端点里：`app/api/findings.py` 那条
+    "产出者不得批准自己产出的结论"（403）比的是 `created_by == 当前用户`。
+    一行没有产出者的结论让那句话**永远不会触发** —— 同一个 admin 建不出它却能批它，
+    正式文书门禁就此退化成"我自己批我自己"。今天产品的四个写入点都带归属（D5 实测
+    12 行 / 0 行无归属），所以这不是正在发生的漏洞，而是**一个忘了传参就会打开的缝**：
+    `record_findings()` / `record_raw_finding()` 的 `user_id` 默认值是 `None`，
+    而 `_new_finding()` 原来是原样写下去的。归档键有 `_normalize_project_id()`，
+    产出者从今天起有它。列宽超长的处理也沿用同一条口径：截断 + 警告，不静默丢。
+
+    ⚠️ 这只关住了**产品写入**。库端 `created_by` 至今是 nullable、无外键、无 CHECK，
+    所以 DBA 手写/导入脚本仍可造出无产出者的行 —— 那部分记在 `.superpowers/d5/verify/`
+    的 R1（要闭合得有迁移，不在本轮预算里）。
+    """
+    raw = str(created_by if created_by is not None else "").strip()
+    if not raw:
+        raise ValueError(
+            "created_by 不能为空：每条审计结论都必须有产出者，否则『产出者≠批准者』"
+            "（app/api/findings.py 的 403）与正式文书的人工复核前提都不成立"
+        )
+    if len(raw) > CREATED_BY_MAX_LEN:
+        logger.warning(
+            "created_by 超长，已按列宽截断存储（原长度 %d，截断为 %d，前缀 %r）",
+            len(raw),
+            CREATED_BY_MAX_LEN,
+            raw[:8],
+        )
+        return raw[:CREATED_BY_MAX_LEN]
+    return raw
 
 
 def _normalize_project_id(project_id: str | None) -> str:
@@ -339,7 +373,7 @@ def _new_finding(
         detail_json=_dumps(detail),
         source=_clean_source(source),
         llm_provider=_clean_llm_provider(llm_provider),
-        created_by=created_by,
+        created_by=_normalize_creator_id(created_by),
     )
 
 

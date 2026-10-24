@@ -1,0 +1,32 @@
+spawned pid=49252 port=19003
+baseline audit_events in copy=0
+POST /auth/login                                   http=200   new_chain_rows=['login']
+POST /projects/ (create project)                   http=200   new_chain_rows=[]
+POST /findings/{id}/review (creator-less row)      http=200   new_chain_rows=['finding_reviewed']
+POST /reports/ (generate formal report)            http=200   new_chain_rows=[]
+POST /reports/{id}/finalize (定稿)                   http=200   new_chain_rows=[]
+POST /reports/{id}/archive                         http=200   new_chain_rows=[]
+GET  /reports/{id}/download (export)               http=200   new_chain_rows=[]
+DELETE /reports/{id}                               http=200   new_chain_rows=[]
+POST /projects/{id}/evidences                      http=200   new_chain_rows=[]
+PUT  /projects/evidences/{id} (content edit)       http=200   new_chain_rows=[]
+DELETE /projects/evidences/{id}                    http=200   new_chain_rows=[]
+POST /bid-review/collusion/detect (detection)      http=200   new_chain_rows=[]
+POST /bid-review/collusion/records                 http=200   new_chain_rows=[]
+DELETE /bid-review/collusion/records/{ref} (HARD delete) http=200   new_chain_rows=[]
+PUT  /system/settings/{key}                        http=200   new_chain_rows=[]
+DELETE /system/settings/{key}                      http=200   new_chain_rows=[]
+POST /auth/register                                http=422   new_chain_rows=[]
+   register body: {"code": 422, "message": "请求参数验证失败", "data": [{"field": "body.email", "message": "value is not a valid email address: The part after the @-sign is a special-use or reserved name that cannot be used with email.", "type": "value_error"}], "request_id": "266a4cf1
+POST /admin/api-keys (log_action buffered path)    http=200   new_chain_rows=['create']
+POST /audit-events/verify (chain self-check)       http=200   new_chain_rows=[]
+   verify body: {"code": 0, "message": "success", "data": {"ok": true, "broken_at": null, "total": 3, "empty": false, "reason": null}, "meta": {"checked_by": "admin", "scope": "full_table"}}
+PUT  /projects/{id} (update project)               http=200   new_chain_rows=[]
+DELETE /projects/{id} (cascade delete)             http=200   new_chain_rows=[]
+POST /auth/logout (last)                           http=200   new_chain_rows=[]
+
+SUMMARY privileged ops=22 ops_that_left_chain_row=3 chain_rows_this_run=3
+actions whole table: [["create", 1], ["finding_reviewed", 1], ["login", 1]]
+NO chain row for: ["POST /projects/ (create project)", "POST /reports/ (generate formal report)", "POST /reports/{id}/finalize (定稿)", "POST /reports/{id}/archive", "GET  /reports/{id}/download (export)", "DELETE /reports/{id}", "POST /projects/{id}/evidences", "PUT  /projects/evidences/{id} (content edit)", "DELETE /projects/evidences/{id}", "POST /bid-review/collusion/detect (detection)", "POST /bid-review/collusion/records", "DELETE /bid-review/collusion/records/{ref} (HARD delete)", "PUT  /system/settings/{key}", "DELETE /system/settings/{key}", "POST /auth/register", "POST /audit-events/verify (chain self-check)", "PUT  /projects/{id} (update project)", "DELETE /projects/{id} (cascade delete)", "POST /auth/logout (last)"]
+HTTP non-2xx (op not really performed): ["POST /auth/register -> 422"]
+post-shutdown actions: [["create", 1], ["finding_reviewed", 1], ["login", 1]]

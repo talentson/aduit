@@ -50,6 +50,7 @@ from app.core.errors import bad_request, conflict, forbidden, not_found
 from app.core.logging import get_logger
 from app.core.permissions import Action, Resource, require_action
 from app.infrastructure.audit_models import AuditFinding
+from app.services.chain_audit import record_standalone_event
 from app.services.finding_service import (
     ENVELOPE_KINDS,
     finding_detail,
@@ -278,6 +279,26 @@ async def review_finding(
         logger.warning(
             "复核被拒：产出者批准自己产出的结论 finding_id=%s project_id=%s actor=%s role=%s",
             row.id, row.project_id, actor, user.get("role"),
+        )
+        # 被拒绝的尝试也必须能被记住（D5 V2）：审计里"有人试过用它自己的权限批准自己的结论"
+        # 比"这次没批成"更值得留痕。这一趟马上要以 403 收尾、请求事务会回滚，
+        # 所以走 `record_standalone_event()` 那扇独立短事务的门（与 login_failed 同口径）。
+        await record_standalone_event(
+            action="finding_review_denied",
+            status_code=403,
+            reason="self_approval_denied",
+            user_id=actor,
+            username=user.get("username"),
+            resource=f"finding:{row.id}",
+            path=request.url.path,
+            method="POST",
+            payload={
+                "finding_id": row.id,
+                "project_id": row.project_id,
+                "severity": row.severity,
+                "created_by": creator,
+                "actor": {"id": actor, "username": user.get("username"), "role": user.get("role")},
+            },
         )
         raise forbidden(
             f"不能批准自己产出的结论：这条结论的产出者 created_by={creator} 就是当前登录用户，"
