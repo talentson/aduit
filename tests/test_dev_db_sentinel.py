@@ -19,10 +19,14 @@ from pathlib import Path
 
 import pytest
 from conftest import (
+    _CREATION_TRIPWIRE,
     _DEV_DB_PATH_ENV,
+    _creation_tripwire_check,
     _dev_db_fingerprint,
     _dev_db_path,
     _fingerprint_diff,
+    arm_creation_tripwire,
+    pytest_runtest_teardown,
 )
 
 
@@ -78,3 +82,98 @@ def test_default_watch_target_is_the_repo_dev_db(monkeypatch, tmp_path: Path) ->
     knob = tmp_path / "copy-of-dev-db.sqlite"
     monkeypatch.setenv(_DEV_DB_PATH_ENV, str(knob))
     assert _dev_db_path() == knob
+
+
+# ─── 造库陷阱（N71 的另一半：会话末守卫报警，但说不出"是谁"）──────────────────
+#
+# 这些用例**不去改模块级的 `_CREATION_TRIPWIRE`**（判据收 state 显式参数就是这个原因）：
+# conftest 自己的 `pytest_runtest_teardown` 会在每条用例结束后跑一次，而它在 fixture
+# finalizer **之前**执行 —— 用例若把全局留在"武装 + 文件已存在"，陷阱就会抓到写出这条
+# 用例的人，并把真正的造库者顶掉。只有在**必须验证接线**的两条里才碰全局，
+# 且在函数体内 try/finally 还原（test body 一定早于 teardown 结束，与钩子顺序无关）。
+
+
+def test_disarmed_tripwire_never_fires(tmp_path: Path) -> None:
+    """没武装 ⇒ 文件在不在都不开口。这条钉住"本地开发机上一律静默"那一侧：
+    仓库里有 `data/audit.db` 是正常状态，陷阱只在开局缺失时才有资格响。"""
+    path = tmp_path / "audit.db"
+    path.write_bytes(b"x")
+    state = {"armed": False, "path": str(path), "culprit": None}
+    assert _creation_tripwire_check(state, "tests/anything.py::test_x", str(path)) is None
+
+
+def test_armed_but_absent_is_quiet(tmp_path: Path) -> None:
+    path = tmp_path / "audit.db"
+    state = {"armed": True, "path": str(path), "culprit": None}
+    assert _creation_tripwire_check(state, "tests/anything.py::test_x", str(path)) is None
+
+
+def test_appearing_file_names_the_test_that_made_it(tmp_path: Path) -> None:
+    """陷阱的全部价值在于喊出**那条用例**：消息里必须同时有 nodeid 和路径。"""
+    path = tmp_path / "audit.db"
+    nodeid = "tests/test_e2e_core.py::test_login"
+    path.write_bytes(b"created by the suite")
+    message = _creation_tripwire_check(
+        {"armed": True, "path": str(path), "culprit": None}, nodeid, str(path)
+    )
+    assert message is not None
+    assert nodeid in message and str(path) in message
+    assert "isolated_settings" in message  # 修法直接写在报错里，别让人去关陷阱
+
+
+def test_fires_once_then_stays_shut(tmp_path: Path) -> None:
+    """已经抓过人就不该每条用例再喊一次 —— 否则一条污染能造出 1800 条假失败。"""
+    path = tmp_path / "audit.db"
+    path.write_bytes(b"x")
+    state = {"armed": True, "path": str(path), "culprit": None}
+    assert _creation_tripwire_check(state, "tests/a.py::t1", str(path)) is not None
+    state["culprit"] = "tests/a.py::t1"
+    assert _creation_tripwire_check(state, "tests/b.py::t2", str(path)) is None
+
+
+def test_armed_without_path_is_quiet() -> None:
+    state = {"armed": True, "path": "", "culprit": None}
+    assert _creation_tripwire_check(state, "tests/a.py::t1", "") is None
+
+
+def test_arm_points_at_the_path_it_was_given(tmp_path: Path) -> None:
+    """`arm_creation_tripwire` 的接线：会话哨兵把**真实**路径交给它，别悄悄盯着别处。
+    这里指向一个不存在的临时文件，且在整个函数体内还原 ⇒ 不会被本会话的钩子读到。"""
+    saved = dict(_CREATION_TRIPWIRE)
+    try:
+        arm_creation_tripwire(tmp_path / "audit.db")
+        assert _CREATION_TRIPWIRE["armed"] is True
+        assert _CREATION_TRIPWIRE["path"] == str(tmp_path / "audit.db")
+    finally:
+        _CREATION_TRIPWIRE.clear()
+        _CREATION_TRIPWIRE.update(saved)
+
+
+def test_teardown_hook_raises_and_records_the_culprit(tmp_path: Path) -> None:
+    """接线本身也要钉住：只测纯函数会漏掉"算出来了但没喊/没记账"这一族。"""
+    path = tmp_path / "audit.db"
+    path.write_bytes(b"x")
+    saved = dict(_CREATION_TRIPWIRE)
+
+    class _Item:
+        nodeid = "tests/test_e2e_core.py::test_login"
+
+    try:
+        arm_creation_tripwire(path)
+        with pytest.raises(RuntimeError) as exc:
+            pytest_runtest_teardown(_Item())  # type: ignore[arg-type]
+        assert _Item.nodeid in str(exc.value)
+        assert _CREATION_TRIPWIRE["culprit"] == _Item.nodeid
+    finally:
+        _CREATION_TRIPWIRE.clear()
+        _CREATION_TRIPWIRE.update(saved)
+
+
+def test_teardown_hook_is_silent_on_a_normal_machine() -> None:
+    """本机（开局就有开发库）必须一条都不喊：哨兵没武装 ⇒ 钩子恒返回 None。"""
+
+    class _Item:
+        nodeid = "tests/test_dev_db_sentinel.py::test_x"
+
+    assert _CREATION_TRIPWIRE["armed"] is False, "前面的用例漏了还原全局，这条红才有意义"
+    assert pytest_runtest_teardown(_Item()) is None  # type: ignore[arg-type]

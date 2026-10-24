@@ -1,0 +1,24 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.15, pytest-8.4.2, pluggy-1.7.0 -- D:\工作\audit\.venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: D:\工作\audit
+configfile: pyproject.toml
+plugins: anyio-4.15.1, platformdirs-4.13.3, asyncio-0.26.0, cov-4.1.0, timeout-2.4.0, xdist-3.8.0
+asyncio: mode=Mode.AUTO, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 12 items
+
+tests/test_dev_db_sentinel.py::test_absent_and_empty_wal_fingerprint_identically PASSED [  8%]
+tests/test_dev_db_sentinel.py::test_a_real_write_shows_up_in_the_diff PASSED [ 16%]
+tests/test_dev_db_sentinel.py::test_identical_session_gives_empty_diff PASSED [ 25%]
+tests/test_dev_db_sentinel.py::test_default_watch_target_is_the_repo_dev_db PASSED [ 33%]
+tests/test_dev_db_sentinel.py::test_disarmed_tripwire_never_fires PASSED [ 41%]
+tests/test_dev_db_sentinel.py::test_armed_but_absent_is_quiet PASSED     [ 50%]
+tests/test_dev_db_sentinel.py::test_appearing_file_names_the_test_that_made_it PASSED [ 58%]
+tests/test_dev_db_sentinel.py::test_fires_once_then_stays_shut PASSED    [ 66%]
+tests/test_dev_db_sentinel.py::test_armed_without_path_is_quiet PASSED   [ 75%]
+tests/test_dev_db_sentinel.py::test_arm_points_at_the_path_it_was_given PASSED [ 83%]
+tests/test_dev_db_sentinel.py::test_teardown_hook_raises_and_records_the_culprit PASSED [ 91%]
+tests/test_dev_db_sentinel.py::test_teardown_hook_is_silent_on_a_normal_machine PASSED [100%]
+
+[N71 哨兵] CLEAN：D:\工作\audit\data\audit.db 会话首尾指纹一致（md5=e3bc3f69e50025fdcd4ce927bd4cdc18）
+============================= 12 passed in 0.63s ==============================

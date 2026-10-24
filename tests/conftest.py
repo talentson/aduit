@@ -119,9 +119,17 @@ def guard_dev_database():
         _DEV_DB_STATE.update(
             status="skipped",
             path=str(path),
-            reason=f"{path} 不存在（CI 或空检出上没有开发库），本会话无事可盯",
+            reason=(
+                f"{path} 不存在（CI 或空检出上没有开发库）—— 本会话无事可盯，"
+                "但已武装造库陷阱：谁把它建出来谁当场红"
+            ),
         )
-        yield
+        arm_creation_tripwire(path)
+        try:
+            yield
+        finally:
+            if _CREATION_TRIPWIRE.get("culprit"):
+                _DEV_DB_STATE["tripwire"] = _CREATION_TRIPWIRE["culprit"]
         return
 
     before = _dev_db_fingerprint(path)
@@ -165,6 +173,53 @@ def guard_dev_database():
     )
 
 
+# ─── N71 缺口的另一半：会话末的守卫能报警，但说不出"是谁" ───────────────────
+# 2026-10-25 在一棵干净 worktree 里实测：`data/audit.db` 开局不存在，跑完整趟却在了
+# （`audit.db.exists: False → True`、size 0 → 348160）。整轮守卫如实报了漂移，
+# 却只能给出"机制大概是 N71 那一族"的猜测，指不出用例 —— 而它顺带把两条本应红的
+# HUSH 用例喂绿了（有了库就能拷）。所以这里加一条**便宜到可以每条用例都问一次**的陷阱：
+# 只在"开局不存在"时武装，一旦发现文件出现就当场把那条用例的名字喊出来。
+_CREATION_TRIPWIRE: dict[str, Any] = {"armed": False, "path": "", "culprit": None}
+
+
+def arm_creation_tripwire(path: Path) -> None:
+    """开局发现那个开发库**不存在**时调用：从此刻起，谁把它造出来谁就地红。"""
+    _CREATION_TRIPWIRE.update(armed=True, path=str(path), culprit=None)
+
+
+def _creation_tripwire_check(state: dict[str, Any], test_id: str, path_str: str) -> str | None:
+    """纯决策函数（所以可被单测钉住）：陷阱没武装 / 已经抓过人 / 文件还不存在 ⇒ None。
+
+    状态显式传进来，而不是让用例去改 `_CREATION_TRIPWIRE` —— 常驻用例若在 teardown 之前
+    把全局留在"武装且文件已存在"，本钩子就会**自己**抓到自己的用例，把真正的造库者挤掉。
+    """
+    if not state.get("armed") or state.get("culprit"):
+        return None
+    if not path_str or not Path(path_str).exists():
+        return None
+    return (
+        f"N71 造库陷阱：{path_str} 在本会话开始时**不存在**，却在用例 `{test_id}` 之后出现了。"
+        "\n  含义：这条用例把真实路径当成了靶（机制就是 N71 记的那一条 —— "
+        "`isolated_settings` 不是 autouse，没请求它的用例拿到的都是 `.env`/默认的 "
+        "`./data/audit.db`，dev/test 下 `Database.init()` 的 `create_all(checkfirst=True)` "
+        "会把库直接建出来）。"
+        "\n  为什么不在会话末说：会话末只能报警，指不出是谁；而在干净检出里，它还会**掩盖**"
+        "另外几条依赖真库形状的用例（库被造出来后它们就'有库可拷'了）。"
+        "\n  修法：给这条用例加 `isolated_settings`（或让它显式用一次性副本），"
+        "不要关掉本陷阱。"
+    )
+
+
+def pytest_runtest_teardown(item: pytest.Item) -> None:
+    """每条用例结束后问一次（只 `exists()`，一条 stat 的代价）。"""
+    message = _creation_tripwire_check(
+        _CREATION_TRIPWIRE, item.nodeid, str(_CREATION_TRIPWIRE.get("path") or "")
+    )
+    if message:
+        _CREATION_TRIPWIRE["culprit"] = item.nodeid
+        raise RuntimeError(message)
+
+
 def pytest_terminal_summary(terminalreporter) -> None:
     """把哨兵的状态打在摘要里 —— 跳过也必须可见，不许静默。"""
     status = _DEV_DB_STATE.get("status", "not-run")
@@ -173,6 +228,12 @@ def pytest_terminal_summary(terminalreporter) -> None:
         terminalreporter.write_line(
             f"[N71 哨兵] SKIPPED：{_DEV_DB_STATE.get('reason')}（不是绿，是没东西可盯）"
         )
+        if _CREATION_TRIPWIRE.get("culprit"):
+            terminalreporter.write_line(
+                f"[N71 造库陷阱] 抓到：{_CREATION_TRIPWIRE['culprit']} 把开发库建了出来"
+            )
+        elif _CREATION_TRIPWIRE.get("armed"):
+            terminalreporter.write_line("[N71 造库陷阱] 已武装，本趟未触发（干净检出没被写过）")
     elif status == "clean":
         terminalreporter.write_line(
             f"[N71 哨兵] CLEAN：{path} 会话首尾指纹一致（md5={_DEV_DB_STATE['before']['md5']}）"
