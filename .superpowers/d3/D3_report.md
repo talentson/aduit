@@ -148,9 +148,11 @@ C = **构造出来的真值** —— 我写一份 6000 行、`amount` 恒为 2.0
 1. **画像的 `sum` 仍未修**（本轮只把它变成读数，没改实现）：要么改成 SQL 全量聚合，
    要么把字段改名 `sample_sum` 并在响应里声明样本口径。二者都要动 `get_data_profile`，
    并连带处理"两个分母并排"这一件事。
-2. ~~跑三条高危计数路径的差分~~ → 改成两条（第三条不存在）。剩下要做的是把
-   `from-project` 的 `severity` 投影补上（新第 2 条），否则 `high_severity_count`
-   在主路径上恒为 0，门禁与文书的口径讨论都是空转。
+2. ~~跑三条高危计数路径的差分~~ → 改成两条（第三条不存在，复审量的）。**`from-project` 的 `severity` 投影已补**（同日 `fix(reports)` 一条）：
+   改前先跑新用例 ⇒ `3 failed`（原始输出 `.superpowers/evidence/d3_severity_red_before.txt`），
+   改后 ⇒ `3 passed`，报告簇 209 passed rc=0。剩下的同类账只有一处：`workpaper_service.py:229-237`
+   的投影同样不带 severity，但它的渲染器只读 findings 的 severity（实测该文件 `severity` 只出现在
+   `:68`/`:73`），所以今天不修 —— 若将来让底稿按证据级别印东西，这一处要一起补。
 2b. **已修（本轮）**：CSV 嗅探的候选集限制 —— `import_csv` 里
    `sniff(content[:4096], delimiters=",;\t|")` 且 `if dialect.delimiter in (",", ";", "\t", "|")` 才采纳（改后实测块在 `:372-389`）
    与 `tests/test_data_collector_csv.py`（4 条，其中**单列那条是判别性的**：把实现退回旧版

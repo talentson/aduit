@@ -1,0 +1,15 @@
+============================= test session starts =============================
+collected 3 items
+
+tests\test_report_severity_projection.py FFF                             [100%]
+
+================================== FAILURES ===================================
+D:\工作\audit\tests\test_report_severity_projection.py:73: AssertionError: 有 severity 却数成 0 —— 说明调用方的投影又把 severity 丢了
+D:\工作\audit\tests\test_report_severity_projection.py:101: AssertionError: 两条路径给出不同的高危数：手工 1 vs from-project 0（后者 issues_count=3）
+D:\工作\audit\tests\test_report_severity_projection.py:120: AssertionError: # D3 投影验证项目 审计报告
+[N71 哨兵] CLEAN：D:\工作\audit\data\audit.db 会话首尾指纹一致（md5=e3bc3f69e50025fdcd4ce927bd4cdc18）
+=========================== short test summary info ===========================
+FAILED tests/test_report_severity_projection.py::test_from_project_counts_the_high_evidence_it_was_given
+FAILED tests/test_report_severity_projection.py::test_from_project_and_manual_entry_agree_on_the_same_issue
+FAILED tests/test_report_severity_projection.py::test_document_body_and_the_count_cannot_disagree
+============================= 3 failed in 12.53s ==============================

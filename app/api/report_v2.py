@@ -417,6 +417,12 @@ async def generate_from_project(
             {
                 "id": str(e.id),
                 "issue": e.issue,
+                # severity 必须带上：FIX2-7 在服务侧立的是"有 severity 就必须用 severity"，
+                # 而这一支投影以前没有这个键 ⇒ 服务侧永远拿空值，退回
+                # `_severity_from_status`（它自己的 docstring 说"永远不可能推出 high"），
+                # 于是 from-project 这条主路径上 high_severity_count 结构恒为 0，
+                # 同一页正文却印着证据的真实级别。回归见 tests/test_report_severity_projection.py。
+                "severity": e.severity,
                 "amount": e.amount or 0,
                 "regulation_basis": e.regulation_basis or "",
                 "status": e.status,
