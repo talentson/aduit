@@ -370,9 +370,21 @@ class UniversalDataCollector:
         if delimiter == "\t" or path.suffix.lower() == ".tsv":
             delimiter = "\t"
         sniffer = csv.Sniffer()
+        # 候选集**必须限制**（先例就在本仓：`app/services/bank_flow_analyzer.py:170-183`
+        # 的 `detect_delimiter` 只允许 `candidates` 里的字符，还要 `if dialect.delimiter in candidates`）。
+        # 原来这里 `sniff(content[:4096])` 不带 delimiters，于是单列 CSV 会被它拿**数字当分隔符**
+        # ——2026-10-24 D3 复审实测：一份 amount 单列文件被嗅成 `'1'`/`'2'`，
+        # `0.1×6000` 整列存成 `0.0`、`2.0/10.1×6000` 整列存成 NULL，**且没有任何报错**。
+        # 对审计产品这是最坏的一类：数据在进入任何指标之前就被静默改写。
+        # 限制成 `,;\t|` 之后，嗅不到就抛 → 走下面 except → 沿用调用方传来的分隔符（默认 `,`），
+        # 也就是"宁可按显式参数读，也不猜一个把列撕碎的角色"。
+        # 仍然没解决的一点（记在 D3 报告里）：签名是 `delimiter: str = ","`，
+        # 所以"调用方显式要 `;`"与"没人传参数、默认 `,`"在这里不可区分，嗅出来的仍会盖掉显式值；
+        # 要真正尊重调用方，需要把默认值换成哨兵（`None`）并检查所有调用点 —— 那是另一笔账。
         try:
-            dialect = sniffer.sniff(content[:4096])
-            delimiter = dialect.delimiter
+            dialect = sniffer.sniff(content[:4096], delimiters=",;\t|")
+            if dialect.delimiter in (",", ";", "\t", "|"):
+                delimiter = dialect.delimiter
         except Exception:
             pass
         reader = csv.reader(io.StringIO(content), delimiter=delimiter)
