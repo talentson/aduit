@@ -6,6 +6,8 @@
 跑法：`.venv/Scripts/python.exe -X utf8 .superpowers/d2/lab_d2.py`
 原始反例输出：`.superpowers/evidence/d2_race_red_before.txt`（scratch 副本上，主库未动）。
 
+全量同口径套件（`tests/ -m "not slow"`）：**1784 passed / 9 skipped / 8 deselected / 0 failed / 0 error rc=0**（21:57），与上一趟的 1780 差正好是本轮 4 条新用例。
+
 ## 抓到什么（8/8 轮稳定复现，不是偶发）
 
 同一个项目里造一条未复核的高危结论，两个都有 `(DATA, APPROVE)` 权限的主体**同时**
@@ -55,10 +57,17 @@
 
 ## 本轮没做的（D2 还欠的部分）
 
-- **跨项目越权**：`review_finding` 只查 `require_action(DATA, APPROVE)` + 产出者比对，
-  **没有任何"这一行所属项目该 actor 能不能碰"的判断**。这是不是缺陷，取决于本仓有没有
-  项目级的成员模型 —— 本轮没查，也没量到任何按项目过滤的授权代码。
-  下一轮先从"这套系统里存在'某项目的复核人'这个概念吗"问起，再决定要不要报成缺陷。
+- **跨项目越权这件事已经量完，结论是"不是 D2 的缺陷，是 D5 的事实"**：
+  `data/audit.db` 实测 18 张表里**没有**任何成员/归属关系表（`class *Member*|*Membership*|`
+  `*ProjectUser*|*ProjectAccess*` 在 `app/` 里 0 命中），读路径也没有一处按 actor 过滤
+  （`created_by ==` / `project_id == actor` 在 `app/api/findings.py`、`app/api/audit.py` 里 0 命中）。
+  ⇒ 本系统的授权是**角色全局**的：任何持 `(DATA, APPROVE)` 的人可以复核**任何**项目的结论，
+  "某项目的复核人"这个概念不存在。把它报成"越权缺陷"是给一个不存在的模型挑错；
+  它真正的问题是**这套产品没有项目级访问控制**，多部门/多单位共用一套部署时就变成实质缺陷 ——
+  这属于 D5（领域与合规：等保要求访问控制粒度到主体-资源）的账，去那里登记。
+  同时它反过来给 D2 留了一个新问题（下面第 5 题，交给复审）：既然放行集合里包含
+  "`reviewed=True` 但 `reviewed_by IS NULL`"，那么**今天有没有一条正常写入路径能造出这种行**？
+  如果有，产出者就可以先自批、再把归因留空，绕过 403 —— 那才是真正的越权形状。
 - **重放与撤销**：`reviewed=False` 一律 400（不许把批准擦掉），改判/撤销没有端点（N51）；
   本轮没有新账。
 - **PG 侧竞态**：只在 SQLite 副本上量过。CAS 的正确性对 PG 更强（谓词在新值上重判），
