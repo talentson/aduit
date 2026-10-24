@@ -44,9 +44,11 @@
 1. 启动后端服务（参考 `start-all.ps1` 或 `start-all.sh`）
 2. 打开浏览器，访问：`http://localhost:8000`（API 文档：`http://localhost:8000/api/docs`）
 3. 访问前端：`http://localhost:5173`（Vite 开发服务器）
-4. 使用默认账号登录：
+4. 使用管理员账号登录：
    - **用户名**: `admin`
-   - **密码**: `admin123`（开发环境默认值，生产环境必须修改）
+   - **密码**: 本手册不贴值。设置了 `DEFAULT_ADMIN_PASSWORD` 就是那个值；没设置时，首次启动会
+     **随机生成**并写入 `data/.generated_admin_password`（`cat data/.generated_admin_password` 读到它）。
+     生产环境（`ENV=production`）必须显式设置，否则启动直接被拒。
 5. 登录成功后跳转到项目仪表盘
 
 ### 一分钟体验流程
@@ -70,7 +72,7 @@
 ```json
 {
   "username": "admin",
-  "password": "admin123"
+  "password": "<管理员口令：见 DEFAULT_ADMIN_PASSWORD 或 data/.generated_admin_password>"
 }
 ```
 
@@ -132,7 +134,7 @@
 {
   "username": "newuser",
   "email": "user@example.com",
-  "password": "StrongP@ssw0rd"
+  "password": "<换成你自己定的强口令：至少 12 位，含大小写字母、数字与符号>"
 }
 ```
 
@@ -559,7 +561,7 @@ A:
 
 ### Q4: 向量库初始化失败？
 
-A: 
+A:
 1. ChromaDB 不可用时系统自动降级到数据库关键词检索
 2. 检查 `data/chroma` 目录是否可写
 3. 详细错误查看启动日志
@@ -600,7 +602,15 @@ A:
 1. **生产环境必须修改默认密码**
 2. **生产环境必须显式设置 `SECRET_KEY`（≥ 32 字符）**
 3. **生产环境必须设置 `ENV=production`**
-4. **定期备份 `data/audit.db` 和 `data/.secret_key`**
+4. **定期备份数据库与链的密钥**：用 `python scripts/backup_db.py --src data/audit.db --dest <备份目录>`，
+   而不是手拷 `data/audit.db` —— 本库跑在 WAL 模式下，未回写的写在 `audit.db-wal` 里，
+   直接拷主文件会**静默少备数据**（D4 实测：服务在跑时备一份 40 行的库，恢复件里一行都没有，
+   而它照样打印"备份完成"）。备份脚本现在取一致快照并自己数行数，输出里必须看得见
+   「源行数(快照前)/备份件行数/源行数(快照后)」这一行对照。
+   另一件必须一起备走的是 **`data/.secret_key`**：防篡改链的 HMAC 用的是从它派生的子密钥，
+   密钥没跟着恢复，恢复件的链校验会报 `suspected_key_change` —— 那既可能是"密钥不对"，
+   也可能是"确实被人动过"，两者分不开就等于校验作废。密钥本身别复制进第三份地方，
+   但**必须**有独立的托管与恢复路径（口径见 `docs/OPERATIONS.md` §11）。
 5. **HTTPS 反向代理（Nginx）必须启用**
 6. **限制 CORS 来源（不要使用 `*`）**
 
@@ -694,6 +704,6 @@ A:
 
 ---
 
-**手册版本**: v2.0  
-**最后更新**: 2026-06-05  
+**手册版本**: v2.0
+**最后更新**: 2026-06-05
 **系统版本**: 7.0.0

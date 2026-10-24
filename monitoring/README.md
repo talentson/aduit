@@ -167,9 +167,9 @@ docker-compose up -d
 ### 访问 Grafana
 
 1. 打开浏览器访问: http://localhost:3000
-2. 使用默认账户登录:
+2. 使用管理员账户登录:
    - 用户名: `admin`
-   - 密码: `admin123`
+   - 口令: 由 `GRAFANA_ADMIN_PASSWORD` 环境变量给出（compose 里不再写死；本手册不贴值）
 3. 首次登录会要求修改密码
 4. 仪表板已自动加载，位于首页
 

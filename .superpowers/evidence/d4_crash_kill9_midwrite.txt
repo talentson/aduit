@@ -1,0 +1,33 @@
+[灌数据] PID=21924 端口=18600
+   健康检查 -> 成（3.6s）
+   admin 登录 -> HTTP 200 成
+   建项目 HTTP 200；灌证据 40/40
+   灌完停服后 reports=0  侧车=audit.db=8212480  audit.db-wal=ABSENT  audit.db-shm=ABSENT
+[被崩溃的实例] PID=12028 端口=18651
+   admin 登录 -> HTTP 200 成
+
+>> 同时发 12 个报告生成写，0.25 秒后撕进程
+   进程 rc=1；全程 0.26s
+   各请求读数 = {"0": 200, "1": null, "2": 200, "3": null, "4": null, "5": null, "6": null, "7": 200, "8": 200, "9": 200, "10": null, "11": 200}
+   拿到 HTTP 200 的请求数 = 6；从响应体里读到报告 id 的 = 6
+
+   崩溃后侧车 = audit.db=8212480  audit.db-wal=346112  audit.db-shm=32768
+   PRAGMA quick_check = ['ok']   journal_mode=wal  wal_checkpoint(PASSIVE)=(0, 0, 0)  integrity_check=ok
+   库里 reports 行数 = 7  按 status 分组 = [('draft', 7)]
+   content 为空的报告行（半行）= 0
+   孤儿 evidences（项目不存在）= 0
+   链上 2 行，action 分布 = {"login": 2}
+   audit_seq_counter.value=2  链尾 seq=2
+
+>> 关键对照：客户端被告知成功的报告，恢复出来的库里有没有
+   返回 200 且带 id、但库里查不到那一行的 = 0 条
+   库里 reports = 7，客户端拿到 200 = 6，差 = -1
+
+[重启] PID=44780 端口=18800
+   健康检查 -> 成（3.5s）
+   admin 登录 -> HTTP 200 成
+   verify -> 200 {"code": 0, "message": "success", "data": {"ok": true, "broken_at": null, "total": 3, "empty": false, "reason": null}, "meta": {"checked_by": "admin", "scope": "full_table"}}
+   重启后 reports 行数 = 7  侧车 = audit.db=8327168  audit.db-wal=28872  audit.db-shm=32768
+
+   [四轮崩溃重启后 / 同密钥] exit=0 {"database": "sqlite+aiosqlite:///C%3A/Users/admin/_d4_br/crash4/audit.db", "ok": true, "broken_at": null, "total": 3, "empty": false, "reason": null}
+CRASH4_RC=0

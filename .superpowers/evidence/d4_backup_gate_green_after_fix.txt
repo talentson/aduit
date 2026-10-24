@@ -1,0 +1,52 @@
+========================================================================
+D4 门禁：对**正在提供服务**的实例做本仓给出的备份，恢复之后还剩多少
+========================================================================
+   备份做法 method = script   ← 仓库自带的备份脚本
+   repo   = C:\Users\admin\_scratch_d4_clone
+   python = C:\Users\admin\_scratch_d4_clone\.venv\Scripts\python.exe
+   源库   = C:\Users\admin\_d4_gate_verify\run_script_20261025-003230\db\audit.db
+   工作目录 = C:\Users\admin\_d4_gate_verify\run_script_20261025-003230
+   （admin 口令与 SECRET_KEY 均为本次现场生成的临时值，只经进程环境传递，不打印）
+   门禁自己启动的服务 PID = 25408  端口 = 18000
+   健康检查 /api/_health_ping -> 成（3.6s）
+   admin 登录 -> HTTP 200 成
+   POST /api/v1/projects/ -> HTTP 200；POST evidences -> 成功 8/8
+   备份前源库（含 WAL 的权威读数）行数 = {"users": 2, "projects": 1, "evidences": 8, "audit_events": 1, "audit_seq_counter": 1}
+   源库侧车 = audit.db=8187904  audit.db-wal=8779752  audit.db-shm=32768
+
+>> 第 1 步：对**仍在服务**的实例执行备份（全程不关应用、不调 checkpoint）
+   命令: utf8 scripts/backup_db.py --src C:\Users\admin\_d4_gate_verify\run_script_20261025-003230\db\audit.db --dest C:\Users\admin\_d4_gate_verify\run_script_20261025-003230\backup --no-compress
+   rc=0 stdout='✅ 备份完成: C:\\Users\\admin\\_d4_gate_verify\\run_script_20261025-003230\\backup\\audit_20261025_003237.db (8000.0 KB) | 覆盖 16 张表 | 源行数(快照前)=3537 备份件行数=3537 源行数(快照后)=3537\n   逐表对照(源→备份件): audit_events 1→1, audit_findings 0→0, audit_seq_counter 1→1, bid_review_artifacts 0→0, evidences 8→8, knowledge_items 3524→3524, nps_surveys 0→0, outbox_messages 0→0, projects 1→1, report_templates 0→0, reports 0→0, system_settings 0→0, users 2→2, work_paper_evidence_links 0→0, work_papers 0→0, workflow_instances 0→0' stderr=''
+   产出 = ['audit_20261025_003237.db']
+   备份件 = audit_20261025_003237.db 大小=8192000  源主库大小=8187904  源 WAL 大小=8779752
+
+>> 第 2 步：恢复到一个**空目录**（仓库没有针对 SQLite 的恢复程序，这里只能做文件级还原）
+   恢复目录 = C:\Users\admin\_d4_gate_verify\run_script_20261025-003230\restored_script
+   (1) 源（此刻）= {"users": 2, "projects": 1, "evidences": 8, "audit_events": 1, "audit_seq_counter": 1}
+       恢复件   = {"users": 2, "projects": 1, "evidences": 8, "audit_events": 1, "audit_seq_counter": 1}
+       逐表丢失 = {}  -> 行数相等=True
+       sha256 备份件=078e92c8ce138c51 源主库=8eb469f4615df33b 相同=False
+
+>> 第 3 步：仓库里真正的校验器对**没被任何应用碰过**的那份恢复件的判决
+   恢复目录（判据 3 专用，保持原样）= C:\Users\admin\_d4_gate_verify\run_script_20261025-003230\restored_verify
+   [恢复件 / 密钥随装就位] verify_audit_chain.py exit=0 {"database": "sqlite+aiosqlite:///C%3A/Users/admin/_d4_gate_verify/run_script_20261025-003230/restored_verify/audit.db", "ok": true, "broken_at": null, "total": 1, "empty": false, "reason": null}
+   (3) 校验器 exit=0 判决 ok=True total=1 empty=False reason=None
+       （口径：0=链完整且有留痕；1=断链；2=验不了；3=空表，没有轨迹可验 —— 判据只认 0）
+       附带信息：同一份恢复件换一把密钥会判成什么（链的可验性同时依赖密钥，而仓库给出的备份程序只备那个 .db 文件）
+   [恢复件 / 换一把密钥] verify_audit_chain.py exit=1 {"database": "sqlite+aiosqlite:///C%3A/Users/admin/_d4_gate_verify/run_script_20261025-003230/restored_verify/audit.db", "ok": false, "broken_at": 1, "total": 1, "empty": false, "reason": "suspected_key_change"}
+
+>> 第 4 步：应用能不能跑在恢复件上（另取一份恢复件，避免上一步之后又被写脏）
+   恢复目录（判据 2 专用）= C:\Users\admin\_d4_gate_verify\run_script_20261025-003230\restored_boot
+   恢复件实例 PID = 23800 端口 = 18001
+   (2) 健康检查 -> 成（3.6s）
+   admin 登录 -> HTTP 200 成
+       在恢复件上登录成功；HTTP POST /api/v1/audit-events/verify -> 200 {"code": 0, "message": "success", "data": {"ok": true, "broken_at": null, "total": 2, "empty": false, "reason": null}, "meta": {"checked_by": "admin", "scope": "full_table"}}
+       在恢复件上继续写项目 -> HTTP 200
+   已终止自己启动的源实例 PID 25408；恢复件实例 PID 23800 已终止
+
+========================================================================
+判据汇总
+   (1) 行数逐表相等        : 过  丢了 {}
+   (2) 应用能在恢复件上启动: 过
+   (3) 链校验器 exit 0     : 过  (exit=0, total=1)
+   判据 = GREEN   退出码 = 0

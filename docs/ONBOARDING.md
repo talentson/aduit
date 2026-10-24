@@ -13,7 +13,8 @@ start.bat
 ```bash
 git clone <repo>
 cd audit
-./start.sh
+./start-all.sh          # 本仓的脚本名是 start-all.sh（没有 start.sh）；
+                        # 常用开关：--no-browser / --skip-deps / --port <port>
 ```
 
 启动后:
@@ -23,13 +24,14 @@ cd audit
 
 ## 默认账号
 
-| 角色 | 用户名 | 密码 |
+| 角色 | 用户名 | 口令从哪来（本手册不贴值） |
 |------|--------|------|
-| 管理员 | admin | Admin@123 |
-| 审计员 | auditor | Audit@123 |
-| 观察者 | viewer | Viewer@123 |
+| 管理员 | `admin` | 设了 `DEFAULT_ADMIN_PASSWORD` 就用它；没设时首次启动**随机生成**并写入 `data/.generated_admin_password`，`cat` 一下就有 |
+| 审计员（演示账号） | `auditor` | **只在 `env` 为 development/test 或 `debug=True` 时创建**（条件在 `app/scripts/bootstrap.py:98`）—— 开着 debug 的生产部署也会拿到它。它的口令今天是 `app/scripts/bootstrap.py` 里的一处源码字面量，不是可用的生产凭据 —— D4 已把"改成随机生成 + 单独落文件"登记为待办（改动会波及 7 处拿这个常量当准绳的测试） |
+| 观察者 | —— | **本产品今天不创建这个账号**。本表从前在这里写过它的用户名与口令，全新安装之后那个登录必然 401（D4 实测读数）；要一个只读角色请自己建用户，并按 `app/core/permissions.py` 的矩阵授权 |
 
-> **首次登录后请立即修改密码!**
+> **首次登录后请立即修改密码！** 文档里出现的那个"默认口令"从来不是可以拿去生产的东西：
+> 一个写在入库文件里的口令，等于给所有照这份文档部署的系统发了同一把钥匙。
 
 ## 核心概念
 

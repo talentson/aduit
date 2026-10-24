@@ -1,0 +1,56 @@
+======================================================================
+步骤 3：备份 -> 恢复到另一个空目录 -> 证三件事
+======================================================================
+源库 = C:\Users\admin\_d4_br\live\audit.db   端口 = 18100   （口令/密钥为本次现场生成的临时值，不打印）
+我启动的服务 PID = 12948
+首次启动健康检查 -> 成（3.6s）
+   admin 登录 -> HTTP 200 成
+   POST /api/v1/projects/ -> HTTP 200
+   POST evidences -> 成功 4/4
+备份前源库行数 = {"users": 2, "projects": 1, "evidences": 4, "audit_events": 1, "audit_seq_counter": 1}
+源库侧车 = audit.db=8187904  audit.db-wal=8779752  audit.db-shm=32768
+源库 journal_mode=wal  wal_checkpoint(PASSIVE)=(0, 44, 44)
+
+## A. 服务仍在运行时执行备份（USER_MANUAL §11.1「定期备份 data/audit.db」的字面做法）
+   scripts/backup_db.py rc=0 stdout='✅ 备份完成: C:\\Users\\admin\\_d4_br\\backups_live\\audit_20261024_233828.db (8000.0 KB)' stderr=''
+   产出 = ['audit_20261024_233828.db']
+   备份件 = audit_20261024_233828.db 大小=8192000  源主库大小=8192000
+   恢复（复制到空目录）audit_20261024_233828.db -> C:\Users\admin\_d4_br\restored_live\audit.db
+   (a) 源={"users": 2, "projects": 1, "evidences": 4, "audit_events": 1, "audit_seq_counter": 1}
+       恢复={"users": 2, "projects": 1, "evidences": 4, "audit_events": 1, "audit_seq_counter": 1}  行数一致=True
+       sha256 备份件=cc3c6e8d86c93ebe  源主库=cc3c6e8d86c93ebe  相同=True
+       恢复件 quick_check=['ok']
+   (b) 应用在恢复件上起来：PID=23500 端口=18200
+       健康检查 -> 成（3.6s）
+   admin 登录 -> HTTP 200 成
+       HTTP POST /api/v1/audit-events/verify -> 200 {"code": 0, "message": "success", "data": {"ok": true, "broken_at": null, "total": 2, "empty": false, "reason": null}, "meta": {"checked_by": "admin", "scope": "full_table"}}
+   (c) 校验器判决（密钥与写入侧同一把 = 运维连 .secret_key 一起备了）
+   [A 恢复件 / 同密钥] exit=0 {"database": "sqlite+aiosqlite:///C%3A/Users/admin/_d4_br/restored_live/audit.db", "ok": true, "broken_at": null, "total": 2, "empty": false, "reason": null}
+       再跑一次，换一把密钥（= 只按 DEPLOYMENT「备份与恢复」那两条命令做的运维）
+   [A 恢复件 / 密钥没备份] exit=1 {"database": "sqlite+aiosqlite:///C%3A/Users/admin/_d4_br/restored_live/audit.db", "ok": false, "broken_at": 1, "total": 2, "empty": false, "reason": "suspected_key_change"}
+
+## B. 对照：先把服务停干净（WAL 回写主库）再执行同一条备份
+   停服后侧车 = audit.db=8192000  audit.db-wal=8779752  audit.db-shm=32768   journal_mode=wal  wal_checkpoint(PASSIVE)=(0, 44, 44)
+   停服后源库行数 = {"users": 2, "projects": 1, "evidences": 4, "audit_events": 1, "audit_seq_counter": 1}
+   scripts/backup_db.py rc=0 stdout='✅ 备份完成: C:\\Users\\admin\\_d4_br\\backups_clean\\audit_20261024_233838.db (8000.0 KB)' stderr=''
+   产出 = ['audit_20261024_233838.db']
+   恢复（复制到空目录）audit_20261024_233838.db -> C:\Users\admin\_d4_br\restored_clean\audit.db
+   (a) 源={"users": 2, "projects": 1, "evidences": 4, "audit_events": 1, "audit_seq_counter": 1}  恢复={"users": 2, "projects": 1, "evidences": 4, "audit_events": 1, "audit_seq_counter": 1}  行数一致=True
+       sha256 备份件=cc3c6e8d86c93ebe 源主库=cc3c6e8d86c93ebe 相同=True
+   (c) 校验器判决
+   [B 恢复件 / 同密钥] exit=0 {"database": "sqlite+aiosqlite:///C%3A/Users/admin/_d4_br/restored_clean/audit.db", "ok": true, "broken_at": null, "total": 1, "empty": false, "reason": null}
+   (b) 应用在 B 恢复件上起来 -> 成（3.6s）  PID=50128
+   admin 登录 -> HTTP 200 成
+       在恢复件上继续写项目 -> HTTP 200
+       续写之后 verify -> 200 {"code": 0, "message": "success", "data": {"ok": true, "broken_at": null, "total": 2, "empty": false, "reason": null}, "meta": {"checked_by": "admin", "scope": "full_table"}}
+
+## C. gzip 形状（backup_db.py 的默认，不带 --no-compress）
+   scripts/backup_db.py rc=0 stdout='✅ 备份完成: C:\\Users\\admin\\_d4_br\\backups_gz\\audit_20261024_233844.db.gz (1878.8 KB)' stderr=''
+   产出 = ['audit_20261024_233844.db.gz']
+   恢复（gunzip 到空目录）audit_20261024_233844.db.gz -> C:\Users\admin\_d4_br\restored_gz\audit.db
+   恢复件行数 = {"users": 2, "projects": 1, "evidences": 4, "audit_events": 1, "audit_seq_counter": 1} 与源一致=True
+   [C 恢复件 / 同密钥] exit=0 {"database": "sqlite+aiosqlite:///C%3A/Users/admin/_d4_br/restored_gz/audit.db", "ok": true, "broken_at": null, "total": 1, "empty": false, "reason": null}
+
+## D. 恢复件上 admin 口令与 .secret_key 的独立性
+   源库的 data/.secret_key 是否被备份：脚本只备 --src 指定的那个文件，备份目录内容 = ['audit_20261024_233838.db']
+BR_RC=0

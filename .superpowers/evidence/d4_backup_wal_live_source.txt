@@ -1,0 +1,32 @@
+======================================================================
+步骤 3 补测：WAL 里未回写的写，被 backup_db.py 备走了没有
+======================================================================
+源库 = C:\Users\admin\_d4_br\live2\audit.db  端口 = 18800
+我启动的 PID = 44480
+健康检查 -> 成（3.6s）
+   admin 登录 -> HTTP 200 成
+   POST /api/v1/projects/ -> HTTP 200
+   POST evidences -> 成功 4/4
+
+>> 此刻（服务还开着，不做任何 checkpoint）
+   侧车 = audit.db=8192000  audit.db-wal=8783872  audit.db-shm=32768
+   WAL 头 = {"wal_bytes": 8783872, "page_size": 4096, "frames_in_hdr": 1, "frames_on_disk": 2132, "checkpointed_seq": 334906408, "magic_ok": true}
+   经 WAL 连接读到的权威行数 = {"users": 2, "projects": 1, "evidences": 4, "audit_events": 1, "audit_seq_counter": 1}
+
+>> 跑 scripts/backup_db.py：rc=0 ✅ 备份完成: C:\Users\admin\_d4_br\backups_wal\audit_20261025_000510.db (8000.0 KB)
+   恢复件行数 = {"users": 2, "projects": 0, "evidences": 0, "audit_events": 0, "audit_seq_counter": 0}
+   源（含 WAL）行数 = {"users": 2, "projects": 1, "evidences": 4, "audit_events": 1, "audit_seq_counter": 1}
+   丢了多少 = {"projects": 1, "evidences": 4, "audit_events": 1, "audit_seq_counter": 1}  <<< 备份少备了
+   恢复件里还能不能找到崩溃窗口那批证据：0 条 evidences
+   恢复件 quick_check = ['ok']
+
+>> 把服务停干净（这时 WAL 才回写主库）再量一次同一条备份 vs 主库
+   停服后侧车 = audit.db=8192000  audit.db-wal=8783872  audit.db-shm=32768
+   停服后源库行数 = {"users": 2, "projects": 1, "evidences": 4, "audit_events": 1, "audit_seq_counter": 1}
+   停服后再备份的行数 = {"users": 2, "projects": 1, "evidences": 4, "audit_events": 1, "audit_seq_counter": 1}
+   与停服后主库一致 = True
+
+>> 校验器对'少备了'那一份的判决
+   [少备的恢复件 / 同密钥] exit=3 {"database": "sqlite+aiosqlite:///C%3A/Users/admin/_d4_br/restored_wal/audit.db", "ok": true, "broken_at": null, "total": 0, "empty": true, "reason": null}
+   [停服后备份的恢复件 / 同密钥] exit=0 {"database": "sqlite+aiosqlite:///C%3A/Users/admin/_d4_br/backups_wal_after/audit_20261025_000512.db", "ok": true, "broken_at": null, "total": 1, "empty": false, "reason": null}
+rc=0

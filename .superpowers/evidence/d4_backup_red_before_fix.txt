@@ -1,0 +1,13 @@
+[放回 HEAD 那份旧实现] md5 2201559e6cc9 -> 0684d8ac3c07
+FF.                                                                      [100%]
+================================== FAILURES ===================================
+D:\工作\audit\tests\test_backup_db_snapshot.py:89: AssertionError: 备份件里只有 -1/40 行（-1 = 连表结构都不在备份件里）—— 系统运行时备份会静默丢掉还在 WAL 里的写，而它照样打印「✅ 备份完成」
+D:\工作\audit\tests\test_backup_db_snapshot.py:112: AssertionError: 备份的输出里没有行数对照，只有：'✅ 备份完成: C:\\Users\\admin\\AppData\\Local\\Temp\\pytest-of-admin\\pytest-1334\\test_backup_reports_what_it_ve0\\bk\\audit_20261025_001050.db (4.0 KB)\n'
+[N71 哨兵] CLEAN：D:\工作\audit\data\audit.db 会话首尾指纹一致（md5=e3bc3f69e50025fdcd4ce927bd4cdc18）
+=========================== short test summary info ===========================
+FAILED tests/test_backup_db_snapshot.py::test_backup_of_a_live_wal_database_is_a_complete_snapshot
+FAILED tests/test_backup_db_snapshot.py::test_backup_reports_what_it_verified
+2 failed, 1 passed in 0.56s
+
+rc = 1
+[还原] md5 一致 = True  (2201559e6cc9)

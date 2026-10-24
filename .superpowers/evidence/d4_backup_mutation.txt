@@ -1,0 +1,15 @@
+[MUTATE] md5 2201559e6cc9 -> 485986c05e45
+  test_backup_of_a_live_wal_database_is_a_complete_sna   rc=1  1 failed in 0.55s
+  test_backup_reports_what_it_verified                   rc=1  1 failed in 0.55s
+  test_backup_refuses_a_source_that_does_not_exist       rc=0  1 passed in 0.50s
+[RESTORE] md5 identical = True
+
+[CLI e2e] source = C:\Users\admin\_d4_br\live2\audit.db exists = True
+  flags=['--no-compress'] rc=0
+     ✅ 备份完成: C:\Users\admin\AppData\Local\Temp\tmpicvk3vdp\audit_20261025_001028.db (8004.0 KB) | 覆盖 16 张表 | 源行数(快照前)=3533 备份件行数=3533 源行数(快照后)=3533
+        逐表对照(源→备份件): audit_events 1→1, audit_findings 0→0, audit_seq_counter 1→1, bid_review_artifacts 0→0, evidences 4→4, knowledge_items 3524→3524, nps_surveys 0→0, outbox_messages 0→0, projects 1→1, report_templates 0→0, reports 0→0, system_settings 0→0, users 2→2, work_paper_evidence_links 0→0, work_papers 0→0, workflow_instances 0→0
+     produced = ['audit_20261025_001028.db']
+  flags=['(default gzip)'] rc=0
+     ✅ 备份完成: C:\Users\admin\AppData\Local\Temp\tmpicvk3vdp\audit_20261025_001028.db.gz (1881.5 KB) | 覆盖 16 张表 | 源行数(快照前)=3533 备份件行数=3533 源行数(快照后)=3533
+        逐表对照(源→备份件): audit_events 1→1, audit_findings 0→0, audit_seq_counter 1→1, bid_review_artifacts 0→0, evidences 4→4, knowledge_items 3524→3524, nps_surveys 0→0, outbox_messages 0→0, projects 1→1, report_templates 0→0, reports 0→0, system_settings 0→0, users 2→2, work_paper_evidence_links 0→0, work_papers 0→0, workflow_instances 0→0
+     produced = ['audit_20261025_001028.db', 'audit_20261025_001028.db.gz']

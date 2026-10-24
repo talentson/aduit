@@ -1,4 +1,6 @@
 @echo off
+chcp 65001 >nul
+REM 2026-10-25 D4: 中文控制台默认 cp936 会把本文件的 UTF-8 注释解成垃圾，垃圾字节里的 ) 会提前闭合 if 块并把剩下的文字当命令执行 => 先切 UTF-8
 REM ==============================================================================
 REM 审计工作平台 v4.0.0 - 完整服务启动脚本 (Windows)
 REM ==============================================================================
@@ -190,18 +192,18 @@ if not exist "%ENV_FILE%" (
         call :log_warning ".env 文件不存在，从模板创建..."
         copy "%ENV_EXAMPLE%" "%ENV_FILE%" >nul
         call :log_success ".env 文件已创建"
-        
+
         REM 生成安全密钥
         call :log_info "生成安全密钥..."
         for /f %%i in ('python -c "import secrets; print(secrets.token_urlsafe(32))"') do set SECRET_KEY=%%i
         for /f %%i in ('python -c "import base64, os; print(base64.b64encode(os.urandom(32)).decode())"') do set AES_KEY=%%i
         for /f %%i in ('python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"') do set FERNET_KEY=%%i
-        
+
         REM 更新.env文件
         powershell -Command "(Get-Content '%ENV_FILE%') -replace '^SECRET_KEY=.*', 'SECRET_KEY=%SECRET_KEY%' | Set-Content '%ENV_FILE%'"
         powershell -Command "(Get-Content '%ENV_FILE%') -replace '^AES_ENCRYPTION_KEY=.*', 'AES_ENCRYPTION_KEY=%AES_KEY%' | Set-Content '%ENV_FILE%'"
         powershell -Command "(Get-Content '%ENV_FILE%') -replace '^FERNET_KEY=.*', 'FERNET_KEY=%FERNET_KEY%' | Set-Content '%ENV_FILE%'"
-        
+
         call :log_success "安全密钥已生成"
     ) else (
         call :log_error ".env.example 文件不存在"
@@ -367,10 +369,10 @@ if %errorlevel% equ 0 (
     call :log_info "API地址: http://localhost:%PORT%/api/docs"
     call :log_info "前端地址: http://localhost:8080"
     call :log_info "健康检查: http://localhost:%PORT%/api/_health_ping"
-    
+
     REM 尝试打开浏览器
     start http://localhost:8080
-    
+
     exit /b 0
 ) else (
     call :log_error "服务启动失败，请检查日志: %LOG_DIR%\service.log"

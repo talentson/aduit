@@ -121,8 +121,12 @@ pytest tests/ --cov=app             # 覆盖率（pyproject 设 fail_under=80）
 | 未设置（开发/测试环境） | **随机生成**，写入 `data/.generated_admin_password`，同时打印警告日志 |
 | 未设置（`ENV=production`） | **拒绝启动**，必须显式设置 |
 
-⚠️ 因此不存在"某个写死在全仓的默认密码"这种全局固定凭据。若你的 `.env` 里把
+⚠️ 因此**管理员**不存在"某个写死在全仓的默认密码"这种全局固定凭据。若你的 `.env` 里把
 `DEFAULT_ADMIN_PASSWORD` 设成了某个具体值，那是你自己配置的；项目本身不再内置它。
+（这句只覆盖 `admin`。`app/scripts/bootstrap.py` 仍会在 **development/test** 里建一个演示
+`auditor` 账号，它的口令今天还是源码里的一处字面量 —— D4 已如实登记，见
+`.superpowers/d4/D4_report.md`；它只在 `env` 是 development/test **或 `debug=True`** 时才创建
+—— 也就是说"生产环境但开着 debug"这台机也会拿到这个演示账号，这条口径本身要记住。）
 （本 README 从前在这里贴过那个出厂值 —— 文档不该印凭据值，同一条口径见 `docs/DEPLOYMENT.md`
  的「默认登录」一节；需要那个形状的人读 `tests/conftest.py` 里 setdefault 的那一行即可。）
 

@@ -245,6 +245,11 @@ data/knowledge_graph.json
 data/state_snapshot.json
 data/sync_tasks.json
 data/backups/
+
+# 仓库根下的 backups/ 是历代"先拷一份库再动手"的落点（2026-10-23 起）。
+# 它没被 ignore 时，每次 git status 都驮着三个 184 MB / 22 MB 的 .db；更要命的是
+# `git add -A` 这类手式会把审计数据当源码提交进去。数据副本只走备份程序，不进版本库。
+backups/
 data/chroma.bak*/
 data/*.backup_*
 data/check_routes.py

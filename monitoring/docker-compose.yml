@@ -39,7 +39,8 @@ services:
     environment:
       # 默认管理员账户
       - GF_SECURITY_ADMIN_USER=admin
-      - GF_SECURITY_ADMIN_PASSWORD=admin123
+      # 口令由部署方在进程环境里给；写死在这里等于所有部署共用一把钥匙（D4 / 2026-10-25）
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?必须在环境里提供 Grafana 管理员口令}
       # 禁用匿名访问
       - GF_AUTH_ANONYMOUS_ENABLED=false
       # 启用仪表板 provisioning

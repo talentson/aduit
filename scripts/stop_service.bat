@@ -1,4 +1,6 @@
 @echo off
+chcp 65001 >nul
+REM 2026-10-25 D4: 中文控制台默认 cp936 会把本文件的 UTF-8 注释解成垃圾，垃圾字节里的 ) 会提前闭合 if 块并把剩下的文字当命令执行 => 先切 UTF-8
 REM ==============================================================================
 REM 审计工作平台 v4.0.0 - 停止服务脚本 (Windows)
 REM ==============================================================================
@@ -24,13 +26,13 @@ for /f %%i in ('type "%PID_FILE%"') do set PID=%%i
 tasklist /fi "PID eq %PID%" | findstr "python.exe" >nul
 if %errorlevel% equ 0 (
     echo [INFO] 正在停止服务 (PID: %PID%)...
-    
+
     REM 尝试优雅停止
     taskkill /PID %PID% /F >nul 2>&1
-    
+
     REM 等待进程结束
     timeout /t 2 >nul
-    
+
     tasklist /fi "PID eq %PID%" | findstr "python.exe" >nul
     if %errorlevel% neq 0 (
         echo [OK] 服务已停止
