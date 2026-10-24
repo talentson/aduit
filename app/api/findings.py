@@ -35,10 +35,12 @@ N 条 `detection` 结论"。信封是历史响应的还原载体，不是审计�
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, Body, Depends, Query, Request
 from pydantic import BaseModel, Field
+from sqlalchemy import or_, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, get_db_transaction
@@ -149,6 +151,32 @@ async def list_audit_findings(
     return api_success(data={"items": items, "total": len(items)}, meta=meta)
 
 
+async def _approve_cas(session: AsyncSession, finding_id: str, actor: str) -> int:
+    """把"这条结论还没被别人批过"实现成一次**原子**的比较-交换，返回被改动的行数。
+
+    存在理由（D2）：这个判断以前是一段"先读后写"的 Python —— 两个复核人并发提交时两边都
+    读到"没人批过"，于是各自拿到 200、`reviewed_by` 由竞态顺序决定，链上留下两条批准留痕
+    而状态只有一位归属。把它做成 UPDATE 的谓词之后，输的一方 `rowcount=0`，
+    在两个引擎上都成立（PG 的 READ COMMITTED 会在新值上重判谓词，SQLite 靠单写者）。
+
+    放行三种行：从没批过；批过但没有归因（老形状，补齐 provenance）；本人重复提交（幂等）。
+    路由与本函数的调用方共用这一份谓词 —— 测试如果另抄一遍，就变成"测试自证"而不是"产品被证"。
+    """
+    res = cast(CursorResult[Any], await session.execute(
+        update(AuditFinding)
+        .where(
+            AuditFinding.id == finding_id,
+            or_(
+                AuditFinding.reviewed.is_(False),
+                AuditFinding.reviewed_by.is_(None),
+                AuditFinding.reviewed_by == actor,
+            ),
+        )
+        .values(reviewed=True, reviewed_by=actor, reviewed_at=datetime.now(UTC)),
+    ))
+    return int(res.rowcount or 0)
+
+
 @router.post("/{finding_id}/review", summary="人工复核一条审计结论（Phase 1 Task 5 / FIX-1）")
 async def review_finding(
     request: Request,
@@ -179,6 +207,11 @@ async def review_finding(
       必须是一次显式的改判动作，而"改判/复核不通过"今天还没有端点（N51）。
       同一位复核人重复提交是幂等的（更新 `reviewed_at`，批注人不变），否则一个
       手抖就会把自己锁在项目外面。
+      **这条判断是原子的**（D2 修）：它落在 `UPDATE … WHERE (未批过 OR 无归因 OR 本人)` 的
+      谓词里、用 `rowcount` 定输赢，不是"先读一遍再写"。改前的形状下两个复核人并发提交
+      会各自拿到 200，状态记一位归属而链上留两条批准事件（8/8 轮复现，
+      `.superpowers/evidence/d2_race_red_before.txt`）；回归见
+      `tests/test_review_concurrency.py`。
     * `reviewed=True` 而 `reviewed_by IS NULL` 的行（迁移前/DBA 手工置位的老形状）
       允许被有权角色**补齐归因**：那不是覆盖别人的批准，而是把缺失的 provenance
       补上。
@@ -238,9 +271,28 @@ async def review_finding(
         )
 
     previously_reviewed = bool(row.reviewed)
-    row.reviewed = True
-    row.reviewed_by = actor
-    row.reviewed_at = datetime.now(UTC)
+    # 乐观并发控制：把"这一行还没被别人批过"做成 **UPDATE 的谓词**，而不是先读再写。
+    # 以前这里是 `if row.reviewed and row.reviewed_by != actor: 409` 然后赋值 —— 两个不同的
+    # 复核人同时进来时两边都读到"没人批过"，于是都拿到 200、落库归属由竞态顺序决定，
+    # 而哈希链上留下**两条**批准留痕（状态只有一位归属）。D2 实验室 8/8 轮稳定复现，
+    # 原始输出 `.superpowers/evidence/d2_race_red_before.txt`。
+    # 谓词放行三种情况：从没批过；老形状"批了但没有归因"（补齐 provenance）；同一人重复提交（幂等）。
+    # rowcount==0 就是"有人比你先到"，此时重新读一次拿赢家的归属，报 409 —— 这次请求
+    # 没有任何写入，抛异常等于干净回滚。
+    rowcount = await _approve_cas(session, finding_id, actor)
+    if rowcount == 0:
+        await session.refresh(row)
+        raise conflict(
+            f"该结论已由 {row.reviewed_by} 于 "
+            f"{row.reviewed_at.isoformat() if row.reviewed_at else '未知时间'} 复核，"
+            "不能由他人覆盖；如需变更判定请走显式的改判/撤销流程（尚未实现，见 docs/KNOWN_GAPS.md N51）",
+            details={
+                "finding_id": row.id,
+                "reviewed_by": row.reviewed_by,
+                "reviewed_at": row.reviewed_at.isoformat() if row.reviewed_at else None,
+                "reason": "lost_update_prevented",
+            },
+        )
     await session.flush()
     # 回读一次再序列化：`reviewed_at` 是 `DateTime`（不带时区）列，写进去的是 tz-aware
     # 的 UTC、读回来是 naive。不 refresh 的话，本端点的响应会带着 `+00:00`
