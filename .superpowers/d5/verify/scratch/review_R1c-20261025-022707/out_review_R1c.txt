@@ -1,0 +1,9 @@
+spawned pid=26676 port=19101
+E.0 users columns: ["id", "username", "email", "hashed_password", "role", "is_active", "created_at", "updated_at", "mfa_secret", "mfa_enabled", "last_login"]
+E.1 reviewer duplicated: d5rev022707 admin_id=eadab487-6733-46d1-9081-8902f7ee4b48 len=36
+E.2 codes: {"('accept', 200)": 12, "('deny', 403)": 12}
+E.3 chain delta=19 counts={"finding_reviewed": 12, "finding_review_denied": 7}
+E.4 new seqs gapless=True first=[3, 4, 5] last=[19, 20, 21]
+E.5 verify: ok=True total=21 broken_at=null
+E.6 counters=[('audit_events', 21)] chain_tail=21 counter==tail? True
+E.7 gap/mismatch action rows: []

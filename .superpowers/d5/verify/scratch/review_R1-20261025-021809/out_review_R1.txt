@@ -1,0 +1,51 @@
+===== A. 改前主张独立复现（作者自己的 v2b 副本库，只读） =====
+A.1 actions in pre-fix v2b db: [["create", 1], ["finding_reviewed", 1], ["login", 1]]
+A.2 report-lifecycle rows (action like report_% OR path like %/reports%): 0
+A.3 max seq = 3
+spawned pid=28636 port=19101
+
+===== B. 改后：每个报告动作是否恰好一行（新会话、新顺序） =====
+B0 POST /auth/login                                        http=200  dt=  1.3s new=['login'] MATCH 
+      seq=1 action=login payload={"entry_id": "26c32ff2-3d84-47bb-b786-f9bef143d71e", "entry_timestamp_iso": "2026-10-24T18:18:15.179588+00:00", "ip": "127.0.0.1", "user_agent": "python-httpx/0.28.1", "request_id": null, "duration_ms": 0.0}
+B0b GET /auth/me (admin id)                                http=200  dt=  1.0s new=[] MATCH 
+      admin_id=eadab487-6733-46d1-9081-8902f7ee4b48 len=36
+B1 POST /projects/                                         http=200  dt=  1.0s new=[] MATCH 
+B2 POST /reports/ (manual)                                 http=200  dt=  1.1s new=['report_generated'] MATCH 
+      seq=2 action=report_generated payload={"report_id": "03eb4762-2d64-4d24-a4e9-ea3ac417e58a", "project_id": "ad405fca-d331-4b00-83f7-349068b35295", "status_after": "draft", "via": "manual", "actor": {"id": "eadab487-6733-46d1-9081-8902f7ee4b48", "username": "admin", "role": "admin"}}
+B3 finalize                                                http=200  dt=  1.0s new=['report_finalized'] MATCH 
+      seq=3 action=report_finalized payload={"report_id": "03eb4762-2d64-4d24-a4e9-ea3ac417e58a", "project_id": "ad405fca-d331-4b00-83f7-349068b35295", "status_after": "final", "via": "", "actor": {"id": "eadab487-6733-46d1-9081-8902f7ee4b48", "username": "admin", "role": "admin"}}
+B4 archive                                                 http=200  dt=  1.0s new=['report_archived'] MATCH 
+      seq=4 action=report_archived payload={"report_id": "03eb4762-2d64-4d24-a4e9-ea3ac417e58a", "project_id": "ad405fca-d331-4b00-83f7-349068b35295", "status_after": "archived", "via": "", "actor": {"id": "eadab487-6733-46d1-9081-8902f7ee4b48", "username": "admin", "role": "admin"}}
+B5 download                                                http=200  dt=  1.0s new=['report_downloaded'] MATCH 
+      seq=5 action=report_downloaded payload={"report_id": "03eb4762-2d64-4d24-a4e9-ea3ac417e58a", "format": "json", "byte_size": 3820, "actor": {"id": "eadab487-6733-46d1-9081-8902f7ee4b48", "username": "admin", "role": "admin"}, "outcome": "delivered"}
+B6 DELETE report                                           http=200  dt=  1.0s new=['report_deleted'] MATCH 
+      seq=6 action=report_deleted payload={"report_id": "03eb4762-2d64-4d24-a4e9-ea3ac417e58a", "project_id": "ad405fca-d331-4b00-83f7-349068b35295", "status_after": "deleted", "via": "", "actor": {"id": "eadab487-6733-46d1-9081-8902f7ee4b48", "username": "admin", "role": "admin"}, "title": "D5R1 项目A 021809 审计报告", "format": "json", "status_before_delete": "archived", "byte_size": 3820, "version": 3}
+B7 POST /projects/ (for from-project)                      http=200  dt=  1.0s new=[] MATCH 
+B8 from-project idem_key=d5r1-idem-17e2550a (first)        http=200  dt=  1.0s new=['report_generated'] MATCH 
+      seq=7 action=report_generated payload={"report_id": "bcf83d1f-1a2c-4529-9cf4-cb6ee91440c3", "project_id": "7a602302-77cf-420d-8cdf-c0972ea7347a", "status_after": "draft", "via": "from-project", "actor": {"id": "eadab487-6733-46d1-9081-8902f7ee4b48", "username": "admin", "role": "admin"}}
+B9 from-project SAME idem_key (replay)                     http=200  dt=  1.0s new=[] MATCH (cached 200 => 0 new rows)
+      replay body: {"code": 0, "message": "success", "data": {"id": "bcf83d1f-1a2c-4529-9cf4-cb6ee91440c3", "project_id": "7a602302-77cf-420d-8cdf-c0972ea7347a", "title": "D5R1 项目B 021809 审计报告", "summary": "本次审计共发现 0 项问题,涉及总金额 0.00 元。其中高风险 0 项。", "risk_level": "low", "format": "markdown", "byte_size": 3032, "issues_co
+B10 from-project no key (plain)                            http=200  dt=  1.0s new=['report_generated'] MATCH 
+      seq=8 action=report_generated payload={"report_id": "b082f45c-61f6-43c6-bdce-9d8a2c992e35", "project_id": "7a602302-77cf-420d-8cdf-c0972ea7347a", "status_after": "draft", "via": "from-project", "actor": {"id": "eadab487-6733-46d1-9081-8902f7ee4b48", "username": "admin", "role": "admin"}}
+B11 logout                                                 http=200  dt=  1.0s new=['logout'] MATCH 
+      seq=9 action=logout payload={"revoked_count": 1, "actor": {"id": "eadab487-6733-46d1-9081-8902f7ee4b48", "username": "admin", "role": "admin"}, "outcome": "session_ended"}
+
+===== C. 被拒绝的动作留不留痕 =====
+C0 login again                                             http=200  dt=  1.3s new=['login'] MATCH 
+      seq=10 action=login payload={"entry_id": "0c9e96c6-bf27-47d6-9c41-c6a60805d076", "entry_timestamp_iso": "2026-10-24T18:18:28.854275+00:00", "ip": "127.0.0.1", "user_agent": "python-httpx/0.28.1", "request_id": null, "duration_ms": 0.0}
+C1 POST /projects/ (gate project)                          http=200  dt=  1.0s new=[] MATCH 
+C2 generate on gated project (409)                         http=409  dt=  1.0s new=[] MATCH (rejection)
+C3 from-project on gated project (409)                     http=409  dt=  1.0s new=[] MATCH (rejection)
+C4 finalize nonexistent id (404)                           http=404  dt=  1.0s new=[] MATCH (rejection)
+C5 delete nonexistent id (404)                             http=404  dt=  1.0s new=[] MATCH (rejection)
+C6 download nonexistent id (404)                           http=404  dt=  1.0s new=[] MATCH (rejection)
+C7 admin self-approve own row (403 denied)                 http=403  dt=  1.0s new=['finding_review_denied'] MATCH 
+      seq=11 action=finding_review_denied payload={"finding_id": "43936b3b-1f20-4081-b768-2ae17654b038", "project_id": "2e5ed1f2-bc6d-4a56-8817-416e8acfca11", "severity": "high", "created_by": "eadab487-6733-46d1-9081-8902f7ee4b48", "actor": {"id": "eadab487-6733-46d1-9081-8902f7ee4b48", "username": "admin", "role": "admin"}, "outcome": "self_approval_denied"}
+C8 reviewer-less 403: admin reviews gated fid (200 ok actually) http=200  dt=  1.0s new=['finding_reviewed'] MATCH 
+      seq=12 action=finding_reviewed payload={"finding_id": "d4239b0d-76fe-45e5-b3b4-64936e3ead27", "reviewed": true, "project_id": "2e5ed1f2-bc6d-4a56-8817-416e8acfca11", "module": "d5r1_lab", "kind": "issue", "severity": "high", "already_reviewed": false, "actor": {"id": "eadab487-6733-46d1-9081-8902f7ee4b48", "username": "admin", "role": "admin"}}
+
+===== D. 写锁 35s（> busy_timeout=30000）压住时：留痕路径的存亡 =====
+D1 create fresh report (target)                            http=200  dt=  1.0s new=['report_generated'] MATCH 
+      seq=13 action=report_generated payload={"report_id": "1a6d5a7e-1fa8-4f4c-878b-3070ffc9601a", "project_id": "7a602302-77cf-420d-8cdf-c0972ea7347a", "status_after": "draft", "via": "manual", "actor": {"id": "eadab487-6733-46d1-9081-8902f7ee4b48", "username": "admin", "role": "admin"}}
+D.2 write lock held (begin immediate) t0
+D.3 finalize (in-txn trail) during lock: status=500 dt=32.5s body={"code":500,"message":"服务暂时不可用,请稍后重试","data":null,"request_id":"a7562b42-800c-4983-aa15-69138e1d2fe5","error_type":"OperationalError","timestamp":"2026-10-24T18

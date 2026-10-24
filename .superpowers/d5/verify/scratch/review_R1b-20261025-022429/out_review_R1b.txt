@@ -1,0 +1,25 @@
+spawned pid=51020 port=19101
+D0 login ok
+D-setup done. report rid=797a5609-9b29-4095-9909-35c345233fa3
+===== D. 35s 精确写锁（threading.Timer 释放） =====
+D.1 lock acquired (begin immediate)
+D.2 finalize(in-txn) during lock         status=500 dt= 32.6s body={"code":500,"message":"服务暂时不可用,请稍后重试","data":null,"request_id":"50c6e537-4daf-4b65-a085-b9ff584f4824","error_type":"OperationalError","timestamp":"202
+D.X lock RELEASED by timer
+D.3 logout(standalone) during lock       status=200 dt=  2.6s body={"code":0,"message":"success","data":{"revoked_count":1,"message":"已登出"}}
+D.4 login(in-txn) during lock            status=200 dt=  0.3s body={"code":0,"message":"success","data":{"access_token":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJlYWRhYjQ4Ny02NzMzLTQ2ZDEtOTA4MS04OTAyZjdlZTRiNDg
+D.5 downloads: {"dl2": [200, 32.5], "dl5": [200, 35.0], "dl1": [200, 35.0], "dl7": [200, 35.0], "dl0": [200, 35.1], "dl4": [200, 35.1], "dl3": [200, 35.1], "dl6": [200, 35.1]}
+D.6 chain delta during/after lock window: [[3, "report_downloaded"], [4, "report_downloaded"], [5, "report_downloaded"], [6, "report_downloaded"], [7, "report_downloaded"], [8, "report_downloaded"], [9, "report_downloaded"], [10, "logout"], [11, "login"]]
+D.7 report status after (expect draft=finalize 已回滚): ('draft',)
+D.8 relogin for next phases              status=200 dt=  0.3s body={"code":0,"message":"success","data":{"access_token":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJlYWRhYjQ4Ny02NzMzLTQ2ZDEtOTA4MS04OTAyZjdlZTRiNDg
+===== D-short. 8s 锁：留痕排队但赶得上 =====
+D9 download during 8s hold               status=200 dt=  8.1s body={
+  "title": "r1b 审计报告",
+  "project_id": "7f764595-f4bc-40b8-a53b-224df97ae6a6",
+  "project_name": "r1b",
+  "audit_period": null,
+  "summary": "",
+  "
+D10 logout during 8s hold                status=200 dt=  0.0s body={"code":0,"message":"success","data":{"revoked_count":1,"message":"已登出"}}
+D.11 chain delta in 8s-hold window: [[14, "report_downloaded"], [15, "logout"]]
+D12 relogin                              status=200 dt=  0.3s body={"code":0,"message":"success","data":{"access_token":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJlYWRhYjQ4Ny02NzMzLTQ2ZDEtOTA4MS04OTAyZjdlZTRiNDg
+===== E. 接受(同事务) × 被拒(独立) 12 轮并发 =====
