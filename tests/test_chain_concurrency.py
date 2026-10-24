@@ -761,10 +761,15 @@ async def _run_reseed_probe(url: str, db_factory) -> dict[str, object]:
                     text("select value from audit_seq_counter where name = 'audit_events'")
                 )
             ).scalar()
-        async with db.transaction() as session:
-            nxt = await next_event_seq(session)
+        # 顺序在这一版调过（2026-10-24 D1 守卫落地时撞出来的）：**先验链，再取号**。
+        # 原来先 `next_event_seq()` 会真的把水位推到 4，而表里只有 3 行 —— 于是
+        # `verify_chain` 的新判据报 `tail_below_counter`，测的就不是"迁移之后链好不好"，
+        # 而是"探针自己消耗过一个号之后链好不好"。四个断言值一个没动（3/4/[1,2,3]/True），
+        # 只是把它本来要量的那个状态搬到扰动之前去读。
         async with db.session() as session:
             seqs, report = await _read_chain(session)
+        async with db.transaction() as session:
+            nxt = await next_event_seq(session)
     finally:
         await db.close()
     return {

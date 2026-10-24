@@ -167,6 +167,7 @@ REASON_PREV_MISMATCH = "prev_hash_mismatch"       # prev_hash 接不上（含被
 REASON_HASH_MISMATCH = "hash_mismatch"            # 这一行的 HMAC 与内容不符
 REASON_SUSPECTED_KEY_CHANGE = "suspected_key_change"  # 每行 HMAC 都不符而链是连续的
 REASON_CHAIN_HEAD_NOT_FIRST = "chain_head_not_first"  # 链头的 seq 不是 1（整表被删空过）
+REASON_TAIL_BELOW_COUNTER = "tail_below_counter"  # 分配器水位比链尾高：尾部有行被删掉了
 
 
 @dataclass(frozen=True)
@@ -530,6 +531,25 @@ async def verify_chain(session: AsyncSession, secret: str | None = None) -> Chai
     而不是直接按"有人伪造了整条链"开调查。要真正在历史上区分"轮换"与"伪造"，得每行存
     一个密钥指纹（key fingerprint / key_id），那是 schema 改动，已记 docs/KNOWN_GAPS.md
     **N49**；本轮只做分类，不改表。
+
+    这一版新增的锚点与它**看不见**的东西（D1 / 2026-10-24，写在这里而不是只写在 commit 里）：
+      * 新增：`reason="tail_below_counter"` —— 分配器水位比链尾的 seq 高，说明尾部有行被删。
+        它补的是以前整条判据都看不见的形状（删末行不动任何存活行的 HMAC/prev_hash，
+        也不需要密钥）。
+      * 看不见 1：**同时改 `audit_seq_counter` 的人**。这一锚点的强度只到"数据库写权限
+        是否覆盖那张表"为止，它不是外部锚点；要防住持密钥 + 全库写权限的对手，仍然只有
+        N47(a) 说的那件事（把 Merkle root 定期外发到链写不了的地方）。
+      * 看不见 2：水位**反方向**不一致（value < 链尾）。它只告警不报断，理由见代码里那段
+        —— 这一向的合法成因不止一种，做成硬门禁换来的会是下一次被放宽。
+      * 会误报的一种形状（2026-10-24 实测到，不是推理）：**只取号不插行**。
+        `next_event_seq()` 单独调用一次，水位就比链尾高 1，本判据报 `tail_below_counter`。
+        产品路径上造不出这个状态 —— 取号在 `ChainAuditLogger.log()` 里，而 `log_in_transaction()`
+        把整个 `log()` 罩在 `session.begin_nested()` 内（`app/core/audit_log.py:326`），
+        留痕写失败连号一起回滚（由 `test_request_rollback_takes_the_audit_row_and_leaves_no_seq_gap`
+        守着）。但任何直接调分配器的脚本/测试都会造出来：`tests/test_chain_concurrency.py`
+        的迁移探针原来就是先取号再验链，被这一条挡下过一次，现已改成先验再取。
+        ⇒ 所以这条判据的前提是"库里每一行都由 next_event_seq() 发过号"，不是"水位高就等于有人删了行"。
+      * 不改变 `empty` 的语义：0 行仍然走 `empty=True`，不进这条规则。
     """
     key = resolve_secret(secret)
     rows = list((await session.scalars(
@@ -575,14 +595,43 @@ async def verify_chain(session: AsyncSession, secret: str | None = None) -> Chai
         and continuity_ok
     ):
         # FIX-D：整表每行的 HMAC 都不符，而 seq 连续、prev_hash 一路接得上。
-        # 改内容给不出这个形状（改一行只会让那一行不符），只有"签名密钥与写入时不是
-        # 同一个"才这样 —— 而 settings.secret_key 在文件缺失时会自动重新生成
+        # 这个形状有两种来源，说清两种（批 1 F1.3 在 CLI 侧已经更正过，这段注释当时漏改：
+        # 原话"改内容给不出这个形状"只对**改一行**成立 —— 逐行重写整表内容、或用一个
+        # 走样的编码重算过，留下的就是这个形状）：签名密钥与写入时不是同一个（常规运维），
+        # 或者整表被逐行重写（破坏）。而 settings.secret_key 在文件缺失时会自动重新生成
         # （app/core/config.py），所以这是常规运维事件，不是伪造事件。
         # 结论仍然 ok=False：验不了就是没有证据，绝不能报成合规；但 reason 要说清
         # 该去查什么，别把换钥匙直接写成"内部人改历史"。根治（每行存密钥指纹）见 N49。
         # `rows[0].seq == 1` 这个条件是刻意加的：链头不是 1 是一个**确定的结构缺陷**
         # （F1.2），不能被"多半是换钥匙"这种推断盖过去。
         reason = REASON_SUSPECTED_KEY_CHANGE
+    if broken_at is None and rows:
+        # 分配器水位 == 链尾的 seq，是这条链**唯一现成的内部锚点**：
+        # `next_event_seq()` 在同一个事务里 `value = value + 1`，而 `DELETE` 碰不到那张表
+        # （N46 的实测原话是"把 audit_events 清空再写，首行拿到的仍是上一个水位之后的号"），
+        # 迁移的播种语句也写成 `COALESCE(MAX(seq), 0)` —— 也就是说这个等式今天已经被实现
+        # 与迁移共同维护着，只是 `verify_chain` 以前从来不读它。
+        # 它补的正是以前看不见的形状：**删掉链的末行**。末行的 hash 不被任何存活行引用，
+        # 所以那一行怎么改、重签与否、要不要密钥都惊动不了 HMAC 与 prev_hash 两道检查
+        # （2026-10-24 D1 实测：只删末行、不重签、不重排、**不需要密钥** → `ok=True`，
+        #  而水位仍是 4 / 行数 3，见 `.superpowers/evidence/d1_lab_run2.txt`）。
+        counter = (await session.scalars(
+            select(AuditSeqCounter).where(AuditSeqCounter.name == COUNTER_NAME_AUDIT_EVENTS)
+        )).one_or_none()
+        if counter is not None:
+            tail_seq = rows[-1].seq
+            if counter.value > tail_seq:
+                broken_at = tail_seq + 1          # 第一个"被用过但现在不在表里"的号
+                reason = REASON_TAIL_BELOW_COUNTER
+            elif counter.value < tail_seq:
+                # 反方向**不报断**，只告警：它的成因不止篡改一种（有人手插过 seq 的行、
+                # 计数器行被重建过、迁移与播种顺序不同都可能）。把一个会误报的判断做成
+                # 硬门禁，下一步一定是"放宽它"，那比没有门禁更坏 —— 见技能里的镜像陷阱。
+                logger.warning(
+                    "审计链水位反常：audit_seq_counter.value=%d 比链尾 seq=%d 还小，"
+                    "说明有行绕过了 next_event_seq() 进表（手插/重建）。这一向不当断链报。",
+                    counter.value, tail_seq,
+                )
     return ChainReport(
         ok=broken_at is None,
         broken_at=broken_at,
@@ -597,6 +646,7 @@ __all__ = [
     "REASON_PREV_MISMATCH",
     "REASON_SEQ_GAP",
     "REASON_SUSPECTED_KEY_CHANGE",
+    "REASON_TAIL_BELOW_COUNTER",
     "ChainAuditLogger",
     "ChainReport",
     "resolve_secret",

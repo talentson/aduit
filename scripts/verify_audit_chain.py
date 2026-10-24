@@ -63,6 +63,7 @@ from app.services.chain_audit import (
     REASON_CHAIN_HEAD_NOT_FIRST,
     REASON_SEQ_GAP,
     REASON_SUSPECTED_KEY_CHANGE,
+    REASON_TAIL_BELOW_COUNTER,
     ChainReport,
     resolve_secret,
     verify_chain,
@@ -237,6 +238,21 @@ async def _run(args: argparse.Namespace) -> int:
                     "对不齐时，按篡改流程继续排查并保留现场。仅凭这个形状既不能结案为「换了钥匙」，"
                     "也不能结案为「内部人改历史」。要在历史上真正把轮换与伪造分开，"
                     "需要每行存密钥指纹，见 docs/KNOWN_GAPS.md N49。"
+                )
+            elif report.reason == REASON_TAIL_BELOW_COUNTER:
+                # D1（2026-10-24）：删掉链的**末行**是这条链以前唯一整组判据都看不见的形状 ——
+                # 末行的 hash 不被任何存活行引用，所以 HMAC 与 prev_hash 两道都惊不动它，
+                # 也**不需要持密钥**。能抓住它的是分配器水位：`next_event_seq()` 与插入行在
+                # 同一个事务里 +1，而 `DELETE` 碰不到 `audit_seq_counter`。
+                print(
+                    f"结论        : 表里最后一行的 seq 比分配器水位小 —— {report.broken_at} 号"
+                    "（及之后）被用过而现在不在表里。典型形状是**尾部留痕被删掉**（截断），"
+                    "它不需要密钥、也不需要重签，是以前整组判据都看不见的那一种。"
+                )
+                print(
+                    "            : 这一锚点的强度只到「数据库写权限是否覆盖 audit_seq_counter」为止。"
+                    "同时改过那张表的人，这里同样验不出来 —— 要防住持密钥且能写全库的对手，"
+                    "仍需 docs/KNOWN_GAPS.md N47(a) 那条外部锚点。"
                 )
             elif report.reason == REASON_CHAIN_HEAD_NOT_FIRST:
                 # 批 1 F1.2：链头不是 seq=1 —— AUTOINCREMENT 的号只会往前走，

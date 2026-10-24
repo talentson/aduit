@@ -67,6 +67,16 @@ async def resign_all(session: AsyncSession, secret: str) -> int:
     return len(rows)
 
 
+async def counter_value(session: AsyncSession) -> int | None:
+    """读分配器水位。它不是 verify_chain 的输入 —— 这正是 Q6/Q7 要看的东西。"""
+    from app.infrastructure.audit_models import AuditSeqCounter  # noqa: PLC0415
+
+    row = (await session.scalars(
+        select(AuditSeqCounter).where(AuditSeqCounter.name == "audit_events")
+    )).one_or_none()
+    return None if row is None else int(row.value)
+
+
 def do_privileged_session(base: str, pw: str) -> list[tuple[str, int]]:
     """真的用一遍产品：登录 → 建项目 → 注册新审计员 → 跑一次文本分析 → 读列表。
 
@@ -112,12 +122,12 @@ async def main() -> int:
             base = handle.base_url
             print(f"[lab] 服务起来了 {base}，副本库 {handle.db_path.name}")
 
-            # 两轮：每轮开头一次成功登录 ⇒ 链上至少 2 行，Q3 的"重签下游"才有东西可签。
+            # 四轮：每轮开头一次成功登录 ⇒ 链上 4 行，Q4/Q5/Q6 三种破坏形状各有下游可动。
             # 失败登录一律放在最后 —— 前面那 429 是登录守卫按账号计失败数触发的，
             # 先失败就会把成功登录挡掉，链反而一行都攒不出来（第一版就是这么空的）。
             ops: list[tuple[str, int]] = []
-            ops += do_privileged_session(base, pw)
-            ops += do_privileged_session(base, pw)
+            for _round in range(4):
+                ops += do_privileged_session(base, pw)
             for name, code in ops:
                 print(f"      {name:26} -> {code}")
             done = [n for n, c in ops if 200 <= c < 300]
@@ -193,6 +203,22 @@ async def main() -> int:
                 await resign_all(session, baseline_secret)
                 print("[还原] " + await line("back + re-mac",
                                              await verify_chain(session, secret=baseline_secret)))
+
+                # ---- Q6：只删**末行**，不重签、不重排、不需要任何密钥（复审 R1 的形状，我复测）----
+                c_base = await counter_value(session)
+                tail = rows[-1]
+                t_seq = tail.seq
+                await session.delete(tail)
+                await session.commit()
+                q6 = await verify_chain(session, secret=baseline_secret)
+                c_after = await counter_value(session)
+                print(f"[Q6] 只删末行 seq={t_seq}（不重签/不重排/无密钥）→ "
+                      + await line("tail cut", q6))
+                print(f"      分配器水位：删前 {c_base} → 删后 {c_after}（DELETE 拨不回去）")
+                out.append(f"Q6：只删链的**末行** seq={t_seq}，不动签名、不重排、**不需要密钥** → "
+                           f"ok={q6.ok} reason={q6.reason} total={q6.total}；而分配器水位仍是 "
+                           f"{c_after}（行数 {q6.total}）。**这个差就是仓库里现成、而 verify_chain "
+                           f"从来不读的那个内部锚点**")
 
                 # ---- Q4：删一行，号留洞，重签余下的 ----
                 await session.delete(victim)
