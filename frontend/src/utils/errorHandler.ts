@@ -38,6 +38,16 @@ export function parseError(error: unknown): AuditError {
     return error
   }
 
+  // 服务端已经把"接下来该怎么做"写进 body 的 `message`（`app/api/error_handler.py:88-96`
+  // 的统一信封），而 401/403/404/500/503 这几支以前一律换成写死的中文串 —— 于是这句话
+  // 到不了人眼前。D5 复审 N-R1-6 抓的就是这个形状：403 的原文正是"产出者不能批准自己
+  // 产出的结论，请换第二个账号"，被丢掉的恰好是唯一那条可执行的指示。
+  // 5xx 也安全：兜底 handler 回的是固定串"服务器内部错误"，栈信息从不返回客户端。
+  const serverMessage = (payload: unknown): string => {
+    const raw = (payload as { message?: unknown } | undefined)?.message
+    return typeof raw === 'string' && raw.trim() ? raw.trim() : ''
+  }
+
   if (axios.isAxiosError(error)) {
     const status = error.response?.status
     const data = error.response?.data
@@ -61,21 +71,21 @@ export function parseError(error: unknown): AuditError {
       case 401:
         return new AuditError(
           AuditErrorCode.UNAUTHORIZED,
-          '登录已过期，请重新登录',
+          serverMessage(data) || '登录已过期，请重新登录',
           status,
           data
         )
       case 403:
         return new AuditError(
           AuditErrorCode.FORBIDDEN,
-          '权限不足，无法执行此操作',
+          serverMessage(data) || '权限不足，无法执行此操作',
           status,
           data
         )
       case 404:
         return new AuditError(
           AuditErrorCode.NOT_FOUND,
-          '请求的资源不存在',
+          serverMessage(data) || '请求的资源不存在',
           status,
           data
         )
@@ -95,21 +105,21 @@ export function parseError(error: unknown): AuditError {
       case 500:
         return new AuditError(
           AuditErrorCode.SERVER_ERROR,
-          '服务器内部错误，请联系管理员',
+          serverMessage(data) || '服务器内部错误，请联系管理员',
           status,
           data
         )
       case 503:
         return new AuditError(
           AuditErrorCode.SERVICE_UNAVAILABLE,
-          '服务暂时不可用，请稍后重试',
+          serverMessage(data) || '服务暂时不可用，请稍后重试',
           status,
           data
         )
       default:
         return new AuditError(
           AuditErrorCode.BUSINESS_ERROR,
-          data?.message || '操作失败，请稍后重试',
+          serverMessage(data) || '操作失败，请稍后重试',
           status,
           data
         )

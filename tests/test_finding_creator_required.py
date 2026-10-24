@@ -13,7 +13,8 @@
       正式文书的门禁就此变成"我自己批我自己"。
 
 所以这一条不是给端点补装饰，是把**写入边界**补齐：产出者与归档键走同一类校验。
-列宽（36）超长的处理也照 `project_id` 的既有口径 —— 截断 + 警告，不是静默丢。
+列宽（36）超长一律**拒绝** —— 这一条在复审 N-R1-3 里改过口径：原先写的是"照 `project_id`
+截断 + 警告"，而身份截断会把库里这个人换成另一个人，影响的不是检索而是授权。
 
 测试姿势沿用本仓约定：一律 `isolated_settings`（临时 sqlite + reset_container），
 绝不碰 `data/audit.db`。
@@ -88,10 +89,20 @@ async def test_a_real_producer_is_stored_verbatim(isolated_settings) -> None:
     assert await _created_by_of_all() == [producer]
 
 
-async def test_overlong_producer_is_truncated_with_a_warning(isolated_settings, caplog) -> None:
-    """超长按列宽截断 + 警告，与 `project_id` 同一条既有口径（不是拒绝，也不是静默丢）。"""
-    long_id = "d" * (CREATED_BY_MAX_LEN + 12)
-    await _write_findings(long_id)
-    stored = await _created_by_of_all()
-    assert stored == [long_id[:CREATED_BY_MAX_LEN]], stored
-    assert all(len(str(w)) <= CREATED_BY_MAX_LEN for w in stored)
+async def test_overlong_producer_is_refused_not_truncated(isolated_settings) -> None:
+    """身份超长必须**拒绝**，不许"截断 + 警告"（复审 N-R1-3 推翻了我上一轮的口径）。
+
+    为什么这条值得为它破 `project_id` 的先例：`app/api/findings.py` 的 403 是拿
+    `created_by == 当前用户` 逐字符比的。40 个字符的 id 被截成 36 个，等于在库里把
+    这个人换成另一个人 —— 他批准自己产出的结论时那道闸**不会响**，而这正是本文件
+    存在的理由。归档键截断只影响检索，身份截断影响授权，两者不该共用一条口径。
+    """
+    long_id = "u" * (CREATED_BY_MAX_LEN + 4)  # 40 > 列宽 36
+    with pytest.raises(ValueError, match="created_by|产出者"):
+        await _write_findings(long_id)
+    assert await _created_by_of_all() == [], "被拒绝的写入仍然落了库：这道闸没有关上"
+
+    # 边界必须能量到：`User.id` 是 String(36)，正好 36 个字符是合法形状，不能被拦
+    exact = "e" * CREATED_BY_MAX_LEN
+    await _write_findings(exact)
+    assert await _created_by_of_all() == [exact], "闸把合法长度的产出者也拦了"

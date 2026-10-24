@@ -1,0 +1,63 @@
+[2m05:08:12[22m [33m[1m[vite][22m[39m [33mwarning: `esbuild` option was specified by "vite:react-babel" plugin. This option is deprecated, please use `oxc` instead.[39m
+[2m05:08:12[22m [33m[1m[vite][22m[39m [33mwarning: `optimizeDeps.esbuildOptions` option was specified by "vite:react-babel" plugin. This option is deprecated, please use `optimizeDeps.rolldownOptions` instead.[39m
+[33mBoth esbuild and oxc options were set. oxc options will be used and esbuild options will be ignored.[39m The following esbuild options were set: `{ jsx: 'automatic', jsxImportSource: undefined }`
+
+[1m[46m RUN [49m[22m [36mv4.1.2 [39m[90mD:/工作/audit/frontend[39m
+
+ [32m✓[39m src/utils/sseClient.contract.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/utils/device.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/hooks/adaptive.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 44[2mms[22m[39m
+ [32m✓[39m src/utils/errorHandler.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/modules/knowledge/pages/KnowledgeGraph.test.tsx [2m([22m[2m18 tests[22m[2m)[22m[33m 2671[2mms[22m[39m
+       [33m[2m✓[22m[39m 应该正确渲染页面标题 [33m 333[2mms[22m[39m
+ [32m✓[39m src/components/common/DataTable.test.tsx [2m([22m[2m17 tests[22m[2m)[22m[33m 19161[2mms[22m[39m
+       [33m[2m✓[22m[39m 应该正确渲染表格数据 [33m 1182[2mms[22m[39m
+       [33m[2m✓[22m[39m 应该显示正确的列数 [33m 1481[2mms[22m[39m
+       [33m[2m✓[22m[39m 空数据时应该显示空状态 [33m 1011[2mms[22m[39m
+       [33m[2m✓[22m[39m loading 状态应该正确显示 [33m 1217[2mms[22m[39m
+       [33m[2m✓[22m[39m 应该启用分页并显示分页信息 [33m 1015[2mms[22m[39m
+       [33m[2m✓[22m[39m 应该根据 pageSize 限制显示的数据量 [33m 909[2mms[22m[39m
+       [33m[2m✓[22m[39m 禁用分页时应该显示所有数据 [33m 912[2mms[22m[39m
+       [33m[2m✓[22m[39m 应该支持点击列头进行排序 [33m 1988[2mms[22m[39m
+       [33m[2m✓[22m[39m 禁用排序时不应该响应点击 [33m 1951[2mms[22m[39m
+       [33m[2m✓[22m[39m 应该触发行点击回调 [33m 997[2mms[22m[39m
+       [33m[2m✓[22m[39m 未提供回调时不应该报错 [33m 953[2mms[22m[39m
+       [33m[2m✓[22m[39m 应该支持自定义列渲染 [33m 903[2mms[22m[39m
+       [33m[2m✓[22m[39m 应该支持 data 属性 [33m 926[2mms[22m[39m
+       [33m[2m✓[22m[39m 应该支持 dataSource 属性 [33m 777[2mms[22m[39m
+       [33m[2m✓[22m[39m dataSource 应该优先于 data [33m 1088[2mms[22m[39m
+       [33m[2m✓[22m[39m 应该支持自定义 rowKey [33m 1839[2mms[22m[39m
+[90mstderr[2m | src/modules/audit/pages/Projects.test.tsx[2m > [22m[2mProjects Page[2m > [22m[2m数据获取[2m > [22m[2m获取失败时应该显示错误消息
+[22m[39m[审计项目] 获取项目列表失败: Error: 网络错误
+    at D:/工作/audit/frontend/src/modules/audit/pages/Projects.test.tsx:145:47
+    at [90mfile:///D:/%E5%B7%A5%E4%BD%9C/audit/frontend/[39mnode_modules/[4m@vitest[24m/runner/dist/chunk-artifact.js:302:11
+    at [90mfile:///D:/%E5%B7%A5%E4%BD%9C/audit/frontend/[39mnode_modules/[4m@vitest[24m/runner/dist/chunk-artifact.js:1893:26
+    at [90mfile:///D:/%E5%B7%A5%E4%BD%9C/audit/frontend/[39mnode_modules/[4m@vitest[24m/runner/dist/chunk-artifact.js:2316:20
+    at new Promise (<anonymous>)
+    at runWithCancel [90m(file:///D:/%E5%B7%A5%E4%BD%9C/audit/frontend/[39mnode_modules/[4m@vitest[24m/runner/dist/chunk-artifact.js:2313:10[90m)[39m
+    at [90mfile:///D:/%E5%B7%A5%E4%BD%9C/audit/frontend/[39mnode_modules/[4m@vitest[24m/runner/dist/chunk-artifact.js:2295:20
+    at new Promise (<anonymous>)
+    at runWithTimeout [90m(file:///D:/%E5%B7%A5%E4%BD%9C/audit/frontend/[39mnode_modules/[4m@vitest[24m/runner/dist/chunk-artifact.js:2262:10[90m)[39m
+    at [90mfile:///D:/%E5%B7%A5%E4%BD%9C/audit/frontend/[39mnode_modules/[4m@vitest[24m/runner/dist/chunk-artifact.js:2945:64
+
+ [32m✓[39m src/modules/audit/pages/Projects.test.tsx [2m([22m[2m15 tests[22m[2m | [22m[33m1 skipped[39m[2m)[22m[33m 89749[2mms[22m[39m
+       [33m[2m✓[22m[39m 应该正确渲染页面标题 [33m 4424[2mms[22m[39m
+       [33m[2m✓[22m[39m 应该显示刷新按钮 [33m 5826[2mms[22m[39m
+       [33m[2m✓[22m[39m 应该显示审计项目和问题标签页 [33m 5618[2mms[22m[39m
+       [33m[2m✓[22m[39m 应该显示新建项目按钮 [33m 5925[2mms[22m[39m
+       [33m[2m✓[22m[39m 应该在挂载时获取项目列表 [33m 6271[2mms[22m[39m
+       [33m[2m✓[22m[39m 应该正确渲染获取到的项目数据 [33m 6501[2mms[22m[39m
+       [33m[2m✓[22m[39m 获取失败时应该显示错误消息 [33m 6432[2mms[22m[39m
+       [33m[2m✓[22m[39m 加载时应该显示骨架屏 [33m 3373[2mms[22m[39m
+       [33m[2m✓[22m[39m 点击新建按钮应该打开模态框 [33m 6993[2mms[22m[39m
+       [33m[2m✓[22m[39m 应该显示项目名称列 [33m 7711[2mms[22m[39m
+       [33m[2m✓[22m[39m 应该显示状态列 [33m 7863[2mms[22m[39m
+       [33m[2m✓[22m[39m 应该显示操作列 [33m 7654[2mms[22m[39m
+       [33m[2m✓[22m[39m 应该显示项目描述 [33m 7460[2mms[22m[39m
+       [33m[2m✓[22m[39m 获取数据后应该调用 setProjects [33m 7692[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m7 passed[39m[22m[90m (7)[39m
+[2m      Tests [22m [1m[32m86 passed[39m[22m[2m | [22m[33m1 skipped[39m[90m (87)[39m
+[2m   Start at [22m 05:08:12
+[2m   Duration [22m 159.74s[2m (transform 1.78s, setup 16.86s, import 207.39s, tests 111.65s, environment 50.50s)[22m
+

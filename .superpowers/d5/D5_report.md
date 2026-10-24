@@ -216,3 +216,32 @@ test_api + test_hush_executor + test_human_journey_findings` = **464 passed / 0 
 
 **复审其余各条的处置**：N-R1-2/3/4/5 与「证据改写与删除不入链」仍登记未修；
 幂等重放 0 留痕按复审的判断**不改**；`Resource.USER` 那句已降级（§6 表第 2 行）。
+
+## 第三轮开工登记（2026-10-25 04:4x，状态逐条标清）
+
+复审给的五条判据都在这里，**每条标"已改/已跑/未跑"**，没跑的绝不算结论：
+
+| 项 | 改了什么 | 跑了吗 |
+|---|---|---|
+| N-R1-3 `created_by` 超长 | 从"截断 + 警告"改成**一律拒绝**（`app/services/finding_service.py:189-198`），并把我自己那条口径写反的用例翻成 `test_overlong_producer_is_refused_not_truncated`，含边界：正好 36 字符必须放行 | **已跑**：`pytest tests/test_finding_creator_required.py` 7 条绿，并在全量里 `1821 passed / 0 failed / rc=0`（`.superpowers/evidence/d6_pinned_full_main2.txt`） |
+| N-R1-6 前端丢掉服务端原话 | `frontend/src/utils/errorHandler.ts`：401/403/404/500/503/default 六支统一走 `serverMessage()`，服务端没说话才退回写死串；新增 `frontend/src/utils/errorHandler.test.ts` 13 条 | **已跑**：eslint EXIT=0（0 errors）、`tsc --noEmit` EXIT=0 且 `--listFiles` 列出 2109 个文件（空输出不算证据）、`vitest run` 86 passed / 1 skipped（基线 73+1，+13 正是新增那条） |
+| N-R1-2 门禁 409 / 矩阵 403 不留痕 | 未动 | — |
+| N-R1-1 残留（拒绝条数=链上条数、每条拒绝的耗时上限） | 未动，但先纠正**判据本身**：见下面那条现量 | — |
+| N-R1-4 进程内幂等 vs R103 的承诺 | 产品决定，未动 | — |
+
+### 先把 N-R1-1 那句话量清楚（读源码得到的两个常数，不是推的）
+
+复审写的是"每条拒绝 < 5s"。本仓库的数对不上这句话，而且是**设计上**对不上：
+
+- `app/infrastructure/database.py:59` `connect_args={..., "timeout": 30}`，
+  同文件 `:71` 又对每个连接下 `PRAGMA busy_timeout=30000`；
+- `app/services/chain_audit.py:654` `_STANDALONE_ATTEMPTS = 3`，`:722-723` 重试间隔
+  `0.15 * (attempt + 1)`（总睡眠 0.45s）。
+
+⇒ 独立留痕这一支最坏是 **3 × 30s + 0.45s ≈ 90.45s** 才回来说"这次没写上"。
+这不是我猜的运行时行为，是两个常数相加；真正的实测（拿一把写锁卡住再计时）还没做，
+做完才能写"实测 N 秒"。判据因此改成它能真的那条：**拒绝必须在有界时间内返回并说明
+留痕状态**，而不是"<5s" —— 但 "<5s" 里那个正确的担忧（拒绝路径可以把一个交互请求
+拖成一分半）是真问题，登记成待裁：要不要给"尽力而为的旁路写"一条**更短的** busy_timeout。
+不在本轮预算里顺手改的原因：那个 PRAGMA 长在**每个连接**上（`:71` 是 connect 事件监听器），
+按次改写会污染池子里下一个借用者，那不是 5 行能安全收口的改动。

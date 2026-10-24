@@ -173,7 +173,8 @@ def _normalize_creator_id(created_by: str | None) -> str:
     12 行 / 0 行无归属），所以这不是正在发生的漏洞，而是**一个忘了传参就会打开的缝**：
     `record_findings()` / `record_raw_finding()` 的 `user_id` 默认值是 `None`，
     而 `_new_finding()` 原来是原样写下去的。归档键有 `_normalize_project_id()`，
-    产出者从今天起有它。列宽超长的处理也沿用同一条口径：截断 + 警告，不静默丢。
+    产出者从今天起有它。列宽超长**一律拒绝**（复审 N-R1-3）：这与 `project_id` 的
+    "截断 + 警告"故意不同 —— 归档键截断只影响检索，身份截断影响授权。
 
     ⚠️ 这只关住了**产品写入**。库端 `created_by` 至今是 nullable、无外键、无 CHECK，
     所以 DBA 手写/导入脚本仍可造出无产出者的行 —— 那部分记在 `.superpowers/d5/verify/`
@@ -186,13 +187,14 @@ def _normalize_creator_id(created_by: str | None) -> str:
             "（app/api/findings.py 的 403）与正式文书的人工复核前提都不成立"
         )
     if len(raw) > CREATED_BY_MAX_LEN:
-        logger.warning(
-            "created_by 超长，已按列宽截断存储（原长度 %d，截断为 %d，前缀 %r）",
-            len(raw),
-            CREATED_BY_MAX_LEN,
-            raw[:8],
+        raise ValueError(
+            f"created_by 超过列宽 {CREATED_BY_MAX_LEN}（实际 {len(raw)}，前缀 {raw[:8]!r}）："
+            "产出者是**身份**，不是文本 —— `app/api/findings.py` 的 403 拿它和当前用户逐个字符比，"
+            "截断会让『产出者批准自己』这一支永远不触发（同一个人在库里变成另一个人）。"
+            "`User.id` 是 String(36)，所以合法调用不可能走到这里；走到就说明调用点错了。"
+            "这里与 `project_id` 的『截断 + 警告』**故意不同**：归档键截断只影响检索，"
+            "身份截断影响授权。"
         )
-        return raw[:CREATED_BY_MAX_LEN]
     return raw
 
 
