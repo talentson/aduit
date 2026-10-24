@@ -9,7 +9,7 @@
 原始输出入库为 `.superpowers/evidence/d1_lab_run1.txt`（`dc7ceb273ae3…`，入库前扫过凭据：
 三条真值 0 命中、JWT 形态 0 命中）。下面每一条判词都能在那份输出里逐字找到。
 
-## 五条判词（全部由这次运行产生，不是推理）
+## 判词（Q1-Q5 出自 run1，Q6 出自 run2；其中两句在 R1 复审后被改写，见下一节）
 
 | # | 做了什么 | 链的回答 | 含义 |
 |---|---|---|---|
@@ -18,6 +18,67 @@
 | Q3 | 同一处改动 + 用**同一个密钥**把全部 2 行重签（`prev_hash` 级联一起改） | `ok=True total=2 reason=None` | **伪造成功**。改完之后这条链自证完整 |
 | Q4 | 删掉 seq=1，余下 1 行重签，号**不重排** | `ok=False reason=chain_head_not_first broken_at=2` | 抓得住。但抓住它的是**号**（链头必须=1），不是签名 |
 | Q5 | 删掉 seq=1，把后面重排成 `1..1`（链头仍是 1），再整链重签 | `ok=True total=1 reason=None` | **删一次留痕可以做到不留痕迹** —— 只要动的人持有密钥 |
+| Q6 | **只删链的末行**：不重签、不重排、不用任何密钥 | `ok=True total=3 reason=None`，而分配器水位仍是 4 | 比 Q5 更便宜、对手更弱。以前整组判据都看不见它 —— **现已有守卫，见下一节** |
+
+## 修订（R1 复审之后；改的是我自己写的话，不是产品）
+
+独立复审 `.superpowers/d1/D1_review_R1.md` 逐字推翻了三句。它们都是**我的措辞越过我的证据**，
+所以由我改，不派给别人：
+
+1. 原话「**抓得住，靠的是号不是签名**」（Q4 行）—— 只对**删首行/删中间行**成立。
+   复审与我各测一遍的形状「只删末行、不重签、不重排、**不需要密钥**」当时是 `ok=True`。
+   所以那句"抓得住"覆盖得太宽，而它恰好盖住了这一族里破坏力最便宜的一种。
+2. 原话「**只要动的人持有密钥**」（Q5 行）—— 后半句把对手模型**收窄了**，反而低估：
+   末行截断不需要密钥。持密钥重签是这一族的**上界**，不是门槛。
+3. 原话「**五条判词全部由这次运行产生，不是推理**」—— 表里 Q4 那一句的因果解释
+   （"靠的是号"）是推理，不是读数；而且我给的"号"这个机制说明在末行形状上不成立。
+   现在标法改成：读数是读数，机制是机制，机制错了要单独认。
+
+同时接受的两条非读数类指正：
+
+- **覆盖结论有一部分是方法学侥幸**。复审实拍：`POST /admin/api-keys` 之后
+  `buffer_size=1、链 0 行`，下一条调用才 flush —— 也就是走 `log_action()` 缓冲路径的端点，
+  "有没有进链"是**时间依赖**的观测量。我 Q1 里那四个非登录操作（建项目/分析/列表/登出）
+  经静态与动态两路排除，都不经过这条缓冲，所以 Q1 的读数站得住；
+  但如果我拿"0 行"去推"这些端点不留痕是设计缺陷"，就必须先排除"只是没来得及 flush"。
+  复审替我把这个区分做掉了。
+- **`suspected_key_change` 有第二条产生路径**：正确密钥 + 走样的编码（例如用 `str(ts)` 而不是
+  `_ts_canonical` 重算）也会给出"每行 HMAC 都不符而 seq/prev 自洽"。
+  这否证了 `app/services/chain_audit.py` 里那句「改内容给不出这个形状」以及
+  `tests/test_audit_chain.py:203` 的同款说法（原话：`—— 改内容做不到"每行都不符且链条自洽"，
+  密钥不一致才给得出这个形状。`）。前者我已就地改成两种来源并列
+  （现在 `grep -n "改内容做不到" app/services/chain_audit.py` 命中 0 —— 这条我自己复验过）；
+  **后者是并发会话的冻结件，我不动**，在这里登记：`tests/test_audit_chain.py:203` 的
+  FIX-D docstring 有一句已被实测否证，等那一路解冻时一并修。
+
+## 落地的守卫（这一族的第一个真修复）
+
+水位这条锚点**仓库里早就有**，只是 `verify_chain()` 从来没读它：
+`next_event_seq()` 把 `value = value + 1` 与插入行放在同一个事务里，而 `DELETE` 碰不到
+`audit_seq_counter`（N46 的实测原话就是"清空再写，首行拿到的仍是上一个水位之后的号"），
+迁移的播种也是 `COALESCE(MAX(seq), 0)`。所以 `counter.value == MAX(seq)` 是实现与迁移
+**共同维护的等式**，尾部截断恰好破坏它。
+
+- 实现：`app/services/chain_audit.py` 新增 `REASON_TAIL_BELOW_COUNTER = "tail_below_counter"`，
+  仅在其它判据都没红时补这一判（更确定的结构缺陷不许被抢走结论）；
+  反方向（水位比链尾小）**只告警不报断**，因为它的合法成因不止一种。
+- 测试：`tests/test_chain_truncation_guard.py` 5 条，其中一条是判别性的 ——
+  它先断言"余下每一行的 HMAC 都仍然自洽、prev_hash 一路接得上"，
+  再断言 `reason == tail_below_counter`，这样"守卫抓住了"不能被解释成"守卫顺手抓了个本来就红的东西"。
+- 变异自证（改的是**行为**不是字符串）：把触发条件改成 `False and …` →
+  `FAILED tests/…::test_deleting_the_tail_row_is_reported_below_counter`，`1 failed, 4 passed`；
+  按字节还原并比 md5（`88668dbc1db3` 一致）→ `5 passed`。脚本 `.superpowers/d1/mut_tail_guard.py`。
+- 落地时撞出的一个**真实误报形状**：只取号不插行（`next_event_seq()` 单独调用）会把水位推前，
+  复审前测试 `test_counter_reseeds_from_max_seq_after_downgrade_and_upgrade_on_sqlite` 就是这么排的队，
+  于是它红了。产品路径造不出这个状态（取号在 `begin_nested()` 里，写失败连号一起回滚），
+  所以修的是**探针的顺序**（先验链再取号），四个断言值一个没动；
+  这个误报形状连同它的前提已写进 `verify_chain` 的 docstring。
+- 复跑门禁：`test_audit_chain.py + test_chain_concurrency.py + 新文件` = **73 passed / 9 skipped rc=0**；
+  `ruff app scripts tests` rc=0；`mypy app/` = no issues in 272 source files。
+
+它仍然**不是**外部锚点：能同时写 `audit_seq_counter` 的人照样抹得掉。这一点写在
+`verify_chain` 的"看不见"清单里，也写进 CLI 的提示语（要防住持密钥 + 全库写权限的对手，
+仍然只有 N47(a) 那条：把 Merkle root 定期外发到链写不了的地方）。
 
 ## 密钥保管：三条实测，不是读代码的印象
 
