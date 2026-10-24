@@ -1,0 +1,39 @@
+# D6 判据第二趟：同一份提交在干净检出里跑绿（HEAD 1fe4975，2026-10-25 05:5x）
+# 原件 3,600,000+ 字节不入库：.pre-commit-config.yaml 的 check-added-large-files --maxkb=2048 就是本仓自己的判据，
+# 绕它等于改判据。本件是判据相关部分的全量摘录（跳过逐条都在，只把超长理由就地截断并注明）。
+
+## 脚本自己的读数与结论
+提交: 1fe497562e8c30999a550edcc85a356c9554cc2c
+检出: C:\Users\admin\AppData\Local\Temp\audit_fresh_checkout_1fe497562e8c_51764
+名单: 0 条已知红，跳过上限 16
+app 解析到: C:/Users/admin/AppData/Local/Temp/audit_fresh_checkout_1fe497562e8c_51764/app/__init__.py
+原始输出: C:/Users/admin/_scratch_fresh2.txt
+读数: {'passed': 1814, 'skipped': 16, 'deselected': 8}  pytest rc=0
+绿：观测红 0 条且全在名单内，跳过 16 ≤ 上限 16，造库陷阱已武装且全程未触发
+SCRIPT_RC=0
+
+## 套件在同一棵干净树里的三行自述（N71）
+[N71 钉库] DATABASE_URL 已钉到一次性目录 C:\Users\admin\AppData\Local\Temp\audit_session_db_miwd2xg6 —— `.env` 里那条开发库路径决定不了测试连哪里
+[N71 哨兵] SKIPPED：C:\Users\admin\AppData\Local\Temp\audit_fresh_checkout_1fe497562e8c_51764\data\audit.db 不存在（CI 或空检出上没有开发库）—— 本会话无事可盯，但已武装造库陷阱：谁把它建出来谁当场红（不是绿，是没东西可盯）
+[N71 造库陷阱] 已武装，本趟未触发（干净检出没被写过）
+
+## 16 条跳过逐条（其中 3 条是本轮从红改成的可见跳过：理由里都带「拿不到真实形状（未验证，不等于通过）」）
+实测 SKIPPED 行数：16
+含「拿不到真实形状」的行数：3
+
+SKIPPED [1] tests\test_chain_concurrency.py:357: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺 TEST_PG_DATABASE_URL 即跳过）。SQLite 侧的同性质由本文件的 test_rolled_back_audit_write_leaves_no_seq_ga
+SKIPPED [1] tests\test_chain_concurrency.py:411: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺 TEST_PG_DATABASE_URL 即跳过）。SQLite 侧的同性质由本文件的 test_rolled_back_audit_write_leaves_no_seq_ga
+SKIPPED [1] tests\test_chain_concurrency.py:447: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺 TEST_PG_DATABASE_URL 即跳过）。SQLite 侧的同性质由本文件的 test_rolled_back_audit_write_leaves_no_seq_ga
+SKIPPED [1] tests\test_chain_concurrency.py:534: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺 TEST_PG_DATABASE_URL 即跳过）。SQLite 侧的同性质由本文件的 test_rolled_back_audit_write_leaves_no_seq_ga
+SKIPPED [1] tests\test_chain_concurrency.py:558: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺 TEST_PG_DATABASE_URL 即跳过）。SQLite 侧的同性质由本文件的 test_rolled_back_audit_write_leaves_no_seq_ga
+SKIPPED [1] tests\test_chain_concurrency.py:614: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺 TEST_PG_DATABASE_URL 即跳过）。SQLite 侧的同性质由本文件的 test_rolled_back_audit_write_leaves_no_seq_ga
+SKIPPED [1] tests\test_chain_concurrency.py:703: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺 TEST_PG_DATABASE_URL 即跳过）。SQLite 侧的同性质由本文件的 test_rolled_back_audit_write_leaves_no_seq_ga
+SKIPPED [1] tests\test_chain_concurrency.py:799: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺 TEST_PG_DATABASE_URL 即跳过）。SQLite 侧的同性质由本文件的 test_rolled_back_audit_write_leaves_no_seq_ga
+SKIPPED [1] tests\test_chain_concurrency.py:871: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺 TEST_PG_DATABASE_URL 即跳过）。SQLite 侧的同性质由本文件的 test_rolled_back_audit_write_leaves_no_seq_ga
+SKIPPED [1] tests\test_hush_server.py:513: C:\Users\admin\AppData\Local\Temp\audit_fresh_checkout_1fe497562e8c_51764\data\audit.db 不存在：拿不到真实形状（未验证，不等于通过）
+SKIPPED [1] tests\test_hush_server.py:557: C:\Users\admin\AppData\Local\Temp\audit_fresh_checkout_1fe497562e8c_51764\data\audit.db 不存在：拿不到真实形状（未验证，不等于通过）
+SKIPPED [1] tests\test_hush_server.py:577: C:\Users\admin\AppData\Local\Temp\audit_fresh_checkout_1fe497562e8c_51764\data\audit.db 不存在：拿不到真实形状（未验证，不等于通过）
+SKIPPED [1] tests\test_migration_idempotent_replay.py:171: 本机没有 data/audit.db，拿不到 N74 说的真实形状（未验证，不等于通过）
+SKIPPED [1] tests\test_migration_idempotent_replay.py:177: 本机没有 data/audit.db，拿不到 N74 说的真实形状（未验证，不等于通过）
+SKIPPED [1] tests\test_migration_idempotent_replay.py:223: 本机没有 data/audit.db，拿不到 N74 说的真实形状（未验证，不等于通过）
+SKIPPED [1] tests\test_migration_idempotent_replay.py:252: 本机没有 data/audit.db，拿不到 N74 说的真实形状（未验证，不等于通过）
