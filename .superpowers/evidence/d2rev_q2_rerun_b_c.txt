@@ -1,0 +1,38 @@
+[服务] http://127.0.0.1:12185 副本=D:\工作\audit\.superpowers\tmp\hush-d2revQ2-20261024-213506\hush-audit.db
+[身份] 复核人=admin（不是结论产出者，避开 403），产出者=3322ee63…
+
+===== B 握写锁 8s，并把这行批成 HOLDER（真撞车） =====
+  [锁] 外部连接已握上（0.0s 拿到）
+  [中途 1.5s] 服务侧还没返回（这是常态：它在等库的写锁）
+  [请求] status=409 用时=8.03s （从发起到返回；其中约 8.0s 在等锁）
+  [响应体前 700 字] {"code":"conflict","message":"该结论已由 HOLDER 于 2026-01-01T00:00:00 复核，不能由他人覆盖；如需变更判定请走显式的改判/撤销流程（尚未实现，见 docs/KNOWN_GAPS.md N51）","data":{"finding_id":"0c2bb85e-45f2-4b01-ab68-c876170f17eb","reviewed_by"
+  [库里] reviewed=1 归属=HOLDER 链事件=0
+
+===== C 握写锁 35s（> busy_timeout=30000ms）再提交 =====
+  [锁] 外部连接已握上（0.0s 拿到）
+  [中途 1.5s] 服务侧还没返回（这是常态：它在等库的写锁）
+  [请求] status=500 用时=32.56s （从发起到返回；其中约 35.0s 在等锁）
+  [响应体前 700 字] {"code":500,"message":"服务暂时不可用,请稍后重试","data":null,"request_id":"81536d8e-0605-4635-bbed-1c8ca0520863","error_type":"OperationalError","timestamp":"2026-10-24T13:35:53.094234+00:00","debug_traceback":"
+  [库里] reviewed=0 归属=None 链事件=0
+
+[服务日志尾部 20 行]
+  File "D:\工作\audit\.venv\Lib\site-packages\sqlalchemy\connectors\asyncio.py", line 409, in _handle_exception_no_connection
+    raise error.with_traceback(exc_info[2])
+  File "D:\工作\audit\.venv\Lib\site-packages\sqlalchemy\connectors\asyncio.py", line 256, in execute
+    return await_(self._execute_async(operation, parameters))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\工作\audit\.venv\Lib\site-packages\sqlalchemy\util\concurrency.py", line 167, in await_
+    return current.parent.switch(awaitable)  # type: ignore[no-any-return]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\工作\audit\.venv\Lib\site-packages\sqlalchemy\util\concurrency.py", line 205, in greenlet_spawn
+    value = await result
+            ^^^^^^^^^^^^
+  File "D:\工作\audit\.venv\Lib\site-packages\sqlalchemy\connectors\asyncio.py", line 279, in _execute_async
+    result = await self._cursor.execute(operation, parameters)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\工作\audit\.venv\Lib\site-packages\aiosqlite\cursor.py", line 40, in execute
+    await self._execute(self._cursor.execute, sql, parameters)
+  File "D:\工作\audit\.venv\Lib\s
+... (truncated)
+2026-10-24 21:35:53,095 [INFO] audit.request [81536d8e-0605-4635-bbed-1c8ca0520863]: method=POST path=/api/v1/findings/ff1ae093-6934-4877-b8a3-2cadbcd11f72/review status=500 duration_ms=32547.28 request_id=81536d8e-0605-4635-bbed-1c8ca0520863 db_queries=0
+2026-10-24 21:35:53,095 [WARNING] audit.middleware [-]: Slow request: POST /api/v1/findings/ff1ae093-6934-4877-b8a3-2cadbcd11f72/review took 32.548s

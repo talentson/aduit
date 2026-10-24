@@ -1,0 +1,24 @@
+# mut_cas.py 第二轮原始输出（谓词整体摘掉 → 哪几条红；跑完字节还原，md5 比对）
+# 跑法: .venv/Scripts/python.exe -X utf8 .superpowers/d2/mut_cas.py
+# date: 2026-10-24 22:03:11
+
+[取块] 10 行，谓词形状如下（去掉它将退回无条件覆盖）：
+                or_(
+                    AuditFinding.reviewed.is_(False),
+                    AuditFinding.reviewed_by.is_(None),
+                    # 空串和 NULL 是同一件事：`reviewed_by` 是无约束的自由文本列。门禁第二轮
+                    # 把"已复核"的凭据改成两位之后，只认 NULL 会让 `reviewed=1 / reviewed_by=''`
+                    # 的行**永久**拦住文书且没人能补（D2 复审 d2rev_q5_paths.txt 4a 实测 rowcount=0），
+                    # 那是用修复制造的死锁。
+                    AuditFinding.reviewed_by == "",
+                    AuditFinding.reviewed_by == actor,
+                ),
+
+去掉 CAS 谓词之后：
+FAILED tests/test_review_concurrency.py::test_late_approver_cannot_overwrite_the_winner
+FAILED tests/test_review_concurrency.py::test_second_reviewer_gets_a_loud_conflict
+FAILED tests/test_review_concurrency.py::test_rejected_review_paths_write_no_chain_event
+======================== 3 failed, 3 passed in 25.21s =========================
+还原比 md5: 7e5dda8278b4 -> 一致
+还原之后：
+============================= 6 passed in 25.37s ==============================

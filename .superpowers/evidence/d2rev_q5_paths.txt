@@ -1,0 +1,25 @@
+D:\工作\audit\data\.generated_admin_password 里的值不是本次生成的形状（缺 Hush-dev@ 前缀，长度 22）—— 它是**本机开发态的生效 admin 口令**（修复前旧代码的轮转值或有人手写的值）。它很可能与 data/audit.db 里 admin 的 bcrypt 哈希不匹配；下一次 development 启动时 app/scripts/bootstrap.py 会把 admin 的哈希**重写成这个值**，于是钉住的库 md5 变化（conftest 的 N71 哨兵、OPERATIONS §8.6、DEPLOYMENT 与 HUSH 的 original_db_anchor_check 都会报红），需要人确认内容无损失后重锚。不想让它生效就用 DEFAULT_ADMIN_PASSWORD 环境变量显式给一个。
+=== 2) reviewed 列的 DDL（有没有库端默认值）===
+    reviewed BOOLEAN NOT NULL,
+    created_at DATETIME NOT NULL, reviewed_by VARCHAR(36), reviewed_at DATETIME,
+
+=== 3a) 裸 INSERT 故意不给 reviewed（库端有默认吗？）===
+    IntegrityError: NOT NULL constraint failed: audit_findings.reviewed ⇒ 没有库端默认，漏写这一列只会报错，不会静默变真
+
+=== 1) 产品自己的写路径落库后 reviewed / reviewed_by 是什么 ===
+    record_findings → ['70d444d3-429f-4abb-8361-01aa48bd3827']  record_raw_finding → ceaf7d8f-b66d-4894-aa3e-6be1ed43c7f9
+    行 id=70d444d3… reviewed=0 reviewed_by=None created_by='real-creator'
+    行 id=ceaf7d8f… reviewed=0 reviewed_by=None created_by='real-creator'
+
+=== 3b) 门禁对 reviewed=1 / reviewed_by IS NULL 的老形状开不开 ===
+    未复核（对照）: 门禁拦住（ConflictError: 存在 1 条高危结论未经复核，不能生成正式报告）
+    已复核且有归因: 门禁**放行**（能出正式文书）
+    已复核但归因为空（老形状）: 门禁**放行**（能出正式文书）
+
+=== 4a) reviewed_by='' 的行还能补齐归因吗（CAS 谓词只认 IS NULL）===
+    rowcount=0 ⇒ **谁都补不了**（行永久停在 reviewed=1/归因=空串，门禁已开）  结束归属=('',)
+
+=== 4b) 产出者面对老形状（reviewed=1/NULL）时 403 还拦不拦 ===
+    代码顺序：line 244-261 的 403 检查在 line 282 的 CAS 之前 ⇒ 拦。
+    实测（真端点）见 review_lab_race2.py 的 S7；这里只复核一次函数级：
+    单看 CAS：产出者自己 rowcount=1（谓词这一层**不拦自批**，全靠端点那句 403）

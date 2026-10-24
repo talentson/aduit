@@ -1,0 +1,73 @@
+[服务] http://127.0.0.1:9599 副本=D:\工作\audit\.superpowers\tmp\hush-d2rev2-20261024-211026\hush-audit.db
+[复核人] 4 个 token：['r0', 'r1', 'r2', 'r3(admin)']（最后一个是 role=admin，走的是矩阵里另一条来源）
+
+===== S3 四人错开起跑 0/60/180/360ms（6 轮）=====
+  S3#0: codes=[200, 409, 409, 409] reason=['', '', '', ''] 链增=1 409文案归属=['de2a43d1', 'de2a43d1', 'de2a43d1', 'de2a43d1'] 最终归属=de2a43d1…（0.4s）
+  S3#1: codes=[200, 409, 409, 409] reason=['', '', '', ''] 链增=1 409文案归属=['de2a43d1', 'de2a43d1', 'de2a43d1', 'de2a43d1'] 最终归属=de2a43d1…（0.4s）
+  S3#2: codes=[200, 409, 409, 409] reason=['', '', '', ''] 链增=1 409文案归属=['de2a43d1', 'de2a43d1', 'de2a43d1', 'de2a43d1'] 最终归属=de2a43d1…（0.41s）
+  S3#3: codes=[200, 409, 409, 409] reason=['', '', '', ''] 链增=1 409文案归属=['de2a43d1', 'de2a43d1', 'de2a43d1', 'de2a43d1'] 最终归属=de2a43d1…（0.41s）
+  S3#4: codes=[200, 409, 409, 409] reason=['', '', '', ''] 链增=1 409文案归属=['de2a43d1', 'de2a43d1', 'de2a43d1', 'de2a43d1'] 最终归属=de2a43d1…（0.43s）
+  S3#5: codes=[200, 409, 409, 409] reason=['', '', '', ''] 链增=1 409文案归属=['de2a43d1', 'de2a43d1', 'de2a43d1', 'de2a43d1'] 最终归属=de2a43d1…（0.4s）
+
+===== S4 同一主体两个请求并发（6 轮；按设计两个都 200、链上两条）=====
+  S4#0: codes=[200, 200] 链增=2 最终归属=de2a43d1… 归属去重数=1
+  S4#1: codes=[200, 200] 链增=2 最终归属=de2a43d1… 归属去重数=1
+  S4#2: codes=[200, 200] 链增=2 最终归属=de2a43d1… 归属去重数=1
+  S4#3: codes=[200, 200] 链增=2 最终归属=de2a43d1… 归属去重数=1
+  S4#4: codes=[200, 200] 链增=2 最终归属=de2a43d1… 归属去重数=1
+  S4#5: codes=[200, 200] 链增=2 最终归属=de2a43d1… 归属去重数=1
+
+===== S5 老形状（reviewed=1 且归因为空）两个不同主体同时补齐（10 轮）=====
+  S5#0: codes=[200, 409] reason=['', ''] 链增=1 最终归属=de2a43d1…
+  S5#1: codes=[200, 409] reason=['', 'lost_update_prevented'] 链增=1 最终归属=de2a43d1…
+  S5#2: codes=[200, 409] reason=['', ''] 链增=1 最终归属=de2a43d1…
+  S5#3: codes=[200, 409] reason=['', 'lost_update_prevented'] 链增=1 最终归属=de2a43d1…
+  S5#4: codes=[409, 200] reason=['lost_update_prevented', ''] 链增=1 最终归属=364b279a…
+  S5#5: codes=[409, 200] reason=['', ''] 链增=1 最终归属=364b279a…
+  S5#6: codes=[200, 409] reason=['', 'lost_update_prevented'] 链增=1 最终归属=de2a43d1…
+  S5#7: codes=[200, 409] reason=['', 'lost_update_prevented'] 链增=1 最终归属=de2a43d1…
+  S5#8: codes=[200, 409] reason=['', 'lost_update_prevented'] 链增=1 最终归属=de2a43d1…
+  S5#9: codes=[429, 429] reason=['', ''] 链增=0 最终归属=…
+
+===== S6 老形状三人同时（4 轮）=====
+  S6#0: codes=[429, 429, 429] 最终归属=…
+  S6#1: codes=[429, 429, 429] 最终归属=…
+  S6#2: codes=[429, 429, 429] 最终归属=…
+  S6#3: codes=[429, 429, 429] 最终归属=…
+
+===== S7 各条拒绝路径：链事件增量（Q3）=====
+  **注意** 422 reviewed=false 被拒: status=429(期望 422) 链增=0 归属=…
+  **注意** 403 产出者批准自己产出的行: status=429(期望 403) 链增=0 归属=…
+  409 串行第二人（先读检查 lines 262）: 前置批准 429 ⇒ 这一档作废
+  **注意** 404 不存在的结论: status=429(期望 404) 链增=0 归属=…
+
+[S8 分支计数] 先读检查 409=18 次，rowcount==0 的 409=0 次（含 S5/S3/S6 里所有 409）
+
+[服务日志尾部]
+2026-10-24 21:11:25,560 [WARNING] audit.middleware [-]: 限流触发: ip=127.0.0.1 path=/api/v1/findings/b48450cf-086f-434a-9f29-4b6b792f7cab/review method=POST count=60/60 window=60s
+2026-10-24 21:11:25,600 [WARNING] audit.middleware [-]: 限流触发: ip=127.0.0.1 path=/api/v1/findings/b48450cf-086f-434a-9f29-4b6b792f7cab/review method=POST count=60/60 window=60s
+2026-10-24 21:11:25,997 [WARNING] audit.middleware [-]: 限流触发: ip=127.0.0.1 path=/api/v1/findings/b48450cf-086f-434a-9f29-4b6b792f7cab/review method=POST count=60/60 window=60s
+2026-10-24 21:11:26,018 [WARNING] audit.middleware [-]: 限流触发: ip=127.0.0.1 path=/api/v1/findings/b48450cf-086f-434a-9f29-4b6b792f7cab/review method=POST count=60/60 window=60s
+2026-10-24 21:11:26,054 [WARNING] audit.middleware [-]: 限流触发: ip=127.0.0.1 path=/api/v1/findings/b48450cf-086f-434a-9f29-4b6b792f7cab/review method=POST count=60/60 window=60s
+2026-10-24 21:11:26,054 [WARNING] audit.middleware [-]: 限流触发: ip=127.0.0.1 path=/api/v1/findings/b48450cf-086f-434a-9f29-4b6b792f7cab/review method=POST count=60/60 window=60s
+2026-10-24 21:11:26,454 [WARNING] audit.middleware [-]: 限流触发: ip=127.0.0.1 path=/api/v1/findings/b48450cf-086f-434a-9f29-4b6b792f7cab/review method=POST count=60/60 window=60s
+2026-10-24 21:11:26,493 [WARNING] audit.middleware [-]: 限流触发: ip=127.0.0.1 path=/api/v1/findings/b48450cf-086f-434a-9f29-4b6b792f7cab/review method=POST count=60/60 window=60s
+2026-10-24 21:11:26,507 [WARNING] audit.middleware [-]: 限流触发: ip=127.0.0.1 path=/api/v1/findings/b48450cf-086f-434a-9f29-4b6b792f7cab/review method=POST count=60/60 window=60s
+2026-10-24 21:11:26,507 [WARNING] audit.middleware [-]: 限流触发: ip=127.0.0.1 path=/api/v1/findings/b48450cf-086f-434a-9f29-4b6b792f7cab/review method=POST count=60/60 window=60s
+2026-10-24 21:11:26,575 [WARNING] audit.middleware [-]: 限流触发: ip=127.0.0.1 path=/api/v1/findings/b48450cf-086f-434a-9f29-4b6b792f7cab/review method=POST count=60/60 window=60s
+2026-10-24 21:11:27,815 [WARNING] audit.middleware [-]: 限流触发: ip=127.0.0.1 path=/api/v1/findings/18c52b6d-9f48-4323-8d7e-6cbfa0917352/review method=POST count=60/60 window=60s
+2026-10-24 21:11:29,036 [WARNING] audit.middleware [-]: 限流触发: ip=127.0.0.1 path=/api/v1/findings/b48450cf-086f-434a-9f29-4b6b792f7cab/review method=POST count=60/60 window=60s
+2026-10-24 21:11:30,275 [WARNING] audit.middleware [-]: 限流触发: ip=127.0.0.1 path=/api/v1/findings/00000000-dead-beef-0000-0000-000000000000/review method=POST count=60/60 window=60s
+
+===== 异常/反例汇总 =====
+  !! S5#9 老形状两个都被拒（[429, 429]）—— 这些行出不了文书
+  !! S5#9 非预期状态码 429
+  !! S5#9 非预期状态码 429
+  !! S6#0 老形状三人里 200 的个数=0（期望恰好 1）
+  !! S6#1 老形状三人里 200 的个数=0（期望恰好 1）
+  !! S6#2 老形状三人里 200 的个数=0（期望恰好 1）
+  !! S6#3 老形状三人里 200 的个数=0（期望恰好 1）
+  !! S7 422 reviewed=false 被拒: 状态码 429 != 期望 422
+  !! S7 403 产出者批准自己产出的行: 状态码 429 != 期望 403
+  !! S7 404 不存在的结论: 状态码 429 != 期望 404
+  !! 整个第二趟里 rowcount==0 那条 409 分支一次都没被走到

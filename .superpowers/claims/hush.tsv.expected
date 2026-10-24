@@ -123,3 +123,6 @@ d1-verify-reads-counter	1	2026-10-24T07:34:12Z
 d1a-chain-key-derived	1	2026-10-24T08:36:34Z
 d1a-jwt-key-derived-sites	4	2026-10-24T08:36:34Z
 d1a-mfa-key-derived	1	2026-10-24T08:36:34Z
+d2-gate-reviewed-credential-two-part	1	2026-10-24T13:49:40Z
+d2-gate-reports-unattributed-count	1	2026-10-24T13:49:40Z
+d2-lost-update-branch-asserted	2	2026-10-24T13:49:40Z

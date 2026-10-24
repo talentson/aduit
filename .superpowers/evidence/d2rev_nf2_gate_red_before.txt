@@ -1,0 +1,12 @@
+# D2 复审 NF-2 的『改前红』原始输出（scratch 临时库；主库 md5 未动）
+# 跑法: .venv/Scripts/python.exe -X utf8 -m pytest tests/test_report_approval_gate.py -k "attributed or blank_attribution" -o addopts="" --tb=line -q
+
+FF                                                                       [100%]
+================================== FAILURES ===================================
+D:\工作\audit\tests\test_report_approval_gate.py:302: Failed: DID NOT RAISE <class 'app.core.exceptions.AppError'>
+D:\工作\audit\tests\test_report_approval_gate.py:321: Failed: DID NOT RAISE <class 'app.core.exceptions.AppError'>
+[N71 哨兵] CLEAN：D:\工作\audit\data\audit.db 会话首尾指纹一致（md5=e3bc3f69e50025fdcd4ce927bd4cdc18）
+=========================== short test summary info ===========================
+FAILED tests/test_report_approval_gate.py::test_gate_requires_an_attributed_reviewer
+FAILED tests/test_report_approval_gate.py::test_gate_treats_blank_attribution_as_no_subject
+2 failed, 96 deselected in 0.79s

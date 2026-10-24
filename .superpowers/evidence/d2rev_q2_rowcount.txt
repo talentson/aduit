@@ -1,0 +1,24 @@
+=== 1) 裸 sqlite3：值完全没变的 UPDATE 算几行？ ===
+    cursor.rowcount=1  ← 1 就是 matched-rows（不是 changed-rows）
+    不存在的行 cursor.rowcount=0
+D:\工作\audit\data\.generated_admin_password 里的值不是本次生成的形状（缺 Hush-dev@ 前缀，长度 22）—— 它是**本机开发态的生效 admin 口令**（修复前旧代码的轮转值或有人手写的值）。它很可能与 data/audit.db 里 admin 的 bcrypt 哈希不匹配；下一次 development 启动时 app/scripts/bootstrap.py 会把 admin 的哈希**重写成这个值**，于是钉住的库 md5 变化（conftest 的 N71 哨兵、OPERATIONS §8.6、DEPLOYMENT 与 HUSH 的 original_db_anchor_check 都会报红），需要人确认内容无损失后重锚。不想让它生效就用 DEFAULT_ADMIN_PASSWORD 环境变量显式给一个。
+
+=== 2) SQLAlchemy ORM-enabled UPDATE 的 rowcount（同一形状，值没变）===
+    rowcount=1  type(res)=CursorResult
+
+=== 3) 谓词不匹配：另一个人想覆盖 actor-X 的批准 ===
+    _approve_cas('actor-Y') rowcount=0
+
+=== 4) 同一人（actor-X）重复提交 ===
+    _approve_cas('actor-X') rowcount=1
+    DATABASE_URL validator (what 'two engines' actually means):
+      valid_prefixes = ("sqlite+aiosqlite:///", "postgresql+asyncpg://")
+      if not v.startswith(valid_prefixes):
+      f"database_url 必须以 {' 或 '.join(valid_prefixes)} 开头"
+    sqlalchemy=2.1.5 aiosqlite 已装 asyncpg=0.32.0 psycopg2 未装=True
+    asyncpg 方言取 rowcount 的方式（读源码，不是实测）：
+      :609: r"(?:SELECT|UPDATE|DELETE|INSERT \d+) (\d+)",
+      :613: self._rowcount = int(reg.group(1))
+      :1087: supports_sane_multi_rowcount = False
+    ORM 默认 synchronize_session：
+      AsyncSession.execute 参数默认值 → {'self': <class 'inspect._empty'>, 'statement': <class 'inspect._empty'>, 'params': None, 'execution_options': immutabledict({}), 'bind_arguments': None, 'kw': <class 'inspect._empty'>}

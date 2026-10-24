@@ -81,18 +81,27 @@ async def _admin_principal_id(client: TestClient) -> str:
         )).scalar_one()
 
 
-async def _mark_reviewed(finding_ids: list[str]) -> None:
+async def _mark_reviewed(
+    finding_ids: list[str], *, reviewed_by: str | None = "seed-attributor"
+) -> None:
     """裸 UPDATE —— **只**给"门禁怎么数行"那一组用例用（FIX-1 的裁定）。
 
     复核流程本身必须走 `POST /api/v1/findings/{id}/review`（见下面的 FIX-1 用例组）；
     这里保留一条 raw-UPDATE 通道，是因为 `test_gate_counts_mixed_reviewed_and_unreviewed_rows`
     要钉的是 `COUNT(*) FILTER` 的计数形状，而不是"谁能批准"。
+
+    `reviewed_by` 默认带一个归属：D2 复审量到门禁原先只看 `reviewed`，于是
+    "已复核但没有主语"的行足以放行正式文书（NF-2）。计数形状要用的是**带归属的**已复核行；
+    想造出那种没有主语的旧形状，显式传 `reviewed_by=None`（只有
+    `test_gate_requires_an_attributed_reviewer` 该这么做）。
     """
     from sqlalchemy import update
 
     async with get_container().database().transaction() as session:
         await session.execute(
-            update(AuditFinding).where(AuditFinding.id.in_(finding_ids)).values(reviewed=True)
+            update(AuditFinding)
+            .where(AuditFinding.id.in_(finding_ids))
+            .values(reviewed=True, reviewed_by=reviewed_by)
         )
 
 
@@ -160,15 +169,21 @@ async def _report_status(report_id: str) -> str | None:
         return None if row is None else row.status
 
 
-def _gate_details(high_total: int, high_reviewed: int) -> dict:
+def _gate_details(high_total: int, high_reviewed: int, *, unattributed: int = 0) -> dict:
     """门禁 409 的 `data` 应有的形状（FIX-4：被拦的人要能看懂"数的是哪些行"）。
 
     写成 helper 而不是每条用例各抄一份：payload 的键是门禁的**对外契约**，
     加键时必须一次性让所有断言表态，不许有用例悄悄放宽成 `>=`。
+
+    `high_unattributed`（D2 复审 NF-2）：已经被标成"已复核"、但 `reviewed_by` 是空的行数。
+    没有这个数，被拦的人会在界面上看到一条"已复核"的结论却被告知"未经复核"，
+    唯一能想到的出路是把它删掉重来 —— 那正是 N43 的无痕删除路径。
     """
     return {
         "high_total": high_total,
         "high_reviewed": high_reviewed,
+        "high_unattributed": unattributed,
+        "reviewed_credential": "reviewed 为真且 reviewed_by 非空：无人归属的批准不算已复核",
         "counted_kinds": "除信封行以外的全部结论行",
         "excluded_kinds": ["detection_run"],
         "excluded_kinds_note": (
@@ -214,6 +229,7 @@ async def test_report_blocked_until_findings_reviewed(isolated_settings) -> None
     # R5：消息必须告诉审计员**几条**待复核，而不是只说"不行"
     assert "1 条" in exc.value.message
     assert "未经复核" in exc.value.message
+    # 这一行是**从没被标记复核**的（不是"标了但没人批"），所以 unattributed 必须是 0
     assert exc.value.details == _gate_details(1, 0)
 
 
@@ -254,6 +270,57 @@ async def test_gate_counts_mixed_reviewed_and_unreviewed_rows(isolated_settings)
     await _mark_reviewed(ids[1:])
     async with get_container().database().session() as session:
         await assert_reportable(session, project_id=project)
+
+
+async def test_gate_requires_an_attributed_reviewer(isolated_settings) -> None:
+    """D2 复审 NF-2：「已复核」必须带着**是谁批的**，否则那不是一个可审计的事实。
+
+    改前的形状（复审在副本库上量到的）：`COUNT(*) FILTER (WHERE reviewed)` 只看
+    `reviewed` 这一位，而 `reviewed=True / reviewed_by IS NULL` 的行**足以放行正式文书**。
+    于是"高危结论已经人工复核"这句话可以没有任何主语地印在对外报告上 —— 而产品里
+    唯一那条复核端点从来写不出这种行（`app/api/findings.py`：拿不到 actor ID 就 409），
+    `_approve_cas` 的谓词还专门放行这种行**让它们被补齐**（第三个分支）。
+    两边口径不一样时，弱的那一边说了算 —— 门禁放行的是没有主语的事实。
+
+    这条用例先把形状钉住：前提（行确实没有归属）必须成立，否则它是自证空转。
+    """
+    from sqlalchemy import select
+
+    project = "47777777-7777-7777-7777-777777777777"
+    ids = await _seed_findings(project)
+    await _mark_reviewed(ids, reviewed_by=None)
+
+    async with get_container().database().session() as session:
+        reviewed, attributed = (await session.execute(
+            select(AuditFinding.reviewed, AuditFinding.reviewed_by).where(
+                AuditFinding.id == ids[0]
+            )
+        )).one()
+        assert reviewed is True, "前提没成立：这一行不是已复核，用例什么都没测到"
+        assert attributed is None, "前提没成立：这一行已经带归属，用例什么都没测到"
+
+        with pytest.raises(AppError) as exc:
+            await assert_reportable(session, project_id=project)
+    assert exc.value.status_code == 409
+    # 没有归属的那一行**不计入** high_reviewed：它拦着文书，并告诉人去补齐归因
+    assert exc.value.details == _gate_details(1, 0, unattributed=1)
+    assert "未经复核" in exc.value.message
+
+
+async def test_gate_treats_blank_attribution_as_no_subject(isolated_settings) -> None:
+    """空串归属和 NULL 是同一件事：`reviewed_by` 是无约束的自由文本列，谁都能写 `''`。
+
+    只挡 `IS NULL` 会留下一个更省事的后门 —— 一个字符都不用多写。这条用例钉住
+    谓词的两个半边（`is_not(None)` 与 `!= ""`）都在起作用。
+    """
+    project = "48888888-8888-8888-8888-888888888888"
+    ids = await _seed_findings(project)
+    await _mark_reviewed(ids, reviewed_by="")
+
+    async with get_container().database().session() as session:
+        with pytest.raises(AppError) as exc:
+            await assert_reportable(session, project_id=project)
+    assert exc.value.details == _gate_details(1, 0, unattributed=1)
 
 
 async def test_gate_does_not_block_other_projects(isolated_settings) -> None:

@@ -1,0 +1,62 @@
+D:\工作\audit\data\.generated_admin_password 里的值不是本次生成的形状（缺 Hush-dev@ 前缀，长度 22）—— 它是**本机开发态的生效 admin 口令**（修复前旧代码的轮转值或有人手写的值）。它很可能与 data/audit.db 里 admin 的 bcrypt 哈希不匹配；下一次 development 启动时 app/scripts/bootstrap.py 会把 admin 的哈希**重写成这个值**，于是钉住的库 md5 变化（conftest 的 N71 哨兵、OPERATIONS §8.6、DEPLOYMENT 与 HUSH 的 original_db_anchor_check 都会报红），需要人确认内容无损失后重锚。不想让它生效就用 DEFAULT_ADMIN_PASSWORD 环境变量显式给一个。
+[准备] scratch=C:\Users\admin\_d2rev\q4_lab.db journal=wal 结论数=1
+
+===== A 赢家：CAS 命中 → flush → refresh =====
+[A] rowcount=1
+[A] flush 之后发出的语句=[]
+[A] refresh 之后发出的语句=["SELECT audit_findings.id, audit_findings.project_id, audit_findings.module, audit_findin   |  ('q4-fid-1',)"]
+[A] 落库 reviewed_by=actor-WINNER 链事件数=1
+
+===== B 输家：库已被别人批过，本会话的 row 是过期读 =====
+[B/前置] 赢家先批：rowcount=1
+[B/前置] 库里 reviewed_by=actor-WINNER
+[B] 迟到者读到的过期态：reviewed=True reviewed_by='actor-WINNER'
+[B] 赢家在另一连接提交：rowcount=1
+[B] 迟到者 CAS rowcount=0  ← 期望 0
+[B] CAS 之后已发语句=["UPDATE audit_findings SET reviewed=?, reviewed_by=?, reviewed_at=? WHERE audit_findings.   |  (1, 'actor-LOSER', '2026-10-24 13:01:28.812562', 'q4-fid-1', 'actor-LOSER')"]
+[B] refresh 之后累计已发语句=["UPDATE audit_findings SET reviewed=?, reviewed_by=?, reviewed_at=? WHERE audit_findings.   |  (1, 'actor-LOSER', '2026-10-24 13:01:28.812562', 'q4-fid-1', 'actor-LOSER')", "SELECT audit_findings.id, audit_findings.project_id, audit_findings.module, audit_findin   |  ('q4-fid-1',)"]
+[B] 此刻**库里** reviewed_by=actor-WINNER；内存 row.reviewed_by='actor-WINNER'
+[B] 回滚之后库里 reviewed_by=actor-WINNER 链事件数=0
+
+===== B2 输家分支的脏态是否已经进了身份映射（不提交，只看 flush 会发什么）=====
+[B2] rowcount=0
+[B2] 显式 flush 发出=["UPDATE audit_findings SET reviewed=?, reviewed_by=?, reviewed_at=? WHERE audit_findings.   |  (1, 'actor-LOSER', '2026-10-24 13:01:28.824702', 'q4-fid-1', 'actor-LOSER')"]
+[B2] flush 后库里 reviewed_by=actor-WINNER
+
+===== C 老形状：两个不同主体都能「补齐归因」吗 =====
+[C] 起始形状 reviewed_by=None reviewed=1
+[C] actor-ONE 的 rowcount=1
+[C] actor-TWO 的 rowcount=0
+[C] 结束归属=actor-ONE
+
+===== D 路由同形：赢家批并提交，迟到者在**同一个事务上下文**里 raise =====
+[D] 赢家提交后：归属=actor-WINNER 链事件=1
+[D] 迟到者 rowcount=0 → 409 文案会说：已由 actor-WINNER 复核
+[D] raise+回滚后：归属=actor-WINNER 链事件=1 计数器=1
+
+===== E 行与留痕同生同死：CAS 成功之后、链写之前主动抛 =====
+[E] 模拟链写失败（rowcount=1）
+[E] 回滚后：reviewed=0 归属=None 链事件=0 计数器=None
+
+===== B3 真过期读：迟到者先读（reviewed=False）→ 赢家提交 → 迟到者 CAS =====
+[B3] 迟到者读到 reviewed=False reviewed_by=None（此刻没人批过）
+[B3] 赢家已提交 rowcount=1，库里归属=actor-WINNER
+[B3] 迟到者 CAS rowcount=0 ← 期望 0；内存对象此刻='actor-LOSER'（evaluate 把过期内存态同步成了迟到者自己）
+[B3] CAS 之后发出=["UPDATE audit_findings SET reviewed=?, reviewed_by=?, reviewed_at=? WHERE audit_findings.   |  (1, 'actor-LOSER', '2026-10-24 13:01:28.907128', 'q4-fid-1', 'actor-LOSER')"]
+[B3] refresh 之后累计发出=["UPDATE audit_findings SET reviewed=?, reviewed_by=?, reviewed_at=? WHERE audit_findings.   |  (1, 'actor-LOSER', '2026-10-24 13:01:28.907128', 'q4-fid-1', 'actor-LOSER')", "SELECT audit_findings.id, audit_findings.project_id, audit_findings.module, audit_findin   |  ('q4-fid-1',)"]
+[B3] 409 文案会说：已由 actor-WINNER 复核 ← 必须是赢家
+[B3] 收尾库里归属=actor-WINNER 链事件=1
+
+===== F 全量语句流水（一次完整的赢家请求 + 一次完整的迟到者请求）=====
+[F/赢家] 语句序列：
+     0. SELECT audit_findings.id, audit_findings.project_id, audit_findings.module, audit_findin   |  ('q4-fid-1',)
+     1. UPDATE audit_findings SET reviewed=?, reviewed_by=?, reviewed_at=? WHERE audit_findings.   |  (1, 'actor-F', '2026-10-24 13:01:28.913127', 'q4-fid-1', 'actor-F')
+     2. SELECT audit_findings.id, audit_findings.project_id, audit_findings.module, audit_findin   |  ('q4-fid-1',)
+     3. INSERT INTO audit_seq_counter (name, value) VALUES (?, ?) ON CONFLICT (name) DO NOTHING   |  ('audit_events', 0)
+     4. UPDATE audit_seq_counter SET value=(audit_seq_counter.value + ?) WHERE audit_seq_counter   |  (1, 'audit_events')
+     5. INSERT INTO audit_events (seq, ts, action, user_id, username, resource, path, method, st   |  (1, '2026-10-24 13:01:28.915213', 'finding_reviewed', 'actor-F', 'd2rev', 'finding:q4-fid-1', '/api/v1/findings/q4-fid-1/revie
+     6. UPDATE audit_events SET hash=? WHERE audit_events.seq = ?   |  ('7c5200f5c7ab899113e5d0628fc57f2268e0920e81d9171d39a85fb49bce4afd', 1)
+[F/迟到者] 语句序列：
+     0. SELECT audit_findings.id, audit_findings.project_id, audit_findings.module, audit_findin   |  ('q4-fid-1',)
+     1. UPDATE audit_findings SET reviewed=?, reviewed_by=?, reviewed_at=? WHERE audit_findings.   |  (1, 'actor-G', '2026-10-24 13:01:28.917219', 'q4-fid-1', 'actor-G')
+     2. SELECT audit_findings.id, audit_findings.project_id, audit_findings.module, audit_findin   |  ('q4-fid-1',)

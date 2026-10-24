@@ -209,7 +209,7 @@ t9-ledger-untracked-inputs	echo $(( $(grep -v '^#' .superpowers/claims/hush.tsv 
 # 行 A 钉 **0**：代码/测试侧指向 tmp|sdd 的**具体工件路径**，排除执行器自己那份运行期输出（`hush-*`、`hush-full.json` —— 它们运行时写出来，不是被引的证据）。排除项写在命令里，所以这条不是「0 命中就等于没判据」：不排除时它数到 3，那 3 行全是运行期语句。可红性演示：往 tests/ 加一行引用 `.superpowers/tmp/foo.txt` ⇒ 非 0。
 t9-code-cites-invisible-artifact	git -c safe.directory='*' grep -nE "\.superpowers/(tmp|sdd)/[A-Za-z0-9_.-]+" -- scripts tests alembic frontend 2>/dev/null | grep -vE "hush-(\*|full)" | wc -l
 # 行 B 钉 **0**：代码/文档引用的每一个 `.superpowers/evidence/<文件>` 都必须既在盘上、又在索引里。它抓的是 R2 I-1 那个第四种状态（文件在、读得到、从没入库），而且**这次真的红过**：复制完 12 个工件、还没 `git add` 时它是 10。边界要说清：裸文件名（不带 `evidence/` 前缀）的引用它看不见 —— 所以 spec 头部那两处裸名字当场补成全路径。
-t9-code-cited-evidence-all-tracked	git -c safe.directory='*' grep -hoE "\.superpowers/evidence/[A-Za-z0-9_.-]+" -- app scripts tests alembic frontend docs .superpowers/d1 2>/dev/null | sort -u | while read -r p; do { [ -f "$p" ] && git -c safe.directory='*' ls-files --error-unmatch "$p" >/dev/null 2>&1; } || echo x; done | wc -l
+t9-code-cited-evidence-all-tracked	git -c safe.directory='*' grep -hoE "\.superpowers/evidence/[A-Za-z0-9_.-]+" -- app scripts tests alembic frontend docs .superpowers/d1 .superpowers/d2 .superpowers/d3 2>/dev/null | sort -u | while read -r p; do { [ -f "$p" ] && git -c safe.directory='*' ls-files --error-unmatch "$p" >/dev/null 2>&1; } || echo x; done | wc -l
 # D1 守卫的两条锚点（2026-10-24）。为什么钉**可执行的赋值行**而不是钉字符串出现次数：
 # `grep -c REASON_TAIL_BELOW_COUNTER` 现在也是 3（定义 / 赋值 / __all__），但那 3 个里
 # 删掉赋值行仍剩 2 —— 一个不会因为守卫被拆掉而变红的行就不是判据（技能里的 check 3/8）。
@@ -226,3 +226,20 @@ d1-verify-reads-counter	grep -c "select(AuditSeqCounter)" app/services/chain_aud
 d1a-chain-key-derived	grep -c "return derive_purpose_key(resolved, PURPOSE_AUDIT_CHAIN)" app/services/chain_audit.py || true
 d1a-jwt-key-derived-sites	grep -c "derive_purpose_key(secret_key, PURPOSE_JWT_HS256)" app/core/security.py || true
 d1a-mfa-key-derived	grep -c "derive_purpose_key(secret_key, PURPOSE_MFA_ENCRYPT)" app/core/security.py || true
+
+# ── D2 第二轮（2026-10-24 复审之后）────────────────────────────────
+# 这三行读的都是机器事实，不是我的文字：
+#  1) 门禁的「已复核」凭据必须有**两位**（reviewed 为真 AND reviewed_by 非空）。
+#     把第二位删掉退回单位口径，这一行变 0，同时
+#     tests/test_report_approval_gate.py::test_gate_requires_an_attributed_reviewer
+#     与 ::test_gate_treats_blank_attribution_as_no_subject 一起红。
+#  2) 409 的 payload 必须自证"拦你的是哪一类行"（high_unattributed）。这个键一旦
+#     被"精简"掉，被拦的人在界面上看到的『已复核』和被告知的『未经复核』就对不上，
+#     他能想到的出路是删结论重来（N43 无痕删除）—— 所以它是对外契约，不是装饰。
+#  3) 带 reason=lost_update_prevented 的那一支在 CI 里必须**有人断言**。第一轮它是
+#     0 命中（复审 NF-1：早读那段把它遮蔽了），现在路由里 CAS 是唯一判决点。
+#     注意：**不要**拿 app/api/findings.py 里的同名字串当锚 —— 那里现在是
+#     "解释这段历史"的注释，删掉代码也不会让计数变 0，是个假判据（实测 1）。
+d2-gate-reviewed-credential-two-part	grep -c "AuditFinding.reviewed_by.is_not(None)" app/services/report_gate.py || true
+d2-gate-reports-unattributed-count	grep -c '"high_unattributed"' app/services/report_gate.py || true
+d2-lost-update-branch-asserted	grep -c "lost_update_prevented" tests/test_review_concurrency.py || true

@@ -1,0 +1,14 @@
+[服务] http://127.0.0.1:8092 副本=D:\工作\audit\.superpowers\tmp\hush-d2revM-20261024-211733\hush-audit.db
+  #0 最终归属=49e734ad… codes={'A1': 200, 'A2': 200, 'B': 409} 链增=2 200数=2 事件主体数=1 reasonB=lost_update_prevented
+  #1 最终归属=49e734ad… codes={'A1': 200, 'A2': 200, 'B': 409} 链增=2 200数=2 事件主体数=1 reasonB=lost_update_prevented
+  #2 最终归属=49e734ad… codes={'A1': 200, 'A2': 200, 'B': 409} 链增=2 200数=2 事件主体数=1 reasonB=(无)
+  #3 最终归属=49e734ad… codes={'A1': 200, 'A2': 200, 'B': 409} 链增=2 200数=2 事件主体数=1 reasonB=(无)
+  #4 最终归属=49e734ad… codes={'A1': 200, 'A2': 200, 'B': 409} 链增=2 200数=2 事件主体数=1 reasonB=lost_update_prevented
+
+[形态统计] {'A赢（两个 200 + 一个 409）': 5, 'B赢（一个 200 + 两个 409）': 0, '其它': 0}
+
+[日志里的 5xx / locked]
+Traceback (most recent call last):
+
+===== 判定 =====
+  混档 12 轮：归属者拿 200、其他人一律被拒，链增量与接受数一致，没有出现「A 与 B 同时 200」。

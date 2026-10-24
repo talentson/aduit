@@ -1,0 +1,40 @@
+[服务] http://127.0.0.1:10074 副本=D:\工作\audit\.superpowers\tmp\hush-d2revR-20261024-211246\hush-audit.db
+[复核人] 3 个 reviewer token；产出者用 auditor=3322ee63…
+
+===== R1 422：reviewed=false =====
+  OK  R1 reviewed=false 被拒: status=422(期望 422) 链增=0(期望 0) 分支=(无 reason) 归属=…
+
+===== R2 403：产出者批准自己产出的行 =====
+  OK  R2 admin 批自己产出的行: status=403(期望 403) 链增=0(期望 0) 分支=(无 reason) 归属=…
+
+===== R3 409：串行第二人（先读检查 lines 262）=====
+    （前置批准 200）
+  OK  R3 第二个人串行进场: status=409(期望 409) 链增=0(期望 0) 分支=(无 reason) 归属=87b26dfa…
+
+===== R5 404：不存在的结论 =====
+  OK  R5 不存在的 finding_id: status=404(期望 404) 链增=0(期望 0) 分支=(无 reason) 归属=…
+
+===== R6 放行：复核人批他人产出的行 =====
+  OK  R6 正常批准: status=200(期望 200) 链增=1(期望 1) 分支=(无 reason) 归属=00cbd8cc…
+
+===== R4 409：并发迟到者走 rowcount==0 那一支 =====
+  赢家=200 迟到者=409 迟到者分支=(无) 迟到者文案归属=87b26dfa… 链增=1 最终归属=87b26dfa…
+  （这一枪没打在竞态窗口里：迟到者读到的是赢家**已提交**的行，所以走的是 lines 262 的先读检查。S1/S5 里已经量到 lost_update_prevented 分支各 11/6 次，见前两趟原始输出。）
+
+===== R7 老形状三人同时（补齐归因）=====
+  R7#0: codes=[409, 409, 200] reason=['lost_update_prevented', 'lost_update_prevented', ''] 链增=1 最终归属=00cbd8cc…
+  R7#1: codes=[409, 409, 200] reason=['', 'lost_update_prevented', ''] 链增=1 最终归属=00cbd8cc…
+  R7#2: codes=[409, 200, 409] reason=['lost_update_prevented', '', ''] 链增=1 最终归属=1ac7c922…
+
+[服务日志尾部]
+2026-10-24 21:13:13,766 [WARNING] audit.error [2fc0cb6d-f7a8-4169-87a8-585e266fd3e5]: request_id=2fc0cb6d-f7a8-4169-87a8-585e266fd3e5 | AppError code=conflict status=409 method=POST path=/api/v1/findings/19bfd5f6-39d4-4315-af28-4d4c19b2a7e4/review user_id=87b26dfa-5927-48dc-919b-dcd8a5fb27b6 category=internal | 该结论已由 00cbd8cc-5798-433b-bd8c-943d5dc316e0 于 2026-10-24T13:13:13.750584 复核，不能由他人覆盖；如需变更判定请走显式的改判/撤销流程（尚未实现，见 docs/KNOWN_GAPS.md N51） | details={'finding_id': '19bfd5f6-39d4-4315-af28-4d4c19b2a7e4', 'reviewed_by': '00cbd8cc-5798-433b-bd8c-943d5dc316e0', 'reviewed_at': '2026-10-24T13:13:13.750584'}
+2026-10-24 21:13:13,766 [INFO] audit.request [2fc0cb6d-f7a8-4169-87a8-585e266fd3e5]: method=POST path=/api/v1/findings/19bfd5f6-39d4-4315-af28-4d4c19b2a7e4/review status=409 duration_ms=23.33 request_id=2fc0cb6d-f7a8-4169-87a8-585e266fd3e5 db_queries=0
+2026-10-24 21:13:16,833 [INFO] audit.api.findings [84b2e275-933a-4059-917d-ee95dd6e4642]: 审计结论已复核: finding_id=19bfd5f6-39d4-4315-af28-4d4c19b2a7e4 project_id=20decd7c-ef8c-41d1-9b08-60bcc0bd18bd severity=high actor=1ac7c922-9709-4757-976f-6009b4da45c2 role=reviewer
+2026-10-24 21:13:16,834 [INFO] audit.request [84b2e275-933a-4059-917d-ee95dd6e4642]: method=POST path=/api/v1/findings/19bfd5f6-39d4-4315-af28-4d4c19b2a7e4/review status=200 duration_ms=17.91 request_id=84b2e275-933a-4059-917d-ee95dd6e4642 db_queries=0
+2026-10-24 21:13:16,839 [WARNING] audit.error [e3e61401-a313-4488-be3b-9a8ab92d5d57]: request_id=e3e61401-a313-4488-be3b-9a8ab92d5d57 | AppError code=conflict status=409 method=POST path=/api/v1/findings/19bfd5f6-39d4-4315-af28-4d4c19b2a7e4/review user_id=87b26dfa-5927-48dc-919b-dcd8a5fb27b6 category=internal | 该结论已由 1ac7c922-9709-4757-976f-6009b4da45c2 于 2026-10-24T13:13:16.825353 复核，不能由他人覆盖；如需变更判定请走显式的改判/撤销流程（尚未实现，见 docs/KNOWN_GAPS.md N51） | details={'finding_id': '19bfd5f6-39d4-4315-af28-4d4c19b2a7e4', 'reviewed_by': '1ac7c922-9709-4757-976f-6009b4da45c2', 'reviewed_at': '2026-10-24T13:13:16.825353', 'reason': 'lost_update_prevented'}
+2026-10-24 21:13:16,839 [INFO] audit.request [e3e61401-a313-4488-be3b-9a8ab92d5d57]: method=POST path=/api/v1/findings/19bfd5f6-39d4-4315-af28-4d4c19b2a7e4/review status=409 duration_ms=20.43 request_id=e3e61401-a313-4488-be3b-9a8ab92d5d57 db_queries=0
+2026-10-24 21:13:16,843 [WARNING] audit.error [fa8f048c-2d03-4d02-9dfb-3e49d2fefa1f]: request_id=fa8f048c-2d03-4d02-9dfb-3e49d2fefa1f | AppError code=conflict status=409 method=POST path=/api/v1/findings/19bfd5f6-39d4-4315-af28-4d4c19b2a7e4/review user_id=00cbd8cc-5798-433b-bd8c-943d5dc316e0 category=internal | 该结论已由 1ac7c922-9709-4757-976f-6009b4da45c2 于 2026-10-24T13:13:16.825353 复核，不能由他人覆盖；如需变更判定请走显式的改判/撤销流程（尚未实现，见 docs/KNOWN_GAPS.md N51） | details={'finding_id': '19bfd5f6-39d4-4315-af28-4d4c19b2a7e4', 'reviewed_by': '1ac7c922-9709-4757-976f-6009b4da45c2', 'reviewed_at': '2026-10-24T13:13:16.825353'}
+2026-10-24 21:13:16,843 [INFO] audit.request [fa8f048c-2d03-4d02-9dfb-3e49d2fefa1f]: method=POST path=/api/v1/findings/19bfd5f6-39d4-4315-af28-4d4c19b2a7e4/review status=409 duration_ms=24.08 request_id=fa8f048c-2d03-4d02-9dfb-3e49d2fefa1f db_queries=0
+
+===== 判定 =====
+  全部档位符合：被拒的不写链，被接受的写一条，老形状三人里恰好一人能补上。

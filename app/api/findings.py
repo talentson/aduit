@@ -156,10 +156,31 @@ async def _approve_cas(session: AsyncSession, finding_id: str, actor: str) -> in
 
     存在理由（D2）：这个判断以前是一段"先读后写"的 Python —— 两个复核人并发提交时两边都
     读到"没人批过"，于是各自拿到 200、`reviewed_by` 由竞态顺序决定，链上留下两条批准留痕
-    而状态只有一位归属。把它做成 UPDATE 的谓词之后，输的一方 `rowcount=0`，
-    在两个引擎上都成立（PG 的 READ COMMITTED 会在新值上重判谓词，SQLite 靠单写者）。
+    而状态只有一位归属。把它做成 UPDATE 的谓词之后，两边不可能同时被接受。
 
-    放行三种行：从没批过；批过但没有归因（老形状，补齐 provenance）；本人重复提交（幂等）。
+    两个引擎上**各自怎么**做到这一点，是量过的，不是推的（复审 Q2，副本库两次独立运行，
+    原始输出 `.superpowers/evidence/d2rev_q2_busylock.txt` 与
+    `d2rev_q2_rerun_b_c.txt`；外部连接 `begin immediate` 握着写锁不放）：
+
+    * SQLite（本项目 dev/单机形态，`app/infrastructure/database.py:67,71` = WAL +
+      `busy_timeout=30000`）：输的一方**不是**立刻拿到 `rowcount=0`，它先在库的写锁上
+      **阻塞**，等握锁方提交后才执行 UPDATE、才在新值上重判谓词。握 8 秒 → 请求 8.03s 后
+      拿到正确的 409（归属仍是赢家；那一趟 app 侧**没有**新增链留痕 —— 实验里赢家是外部
+      裸 SQL 写的，本来就不产生事件）；握 35 秒（超过 busy_timeout）→
+      请求 32.56s 后是 **HTTP 500 `OperationalError`**，那一行仍是 `reviewed=0`、
+      链上**没有**新增留痕。所以这里的保证是"不会两位都批上"，代价是撞车时**慢**，
+      且超过 30 秒会把一次本该 409 的拒绝降级成"服务暂时不可用"—— 答案没写错，
+      但可读性变差，这条记在 D2 报告里（要它变成 409 需要缩短 busy_timeout 或换引擎）。
+    * PostgreSQL：**未实测**（本机那台 5433 便携集群按约定没有拉起）。只有源码阅读：
+      `sqlalchemy/dialects/postgresql/asyncpg.py:609-613` 把 `UPDATE <n>` 这条
+      status message 解析成 `_rowcount`，所以 `rowcount` 是服务端计的行数；PG 的
+      `READ COMMITTED` 下 UPDATE 撞到并发写者时同样要**等那一行的锁**，等完之后在
+      新值上重判谓词、不匹配就不计进行数 ⇒ `rowcount=0`。也就是说 PG 也不是"立刻"，
+      差别在它的等待由对方事务长度决定、且默认不会因为 `busy_timeout` 这种库级参数
+      变成 500（除非显式设 `lock_timeout`）。这一段推导留给下一轮真机验证。
+
+    放行三种行：从没批过；批过但没有归因（`reviewed_by` 为 NULL **或空串**，补齐 provenance）；
+    本人重复提交（幂等）。
     路由与本函数的调用方共用这一份谓词 —— 测试如果另抄一遍，就变成"测试自证"而不是"产品被证"。
     """
     res = cast(CursorResult[Any], await session.execute(
@@ -169,6 +190,11 @@ async def _approve_cas(session: AsyncSession, finding_id: str, actor: str) -> in
             or_(
                 AuditFinding.reviewed.is_(False),
                 AuditFinding.reviewed_by.is_(None),
+                # 空串和 NULL 是同一件事：`reviewed_by` 是无约束的自由文本列。门禁第二轮
+                # 把"已复核"的凭据改成两位之后，只认 NULL 会让 `reviewed=1 / reviewed_by=''`
+                # 的行**永久**拦住文书且没人能补（D2 复审 d2rev_q5_paths.txt 4a 实测 rowcount=0），
+                # 那是用修复制造的死锁。
+                AuditFinding.reviewed_by == "",
                 AuditFinding.reviewed_by == actor,
             ),
         )
@@ -259,17 +285,12 @@ async def review_finding(
             "请让**另一个**具备 (DATA, APPROVE) 权限的主体（reviewer/admin/superadmin）来复核；"
             "单人部署请为复核人另开一个账户 —— 需要第二个账户正是这套门禁要的形状，不是配置缺陷。"
         )
-    if row.reviewed and row.reviewed_by and row.reviewed_by != actor:
-        raise conflict(
-            f"该结论已由 {row.reviewed_by} 于 {row.reviewed_at.isoformat() if row.reviewed_at else '未知时间'} 复核，"
-            "不能由他人覆盖；如需变更判定请走显式的改判/撤销流程（尚未实现，见 docs/KNOWN_GAPS.md N51）",
-            details={
-                "finding_id": row.id,
-                "reviewed_by": row.reviewed_by,
-                "reviewed_at": row.reviewed_at.isoformat() if row.reviewed_at else None,
-            },
-        )
-
+    # 这里**不再**先读一遍再判 409。D2 复审量到：保留那段"先读后判"时，非竞态的
+    # 第二复核人总是被它先拦下，于是下面那条按 CAS 的 `rowcount` 判决的分支在真实
+    # 并发里才是主角（B 情形：握锁 8s → 409，用时 8.03s），CI 里却一次都没跑到 ——
+    # 用例 `test_second_reviewer_gets_a_loud_conflict` 测的是被遮蔽的那一支（`details`
+    # 里没有 `reason`，`tests/` 里这个字符串 0 命中）。让 CAS 当唯一判决点，
+    # 被测的那一支就是真正在跑的那一支；响应形状不变，只是多带 `reason`。
     previously_reviewed = bool(row.reviewed)
     # 乐观并发控制：把"这一行还没被别人批过"做成 **UPDATE 的谓词**，而不是先读再写。
     # 以前这里是 `if row.reviewed and row.reviewed_by != actor: 409` 然后赋值 —— 两个不同的
