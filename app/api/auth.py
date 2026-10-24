@@ -464,7 +464,7 @@ async def logout(
     logger.info("用户登出: user_id=%s revoked=%d", user.get("id"), revoked_count)
     # 会话结束是"这段时间是谁在用这个账户"的右端点（D5 V2）。这个端点没有注入 session，
     # 而且吊销走的是内存黑名单，所以留痕同样走独立短事务那扇门；写不上不许影响登出本身。
-    await record_standalone_event(
+    trail_written = await record_standalone_event(
         action="logout",
         status_code=200,
         reason="session_ended",
@@ -480,6 +480,8 @@ async def logout(
     return api_success(data={
         "revoked_count": revoked_count,
         "message": "已登出",
+        # 同上：登出这条留痕写没写上，客户端要看得见（写不上仍是 200，但不静默）
+        "trail": "ok" if trail_written else "degraded",
     })
 
 

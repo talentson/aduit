@@ -36,8 +36,13 @@ def unauthorized(message: str = "未认证") -> AuthError:
     return AuthError(message=message)
 
 
-def forbidden(message: str = "权限不足") -> ForbiddenError:
-    return ForbiddenError(message=message)
+def forbidden(message: str = "权限不足", details: dict | None = None) -> ForbiddenError:
+    """`details` 与 `conflict()` 同形（`ForbiddenError` 本来就支持它，只是这个 helper 一直没透传）。
+
+    403 也需要能自证：被拒的人要知道"这次拒绝有没有被记进防篡改链"
+    （D5 复审 N-R1-1 —— 留痕写不上时不许静默）。
+    """
+    return ForbiddenError(message=message, details=details)
 
 
 def conflict(message: str = "资源冲突", details: dict | None = None) -> ConflictError:

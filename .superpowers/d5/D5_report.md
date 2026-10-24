@@ -170,3 +170,42 @@ PG 侧本轮未测。
 
 一句总评（它的，我接受）：**「六个动作各留一行」应降级为「四行事务性 + 两行尽力型（实测会丢）」。**
 "留痕写不上就静默吞掉"在审计产品里不是健壮性，是**新的无痕**——它保护的是响应码，牺牲的是账。
+
+## 7. N-R1-1 已经修掉了（同一晚的第二轮，2026-10-25 02:4x）
+
+复审给的这条我没有留到下一轮 —— 它说的不是「性能可以更好」，而是「我的修复在压力下会**静默少账**」。
+三层处置：
+
+1. **写不上不再只有日志**：`record_standalone_event` 返回 False 时，两个新调用方各自把这件事
+   翻进响应 —— 403 的 `data.trail`、登出的 `data.trail`，值是 `ok` 或 `degraded`。
+   响应结论仍然优先（不把 403/200 变成 500，这是 D1-B 定下的口径，没变），
+   但「少了一条账」现在坐在响应体里，客户端和取证的人都看得见。
+   顺带补了一个一直没透传的形状：`ForbiddenError` 本来就支持 `details`，
+   而 `errors.py` 的 `forbidden()` 助手没往下传（所以 403 的 `data` 一直是空）——
+   加可选形参即可，向后兼容（`conflict()` 早就是这么做的）。
+2. **有界重试**（`_STANDALONE_ATTEMPTS = 3`，退避 150/300ms）：并发 accept 持
+   `audit_seq_counter` 行锁的窗口通常以毫秒计，重试能把「恰好撞上」的那部分救回来。
+   它只是缩小窗口，真正闭合「静默」的是第 1 层 —— docstring 里写明了这一点，
+   不许下一个人把重试当成保证。
+3. **改掉那句把我带偏的注释**：`record_standalone_event` 原来写着「失败分支只做过 SELECT，
+   WAL 下读者不挡写者，所以第二连接提交不会 database is locked」。
+   挡住它的从来不是本请求的读，而是**另一个写者**（并发那趟被接受的复核也要 upsert 计数器行，
+   行锁持到提交）—— 复审那 5 次丢失正是钉在这条 SQL 上。原句已换成实测口径。
+
+判据：`test_denial_reports_whether_its_own_trail_was_written` 与
+`test_logout_reports_whether_its_own_trail_was_written`（把门换成可控桩：返回 False 必须看见
+`degraded`，返回 True 必须是 `ok`）。
+**为什么不测「真把锁抢下来」那种时序**：CI 里它会 flaky，而 flaky 的判据最后一定被人关掉；
+这条性质真正要钉的是「门没写成时响应诚不诚实」，用桩测正好测到。
+行为退化（把两处标记改回永远 ok）：两条各自红、还原 md5 一致
+（`.superpowers/evidence/d5_trail_degradation_mutation.txt`）。
+
+落盘读数：`tests/test_privileged_actions_chain.py` **8 passed**；回归面
+`test_review_concurrency + test_report_approval_gate + test_finding_creator_required +
+test_api + test_hush_executor + test_human_journey_findings` = **464 passed / 0 failed**（5:15）；
+`ruff` All checks passed；`mypy` 四个改动文件 exit 0；N71 哨兵 CLEAN、主库 md5 未动。
+⚠️ 这一轮仍然**没有**全量套件的落盘读数（两次自造争抢 + 混树，见
+`.superpowers/d4/D4_report.md` §9b），所以「这棵树整体绿」这句话我没资格说。
+
+**复审其余各条的处置**：N-R1-2/3/4/5 与「证据改写与删除不入链」仍登记未修；
+幂等重放 0 留痕按复审的判断**不改**；`Resource.USER` 那句已降级（§6 表第 2 行）。

@@ -133,3 +133,5 @@ d4-bat-codepage-switches	5	2026-10-24T16:29:11Z
 d4-onboarding-launcher-name	1	2026-10-24T16:29:11Z
 d5-chain-and-creator-guards-pass	1	2026-10-24T17:55:53Z
 d5-doc-and-launcher-guards-pass	1	2026-10-24T17:55:53Z
+d5-trail-degradation-is-visible	2	2026-10-24T18:50:05Z
+d5-standalone-retry-is-bounded	1	2026-10-24T18:50:05Z

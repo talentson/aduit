@@ -273,3 +273,8 @@ d4-onboarding-launcher-name	grep -c "start-all.sh" docs/ONBOARDING.md || true
 #  2) 文档不贴凭据值 + 启动器切代码页 + 文档指的命令存在。
 d5-chain-and-creator-guards-pass	D:/工作/audit/.venv/Scripts/python.exe -X utf8 -m pytest tests/test_privileged_actions_chain.py tests/test_finding_creator_required.py -o addopts="" -q -p no:cacheprovider 2>&1 | grep -cE "[0-9]+ passed" || true
 d5-doc-and-launcher-guards-pass	D:/工作/audit/.venv/Scripts/python.exe -X utf8 -m pytest tests/test_docs_have_no_literal_credentials.py tests/test_windows_launcher_encoding.py -o addopts="" -q -p no:cacheprovider 2>&1 | grep -cE "[0-9]+ passed" || true
+
+# D5 第二轮（复审 N-R1-1）：留痕写不上时必须能在响应里看见；独立门必须是有界重试而不是无限等。
+# 第一条读「两个调用方都真的接了这个返回值」，第二条读重试上限确实写在代码里（不是注释里）。
+d5-trail-degradation-is-visible	grep -l "degraded" app/api/findings.py app/api/auth.py | wc -l
+d5-standalone-retry-is-bounded	grep -c "_STANDALONE_ATTEMPTS = 3" app/services/chain_audit.py || true

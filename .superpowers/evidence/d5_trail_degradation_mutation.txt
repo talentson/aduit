@@ -1,0 +1,7 @@
+# N-R1-1 修法的行为退化证明：把 degraded 标记重新变回静默（永远报 ok）
+# 日期 2026-10-25 02:49:00；字节改→跑→写回→md5 比对，不碰 git
+
+  M1 findings.py    rc=1  1 failed in 4.69s
+      还原 md5 一致 = True
+  M2 auth.py        rc=1  1 failed in 4.49s
+      还原 md5 一致 = True

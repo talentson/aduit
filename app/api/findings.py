@@ -283,7 +283,7 @@ async def review_finding(
         # 被拒绝的尝试也必须能被记住（D5 V2）：审计里"有人试过用它自己的权限批准自己的结论"
         # 比"这次没批成"更值得留痕。这一趟马上要以 403 收尾、请求事务会回滚，
         # 所以走 `record_standalone_event()` 那扇独立短事务的门（与 login_failed 同口径）。
-        await record_standalone_event(
+        trail_written = await record_standalone_event(
             action="finding_review_denied",
             status_code=403,
             reason="self_approval_denied",
@@ -300,11 +300,20 @@ async def review_finding(
                 "actor": {"id": actor, "username": user.get("username"), "role": user.get("role")},
             },
         )
+        # 403 的 data 里带上留痕状态：被拦的人（和以后的取证）要能看见"这次拒绝有没有被记住"。
+        # 写不上时不升级成 500（认证/授权结论优先），但**绝不静默**。
+        denial_trail = "ok" if trail_written else "degraded"
         raise forbidden(
             f"不能批准自己产出的结论：这条结论的产出者 created_by={creator} 就是当前登录用户，"
             "而「产出者≠批准者」是正式报告门禁的前提（docs/KNOWN_GAPS.md N51、终审 §(F) T5）。"
             "请让**另一个**具备 (DATA, APPROVE) 权限的主体（reviewer/admin/superadmin）来复核；"
-            "单人部署请为复核人另开一个账户 —— 需要第二个账户正是这套门禁要的形状，不是配置缺陷。"
+            "单人部署请为复核人另开一个账户 —— 需要第二个账户正是这套门禁要的形状，不是配置缺陷。",
+            details={
+                "finding_id": row.id,
+                "project_id": row.project_id,
+                "created_by": creator,
+                "trail": denial_trail,
+            },
         )
     # 这里**不再**先读一遍再判 409。D2 复审量到：保留那段"先读后判"时，非竞态的
     # 第二复核人总是被它先拦下，于是下面那条按 CAS 的 `rowcount` 判决的分支在真实

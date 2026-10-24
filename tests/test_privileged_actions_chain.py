@@ -210,6 +210,66 @@ async def test_logout_ends_the_session_on_the_chain(client: TestClient, auth_hea
     assert "logout" in after
 
 
+async def test_denial_reports_whether_its_own_trail_was_written(
+    client: TestClient, auth_headers, monkeypatch
+) -> None:
+    """写不上的那一次，403 必须**自己说出来**（`data.trail = "degraded"`）。
+
+    这条是 D5 复审 N-R1-1 的常驻判据：它实测 12 次被拒自批里 5 次留痕静默丢失
+    （`verify/scratch/review_R1c-*/out_review_R1c.txt`），而响应一律是干净的 403。
+    不测"锁真被抢"那种时序（CI 里会 flaky），测的是**门没写成时响应诚不诚实** ——
+    所以这里把那道门换成一个可控的桩：返回 False 就必须看见 degraded，返回 True 就必须没有。
+    """
+    import app.api.findings as findings_mod
+
+    me = client.get("/api/v1/auth/me", headers=auth_headers).json()["data"]
+    admin_id, project_id = str(me["id"]), "d5tr1p00-0000-4000-8000-000000000001"
+    async with get_container().database().transaction() as session:
+        session.add(Project(id=project_id, name="D5 留痕降级项目", created_by=admin_id))
+    async with get_container().database().transaction() as session:
+        fid = await record_raw_finding(
+            session, project_id=project_id, module="d5", kind="issue",
+            title="同一账户出保证金", severity="high", detail={},
+            source_meta=RULE_META, user_id=admin_id,
+        )
+
+    async def _fake_fail(**_kwargs: object) -> bool:
+        return False
+
+    monkeypatch.setattr(findings_mod, "record_standalone_event", _fake_fail)
+    r = client.post(f"/api/v1/findings/{fid}/review", headers=auth_headers,
+                    json={"reviewed": True})
+    assert r.status_code == 403, r.text[:200]
+    body = r.json()
+    assert (body.get("data") or {}).get("trail") == "degraded", (
+        f"留痕没写上，响应里却看不见这件事：{body}"
+    )
+
+    async def _fake_ok(**_kwargs: object) -> bool:
+        return True
+
+    monkeypatch.setattr(findings_mod, "record_standalone_event", _fake_ok)
+    r2 = client.post(f"/api/v1/findings/{fid}/review", headers=auth_headers,
+                     json={"reviewed": True})
+    assert r2.status_code == 403, r2.text[:200]
+    assert r2.json()["data"]["trail"] == "ok", r2.json()["data"]
+
+
+async def test_logout_reports_whether_its_own_trail_was_written(
+    client: TestClient, auth_headers, monkeypatch
+) -> None:
+    """登出同一条口径：门写不上时响应必须说 degraded，而不是安静地回一句"已登出"。"""
+    import app.api.auth as auth_mod
+
+    async def _fake_fail(**_kwargs: object) -> bool:
+        return False
+
+    monkeypatch.setattr(auth_mod, "record_standalone_event", _fake_fail)
+    r = client.post("/api/v1/auth/logout", headers=auth_headers)
+    assert r.status_code == 200, r.text[:200]
+    assert r.json()["data"]["trail"] == "degraded", r.json()["data"]
+
+
 @pytest.mark.parametrize("extra", ["lifecycle", "logout"], ids=["文书生命周期后", "登出后"])
 async def test_new_events_keep_the_chain_water_level_consistent(
     client: TestClient, auth_headers, extra: str

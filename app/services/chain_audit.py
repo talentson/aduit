@@ -651,6 +651,8 @@ async def verify_chain(session: AsyncSession, secret: str | None = None) -> Chai
         reason=reason,
     )
 
+_STANDALONE_ATTEMPTS = 3  # 见 record_standalone_event 的 docstring：重试只是缩小窗口
+
 
 async def record_standalone_event(
     *,
@@ -677,9 +679,18 @@ async def record_standalone_event(
     响亮记 error + 返回 False，由调用方决定要不要给响应打 degraded 标记；把它升级成 500，
     等于让审计系统因为自己的记录设施出故障而拒绝说出"这次认证失败了"。
 
-    锁的安全性：失败分支上请求事务只做过 SELECT（`app/core/brute_force.py` 的锁定计数是
-    **进程内存**，不写库），WAL 下读者不挡写者，所以第二连接提交不会触发
-    `ChainAuditLogger` docstring 里那条"已建读快照再写 → database is locked"。
+    锁的安全性（⚠️ 这句在 2026-10-25 被 D5 复审核倒过一次，现在是实测口径）：
+    这里**不是**"读者不挡写者所以安全"。挡住它的从来不是本请求的读事务，而是
+    **另一个写者**：每一次链上留痕（含并发那趟被**接受**的复核）都要先
+    `UPDATE/INSERT audit_seq_counter` 取号，那把行锁持到对方提交为止。
+    于是本门在并发下会排队等锁，等过 `busy_timeout=30000`
+    （`app/infrastructure/database.py:71`）就整窗失败。D5 复审的读数：12 轮 accept×deny
+    并发里 12 次 403 全部返回，但链上只有 **7** 行 `finding_review_denied`，
+    丢的那 5 次每次让请求挂 32.5-32.6 秒（`verify/scratch/review_R1c-*/out_review_R1c.txt`
+    E.2/E.3 与 server.log 里 5 条 `链上独立留痕失败`）。
+    所以下面那层**有界重试**只是缩小窗口，真正闭合"静默"的是调用方：
+    拿到 False 必须在响应上说出来（`X-Audit-Trail: degraded`），
+    因为在审计产品里"记录设施写不上"降级成"没人知道少了一条"，等于新的无痕。
     成功路径仍然必须用 `log_in_transaction()`（同事务、要么都在要么都不在），
     别把它也改成这条 —— 那会把"这次登录成功"与它的留痕拆成两次提交。
     """
@@ -687,26 +698,35 @@ async def record_standalone_event(
 
     body: dict[str, Any] = dict(payload or {})
     body["outcome"] = reason
-    try:
-        async with get_container().database().transaction() as session:
-            await ChainAuditLogger().log(
-                session,
-                action=action,
-                user_id=user_id,
-                username=username,
-                resource=resource,
-                path=path,
-                method=method,
-                status_code=status_code,
-                payload=body,
-            )
-        return True
-    except Exception as e:  # noqa: BLE001 - 这一支就是要兜住一切，理由见上面 docstring
-        logger.error(
-            "链上独立留痕失败：action=%s status=%s —— %s（认证结论不受影响）",
-            action, status_code, e, exc_info=True,
-        )
-        return False
+    last: Exception | None = None
+    # 有界重试：并发写者的行锁窗口通常以毫秒计，撞上的那一次隔一下大概率就写得上。
+    # 上限刻意保守（3 次 / 150ms 退避）—— 这不是"总能成功"的保证，只是把
+    # "静默丢失率"压下去；压不掉的那部分必须靠调用方把 False 说出去。
+    for attempt in range(_STANDALONE_ATTEMPTS):
+        try:
+            async with get_container().database().transaction() as session:
+                await ChainAuditLogger().log(
+                    session,
+                    action=action,
+                    user_id=user_id,
+                    username=username,
+                    resource=resource,
+                    path=path,
+                    method=method,
+                    status_code=status_code,
+                    payload=body,
+                )
+            return True
+        except Exception as e:  # noqa: BLE001 - 这一支就是要兜住一切，理由见上面 docstring
+            last = e
+            if attempt + 1 < _STANDALONE_ATTEMPTS:
+                await asyncio.sleep(0.15 * (attempt + 1))
+    logger.error(
+        "链上独立留痕失败（已试 %d 次）：action=%s status=%s —— %s（响应结论不受影响，"
+        "但这条痕迹没写上：调用方必须把它说出来）",
+        _STANDALONE_ATTEMPTS, action, status_code, last, exc_info=True,
+    )
+    return False
 
 
 __all__ = [
