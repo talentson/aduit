@@ -1,0 +1,49 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.15, pytest-8.4.2, pluggy-1.7.0
+rootdir: D:\工作\d6r1_review_wt
+configfile: pyproject.toml
+plugins: anyio-4.15.1, platformdirs-4.13.3, asyncio-0.26.0, cov-4.1.0, timeout-2.4.0, xdist-3.8.0
+asyncio: mode=Mode.AUTO, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 8 items
+
+tests\test_zz_d6r1_external.py ....EE...                                 [100%]
+
+=================================== ERRORS ====================================
+______________________ ERROR at teardown of test_ext_04 _______________________
+tests\conftest.py:264: in pytest_runtest_teardown
+    raise RuntimeError(message)
+E   RuntimeError: N71 造库陷阱：D:\工作\d6r1_review_wt\data\audit.db 在本会话开始时**不存在**，却在用例 `tests/test_zz_d6r1_external.py::test_ext_04` 之后出现了。
+E     含义：这条用例把真实路径当成了靶（机制就是 N71 记的那一条 —— `isolated_settings` 不是 autouse，没请求它的用例拿到的都是 `.env`/默认的 `./data/audit.db`，dev/test 下 `Database.init()` 的 `create_all(checkfirst=True)` 会把库直接建出来）。
+E     为什么不在会话末说：会话末只能报警，指不出是谁；而在干净检出里，它还会**掩盖**另外几条依赖真库形状的用例（库被造出来后它们就'有库可拷'了）。
+E     修法：给这条用例加 `isolated_settings`（或让它显式用一次性副本），不要关掉本陷阱。
+________________________ ERROR at setup of test_ext_05 ________________________
+..\audit\.venv\Lib\site-packages\_pytest\runner.py:344: in from_call
+    result: TResult | None = func()
+                             ^^^^^^
+..\audit\.venv\Lib\site-packages\_pytest\runner.py:246: in <lambda>
+    lambda: runtest_hook(item=item, **kwds), when=when, reraise=reraise
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+..\audit\.venv\Lib\site-packages\pluggy\_caller.py:197: in __call__
+    return self._hookexec(
+..\audit\.venv\Lib\site-packages\pluggy\_manager.py:183: in _hookexec
+    return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+..\audit\.venv\Lib\site-packages\_pytest\logging.py:843: in pytest_runtest_setup
+    yield
+..\audit\.venv\Lib\site-packages\_pytest\capture.py:895: in pytest_runtest_setup
+    return (yield)
+            ^^^^^
+..\audit\.venv\Lib\site-packages\_pytest\runner.py:164: in pytest_runtest_setup
+    item.session._setupstate.setup(item)
+..\audit\.venv\Lib\site-packages\_pytest\runner.py:505: in setup
+    assert col in needed_collectors, "previous item was not torn down properly"
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: previous item was not torn down properly
+[N71 钉库] DATABASE_URL 已钉到一次性目录 C:\Users\admin\AppData\Local\Temp\audit_session_db_d43bdp2p —— `.env` 里那条开发库路径决定不了测试连哪里
+[N71 哨兵] SKIPPED：D:\工作\d6r1_review_wt\data\audit.db 不存在（CI 或空检出上没有开发库）—— 本会话无事可盯，但已武装造库陷阱：谁把它建出来谁当场红（不是绿，是没东西可盯）
+[N71 造库陷阱] 抓到 1 个造库动作：tests/test_zz_d6r1_external.py::test_ext_04
+=========================== short test summary info ===========================
+ERROR tests/test_zz_d6r1_external.py::test_ext_04 - RuntimeError: N71 造库陷...
+ERROR tests/test_zz_d6r1_external.py::test_ext_05 - AssertionError: previous ...
+========================= 7 passed, 2 errors in 4.94s =========================
+RC=1

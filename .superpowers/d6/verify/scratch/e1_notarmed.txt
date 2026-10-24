@@ -1,0 +1,6 @@
+提交: df4f755020967b6b0706a9c60bc2324f9fabc3f1
+检出: C:\Users\admin\AppData\Local\Temp\audit_fresh_checkout_df4f75502096_41780
+名单: 0 条已知红，跳过上限 16
+app 解析到: C:/Users/admin/AppData/Local/Temp/audit_fresh_checkout_df4f75502096_41780/app/__init__.py
+读数: {'passed': 14, 'deselected': 1826}  pytest rc=0
+判据红：输出里既没有「[N71 造库陷阱] 抓到」也没有「已武装，本趟未触发」——陷阱没武装 ⇒ 这棵树不是我以为的那棵树，读数不可信

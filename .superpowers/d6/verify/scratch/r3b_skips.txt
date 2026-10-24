@@ -1,0 +1,176 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.15, pytest-8.4.2, pluggy-1.7.0
+rootdir: D:\工作\d6r1_review_wt
+configfile: pyproject.toml
+plugins: anyio-4.15.1, platformdirs-4.13.3, asyncio-0.26.0, cov-4.1.0, timeout-2.4.0, xdist-3.8.0
+asyncio: mode=Mode.AUTO, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 56 items
+
+tests\test_chain_concurrency.py s..ss.sss..s.s.s                         [ 28%]
+tests\test_migration_idempotent_replay.py ssss...                        [ 41%]
+tests\test_hush_server.py ...................sss...........              [100%]
+
+=================================== PASSES ====================================
+__________ test_next_event_seq_rollback_returns_the_number_on_sqlite __________
+------------------------------ Captured log call ------------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+_______________ test_next_event_seq_creates_its_own_counter_row _______________
+------------------------------ Captured log call ------------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+__________ test_rolled_back_audit_write_leaves_no_seq_gap_on_sqlite ___________
+------------------------------ Captured log call ------------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+______________ test_concurrent_chain_writes_verify_ok_on_sqlite _______________
+------------------------------ Captured log call ------------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+___________ test_migration_head_guard_rejects_a_create_all_database ___________
+------------------------------ Captured log call ------------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+___ test_counter_reseeds_from_max_seq_after_downgrade_and_upgrade_on_sqlite ___
+------------------------------ Captured log call ------------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+_ test_losing_the_counter_row_on_a_populated_chain_is_a_loud_failure_on_sqlite _
+------------------------------ Captured log call ------------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+[N71 钉库] DATABASE_URL 已钉到一次性目录 C:\Users\admin\AppData\Local\Temp\audit_session_db_lupao86m —— `.env` 里那条开发库路径决定不了测试连哪里
+[N71 哨兵] SKIPPED：D:\工作\d6r1_review_wt\data\audit.db 不存在（CI 或空检出上没有开发库）—— 本会话无事可盯，但已武装造库陷阱：谁把它建出来谁当场红（不是绿，是没东西可盯）
+[N71 造库陷阱] 已武装，本趟未触发（干净检出没被写过）
+=========================== short test summary info ===========================
+PASSED tests/test_chain_concurrency.py::test_next_event_seq_rollback_returns_the_number_on_sqlite
+PASSED tests/test_chain_concurrency.py::test_next_event_seq_creates_its_own_counter_row
+PASSED tests/test_chain_concurrency.py::test_rolled_back_audit_write_leaves_no_seq_gap_on_sqlite
+PASSED tests/test_chain_concurrency.py::test_concurrent_chain_writes_verify_ok_on_sqlite
+PASSED tests/test_chain_concurrency.py::test_migration_head_guard_rejects_a_create_all_database
+PASSED tests/test_chain_concurrency.py::test_counter_reseeds_from_max_seq_after_downgrade_and_upgrade_on_sqlite
+PASSED tests/test_chain_concurrency.py::test_losing_the_counter_row_on_a_populated_chain_is_a_loud_failure_on_sqlite
+PASSED tests/test_migration_idempotent_replay.py::test_downgrade_guards_run_on_a_stamped_empty_db
+PASSED tests/test_migration_idempotent_replay.py::test_x_group_descent_really_produces_a_repair_pending_db
+PASSED tests/test_migration_idempotent_replay.py::test_missing_psql_is_blocked_not_a_traceback
+PASSED tests/test_hush_server.py::test_real_dev_db_precondition_both_branches
+PASSED tests/test_hush_server.py::test_dev_db_expected_md5_constant_is_a_real_md5
+PASSED tests/test_hush_server.py::test_pick_free_port_returns_a_usable_loopback_port
+PASSED tests/test_hush_server.py::test_make_scratch_db_copies_and_never_touches_the_original
+PASSED tests/test_hush_server.py::test_make_scratch_db_refuses_a_scratch_dir_inside_the_data_dir
+PASSED tests/test_hush_server.py::test_make_scratch_db_refuses_to_copy_the_source_onto_itself
+PASSED tests/test_hush_server.py::test_spawn_env_is_an_explicit_allowlist
+PASSED tests/test_hush_server.py::test_spawn_env_carries_no_parent_key_outside_the_allowlist
+PASSED tests/test_hush_server.py::test_spawn_argv_pins_workers_one_and_module_app
+PASSED tests/test_hush_server.py::test_wait_ready_raises_lifecycle_error_not_a_bare_timeout
+PASSED tests/test_hush_server.py::test_wait_ready_reports_an_early_exit_immediately_with_rc
+PASSED tests/test_hush_server.py::test_spawn_server_raises_lifecycle_error_naming_the_executable
+PASSED tests/test_hush_server.py::test_spawn_server_closes_the_log_handle_when_popen_fails
+PASSED tests/test_hush_server.py::test_shutdown_converts_a_stuck_process_into_lifecycle_error
+PASSED tests/test_hush_server.py::test_shutdown_is_loud_when_the_child_refuses_to_disappear
+PASSED tests/test_hush_server.py::test_remove_scratch_dir_deletes_a_normal_directory
+PASSED tests/test_hush_server.py::test_remove_scratch_dir_is_loud_when_the_window_runs_out_and_lists_residue
+PASSED tests/test_hush_server.py::test_remove_scratch_dir_is_loud_when_the_path_was_never_there
+PASSED tests/test_hush_server.py::test_shutdown_terminates_the_child_it_was_given
+PASSED tests/test_hush_server.py::test_worktree_snapshot_only_sees_tracked_and_untracked_never_gitignored
+PASSED tests/test_hush_server.py::test_db_family_fingerprint_sees_a_metadata_only_touch
+PASSED tests/test_hush_server.py::test_db_family_fingerprint_sees_new_sidecars_but_not_empty_ones
+PASSED tests/test_hush_server.py::test_fingerprint_drift_is_empty_only_when_nothing_moved
+PASSED tests/test_hush_server.py::test_original_db_family_is_anchored_to_the_pinned_md5
+PASSED tests/test_hush_server.py::test_gitignored_runtime_artifacts_are_declared_where_the_app_writes_them
+PASSED tests/test_hush_server.py::test_port_listener_pids_separates_free_from_unmeasurable
+PASSED tests/test_hush_server.py::test_shutdown_reaps_a_real_two_level_tree_and_leaves_the_port_free
+PASSED tests/test_hush_server.py::test_shutdown_is_loud_when_only_the_direct_child_was_reaped
+PASSED tests/test_hush_server.py::test_shutdown_refuses_to_claim_clean_when_the_port_cannot_be_measured
+PASSED tests/test_hush_server.py::test_descendant_pids_reports_none_when_the_process_table_is_unavailable
+SKIPPED [1] tests\test_chain_concurrency.py:357: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺 TEST_PG_DATABASE_URL 即跳过）。SQLite 侧的同性质由本文件的 test_rolled_back_audit_write_leaves_no_seq_gap_on_sqlite（同一支四步脚本）与 tests/test_audit_chain.py 的 ::test_request_rollback_takes_the_audit_row_and_leaves_no_seq_gap、::test_deleting_the_newest_row_then_appending_is_a_detected_gap 守住；并发那侧由 ::test_concurrent_chain_writes_verify_ok_on_sqlite 守住。
+SKIPPED [1] tests\test_chain_concurrency.py:411: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺 TEST_PG_DATABASE_URL 即跳过）。SQLite 侧的同性质由本文件的 test_rolled_back_audit_write_leaves_no_seq_gap_on_sqlite（同一支四步脚本）与 tests/test_audit_chain.py 的 ::test_request_rollback_takes_the_audit_row_and_leaves_no_seq_gap、::test_deleting_the_newest_row_then_appending_is_a_detected_gap 守住；并发那侧由 ::test_concurrent_chain_writes_verify_ok_on_sqlite 守住。
+SKIPPED [1] tests\test_chain_concurrency.py:447: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺 TEST_PG_DATABASE_URL 即跳过）。SQLite 侧的同性质由本文件的 test_rolled_back_audit_write_leaves_no_seq_gap_on_sqlite（同一支四步脚本）与 tests/test_audit_chain.py 的 ::test_request_rollback_takes_the_audit_row_and_leaves_no_seq_gap、::test_deleting_the_newest_row_then_appending_is_a_detected_gap 守住；并发那侧由 ::test_concurrent_chain_writes_verify_ok_on_sqlite 守住。
+SKIPPED [1] tests\test_chain_concurrency.py:534: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺 TEST_PG_DATABASE_URL 即跳过）。SQLite 侧的同性质由本文件的 test_rolled_back_audit_write_leaves_no_seq_gap_on_sqlite（同一支四步脚本）与 tests/test_audit_chain.py 的 ::test_request_rollback_takes_the_audit_row_and_leaves_no_seq_gap、::test_deleting_the_newest_row_then_appending_is_a_detected_gap 守住；并发那侧由 ::test_concurrent_chain_writes_verify_ok_on_sqlite 守住。
+SKIPPED [1] tests\test_chain_concurrency.py:558: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺 TEST_PG_DATABASE_URL 即跳过）。SQLite 侧的同性质由本文件的 test_rolled_back_audit_write_leaves_no_seq_gap_on_sqlite（同一支四步脚本）与 tests/test_audit_chain.py 的 ::test_request_rollback_takes_the_audit_row_and_leaves_no_seq_gap、::test_deleting_the_newest_row_then_appending_is_a_detected_gap 守住；并发那侧由 ::test_concurrent_chain_writes_verify_ok_on_sqlite 守住。
+SKIPPED [1] tests\test_chain_concurrency.py:614: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺 TEST_PG_DATABASE_URL 即跳过）。SQLite 侧的同性质由本文件的 test_rolled_back_audit_write_leaves_no_seq_gap_on_sqlite（同一支四步脚本）与 tests/test_audit_chain.py 的 ::test_request_rollback_takes_the_audit_row_and_leaves_no_seq_gap、::test_deleting_the_newest_row_then_appending_is_a_detected_gap 守住；并发那侧由 ::test_concurrent_chain_writes_verify_ok_on_sqlite 守住。
+SKIPPED [1] tests\test_chain_concurrency.py:703: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺 TEST_PG_DATABASE_URL 即跳过）。SQLite 侧的同性质由本文件的 test_rolled_back_audit_write_leaves_no_seq_gap_on_sqlite（同一支四步脚本）与 tests/test_audit_chain.py 的 ::test_request_rollback_takes_the_audit_row_and_leaves_no_seq_gap、::test_deleting_the_newest_row_then_appending_is_a_detected_gap 守住；并发那侧由 ::test_concurrent_chain_writes_verify_ok_on_sqlite 守住。
+SKIPPED [1] tests\test_chain_concurrency.py:799: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺 TEST_PG_DATABASE_URL 即跳过）。SQLite 侧的同性质由本文件的 test_rolled_back_audit_write_leaves_no_seq_gap_on_sqlite（同一支四步脚本）与 tests/test_audit_chain.py 的 ::test_request_rollback_takes_the_audit_row_and_leaves_no_seq_gap、::test_deleting_the_newest_row_then_appending_is_a_detected_gap 守住；并发那侧由 ::test_concurrent_chain_writes_verify_ok_on_sqlite 守住。
+SKIPPED [1] tests\test_chain_concurrency.py:871: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺 TEST_PG_DATABASE_URL 即跳过）。SQLite 侧的同性质由本文件的 test_rolled_back_audit_write_leaves_no_seq_gap_on_sqlite（同一支四步脚本）与 tests/test_audit_chain.py 的 ::test_request_rollback_takes_the_audit_row_and_leaves_no_seq_gap、::test_deleting_the_newest_row_then_appending_is_a_detected_gap 守住；并发那侧由 ::test_concurrent_chain_writes_verify_ok_on_sqlite 守住。
+SKIPPED [1] tests\test_migration_idempotent_replay.py:171: 本机没有 data/audit.db，拿不到 N74 说的真实形状（未验证，不等于通过）
+SKIPPED [1] tests\test_migration_idempotent_replay.py:177: 本机没有 data/audit.db，拿不到 N74 说的真实形状（未验证，不等于通过）
+SKIPPED [1] tests\test_migration_idempotent_replay.py:223: 本机没有 data/audit.db，拿不到 N74 说的真实形状（未验证，不等于通过）
+SKIPPED [1] tests\test_migration_idempotent_replay.py:252: 本机没有 data/audit.db，拿不到 N74 说的真实形状（未验证，不等于通过）
+SKIPPED [1] tests\test_hush_server.py:513: D:\工作\d6r1_review_wt\data\audit.db 不存在：拿不到真实形状（未验证，不等于通过）
+SKIPPED [1] tests\test_hush_server.py:557: D:\工作\d6r1_review_wt\data\audit.db 不存在：拿不到真实形状（未验证，不等于通过）
+SKIPPED [1] tests\test_hush_server.py:577: D:\工作\d6r1_review_wt\data\audit.db 不存在：拿不到真实形状（未验证，不等于通过）
+======================= 40 passed, 16 skipped in 24.54s =======================

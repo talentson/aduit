@@ -45,9 +45,9 @@ repos:
       # 2026-10-25 同一口径再扩一处：`.superpowers/d5/verify/scratch/` 是陌生 agent
       # 跑出来的逐动作原始表（out_v*.txt），补一个换行就会让入库字节与磁盘字节不一致、md5 核不上。
       - id: end-of-file-fixer
-        exclude: ^(\.superpowers/evidence/|\.superpowers/d5/verify/scratch/)
+        exclude: ^(\.superpowers/evidence/|\.superpowers/d5/verify/scratch/|\.superpowers/d6/verify/scratch/)
       - id: trailing-whitespace
-        exclude: ^(\.superpowers/evidence/|\.superpowers/d5/verify/scratch/)
+        exclude: ^(\.superpowers/evidence/|\.superpowers/d5/verify/scratch/|\.superpowers/d6/verify/scratch/)
       - id: check-yaml
       - id: check-json
       - id: check-toml

@@ -135,3 +135,12 @@ d5-chain-and-creator-guards-pass	1	2026-10-24T17:55:53Z
 d5-doc-and-launcher-guards-pass	1	2026-10-24T17:55:53Z
 d5-trail-degradation-is-visible	2	2026-10-24T18:50:05Z
 d5-standalone-retry-is-bounded	1	2026-10-24T18:50:05Z
+d6-creation-tripwire-installed	1	2026-10-24T22:37:18Z
+d6-database-url-pinned-at-import-time	1	2026-10-24T22:37:18Z
+d6-database-url-setdefault-not-assign	1	2026-10-24T22:37:18Z
+d6-known-reds-skip-ceiling	16	2026-10-24T22:37:18Z
+d5-gate-denial-action-is-a-string-contract	1	2026-10-24T22:37:18Z
+d6-judge-is-a-pure-function	1	2026-10-24T23:14:08Z
+d6-tripwire-deletes-nothing	0	2026-10-24T23:14:08Z
+d6-tripwire-arms-at-import	1	2026-10-24T23:14:08Z
+d6-registry-expected-selected	1856	2026-10-24T23:14:08Z

@@ -51,3 +51,5 @@ Dockerfile.prod text eol=lf
 .superpowers/evidence/** -text
 # D5 verify 的原始逐动作表同一条口径：入库字节 = 磁盘字节，md5 可核
 .superpowers/d5/verify/scratch/** -text
+# D6 复审的原始读数（同一条理由：补换行/改 eol 会让入库字节与磁盘字节不一致，md5 核不上）
+.superpowers/d6/verify/scratch/** -text

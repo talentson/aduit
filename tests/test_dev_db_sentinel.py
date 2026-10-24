@@ -16,17 +16,21 @@ md5/size 全程没动），实测之后才改成"不存在 == 存在但 0 字节
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 import pytest
 from conftest import (
     _CREATION_TRIPWIRE,
     _DEV_DB_PATH_ENV,
+    _UNATTRIBUTABLE,
     _creation_tripwire_check,
     _dev_db_fingerprint,
     _dev_db_path,
+    _expected_md5_default,
     _fingerprint_diff,
     arm_creation_tripwire,
+    pytest_runtest_setup,
     pytest_runtest_teardown,
 )
 
@@ -90,12 +94,19 @@ def test_default_watch_target_is_the_repo_dev_db(monkeypatch, tmp_path: Path) ->
 # 这些用例**不去改模块级的 `_CREATION_TRIPWIRE`**（判据收 state 显式参数就是这个原因）：
 # conftest 自己的 `pytest_runtest_teardown` 会在每条用例结束后跑一次，而它在 fixture
 # finalizer **之前**执行 —— 用例若把全局留在"武装 + 文件已存在"，陷阱就会抓到写出这条
-# 用例的人，并把真正的造库者顶掉。只有在**必须验证接线**的三条里才碰全局，
+# 用例的人，并把真正的造库者顶掉。只有在**必须验证接线**的几条里才碰全局，
 # 且在函数体内 try/finally 还原（test body 一定早于 teardown 结束，与钩子顺序无关）。
+#
+# 这一族的形状是 D6 独立复审（`.superpowers/d6/verify/D6_review_R1.md`）改的：
+# 原来钩子**当场 raise**、还**把文件删掉**。复审实测一次造库动作产出 13 条名单外红
+# （teardown 里抛会打断 pytest 的 setupstate，下一条无辜用例在 setup 红），
+# 而删除会把并发会话/子进程落在同一路径的库当残渣删掉 —— 那是真数据损失。
+# 现在：钩子只记账；名字由会话 fixture 在末尾抛一次；文件一个字节都不动。
+# 代价如实写在下面 `test_only_the_first_creator_is_recorded` 那条里。
 
 
 def _armed(path: Path) -> dict:
-    return {"armed": True, "path": str(path), "culprits": [], "stuck": False}
+    return {"armed": True, "path": str(path), "culprits": []}
 
 
 def test_disarmed_tripwire_never_fires(tmp_path: Path) -> None:
@@ -103,7 +114,7 @@ def test_disarmed_tripwire_never_fires(tmp_path: Path) -> None:
     仓库里有 `data/audit.db` 是正常状态，陷阱只在开局缺失时才有资格响。"""
     path = tmp_path / "audit.db"
     path.write_bytes(b"x")
-    state = {"armed": False, "path": str(path), "culprits": [], "stuck": False}
+    state = {"armed": False, "path": str(path), "culprits": []}
     assert _creation_tripwire_check(state, "tests/anything.py::test_x", str(path)) is None
 
 
@@ -123,39 +134,41 @@ def test_appearing_file_names_the_test_that_made_it(tmp_path: Path) -> None:
     assert "isolated_settings" in message  # 修法直接写在报错里，别让人去关陷阱
 
 
-def test_stuck_state_shuts_it_up(tmp_path: Path) -> None:
-    """删不掉残渣时只能闭嘴：否则从这条开始**每条**用例都造一个红，把噪声变成武器。"""
+def test_already_named_shuts_it_up(tmp_path: Path) -> None:
+    """点过一次名就不该再点 —— 文件从那一刻起一直在，
+    否则后面每条用例都会被记成造库者（1800 条假红）。"""
     path = tmp_path / "audit.db"
     path.write_bytes(b"x")
     state = _armed(path)
-    state["stuck"] = True
-    assert _creation_tripwire_check(state, "tests/a.py::t1", str(path)) is None
+    assert _creation_tripwire_check(state, "tests/a.py::t1", str(path)) is not None
+    state["culprits"].append("tests/a.py::t1")
+    assert _creation_tripwire_check(state, "tests/b.py::t2", str(path)) is None
 
 
 def test_armed_without_path_is_quiet() -> None:
-    state = {"armed": True, "path": "", "culprits": [], "stuck": False}
+    state = {"armed": True, "path": "", "culprits": []}
     assert _creation_tripwire_check(state, "tests/a.py::t1", "") is None
 
 
 def test_arm_points_at_the_path_it_was_given(tmp_path: Path) -> None:
-    """`arm_creation_tripwire` 的接线：会话哨兵把**真实**路径交给它，别悄悄盯着别处。
+    """`arm_creation_tripwire` 的接线：把**真实**路径交给它，别悄悄盯着别处。
     这里指向一个不存在的临时文件，且在整个函数体内还原 ⇒ 不会被本会话的钩子读到。"""
     saved = dict(_CREATION_TRIPWIRE)
     try:
         arm_creation_tripwire(tmp_path / "audit.db")
         assert _CREATION_TRIPWIRE["armed"] is True
         assert _CREATION_TRIPWIRE["path"] == str(tmp_path / "audit.db")
-        assert _CREATION_TRIPWIRE["culprits"] == [] and _CREATION_TRIPWIRE["stuck"] is False
+        assert _CREATION_TRIPWIRE["culprits"] == []
     finally:
         _CREATION_TRIPWIRE.clear()
         _CREATION_TRIPWIRE.update(saved)
 
 
-def test_teardown_hook_raises_records_and_clears_the_residue(tmp_path: Path) -> None:
-    """接线的三件事一起钉：喊出来（raise）、记下来（culprits）、**把残渣删掉**（好让第二个
-    造库者也现形 —— 只报第一个的话，找到全部造库门要一趟一趟二分）。"""
+def test_teardown_hook_records_without_raising_or_deleting(tmp_path: Path) -> None:
+    """接线三件事一起钉，其中两件是复审改出来的：
+    ① 记账（点名）；② **不抛**（抛会 cascade 到下一条无辜用例）；
+    ③ **不删**（那可能是别人正在用的文件）。"""
     path = tmp_path / "audit.db"
-    (path.with_name(path.name + "-wal")).write_bytes(b"frames")
     path.write_bytes(b"x")
     saved = dict(_CREATION_TRIPWIRE)
 
@@ -164,19 +177,18 @@ def test_teardown_hook_raises_records_and_clears_the_residue(tmp_path: Path) -> 
 
     try:
         arm_creation_tripwire(path)
-        with pytest.raises(RuntimeError) as exc:
-            pytest_runtest_teardown(_Item())  # type: ignore[arg-type]
-        assert _Item.nodeid in str(exc.value)
+        assert pytest_runtest_teardown(_Item()) is None  # type: ignore[arg-type]
         assert _CREATION_TRIPWIRE["culprits"] == [_Item.nodeid]
-        assert not path.exists() and not path.with_name(path.name + "-wal").exists()
-        assert _CREATION_TRIPWIRE["stuck"] is False
+        assert path.exists(), "钩子把文件删了 —— 它没有权力删不是自己造的东西"
     finally:
         _CREATION_TRIPWIRE.clear()
         _CREATION_TRIPWIRE.update(saved)
 
 
-def test_teardown_hook_catches_a_second_creator_after_the_first(tmp_path: Path) -> None:
-    """删掉残渣之后陷阱必须还能再抓第二个 —— 这是"一趟跑完就知道有几扇门"的前提。"""
+def test_only_the_first_creator_is_recorded(tmp_path: Path) -> None:
+    """诚实登记**这轮丢掉的能力**：不删残渣 ⇒ 第二个造库者不会被同一点名。
+    以前删掉能一趟抓完，但那删除是不安全的（复审反例 C），所以这里钉的是"只记第一个"，
+    而不是"能连抓两个"。要找到余下的门：修完这一条再跑一趟。"""
     path = tmp_path / "audit.db"
     saved = dict(_CREATION_TRIPWIRE)
 
@@ -189,25 +201,42 @@ def test_teardown_hook_catches_a_second_creator_after_the_first(tmp_path: Path) 
     try:
         arm_creation_tripwire(path)
         path.write_bytes(b"first")
-        with pytest.raises(RuntimeError):
-            pytest_runtest_teardown(_Item1())  # type: ignore[arg-type]
+        pytest_runtest_teardown(_Item1())  # type: ignore[arg-type]
         path.write_bytes(b"second")
-        with pytest.raises(RuntimeError):
-            pytest_runtest_teardown(_Item2())  # type: ignore[arg-type]
-        assert _CREATION_TRIPWIRE["culprits"] == [_Item1.nodeid, _Item2.nodeid]
+        pytest_runtest_teardown(_Item2())  # type: ignore[arg-type]
+        assert _CREATION_TRIPWIRE["culprits"] == [_Item1.nodeid]
+    finally:
+        _CREATION_TRIPWIRE.clear()
+        _CREATION_TRIPWIRE.update(saved)
+
+
+def test_setup_hook_refuses_to_blame_an_innocent_test(tmp_path: Path) -> None:
+    """文件在**第一条用例开始之前**就在了 ⇒ 不是任何用例造的，不许乱指（复审反例 E 的另一半）。
+    记的是"不可指认"这个窗口，而不是第一个跑到的用例 —— 指错了比指不出更糟。"""
+    path = tmp_path / "audit.db"
+    saved = dict(_CREATION_TRIPWIRE)
+
+    class _Item:
+        nodeid = "tests/a.py::t1"
+
+    try:
+        arm_creation_tripwire(path)
+        path.write_bytes(b"already there before the first test")
+        pytest_runtest_setup(_Item())  # type: ignore[arg-type]
+        assert _CREATION_TRIPWIRE["culprits"] == [_UNATTRIBUTABLE], _CREATION_TRIPWIRE["culprits"]
+        pytest_runtest_teardown(_Item())  # type: ignore[arg-type]
+        assert _CREATION_TRIPWIRE["culprits"] == [_UNATTRIBUTABLE], "teardown 又把无辜用例记成了造库者"
     finally:
         _CREATION_TRIPWIRE.clear()
         _CREATION_TRIPWIRE.update(saved)
 
 
 def test_teardown_hook_is_silent_while_the_dev_db_is_absent(tmp_path: Path) -> None:
-    """武装着、但文件不存在 ⇒ 钩子必须一声不响（这才是"干净检出正常跑"那一整趟的形状）。
+    """武装着、文件不存在 ⇒ 一声不响（这才是"干净检出正常跑"那一整趟的形状）。
 
-    这条原来断的是 `_CREATION_TRIPWIRE["armed"] is False`，而那句话只在"这台机器开局就有
-    开发库"时成立：D6 的干净检出判据（`scripts/prove_fresh_checkout_tests.py`）第一趟就把
-    它抓出来了 —— 干净树上陷阱**本来就该是武装的**，于是我自己的仪器红在自己的机器前提上。
-    现在两条路径都在函数体内把状态摆好并还原，与本机有没有开发库无关：
-    钩子跑的时机（fixture finalizer 之前）也一并绕开 —— 结束时全局已还原。
+    这条原来断的是 `armed is False`，而那句话只在"这台机器开局就有开发库"时成立 ——
+    干净检出判据第一趟把它抓出来了（它红在唯一需要它的那棵树上）。现在两种状态
+    都在函数体内摆好再还原，与本机无关。
     """
 
     class _Item:
@@ -216,15 +245,36 @@ def test_teardown_hook_is_silent_while_the_dev_db_is_absent(tmp_path: Path) -> N
     saved = dict(_CREATION_TRIPWIRE)
     try:
         armed_quietly = tmp_path / "audit.db"
-        arm_creation_tripwire(armed_quietly)  # 故意不创建它
-        assert armed_quietly.exists() is False
+        arm_creation_tripwire(armed_quietly)
         assert pytest_runtest_teardown(_Item()) is None  # type: ignore[arg-type]
 
-        _CREATION_TRIPWIRE.update(armed=False, path=str(armed_quietly), culprits=[], stuck=False)
+        _CREATION_TRIPWIRE.update(armed=False, path=str(armed_quietly), culprits=[])
         assert pytest_runtest_teardown(_Item()) is None  # type: ignore[arg-type]
     finally:
         _CREATION_TRIPWIRE.clear()
         _CREATION_TRIPWIRE.update(saved)
+
+
+def test_sentinel_default_baseline_is_the_pinned_good_value() -> None:
+    """哨兵的**默认**期望值不再"拿运行前读到的值当基线"（复审 F）。
+
+    复审量的形状：把 `data/audit.db` 换成一个 42 字节的垃圾文件，旧口径下会话照样打
+    「CLEAN：指纹一致」—— 那句话证的是"这趟没写"，却被读成"库是好的"。
+    现在不设环境变量也以 `scripts/hush_server.py` 的钉值为准，两处不许各写一份好值。
+    """
+    repo_db = Path(__file__).resolve().parent.parent / "data" / "audit.db"
+    default = _expected_md5_default(repo_db)
+    assert len(default) == 32, default
+    assert default == _hush_pinned_md5(), "哨兵与 HUSH 的好值分家了"
+    # 演示/自证用的副本路径**不套**默认：否则"红能自己演示"这个能力就没了
+    assert _expected_md5_default(Path("C:/somewhere/else/copy.sqlite")) == ""
+
+
+def _hush_pinned_md5() -> str:
+    source = Path(__file__).resolve().parent.parent / "scripts" / "hush_server.py"
+    match = re.search(r'^DEV_DB_EXPECTED_MD5\s*=\s*"([0-9a-f]{32})"', source.read_text(encoding="utf-8"), re.M)
+    assert match, f"{source} 里读不到 DEV_DB_EXPECTED_MD5"
+    return match.group(1)
 
 
 def test_conftest_pinned_the_url_away_from_the_dev_db() -> None:

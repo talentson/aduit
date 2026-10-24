@@ -1,0 +1,80 @@
+============================= test session starts =============================
+collected 1840 items / 1822 deselected / 18 selected
+
+tests\test_api.py ssss                                                   [ 22%]
+tests\test_dev_db_sentinel.py ..............                             [100%]
+
+=================================== PASSES ====================================
+-------------------------- Captured stdout teardown ---------------------------
+2026-10-25 06:40:18,166 [WARNING] audit.config [-]: .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+-------------------------- Captured stdout teardown ---------------------------
+2026-10-25 06:40:18,175 [WARNING] audit.config [-]: .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+-------------------------- Captured stdout teardown ---------------------------
+2026-10-25 06:40:18,180 [WARNING] audit.config [-]: .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+-------------------------- Captured stdout teardown ---------------------------
+2026-10-25 06:40:18,185 [WARNING] audit.config [-]: .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+-------------------------- Captured stdout teardown ---------------------------
+2026-10-25 06:40:18,191 [WARNING] audit.config [-]: .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+-------------------------- Captured stdout teardown ---------------------------
+2026-10-25 06:40:18,196 [WARNING] audit.config [-]: .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+-------------------------- Captured stdout teardown ---------------------------
+2026-10-25 06:40:18,201 [WARNING] audit.config [-]: .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+-------------------------- Captured stdout teardown ---------------------------
+2026-10-25 06:40:18,206 [WARNING] audit.config [-]: .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+-------------------------- Captured stdout teardown ---------------------------
+2026-10-25 06:40:18,211 [WARNING] audit.config [-]: .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+-------------------------- Captured stdout teardown ---------------------------
+2026-10-25 06:40:18,217 [WARNING] audit.config [-]: .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+-------------------------- Captured stdout teardown ---------------------------
+2026-10-25 06:40:18,224 [WARNING] audit.config [-]: .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+-------------------------- Captured stdout teardown ---------------------------
+2026-10-25 06:40:18,229 [WARNING] audit.config [-]: .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+-------------------------- Captured stdout teardown ---------------------------
+2026-10-25 06:40:18,233 [WARNING] audit.config [-]: .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+---------------------------- Captured log teardown ----------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+[N71 钉库] DATABASE_URL 已钉到一次性目录 C:\Users\admin\AppData\Local\Temp\audit_session_db_23m23g3m —— `.env` 里那条开发库路径决定不了测试连哪里
+[N71 哨兵] SKIPPED：C:\Users\admin\AppData\Local\Temp\audit_fresh_checkout_df4f75502096_33972\data\audit.db 不存在（CI 或空检出上没有开发库）—— 本会话无事可盯，但已武装造库陷阱：谁把它建出来谁当场红（不是绿，是没东西可盯）
+[N71 造库陷阱] 已武装，本趟未触发（干净检出没被写过）
+=========================== short test summary info ===========================
+PASSED tests/test_dev_db_sentinel.py::test_absent_and_empty_wal_fingerprint_identically
+PASSED tests/test_dev_db_sentinel.py::test_a_real_write_shows_up_in_the_diff
+PASSED tests/test_dev_db_sentinel.py::test_identical_session_gives_empty_diff
+PASSED tests/test_dev_db_sentinel.py::test_default_watch_target_is_the_repo_dev_db
+PASSED tests/test_dev_db_sentinel.py::test_disarmed_tripwire_never_fires
+PASSED tests/test_dev_db_sentinel.py::test_armed_but_absent_is_quiet
+PASSED tests/test_dev_db_sentinel.py::test_appearing_file_names_the_test_that_made_it
+PASSED tests/test_dev_db_sentinel.py::test_stuck_state_shuts_it_up
+PASSED tests/test_dev_db_sentinel.py::test_armed_without_path_is_quiet
+PASSED tests/test_dev_db_sentinel.py::test_arm_points_at_the_path_it_was_given
+PASSED tests/test_dev_db_sentinel.py::test_teardown_hook_raises_records_and_clears_the_residue
+PASSED tests/test_dev_db_sentinel.py::test_teardown_hook_catches_a_second_creator_after_the_first
+PASSED tests/test_dev_db_sentinel.py::test_teardown_hook_is_silent_while_the_dev_db_is_absent
+PASSED tests/test_dev_db_sentinel.py::test_conftest_pinned_the_url_away_from_the_dev_db
+SKIPPED [4] tests\test_api.py: d6r1 forced skip, probing the fence
+=============== 14 passed, 4 skipped, 1822 deselected in 9.47s ================
+

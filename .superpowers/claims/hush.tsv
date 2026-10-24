@@ -278,3 +278,16 @@ d5-doc-and-launcher-guards-pass	D:/工作/audit/.venv/Scripts/python.exe -X utf8
 # 第一条读「两个调用方都真的接了这个返回值」，第二条读重试上限确实写在代码里（不是注释里）。
 d5-trail-degradation-is-visible	grep -l "degraded" app/api/findings.py app/api/auth.py | wc -l
 d5-standalone-retry-is-bounded	grep -c "_STANDALONE_ATTEMPTS = 3" app/services/chain_audit.py || true
+
+# D6 落地（2026-10-25）：这四行读的都是**机器事实**（反蔓延规则 ①），
+# 而且一律锚在**赋值/契约本身**，不锚 token 出现次数（台账既有教训）。
+d6-creation-tripwire-installed	grep -c "^def arm_creation_tripwire(path: Path) -> None:" tests/conftest.py || true
+d6-database-url-pinned-at-import-time	grep -c '^_SESSION_DB_DIR = Path(tempfile.mkdtemp(prefix="audit_session_db_"))' tests/conftest.py || true
+d6-database-url-setdefault-not-assign	grep -c '^os.environ.setdefault("DATABASE_URL"' tests/conftest.py || true
+d6-known-reds-skip-ceiling	grep -o '"max_skipped": *[0-9]\+' scripts/fresh_checkout_known_reds.json | grep -o '[0-9]\+'
+d5-gate-denial-action-is-a-string-contract	grep -c 'action="report_generation_blocked"' app/services/report_gate.py || true
+# D6 复审之后（同日晚）：judge 抽成纯函数 ⇒ 六条牙可以毫秒级试；删除动作整个不存在（0 就是证据）。
+d6-judge-is-a-pure-function	grep -c "^def judge(" scripts/prove_fresh_checkout_tests.py || true
+d6-tripwire-deletes-nothing	grep -c "_remove_created_db" tests/conftest.py || true
+d6-tripwire-arms-at-import	grep -c "^if not _dev_db_path().exists():" tests/conftest.py || true
+d6-registry-expected-selected	grep -o '"expected_selected": *[0-9]*' scripts/fresh_checkout_known_reds.json | grep -o '.*[0-9]$'

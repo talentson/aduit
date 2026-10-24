@@ -1,0 +1,15 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.15, pytest-8.4.2, pluggy-1.7.0
+rootdir: D:\工作\d6r1_review_wt
+configfile: pyproject.toml
+plugins: anyio-4.15.1, platformdirs-4.13.3, asyncio-0.26.0, cov-4.1.0, timeout-2.4.0, xdist-3.8.0
+asyncio: mode=Mode.AUTO, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 8 items
+
+tests\test_zz_d6r1_external.py ........                                  [100%]
+
+[N71 钉库] DATABASE_URL 已钉到一次性目录 C:\Users\admin\AppData\Local\Temp\audit_session_db_z5lz857d —— `.env` 里那条开发库路径决定不了测试连哪里
+[N71 哨兵] SKIPPED：D:\工作\d6r1_review_wt\data\audit.db 不存在（CI 或空检出上没有开发库）—— 本会话无事可盯，但已武装造库陷阱：谁把它建出来谁当场红（不是绿，是没东西可盯）
+[N71 造库陷阱] 已武装，本趟未触发（干净检出没被写过）
+============================== 8 passed in 5.32s ==============================
+RC=0

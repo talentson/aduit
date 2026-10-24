@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -74,6 +75,31 @@ def _dev_db_path() -> Path:
     return Path(__file__).resolve().parent.parent / _DEV_DB_RELATIVE
 
 
+def _expected_md5_default(path: Path) -> str:
+    """没设 `AUDIT_DB_EXPECTED_MD5` 时的**默认期望值** —— 读 `scripts/hush_server.py` 钉的那个好值。
+
+    D6 复审 F 说的形状：原来"不设就以会话开始读到的值为基线"，等于允许一次会话
+    **从已经坏掉的库**起跑并且永远绿 —— 复审把 `data/audit.db` 换成一个 42 字节的垃圾文件，
+    哨兵照样打「CLEAN：会话首尾指纹一致」。那句话证的是"这趟没写"，不是"库是好的"，
+    而读的人会把它俩当成一件事。
+    只对仓库那个开发库生效：演示/自证用的副本路径（`AUDIT_DB_SENTINEL_PATH`）不套默认，
+    否则"红能自己演示"那条能力就没了。
+    好值只有一份：同一个数在 `tests/test_hush_server.py::test_original_db_family_is_anchored_to_the_pinned_md5`
+    那里也是拿这个常量比的，两处不许各写一份。
+    """
+    if path != Path(__file__).resolve().parent.parent / _DEV_DB_RELATIVE:
+        return ""
+    source = Path(__file__).resolve().parent.parent / "scripts" / "hush_server.py"
+    text = source.read_text(encoding="utf-8")
+    match = re.search(r'^DEV_DB_EXPECTED_MD5\s*=\s*"([0-9a-f]{32})"', text, re.M)
+    if not match:
+        raise RuntimeError(
+            f"{source} 里读不到 DEV_DB_EXPECTED_MD5 —— 哨兵的默认基线没有来源了，"
+            "这里不许退回『拿当前值当基线』那种松口径"
+        )
+    return match.group(1)
+
+
 def _file_md5(path: Path) -> str:
     digest = hashlib.md5()
     with path.open("rb") as fh:
@@ -131,8 +157,9 @@ def guard_dev_database():
 
     - 会话开始记一次 `(size, mtime_ns, md5, wal)`，结束再记一次；任何一项不一致就 raise。
     - `AUDIT_DB_EXPECTED_MD5` 设了就以它为准（会话开始时就把不吻合判成既有漂移，
-      不给你"拿漂移后的值当基线"的机会）；**不设**就按运行前读到的值 —— 也就是
-      "这一趟套件不许把开发库跑出漂移"。
+      不给你"拿漂移后的值当基线"的机会）；**不设**就以 `scripts/hush_server.py` 里钉的那个
+      好值为默认（`_expected_md5_default`，D6 复审 F 之后加的），于是"这一趟没写"与
+      "库本来是好的"两件事都会被检查，而不是只查前者。
     - 没有开发库的机器/CI：打印一行原因并跳过（跳过是**可见**的，见 pytest_terminal_summary），
       绝不静默假绿。
     - 它是**探测器**不是** prevention**：真正防住要靠把 `isolated_settings` 改成 autouse，
@@ -149,15 +176,29 @@ def guard_dev_database():
             ),
         )
         arm_creation_tripwire(path)
-        try:
-            yield
-        finally:
-            if _CREATION_TRIPWIRE["culprits"]:
-                _DEV_DB_STATE["tripwire"] = list(_CREATION_TRIPWIRE["culprits"])
+        yield
+        culprits = list(_CREATION_TRIPWIRE["culprits"])
+        _DEV_DB_STATE["tripwire"] = culprits
+        if culprits:
+            raise RuntimeError(
+                "N71 造库陷阱：这趟会话里有人把开发库造了出来 —— 点名：" + "、".join(culprits)
+                + " ｜ 为什么在这里抛而不是在 teardown 里抛：teardown 里抛会打断 pytest 的 setupstate，"
+                "让下一条无辜用例在 setup 红（D6 复审实测一次造库＝13 条红，判据的名单上限会被撑爆）。"
+                " ｜ 修法：给点名的那条加 `isolated_settings` 或让它显式用一次性副本。"
+            )
+        if path.exists():
+            # 陷阱武装过、每条用例前后都查过，却没有点名任何一个 ⇒ 它是在最后一条用例的
+            # teardown 之后才出现的（会话收尾/atexit）。这句由 D6 复审反例 E 挣来：
+            # 以前这里会打印"已武装，本趟未触发（干净检出没被写过）"，而那在同一趟里是假话。
+            raise RuntimeError(
+                f"N71 造库陷阱：{path} 在这趟会话里出现了，但没抓到名字 —— "
+                "它出现在最后一条用例的 teardown 之后（收集收尾/atexit），"
+                "所以『没被写过』那句今天不许说。"
+            )
         return
 
     before = _dev_db_fingerprint(path)
-    pinned = os.environ.get(_DEV_DB_EXPECTED_MD5_ENV, "").strip()
+    pinned = os.environ.get(_DEV_DB_EXPECTED_MD5_ENV, "").strip() or _expected_md5_default(path)
     if pinned and pinned != before["md5"]:
         _DEV_DB_STATE.update(status="error", path=str(path), before=before, pinned=pinned)
         raise RuntimeError(
@@ -201,67 +242,72 @@ def guard_dev_database():
 # 2026-10-25 在一棵干净 worktree 里实测：`data/audit.db` 开局不存在，跑完整趟却在了
 # （`audit.db.exists: False → True`、size 0 → 348160）。整轮守卫如实报了漂移，
 # 却只能给出"机制大概是 N71 那一族"的猜测，指不出用例 —— 而它顺带把两条本应红的
-# HUSH 用例喂绿了（有了库就能拷）。所以这里加一条**便宜到可以每条用例都问一次**的陷阱：
-# 只在"开局不存在"时武装，一旦发现文件出现就当场把那条用例的名字喊出来。
+# HUSH 用例喂绿了（有了库就能拷）。所以这里加一条**便宜到可以每条用例都问一次**的陷阱。
 #
-# 为什么抓到之后要**把文件删掉**（而不是抓到第一条就闭嘴）：造库的门可能不止一条。
-# 只报第一个就得一趟一趟地二分。而这条路径只在"会话开始时它不存在"时才可达 ——
-# 也就是说删掉的永远是**本趟套件自己造出来的残渣**，删掉它恰恰是把检出恢复成
-# 它被检出时的状态（那才是干净检出的真值）。删不掉（句柄被占）时置 stuck，
-# 宁可少报也不给后面每条用例都造一个红。
-_CREATION_TRIPWIRE: dict[str, Any] = {"armed": False, "path": "", "culprits": [], "stuck": False}
+# 下面两条性质是被 D6 独立复审（`.superpowers/d6/verify/D6_review_R1.md` §5 第 1、7 条）
+# 核准之后**改掉**的，改的原因要留在代码里：
+#   * **不在 `pytest_runtest_teardown` 里 raise**。在那里抛会打断 pytest 的 setupstate，
+#     让**下一条无辜用例**在 setup 红 —— 复审实测一次造库动作产出 13 条名单外红，
+#     把判据的 `MAX_KNOWN_REDS` 直接撑爆，于是所有人的下一步就是关掉陷阱。
+#     现在：钩子只记账，名字由会话 fixture 在末尾**抛一次**说清楚。
+#   * **不删任何文件**。原来"抓到就删残渣以便抓第二个"听起来安全（前提只说了一半），
+#     实际不安全：并发会话或子进程在同一个路径落下的库会被本会话当残渣删掉
+#     （复审反例 C 实测删除成功）—— 那是**真数据损失**，而且它给出的名字还是错的。
+#     如实记下代价：一趟只点得出**第一个**造库者；剩下要修完这一条再跑一趟才能浮出。
+_CREATION_TRIPWIRE: dict[str, Any] = {"armed": False, "path": "", "culprits": []}
+_UNATTRIBUTABLE = "<出现在第一条用例之前（收集期/更早）—— 名字不可指认>"
 
 
 def arm_creation_tripwire(path: Path) -> None:
-    """开局发现那个开发库**不存在**时调用：从此刻起，谁把它造出来谁就地红。"""
-    _CREATION_TRIPWIRE.update(armed=True, path=str(path), culprits=[], stuck=False)
+    """开局发现那个开发库**不存在**时调用：从此刻起，它再出现就要有人负责。"""
+    _CREATION_TRIPWIRE.update(armed=True, path=str(path), culprits=[])
+
+
+# 武装发生在**模块 import 时**，早于收集。复审反例 E：在收集期/`pytest_configure` 期
+# 造出来的库，会让会话 fixture 把"已经存在的它"当成基线 ⇒ 陷阱从来没武装过，
+# 而那棵树恰恰是唯一需要它的树。会话 fixture 里那句 arm 只是幂等补一次。
+if not _dev_db_path().exists():
+    arm_creation_tripwire(_dev_db_path())
 
 
 def _creation_tripwire_check(state: dict[str, Any], test_id: str, path_str: str) -> str | None:
-    """纯决策函数（所以可被单测钉住）：陷阱没武装 / 已经删不掉而闭嘴 / 文件还不存在 ⇒ None。
+    """纯决策函数（所以可被单测钉住）：没武装 / 已经点过名 / 文件还不存在 ⇒ None。
 
     状态显式传进来，而不是让用例去改 `_CREATION_TRIPWIRE` —— conftest 自己的
     `pytest_runtest_teardown` 在 fixture finalizer **之前**执行，用例若把全局留在
     "武装且文件已存在"，陷阱就会抓到**它自己**，把真正的造库者顶掉。
     """
-    if not state.get("armed") or state.get("stuck"):
+    if not state.get("armed") or state.get("culprits"):
         return None
     if not path_str or not Path(path_str).exists():
         return None
-    return (
-        f"N71 造库陷阱：{path_str} 在本会话开始时**不存在**，却在用例 `{test_id}` 之后出现了。"
-        "\n  含义：这条用例把真实路径当成了靶（机制就是 N71 记的那一条 —— "
-        "`isolated_settings` 不是 autouse，没请求它的用例拿到的都是 `.env`/默认的 "
-        "`./data/audit.db`，dev/test 下 `Database.init()` 的 `create_all(checkfirst=True)` "
-        "会把库直接建出来）。"
-        "\n  为什么不在会话末说：会话末只能报警，指不出是谁；而在干净检出里，它还会**掩盖**"
-        "另外几条依赖真库形状的用例（库被造出来后它们就'有库可拷'了）。"
-        "\n  修法：给这条用例加 `isolated_settings`（或让它显式用一次性副本），"
-        "不要关掉本陷阱。"
+    return " ｜ ".join(
+        [
+            f"N71 造库陷阱：{path_str} 在本会话开始时**不存在**，却在用例 `{test_id}` 之后出现了。",
+            "含义：这条用例把真实路径当成了靶 —— 机制就是 N71 记的那一条："
+            "`isolated_settings` 不是 autouse，没请求它的用例拿到的都是 `.env`/默认的 "
+            "`./data/audit.db`，dev/test 下 `Database.init()` 的 `create_all(checkfirst=True)` "
+            "会把库直接建出来。",
+            "修法：给这条用例加 `isolated_settings`（或让它显式用一次性副本），不要关掉本陷阱。",
+        ]
     )
 
 
-def _remove_created_db(path: Path) -> None:
-    """删掉本趟造出来的残渣（含 `-wal`/`-shm`），让下一个造库者也能现形。"""
-    for candidate in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
-        try:
-            candidate.unlink(missing_ok=True)
-        except OSError:
-            pass
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    """用例**开始前**看一眼：文件已经在，那就不是这条用例造的，名字别乱指。"""
+    state = _CREATION_TRIPWIRE
+    path_str = str(state.get("path") or "")
+    if state.get("armed") and not state.get("culprits") and path_str and Path(path_str).exists():
+        state["culprits"].append(_UNATTRIBUTABLE)
 
 
 def pytest_runtest_teardown(item: pytest.Item) -> None:
-    """每条用例结束后问一次（只 `exists()`，一条 stat 的代价）。"""
-    state = _CREATION_TRIPWIRE
-    path_str = str(state.get("path") or "")
-    message = _creation_tripwire_check(state, item.nodeid, path_str)
-    if not message:
-        return
-    state["culprits"].append(item.nodeid)
-    _remove_created_db(Path(path_str))
-    if Path(path_str).exists():
-        state["stuck"] = True
-    raise RuntimeError(message)
+    """每条用例结束后问一次（只 `exists()`，一条 stat 的代价）。**只记账，不抛、不删。**"""
+    message = _creation_tripwire_check(
+        _CREATION_TRIPWIRE, item.nodeid, str(_CREATION_TRIPWIRE.get("path") or "")
+    )
+    if message:
+        _CREATION_TRIPWIRE["culprits"].append(item.nodeid)
 
 
 def pytest_terminal_summary(terminalreporter) -> None:
@@ -283,10 +329,17 @@ def pytest_terminal_summary(terminalreporter) -> None:
             f"[N71 哨兵] SKIPPED：{_DEV_DB_STATE.get('reason')}（不是绿，是没东西可盯）"
         )
         culprits = _CREATION_TRIPWIRE["culprits"]
+        armed_raw = str(_CREATION_TRIPWIRE.get("path") or "")
+        armed_now = bool(armed_raw) and Path(armed_raw).exists()
         if culprits:
             terminalreporter.write_line(
-                f"[N71 造库陷阱] 抓到 {len(culprits)} 个造库动作：" + "、".join(culprits)
-                + ("（残渣删不掉，之后本陷阱已闭嘴，实际数量可能更多）" if _CREATION_TRIPWIRE["stuck"] else "")
+                f"[N71 造库陷阱] 抓到 {len(culprits)} 个点名： " + "、".join(culprits)
+            )
+        elif _CREATION_TRIPWIRE.get("armed") and armed_now:
+            # 没点到名但文件在了 ⇒ 它出现在最后一条用例之后；这句不许写成"没被写过"
+            terminalreporter.write_line(
+                "[N71 造库陷阱] 已武装，但收尾时该文件存在而没有任何点名 —— "
+                "它出现在最后一条用例的 teardown 之后，见上面那条 raise"
             )
         elif _CREATION_TRIPWIRE.get("armed"):
             terminalreporter.write_line("[N71 造库陷阱] 已武装，本趟未触发（干净检出没被写过）")

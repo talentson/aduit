@@ -3,12 +3,39 @@
     "scripts/prove_fresh_checkout_tests.py 的登记表（D6，2026-10-25）。",
     "口径：known_reds 里每一条必须是**在干净检出里实测红过、且原因写在 reason 里**的；",
     "名单外的任何红 ⇒ 判据红；名单内任何一条**变绿** ⇒ 也判红（放宽用例的典型形状）。",
-    "空名单的含义是'干净树上不许有红'，不是'我还没测'。",
-    "max_skipped 是跳过上限：把红改成 pytest.skip 是最省力的消音，所以那个集合必须有数、",
-    "而且只能由人往上抬。抬的时候必须在 reason 里说清为什么这三条不再需要真库。",
-    "上限出处（实测，2026-10-25 05:01 那趟）：干净树 1812 passed / 4 failed / 13 skipped，",
-    "其中 3 条红是 HUSH 需要真实形状的用例，已改成可见的跳过 ⇒ 16。"
+    "空名单的含义是'干净检出里不许有红'，不是'我还没测'。",
+    "max_skipped 管基数，skip_locations 管身份（哪个文件哪一行跳了几条）——",
+    "只数基数会被『换成别家 3 条跳过』骗过，那是 D6 独立复审 R1 的 D′ 条。",
+    "expected_selected 是这趟应当被收集到的用例总数：没有它，一次 -k/-m/addopts 失误",
+    "让 1838 条里只跑 18 条，判据照样打绿（复审反例 G）。",
+    "known_side_effects 是跑完之后**逐文件**快照比对的放行前缀：只登记今晚有实证的那三条，",
+    "其余新长出来的东西一律红，由人决定它是缺陷还是该登记（这就是校准回路本身）。",
+    "上限见脚本常量 MAX_KNOWN_REDS —— 把新红塞进这里不许成为消音手段。"
   ],
+  "expected_selected": 1856,
   "max_skipped": 16,
+  "skip_locations": {
+    "tests/test_chain_concurrency.py:357": 1,
+    "tests/test_chain_concurrency.py:411": 1,
+    "tests/test_chain_concurrency.py:447": 1,
+    "tests/test_chain_concurrency.py:534": 1,
+    "tests/test_chain_concurrency.py:558": 1,
+    "tests/test_chain_concurrency.py:614": 1,
+    "tests/test_chain_concurrency.py:703": 1,
+    "tests/test_chain_concurrency.py:799": 1,
+    "tests/test_chain_concurrency.py:871": 1,
+    "tests/test_hush_server.py:513": 1,
+    "tests/test_hush_server.py:557": 1,
+    "tests/test_hush_server.py:577": 1,
+    "tests/test_migration_idempotent_replay.py:171": 1,
+    "tests/test_migration_idempotent_replay.py:177": 1,
+    "tests/test_migration_idempotent_replay.py:223": 1,
+    "tests/test_migration_idempotent_replay.py:252": 1
+  },
+  "known_side_effects": [
+    "data/.secret_key",
+    "data/.startup_report",
+    "data/chroma/"
+  ],
   "known_reds": {}
 }
