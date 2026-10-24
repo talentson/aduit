@@ -15,6 +15,7 @@ md5/size 全程没动），实测之后才改成"不存在 == 存在但 0 字节
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -89,8 +90,12 @@ def test_default_watch_target_is_the_repo_dev_db(monkeypatch, tmp_path: Path) ->
 # 这些用例**不去改模块级的 `_CREATION_TRIPWIRE`**（判据收 state 显式参数就是这个原因）：
 # conftest 自己的 `pytest_runtest_teardown` 会在每条用例结束后跑一次，而它在 fixture
 # finalizer **之前**执行 —— 用例若把全局留在"武装 + 文件已存在"，陷阱就会抓到写出这条
-# 用例的人，并把真正的造库者顶掉。只有在**必须验证接线**的两条里才碰全局，
+# 用例的人，并把真正的造库者顶掉。只有在**必须验证接线**的三条里才碰全局，
 # 且在函数体内 try/finally 还原（test body 一定早于 teardown 结束，与钩子顺序无关）。
+
+
+def _armed(path: Path) -> dict:
+    return {"armed": True, "path": str(path), "culprits": [], "stuck": False}
 
 
 def test_disarmed_tripwire_never_fires(tmp_path: Path) -> None:
@@ -98,14 +103,13 @@ def test_disarmed_tripwire_never_fires(tmp_path: Path) -> None:
     仓库里有 `data/audit.db` 是正常状态，陷阱只在开局缺失时才有资格响。"""
     path = tmp_path / "audit.db"
     path.write_bytes(b"x")
-    state = {"armed": False, "path": str(path), "culprit": None}
+    state = {"armed": False, "path": str(path), "culprits": [], "stuck": False}
     assert _creation_tripwire_check(state, "tests/anything.py::test_x", str(path)) is None
 
 
 def test_armed_but_absent_is_quiet(tmp_path: Path) -> None:
     path = tmp_path / "audit.db"
-    state = {"armed": True, "path": str(path), "culprit": None}
-    assert _creation_tripwire_check(state, "tests/anything.py::test_x", str(path)) is None
+    assert _creation_tripwire_check(_armed(path), "tests/anything.py::test_x", str(path)) is None
 
 
 def test_appearing_file_names_the_test_that_made_it(tmp_path: Path) -> None:
@@ -113,26 +117,23 @@ def test_appearing_file_names_the_test_that_made_it(tmp_path: Path) -> None:
     path = tmp_path / "audit.db"
     nodeid = "tests/test_e2e_core.py::test_login"
     path.write_bytes(b"created by the suite")
-    message = _creation_tripwire_check(
-        {"armed": True, "path": str(path), "culprit": None}, nodeid, str(path)
-    )
+    message = _creation_tripwire_check(_armed(path), nodeid, str(path))
     assert message is not None
     assert nodeid in message and str(path) in message
     assert "isolated_settings" in message  # 修法直接写在报错里，别让人去关陷阱
 
 
-def test_fires_once_then_stays_shut(tmp_path: Path) -> None:
-    """已经抓过人就不该每条用例再喊一次 —— 否则一条污染能造出 1800 条假失败。"""
+def test_stuck_state_shuts_it_up(tmp_path: Path) -> None:
+    """删不掉残渣时只能闭嘴：否则从这条开始**每条**用例都造一个红，把噪声变成武器。"""
     path = tmp_path / "audit.db"
     path.write_bytes(b"x")
-    state = {"armed": True, "path": str(path), "culprit": None}
-    assert _creation_tripwire_check(state, "tests/a.py::t1", str(path)) is not None
-    state["culprit"] = "tests/a.py::t1"
-    assert _creation_tripwire_check(state, "tests/b.py::t2", str(path)) is None
+    state = _armed(path)
+    state["stuck"] = True
+    assert _creation_tripwire_check(state, "tests/a.py::t1", str(path)) is None
 
 
 def test_armed_without_path_is_quiet() -> None:
-    state = {"armed": True, "path": "", "culprit": None}
+    state = {"armed": True, "path": "", "culprits": [], "stuck": False}
     assert _creation_tripwire_check(state, "tests/a.py::t1", "") is None
 
 
@@ -144,14 +145,17 @@ def test_arm_points_at_the_path_it_was_given(tmp_path: Path) -> None:
         arm_creation_tripwire(tmp_path / "audit.db")
         assert _CREATION_TRIPWIRE["armed"] is True
         assert _CREATION_TRIPWIRE["path"] == str(tmp_path / "audit.db")
+        assert _CREATION_TRIPWIRE["culprits"] == [] and _CREATION_TRIPWIRE["stuck"] is False
     finally:
         _CREATION_TRIPWIRE.clear()
         _CREATION_TRIPWIRE.update(saved)
 
 
-def test_teardown_hook_raises_and_records_the_culprit(tmp_path: Path) -> None:
-    """接线本身也要钉住：只测纯函数会漏掉"算出来了但没喊/没记账"这一族。"""
+def test_teardown_hook_raises_records_and_clears_the_residue(tmp_path: Path) -> None:
+    """接线的三件事一起钉：喊出来（raise）、记下来（culprits）、**把残渣删掉**（好让第二个
+    造库者也现形 —— 只报第一个的话，找到全部造库门要一趟一趟二分）。"""
     path = tmp_path / "audit.db"
+    (path.with_name(path.name + "-wal")).write_bytes(b"frames")
     path.write_bytes(b"x")
     saved = dict(_CREATION_TRIPWIRE)
 
@@ -163,7 +167,34 @@ def test_teardown_hook_raises_and_records_the_culprit(tmp_path: Path) -> None:
         with pytest.raises(RuntimeError) as exc:
             pytest_runtest_teardown(_Item())  # type: ignore[arg-type]
         assert _Item.nodeid in str(exc.value)
-        assert _CREATION_TRIPWIRE["culprit"] == _Item.nodeid
+        assert _CREATION_TRIPWIRE["culprits"] == [_Item.nodeid]
+        assert not path.exists() and not path.with_name(path.name + "-wal").exists()
+        assert _CREATION_TRIPWIRE["stuck"] is False
+    finally:
+        _CREATION_TRIPWIRE.clear()
+        _CREATION_TRIPWIRE.update(saved)
+
+
+def test_teardown_hook_catches_a_second_creator_after_the_first(tmp_path: Path) -> None:
+    """删掉残渣之后陷阱必须还能再抓第二个 —— 这是"一趟跑完就知道有几扇门"的前提。"""
+    path = tmp_path / "audit.db"
+    saved = dict(_CREATION_TRIPWIRE)
+
+    class _Item1:
+        nodeid = "tests/a.py::t1"
+
+    class _Item2:
+        nodeid = "tests/b.py::t2"
+
+    try:
+        arm_creation_tripwire(path)
+        path.write_bytes(b"first")
+        with pytest.raises(RuntimeError):
+            pytest_runtest_teardown(_Item1())  # type: ignore[arg-type]
+        path.write_bytes(b"second")
+        with pytest.raises(RuntimeError):
+            pytest_runtest_teardown(_Item2())  # type: ignore[arg-type]
+        assert _CREATION_TRIPWIRE["culprits"] == [_Item1.nodeid, _Item2.nodeid]
     finally:
         _CREATION_TRIPWIRE.clear()
         _CREATION_TRIPWIRE.update(saved)
@@ -177,3 +208,25 @@ def test_teardown_hook_is_silent_on_a_normal_machine() -> None:
 
     assert _CREATION_TRIPWIRE["armed"] is False, "前面的用例漏了还原全局，这条红才有意义"
     assert pytest_runtest_teardown(_Item()) is None  # type: ignore[arg-type]
+
+
+def test_conftest_pinned_the_url_away_from_the_dev_db() -> None:
+    """治本那一半的常驻判据：进程环境里的 `DATABASE_URL` 绝不能是仓库那个开发库。
+
+    为什么盯环境变量而不是 `get_settings()`：`isolated_settings` 会在用例里 monkeypatch
+    自己的 URL，而**决定"没请求隔离的那条用例连哪儿"**的正是进程这一条 —— 2026-10-25
+    造库陷阱在干净检出里抓到的 `tests/test_api.py::TestAuthAPI::test_login_missing_fields`
+    走的就是它（那一条连 fixture 都不用，`setup_method` 里自己 `create_app()`）。
+    允许两种形状：conftest 给的一次性目录，或进程显式导出的 PG（CI 的 PG job、
+    手工 `DATABASE_URL=… pytest` 的 PG 对照）—— 后者必须原样生效，不然"在真 PG 上跑"
+    会被悄悄降级成"在临时 SQLite 上跑"，那是另一种假绿。
+    失败信息只打 scheme，不打整条 URL：PG 串里可能带口令，常驻输出不是贴口令的地方。
+    """
+    url = os.environ.get("DATABASE_URL", "")
+    scheme = url.split("://", 1)[0] if url else "(空)"
+    normalized = url.replace("\\", "/")
+    assert url, "conftest 应当在模块级就把 DATABASE_URL 钉好（见 tests/conftest.py 的 _SESSION_DB_DIR）"
+    pinned_to_session_dir = "audit_session_db_" in normalized
+    explicit_pg = scheme.startswith("postgresql")
+    assert pinned_to_session_dir or explicit_pg, f"DATABASE_URL 没被钉住（scheme={scheme}）"
+    assert "data/audit.db" not in normalized, f"DATABASE_URL 指回了开发库（scheme={scheme}）"

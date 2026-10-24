@@ -1,0 +1,100 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.15, pytest-8.4.2, pluggy-1.7.0
+rootdir: C:\Users\admin\_scratch_cleanwt
+configfile: pyproject.toml
+plugins: anyio-4.15.1, platformdirs-4.13.3, asyncio-0.26.0, cov-4.1.0, timeout-2.4.0, xdist-3.8.0
+asyncio: mode=Mode.AUTO, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 1835 items / 8 deselected / 1827 selected
+
+tests\test_api.py ...E
+
+=================================== ERRORS ====================================
+_________ ERROR at teardown of TestAuthAPI.test_login_missing_fields __________
+tests\conftest.py:220: in pytest_runtest_teardown
+    raise RuntimeError(message)
+E   RuntimeError: N71 造库陷阱：C:\Users\admin\_scratch_cleanwt\data\audit.db 在本会话开始时**不存在**，却在用例 `tests/test_api.py::TestAuthAPI::test_login_missing_fields` 之后出现了。
+E     含义：这条用例把真实路径当成了靶（机制就是 N71 记的那一条 —— `isolated_settings` 不是 autouse，没请求它的用例拿到的都是 `.env`/默认的 `./data/audit.db`，dev/test 下 `Database.init()` 的 `create_all(checkfirst=True)` 会把库直接建出来）。
+E     为什么不在会话末说：会话末只能报警，指不出是谁；而在干净检出里，它还会**掩盖**另外几条依赖真库形状的用例（库被造出来后它们就'有库可拷'了）。
+E     修法：给这条用例加 `isolated_settings`（或让它显式用一次性副本），不要关掉本陷阱。
+---------------------------- Captured stdout setup ----------------------------
+2026-10-25 04:07:09,779 [WARNING] audit.config [-]: .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+2026-10-25 04:07:09,780 [INFO] audit.startup [-]: [OK] SECRET_KEY 校验通过 (长度=43)
+2026-10-25 04:07:09,780 [INFO] audit.startup [-]: [DB] 使用 SQLite 数据库: sqlite+aiosqlite:///./data/audit.db
+2026-10-25 04:07:09,780 [INFO] audit.startup [-]: [LLM] Provider: mock (base=https://api.deepseek.com/v1, model=gpt-4o-mini)
+2026-10-25 04:07:09,780 [INFO] audit.startup [-]: [NET] 监听端口: 8000 (host=0.0.0.0)
+2026-10-25 04:07:09,780 [INFO] audit.startup [-]: [CACHE] Redis (redis://localhost:6379/0)
+2026-10-25 04:07:09,780 [INFO] audit.startup [-]: [CONTAINER] 已注册服务: ['ai_service', 'audit_service', 'cache', 'database', 'document_service', 'embedder', 'evidence_service', 'knowledge_repository', 'knowledge_service', 'llm_manager', 'report_service', 'skill_agent', 'skill_manager', 'skill_orchestrator', 'trigger_manager', 'vector_store']
+2026-10-25 04:07:09,782 [INFO] audit.startup [-]: 启动检查完成 - overall=ok
+2026-10-25 04:07:09,782 [INFO] audit [-]: Audit System v7.1.0 starting on 0.0.0.0:8000 (env=development, db=sqlite)
+2026-10-25 04:07:09,782 [INFO] audit.middleware_setup [-]: 中间件注册成功: ErrorBoundaryMiddleware
+2026-10-25 04:07:09,782 [INFO] audit.middleware_setup [-]: 中间件注册成功: CORSMiddleware
+2026-10-25 04:07:09,782 [INFO] audit.middleware_setup [-]: 中间件注册成功: RequestIDMiddleware
+2026-10-25 04:07:09,782 [INFO] audit.middleware_setup [-]: 中间件注册成功: PerformanceMiddleware
+2026-10-25 04:07:09,782 [INFO] audit.middleware_setup [-]: 中间件注册成功: SecurityHeadersMiddleware
+2026-10-25 04:07:09,782 [INFO] audit.middleware_setup [-]: 中间件注册成功: CompressionETagMiddleware
+2026-10-25 04:07:09,783 [INFO] audit.middleware_setup [-]: 中间件注册成功: RateLimiterMiddleware
+2026-10-25 04:07:09,783 [INFO] audit.middleware_setup [-]: slowapi limiter 挂载到 app.state 成功
+----------------------------- Captured log setup ------------------------------
+WARNING  audit.config:config.py:513 .env 文件不存在! 请从 .env.example 复制并配置。 系统将使用默认值运行 (可能缺少 API Key 等关键配置)。
+INFO     audit.startup:startup.py:66 [OK] SECRET_KEY 校验通过 (长度=43)
+INFO     audit.startup:startup.py:78 [DB] 使用 SQLite 数据库: sqlite+aiosqlite:///./data/audit.db
+INFO     audit.startup:startup.py:105 [LLM] Provider: mock (base=https://api.deepseek.com/v1, model=gpt-4o-mini)
+INFO     audit.startup:startup.py:118 [NET] 监听端口: 8000 (host=0.0.0.0)
+INFO     audit.startup:startup.py:126 [CACHE] Redis (redis://localhost:6379/0)
+INFO     audit.startup:startup.py:139 [CONTAINER] 已注册服务: ['ai_service', 'audit_service', 'cache', 'database', 'document_service', 'embedder', 'evidence_service', 'knowledge_repository', 'knowledge_service', 'llm_manager', 'report_service', 'skill_agent', 'skill_manager', 'skill_orchestrator', 'trigger_manager', 'vector_store']
+INFO     audit.startup:startup.py:168 启动检查完成 - overall=ok
+INFO     audit:main.py:358 Audit System v7.1.0 starting on 0.0.0.0:8000 (env=development, db=sqlite)
+INFO     audit.middleware_setup:middleware_setup.py:62 中间件注册成功: ErrorBoundaryMiddleware
+INFO     audit.middleware_setup:middleware_setup.py:62 中间件注册成功: CORSMiddleware
+INFO     audit.middleware_setup:middleware_setup.py:62 中间件注册成功: RequestIDMiddleware
+INFO     audit.middleware_setup:middleware_setup.py:62 中间件注册成功: PerformanceMiddleware
+INFO     audit.middleware_setup:middleware_setup.py:62 中间件注册成功: SecurityHeadersMiddleware
+INFO     audit.middleware_setup:middleware_setup.py:62 中间件注册成功: CompressionETagMiddleware
+INFO     audit.middleware_setup:middleware_setup.py:62 中间件注册成功: RateLimiterMiddleware
+INFO     audit.middleware_setup:middleware_setup.py:133 slowapi limiter 挂载到 app.state 成功
+---------------------------- Captured stdout call -----------------------------
+2026-10-25 04:07:10,097 [INFO] audit.container [5143da34-7f11-450e-a85b-9bfd51ac687d]: 数据库实例已创建 (init 将由 lifespan 调用)
+2026-10-25 04:07:10,097 [INFO] audit.db [5143da34-7f11-450e-a85b-9bfd51ac687d]: 数据库初始化开始: sqlite+aiosqlite:///./data/audit.db
+2026-10-25 04:07:10,097 [INFO] audit.db [5143da34-7f11-450e-a85b-9bfd51ac687d]: SQLite 数据库文件: ./data/audit.db
+2026-10-25 04:07:10,105 [INFO] audit.db [5143da34-7f11-450e-a85b-9bfd51ac687d]: [OK] SQLite WAL 模式 event listener 已注册(每次连接自动生效)
+2026-10-25 04:07:10,105 [INFO] audit.db.metrics [5143da34-7f11-450e-a85b-9bfd51ac687d]: DBMetrics 已附加到引擎: sqlite+aiosqlite:///./data/audit.db (慢查询阈值 200.0ms)
+2026-10-25 04:07:10,179 [INFO] audit.db [5143da34-7f11-450e-a85b-9bfd51ac687d]: [OK] 数据库表结构检查完成 (create_all checkfirst=True, env=development)
+2026-10-25 04:07:10,186 [INFO] audit.db [5143da34-7f11-450e-a85b-9bfd51ac687d]: Database initialized: sqlite+aiosqlite:///./data/audit.db
+2026-10-25 04:07:10,188 [WARNING] audit.error [5143da34-7f11-450e-a85b-9bfd51ac687d]: request_id=5143da34-7f11-450e-a85b-9bfd51ac687d | validation error: 2 field(s) | method=POST path=/api/v1/auth/login user_id= category=validation
+2026-10-25 04:07:10,188 [INFO] audit.request [5143da34-7f11-450e-a85b-9bfd51ac687d]: method=POST path=/api/v1/auth/login status=422 duration_ms=225.51 request_id=5143da34-7f11-450e-a85b-9bfd51ac687d db_queries=0
+------------------------------ Captured log call ------------------------------
+INFO     audit.container:container.py:161 数据库实例已创建 (init 将由 lifespan 调用)
+INFO     audit.db:database.py:50 数据库初始化开始: sqlite+aiosqlite:///./data/audit.db
+INFO     audit.db:database.py:55 SQLite 数据库文件: ./data/audit.db
+INFO     audit.db:database.py:82 [OK] SQLite WAL 模式 event listener 已注册(每次连接自动生效)
+INFO     audit.db.metrics:db_metrics.py:83 DBMetrics 已附加到引擎: sqlite+aiosqlite:///./data/audit.db (慢查询阈值 200.0ms)
+INFO     audit.db:database.py:120 [OK] 数据库表结构检查完成 (create_all checkfirst=True, env=development)
+INFO     audit.db:database.py:135 Database initialized: sqlite+aiosqlite:///./data/audit.db
+WARNING  audit.error:error_handler.py:216 request_id=5143da34-7f11-450e-a85b-9bfd51ac687d | validation error: 2 field(s) | method=POST path=/api/v1/auth/login user_id= category=validation
+INFO     audit.request:request_id.py:170 method=POST path=/api/v1/auth/login status=422 duration_ms=225.51 request_id=5143da34-7f11-450e-a85b-9bfd51ac687d db_queries=0
+[N71 哨兵] SKIPPED：C:\Users\admin\_scratch_cleanwt\data\audit.db 不存在（CI 或空检出上没有开发库）—— 本会话无事可盯，但已武装造库陷阱：谁把它建出来谁当场红（不是绿，是没东西可盯）2026-10-25 04:07:10,369 [ERROR] sqlalchemy.pool.impl.AsyncAdaptedQueuePool [-]: Exception closing connection <AdaptedConnection <aiosqlite.core.Connection object at 0x00000261227C1A00>>
+Traceback (most recent call last):
+  File "D:\工作\audit\.venv\Lib\site-packages\sqlalchemy\pool\base.py", line 372, in _close_connection
+    self._dialect.do_close(connection)
+  File "D:\工作\audit\.venv\Lib\site-packages\sqlalchemy\engine\default.py", line 960, in do_close
+    dbapi_connection.close()
+  File "D:\工作\audit\.venv\Lib\site-packages\sqlalchemy\dialects\sqlite\aiosqlite.py", line 225, in close
+    self._handle_exception(error)
+  File "D:\工作\audit\.venv\Lib\site-packages\sqlalchemy\connectors\asyncio.py", line 412, in _handle_exception
+    self._handle_exception_no_connection(self.dbapi, error)
+  File "D:\工作\audit\.venv\Lib\site-packages\sqlalchemy\dialects\sqlite\aiosqlite.py", line 237, in _handle_exception_no_connection
+    super()._handle_exception_no_connection(dbapi, error)
+  File "D:\工作\audit\.venv\Lib\site-packages\sqlalchemy\connectors\asyncio.py", line 409, in _handle_exception_no_connection
+    raise error.with_traceback(exc_info[2])
+  File "D:\工作\audit\.venv\Lib\site-packages\sqlalchemy\dialects\sqlite\aiosqlite.py", line 213, in close
+    await_(self._connection.close())
+  File "D:\工作\audit\.venv\Lib\site-packages\sqlalchemy\util\concurrency.py", line 157, in await_
+    raise exc.MissingGreenlet(
+sqlalchemy.exc.MissingGreenlet: greenlet_spawn has not been called; can't call await_() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/21/xd2s)
+
+[N71 造库陷阱] 抓到：tests/test_api.py::TestAuthAPI::test_login_missing_fields 把开发库建了出来
+=========================== short test summary info ===========================
+ERROR tests/test_api.py::TestAuthAPI::test_login_missing_fields - RuntimeErro...
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!
+================== 3 passed, 8 deselected, 1 error in 3.06s ===================
+RC=1

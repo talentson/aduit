@@ -26,6 +26,30 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 # 与 tests/test_e2e_core.py 中硬编码的登录密码保持一致
 os.environ.setdefault("DEFAULT_ADMIN_PASSWORD", "Audit@2026!")
 
+# ─── N71 的治本那一半：在任何 `app.*` 被 import 之前钉住进程级 DATABASE_URL ───
+# 为什么必须在模块级而不是 fixture 里：`isolated_settings` 不是 autouse，而 2026-10-25
+# 用造库陷阱在一棵干净检出里当场抓到的那条用例
+# （`tests/test_api.py::TestAuthAPI::test_login_missing_fields`）**根本不用任何 fixture** ——
+# 它在 `setup_method` 里自己 `create_app()` + `TestClient(...)`，于是拿到的是
+# `Settings` 的默认值 `sqlite+aiosqlite:///./data/audit.db`，把开发库建了出来
+# （size 0→348160，与整轮守卫报的数一致）。这类"绕开 fixture 的门"堵不完，
+# 但进程环境变量是所有门都要经过的那一条：pydantic-settings 里 os.environ 优先于
+# `.env`，所以在 conftest 顶部 setdefault 一次，`.env` 里那条指向开发库的
+# `DATABASE_URL` 就再也决定不了测试连哪里。
+# 用 setdefault 而不是直接赋值：显式导出过 `DATABASE_URL` 的场合（CI 的 PG job、
+# 手工 `DATABASE_URL=…pytest` 的 PG 对照）**必须原样生效**，否则会把"在真 PG 上跑"
+# 这些用例悄悄改成"在临时 SQLite 上跑"，那是另一种假绿。
+_SESSION_DB_DIR = Path(tempfile.mkdtemp(prefix="audit_session_db_"))
+_DATABASE_URL_PRESET = bool(os.environ.get("DATABASE_URL", "").strip())
+os.environ.setdefault("DATABASE_URL", f"sqlite+aiosqlite:///{_SESSION_DB_DIR / 'audit.db'}")
+
+
+@pytest.fixture(scope="session", autouse=True)
+def cleanup_session_db_dir():
+    """会话结束把那个一次性目录收掉 —— 钉住开发库不等于在 /tmp 里堆垃圾。"""
+    yield
+    shutil.rmtree(_SESSION_DB_DIR, ignore_errors=True)
+
 
 # ─── N71 的结构性防线：会话级哨兵盯住 data/audit.db ───
 # 好值当前为 e3bc3f69e50025fdcd4ce927bd4cdc18（2026-10-23 决策 A 产生的：开发态口令与库内
@@ -128,8 +152,8 @@ def guard_dev_database():
         try:
             yield
         finally:
-            if _CREATION_TRIPWIRE.get("culprit"):
-                _DEV_DB_STATE["tripwire"] = _CREATION_TRIPWIRE["culprit"]
+            if _CREATION_TRIPWIRE["culprits"]:
+                _DEV_DB_STATE["tripwire"] = list(_CREATION_TRIPWIRE["culprits"])
         return
 
     before = _dev_db_fingerprint(path)
@@ -179,21 +203,28 @@ def guard_dev_database():
 # 却只能给出"机制大概是 N71 那一族"的猜测，指不出用例 —— 而它顺带把两条本应红的
 # HUSH 用例喂绿了（有了库就能拷）。所以这里加一条**便宜到可以每条用例都问一次**的陷阱：
 # 只在"开局不存在"时武装，一旦发现文件出现就当场把那条用例的名字喊出来。
-_CREATION_TRIPWIRE: dict[str, Any] = {"armed": False, "path": "", "culprit": None}
+#
+# 为什么抓到之后要**把文件删掉**（而不是抓到第一条就闭嘴）：造库的门可能不止一条。
+# 只报第一个就得一趟一趟地二分。而这条路径只在"会话开始时它不存在"时才可达 ——
+# 也就是说删掉的永远是**本趟套件自己造出来的残渣**，删掉它恰恰是把检出恢复成
+# 它被检出时的状态（那才是干净检出的真值）。删不掉（句柄被占）时置 stuck，
+# 宁可少报也不给后面每条用例都造一个红。
+_CREATION_TRIPWIRE: dict[str, Any] = {"armed": False, "path": "", "culprits": [], "stuck": False}
 
 
 def arm_creation_tripwire(path: Path) -> None:
     """开局发现那个开发库**不存在**时调用：从此刻起，谁把它造出来谁就地红。"""
-    _CREATION_TRIPWIRE.update(armed=True, path=str(path), culprit=None)
+    _CREATION_TRIPWIRE.update(armed=True, path=str(path), culprits=[], stuck=False)
 
 
 def _creation_tripwire_check(state: dict[str, Any], test_id: str, path_str: str) -> str | None:
-    """纯决策函数（所以可被单测钉住）：陷阱没武装 / 已经抓过人 / 文件还不存在 ⇒ None。
+    """纯决策函数（所以可被单测钉住）：陷阱没武装 / 已经删不掉而闭嘴 / 文件还不存在 ⇒ None。
 
-    状态显式传进来，而不是让用例去改 `_CREATION_TRIPWIRE` —— 常驻用例若在 teardown 之前
-    把全局留在"武装且文件已存在"，本钩子就会**自己**抓到自己的用例，把真正的造库者挤掉。
+    状态显式传进来，而不是让用例去改 `_CREATION_TRIPWIRE` —— conftest 自己的
+    `pytest_runtest_teardown` 在 fixture finalizer **之前**执行，用例若把全局留在
+    "武装且文件已存在"，陷阱就会抓到**它自己**，把真正的造库者顶掉。
     """
-    if not state.get("armed") or state.get("culprit"):
+    if not state.get("armed") or state.get("stuck"):
         return None
     if not path_str or not Path(path_str).exists():
         return None
@@ -210,27 +241,52 @@ def _creation_tripwire_check(state: dict[str, Any], test_id: str, path_str: str)
     )
 
 
+def _remove_created_db(path: Path) -> None:
+    """删掉本趟造出来的残渣（含 `-wal`/`-shm`），让下一个造库者也能现形。"""
+    for candidate in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
+        try:
+            candidate.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def pytest_runtest_teardown(item: pytest.Item) -> None:
     """每条用例结束后问一次（只 `exists()`，一条 stat 的代价）。"""
-    message = _creation_tripwire_check(
-        _CREATION_TRIPWIRE, item.nodeid, str(_CREATION_TRIPWIRE.get("path") or "")
-    )
-    if message:
-        _CREATION_TRIPWIRE["culprit"] = item.nodeid
-        raise RuntimeError(message)
+    state = _CREATION_TRIPWIRE
+    path_str = str(state.get("path") or "")
+    message = _creation_tripwire_check(state, item.nodeid, path_str)
+    if not message:
+        return
+    state["culprits"].append(item.nodeid)
+    _remove_created_db(Path(path_str))
+    if Path(path_str).exists():
+        state["stuck"] = True
+    raise RuntimeError(message)
 
 
 def pytest_terminal_summary(terminalreporter) -> None:
     """把哨兵的状态打在摘要里 —— 跳过也必须可见，不许静默。"""
+    if _DATABASE_URL_PRESET:
+        terminalreporter.write_line(
+            "[N71 钉库] 进程环境里本来就导出了 DATABASE_URL ⇒ 原样尊重，不替换"
+            "（CI 的 PG job、手工 `DATABASE_URL=… pytest` 的 PG 对照走这条）"
+        )
+    else:
+        terminalreporter.write_line(
+            f"[N71 钉库] DATABASE_URL 已钉到一次性目录 {_SESSION_DB_DIR} —— "
+            "`.env` 里那条开发库路径决定不了测试连哪里"
+        )
     status = _DEV_DB_STATE.get("status", "not-run")
     path = _DEV_DB_STATE.get("path", _dev_db_path())
     if status == "skipped":
         terminalreporter.write_line(
             f"[N71 哨兵] SKIPPED：{_DEV_DB_STATE.get('reason')}（不是绿，是没东西可盯）"
         )
-        if _CREATION_TRIPWIRE.get("culprit"):
+        culprits = _CREATION_TRIPWIRE["culprits"]
+        if culprits:
             terminalreporter.write_line(
-                f"[N71 造库陷阱] 抓到：{_CREATION_TRIPWIRE['culprit']} 把开发库建了出来"
+                f"[N71 造库陷阱] 抓到 {len(culprits)} 个造库动作：" + "、".join(culprits)
+                + ("（残渣删不掉，之后本陷阱已闭嘴，实际数量可能更多）" if _CREATION_TRIPWIRE["stuck"] else "")
             )
         elif _CREATION_TRIPWIRE.get("armed"):
             terminalreporter.write_line("[N71 造库陷阱] 已武装，本趟未触发（干净检出没被写过）")
