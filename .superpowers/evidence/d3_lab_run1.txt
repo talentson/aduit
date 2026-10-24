@@ -1,0 +1,35 @@
+[路由] openapi HTTP 200，301 条路径（真实地址是 /api/openapi.json，/openapi.json 是 404 —— v2 在这里拿空表当「核对过」，是错的）
+[路由] profile=/api/v1/data-collection/tables/{table_name}/profile fast=/api/v1/data-collection/tables/{table_name}/profile-fast upload=/api/v1/data-collection/upload reports=/api/v1/reports/
+  · 两份独立重算互相对账：SQL=(10, 9, 66940750.0) pandas=(10, 9, 66940750.0) 一致
+[fixture] CSV 写在库外临时目录：d3_fixture_1792837944.csv（6000 行，设计总额 12000.0）
+[upload] HTTP 200 → 键=['filename', 'file_size', 'file_type', 'tables', 'issues', 'data_category', 'total_rows', 'status'] tables=[{'table_name': 't_d3_fixture', 'original_name': 'd3_fixture', 'row_count': 6000, 'columns': [{'name': '_row_id', 'type': 'INTEGER', 'notnull': False, 'pk': True}, {'name': 'item_name', 'type': 'TEXT', 'notnull': False, 'pk': False}, {'name': 'amount', 'type': 'REAL', 'notnull': False, 'pk': False}], 'source_file': 'd3_fixture.csv', 'encoding': 'utf-8-sig', 'delimiter': ','}]
+[tables] HTTP 200，采集器里现有表 1 张：['t_d3_fixture']
+[profile 原始] {"code": 0, "message": "success", "data": {"tables": {"t_d3_fixture": {"name": "t_d3_fixture", "total_rows": 6000, "columns": {"item_name": {"total": 5000, "non_null": 5000, "null_count": 0, "null_rate": 0.0, "unique_count": 5000, "unique_rate": 1.0}, "amount": {"total": 5000, "non_null": 5000, "null_count": 0, "null_rate": 0.0, "unique_count": 1, "unique_rate": 0.0, "min": 2.0, "max": 2.0, "avg": 2.0, "sum": 10000.0}}, "column_count": 2, "issues": [{"column": "item_name", "type": "all_unique", "severity": "info", "description": "列item_name所有值唯一，可能为标识列"}, {"column": "amount", "type": "low_cardinality", "severity": "info", "description": "列amount基数极低（仅1个不同值），可能为枚举/状态列"}]}}, "summary": {"total
+[profile/amount 全量读数] {'total': 5000, 'non_null': 5000, 'null_count': 0, 'null_rate': 0.0, 'unique_count': 1, 'unique_rate': 0.0, 'min': 2.0, 'max': 2.0, 'avg': 2.0, 'sum': 10000.0}
+[profile/t_d3_fixture] HTTP 200 total_rows=6000 amount: total=5000 sum=10000.0 min=2.0 max=2.0 avg=2.0 null_rate=0.0
+[profile-fast/t_d3_fixture] HTTP 200 sum=12000.0 distinct=1 min=2.0 max=2.0
+  · **量纲混用实测**：我构造的表设计总额 12000.0（6000 行 × 2.0），`/profile` 的 amount.sum 只给 10000.0，差 2000.00 —— 代码里那一支是 `SELECT * FROM "t_d3_fixture" LIMIT 5000`（**无 ORDER BY**）在内存里加，所以它是「任意前 5000 行的和」，而响应里这个字段就叫 `sum`
+  · 同一份响应里两个分母并排：每列的 `total`=5000（样本行数）与表的 `total_rows`=6000（全表 COUNT）；`null_rate` 用的是前者，但字段名没写「样本」二字
+  · 同名指标两份口径：`/profile`=10000.0（样本） vs `/profile-fast`=12000.0（SQL 全量 SUM），设计真值=12000.0 —— 两个端点都活着、都 200、响应里都叫 sum
+[dashboard] HTTP 200 evidences={'total': 10, 'pending': 2, 'total_amount': 66940750.0} projects={'total': 11, 'active': 0, 'draft': 11}
+  · dashboard 的 evidences.total_amount=66940750.0 与我的全表和 66940750.0 相等；它是**跨所有项目**的总和，没有 project 过滤参数 —— 把它当某个项目的「涉及总金额」用就会把别的项目的钱算进来
+  · projects 块产品给 {'total': 11, 'active': 0, 'draft': 11}；真值 total=11 active=0。本库 11 行 status 全是 draft，所以 `draft = total − active`（代码里就是这么减的）恰好等于真值 —— 这个巧合掩盖了它的假设：只要存在第三种状态（如 closed/archived），它就会被算成 draft
+  · 项目列表 1 行：`issue_count == evidence_count` 的有 1/1（同一个查询结果贴两个名字），`document_count` 非零 0 个（代码里写死 0，库里也确实没有 documents 表）⇒ 界面上「问题数」这一列量的其实是证据条数，本库全表证据 10 行
+[projects/stats] HTTP 200 → {'total_projects': 11, 'active_projects': 0, 'total_evidences': 10, 'pending_reviews': 2}
+  · `/projects/stats` 返回 {'total_projects': 11, 'active_projects': 0, 'total_evidences': 10, 'pending_reviews': 2}；其中 `pending_reviews` 的实现数的是 **证据**里 status='pending' 的行（本机 2），而 `docs/USER_MANUAL.md:207` 把这个字段写成「待审核**问题**数」—— 文档口径与代码口径指向两张表（本副本 `audit_findings` 有 0 行）。这是成文定义与实现分叉的一条实测
+  · 报告列表 3 行里 2 行是 `risk_level=high` 且 `high_severity_count=0`（['75647235-073e-4593-bed6-3c4bc10d41ad', '4be3ab2f-33bc-45c7-99ff-852171aa840e']）—— 等级与计数自相矛盾，而且两者都是**库里已落盘的成品**；成因是实现里 high 的判据是`high_count>0 或 total_amount>1_000_000`（或关系）
+  · 同一份副本里 `audit_findings` 有 0 行 ⇒ 复核门禁数的就是这张表，空表让「没有未复核的高危」恒成立，而报告行印的 issues_count 是 {5, 6} —— 门禁判的表与文书印的表不是同一张
+  · NULL 金额的语义：10 行里 9 行有金额，SUM=66940750.0 静默跳过缺金额的那些，条数照常算；响应里没有任何字段说明「金额合计的分母比条数少 1 行」
+
+===== D3 结论 =====
+  - 两份独立重算互相对账：SQL=(10, 9, 66940750.0) pandas=(10, 9, 66940750.0) 一致
+  - **量纲混用实测**：我构造的表设计总额 12000.0（6000 行 × 2.0），`/profile` 的 amount.sum 只给 10000.0，差 2000.00 —— 代码里那一支是 `SELECT * FROM "t_d3_fixture" LIMIT 5000`（**无 ORDER BY**）在内存里加，所以它是「任意前 5000 行的和」，而响应里这个字段就叫 `sum`
+  - 同一份响应里两个分母并排：每列的 `total`=5000（样本行数）与表的 `total_rows`=6000（全表 COUNT）；`null_rate` 用的是前者，但字段名没写「样本」二字
+  - 同名指标两份口径：`/profile`=10000.0（样本） vs `/profile-fast`=12000.0（SQL 全量 SUM），设计真值=12000.0 —— 两个端点都活着、都 200、响应里都叫 sum
+  - dashboard 的 evidences.total_amount=66940750.0 与我的全表和 66940750.0 相等；它是**跨所有项目**的总和，没有 project 过滤参数 —— 把它当某个项目的「涉及总金额」用就会把别的项目的钱算进来
+  - projects 块产品给 {'total': 11, 'active': 0, 'draft': 11}；真值 total=11 active=0。本库 11 行 status 全是 draft，所以 `draft = total − active`（代码里就是这么减的）恰好等于真值 —— 这个巧合掩盖了它的假设：只要存在第三种状态（如 closed/archived），它就会被算成 draft
+  - 项目列表 1 行：`issue_count == evidence_count` 的有 1/1（同一个查询结果贴两个名字），`document_count` 非零 0 个（代码里写死 0，库里也确实没有 documents 表）⇒ 界面上「问题数」这一列量的其实是证据条数，本库全表证据 10 行
+  - `/projects/stats` 返回 {'total_projects': 11, 'active_projects': 0, 'total_evidences': 10, 'pending_reviews': 2}；其中 `pending_reviews` 的实现数的是 **证据**里 status='pending' 的行（本机 2），而 `docs/USER_MANUAL.md:207` 把这个字段写成「待审核**问题**数」—— 文档口径与代码口径指向两张表（本副本 `audit_findings` 有 0 行）。这是成文定义与实现分叉的一条实测
+  - 报告列表 3 行里 2 行是 `risk_level=high` 且 `high_severity_count=0`（['75647235-073e-4593-bed6-3c4bc10d41ad', '4be3ab2f-33bc-45c7-99ff-852171aa840e']）—— 等级与计数自相矛盾，而且两者都是**库里已落盘的成品**；成因是实现里 high 的判据是`high_count>0 或 total_amount>1_000_000`（或关系）
+  - 同一份副本里 `audit_findings` 有 0 行 ⇒ 复核门禁数的就是这张表，空表让「没有未复核的高危」恒成立，而报告行印的 issues_count 是 {5, 6} —— 门禁判的表与文书印的表不是同一张
+  - NULL 金额的语义：10 行里 9 行有金额，SUM=66940750.0 静默跳过缺金额的那些，条数照常算；响应里没有任何字段说明「金额合计的分母比条数少 1 行」
