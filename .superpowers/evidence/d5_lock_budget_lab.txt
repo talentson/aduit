@@ -1,0 +1,4 @@
+# 一次性仪器（脚本已从 tests/ 删除，跑完即删）：外部写者 hold 100s 时，一次登出到底多久
+2026-10-25 06:32:51,948 [ERROR] audit.chain [b0323ba2-dee5-4d90-95f0-bbd696df7fc0]: 链上独立留痕失败（已试 3 次）：action=logout status=200 —— (sqlite3.OperationalError) database is locked
+LAB held_lock_for=100s status=200 waited=97.69s trail='degraded'
+======================== 1 passed in 102.58s (0:01:42) ========================

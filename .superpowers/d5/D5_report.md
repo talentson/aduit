@@ -225,11 +225,11 @@ test_api + test_hush_executor + test_human_journey_findings` = **464 passed / 0 
 |---|---|---|
 | N-R1-3 `created_by` 超长 | 从"截断 + 警告"改成**一律拒绝**（`app/services/finding_service.py:189-198`），并把我自己那条口径写反的用例翻成 `test_overlong_producer_is_refused_not_truncated`，含边界：正好 36 字符必须放行 | **已跑**：`pytest tests/test_finding_creator_required.py` 7 条绿，并在全量里 `1821 passed / 0 failed / rc=0`（`.superpowers/evidence/d6_pinned_full_main2.txt`） |
 | N-R1-6 前端丢掉服务端原话 | `frontend/src/utils/errorHandler.ts`：401/403/404/500/503/default 六支统一走 `serverMessage()`，服务端没说话才退回写死串；新增 `frontend/src/utils/errorHandler.test.ts` 13 条 | **已跑**：eslint EXIT=0（0 errors）、`tsc --noEmit` EXIT=0 且 `--listFiles` 列出 2109 个文件（空输出不算证据）、`vitest run` 86 passed / 1 skipped（基线 73+1，+13 正是新增那条） |
-| N-R1-2 门禁 409 / 矩阵 403 不留痕 | **门禁这一半已写**：`app/services/report_gate.py::assert_reportable_traced` 写 `report_generation_blocked`（独立短事务，因为 409 会让请求事务回滚），四个调用点改走这层；新用例`test_gate_refusal_leaves_a_chain_row` 把断言落在 action 字符串上。**矩阵 403 那一半登记未做**：它的闸在 `app/core/permissions.py:181` 的 `require_action`（403 抛在 :194），是所有端点共用的依赖，改动半径远大于本轮预算，且它需要自己的一组权限用例 —— 按『超出只登记不放宽标准』留给下一轮 | **已跑**：定向 `pytest tests/test_privileged_actions_chain.py tests/test_report_approval_gate.py` → **108 passed / EXIT=0**（4:39，含新增两条）；全量 `pytest tests/ -m "not slow"` → **1823 passed / 9 skipped / 8 deselected / 0 failed / rc=0**（23:07，= 上一轮 1821 + 这 2 条）；`tests/test_report_approval_gate.py:387`/`:413` 那两条逐键比对 409 body 的用例仍绿 ⇒ 留痕没把 `trail` 漏进成功路径 |
-| N-R1-1 残留（拒绝条数=链上条数、每条拒绝的耗时上限） | 未动，但先纠正**判据本身**：见下面那条现量 | — |
+| N-R1-2 门禁 409 / 矩阵 403 不留痕 | **门禁这一半已写**：`app/services/report_gate.py::assert_reportable_traced` 写 `report_generation_blocked`（独立短事务，因为 409 会让请求事务回滚），四个调用点改走这层；新用例 `test_gate_refusal_leaves_a_chain_row` 把断言落在 action 字符串上。**矩阵 403 那一半登记未做**：它的闸在 `app/core/permissions.py:181` 的 `require_action`（403 抛在 :194），是所有端点共用的依赖，改动半径远大于本轮预算，且它需要自己的一组权限用例 —— 按『超出只登记不放宽标准』留给下一轮 | **已跑**：定向 `pytest tests/test_privileged_actions_chain.py tests/test_report_approval_gate.py` → **108 passed / EXIT=0**（4:39，含新增两条）；全量 `pytest tests/ -m "not slow"` → **1823 passed / 9 skipped / 8 deselected / 0 failed / rc=0**（23:07，= 上一轮 1821 + 这 2 条）；`tests/test_report_approval_gate.py:387`/`:413` 那两条逐键比对 409 body 的用例仍绿 ⇒ 留痕没把 `trail` 漏进成功路径 |
+| N-R1-1 残留（拒绝条数=链上条数、每条拒绝的耗时上限）+ N-R1-5 保护性桩 | 新增 `tests/test_trail_atomicity_and_lock.py` 三条：①拒绝 5 次 ⇒ 链上恰好多 5 条 `finding_review_denied`，且不许多出「已批准」痕，单条 <5s（无人抢时）；②业务写 `IntegrityError` 回滚 ⇒ 链上行数**一动不动**（孤儿痕 = 痕迹与事实分家）；③真持锁时登出仍 200 且 `trail` 如实（先用第三条连接拿 `database is locked` **证过锁真的在**，再测 —— 复审那台仪器就红在没做这一步） | **已跑**：`pytest tests/test_trail_atomicity_and_lock.py` → 3 passed / EXIT=0（9.87s）。另外那条**最坏等待**不再是我算的数：见下面一节，实测 97.69s |
 | N-R1-4 进程内幂等 vs R103 的承诺 | 产品决定，未动 | — |
 
-### 先把 N-R1-1 那句话量清楚（读源码得到的两个常数，不是推的）
+### N-R1-1 那句话：先算出上界，再拿一把真写锁量它（两个数都要，别只留一个）
 
 复审写的是"每条拒绝 < 5s"。本仓库的数对不上这句话，而且是**设计上**对不上：
 
@@ -238,10 +238,28 @@ test_api + test_hush_executor + test_human_journey_findings` = **464 passed / 0 
 - `app/services/chain_audit.py:654` `_STANDALONE_ATTEMPTS = 3`，`:722-723` 重试间隔
   `0.15 * (attempt + 1)`（总睡眠 0.45s）。
 
-⇒ 独立留痕这一支最坏是 **3 × 30s + 0.45s ≈ 90.45s** 才回来说"这次没写上"。
-这不是我猜的运行时行为，是两个常数相加；真正的实测（拿一把写锁卡住再计时）还没做，
-做完才能写"实测 N 秒"。判据因此改成它能真的那条：**拒绝必须在有界时间内返回并说明
-留痕状态**，而不是"<5s" —— 但 "<5s" 里那个正确的担忧（拒绝路径可以把一个交互请求
-拖成一分半）是真问题，登记成待裁：要不要给"尽力而为的旁路写"一条**更短的** busy_timeout。
-不在本轮预算里顺手改的原因：那个 PRAGMA 长在**每个连接**上（`:71` 是 connect 事件监听器），
-按次改写会污染池子里下一个借用者，那不是 5 行能安全收口的改动。
+⇒ 由常数算出的上界是 **3 × 30s + 0.45s ≈ 90.45s**。
+
+**实测（一次性仪器，跑完即删，读数存 `.superpowers/evidence/d5_lock_budget_lab.txt`）**：
+另开一个 sqlite 连接 `BEGIN IMMEDIATE` 压住写锁、hold 100s，再打一次登出：
+
+```
+LAB held_lock_for=100s status=200 waited=97.69s trail='degraded'
+2026-10-25 06:32:51 [ERROR] audit.chain: 链上独立留痕失败（已试 3 次）：action=logout status=200
+                            —— (sqlite3.OperationalError) database is locked
+```
+
+三个结论按证据强度排：
+1. **状态码站住了**：一个 97 秒的请求仍然回 200，并且 `data.trail='degraded'` 说出"这次没写上"。
+   这正是 D5 第二轮那条"绝不抛"要保的东西 —— 认证结论比留痕成功重要。
+2. **上界 underestimated 自己**：97.69s > 我算的 90.45s，多的 7.2s 是三次尝试各自排队
+   （`pool_timeout` 与 `_write_lock`）的开销。⇒ 只报"常数相加"会把可用性说得比实际好，
+   这句改由实测承担。
+3. **"<5s" 不能写成无条件判据**：交互路径上有一个**外部写者**就能把它拖成一分半以上。
+   判据因此钉成两条能真的：无人抢时单条 <5s（用例①），有锁时 200 且如实（用例③）。
+
+登记成待裁（本轮不动，理由要说清）：要不要给"尽力而为的旁路写"一条**更短的** busy_timeout。
+不在本轮顺手改的原因是半径：那个 PRAGMA 长在**每个连接**上（`app/infrastructure/database.py:71`
+是 connect 事件监听器），按次改写会污染池子里下一个借用者；
+真要修得给留痕单独一个引擎/池，那不是 5 行能安全收口的改动，而且它改的是
+**可用性形状**（把 97s 变成"3 次 × 短超时"），需要一个决定而不是一个补丁。
