@@ -291,3 +291,6 @@ d6-judge-is-a-pure-function	grep -c "^def judge(" scripts/prove_fresh_checkout_t
 d6-tripwire-deletes-nothing	grep -c "_remove_created_db" tests/conftest.py || true
 d6-tripwire-arms-at-import	grep -c "^if not _dev_db_path().exists():" tests/conftest.py || true
 d6-registry-expected-selected	grep -o '"expected_selected": *[0-9]*' scripts/fresh_checkout_known_reds.json | grep -o '.*[0-9]$'
+# 第五轮（收紧判据之后）：牙的数量与登记的副作用条数 —— 后者应当随任务 #30 修完而**变小**。
+d6-criterion-teeth-count	grep -c "^def test_teeth" tests/test_fresh_checkout_criterion.py || true
+d6-side-effects-registered	"D:/工作/audit/.venv/Scripts/python.exe" -X utf8 -c "import json;print(len(json.load(open('scripts/fresh_checkout_known_reds.json',encoding='utf-8'))['known_side_effects']))"

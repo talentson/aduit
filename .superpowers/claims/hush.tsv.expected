@@ -144,3 +144,5 @@ d6-judge-is-a-pure-function	1	2026-10-24T23:14:08Z
 d6-tripwire-deletes-nothing	0	2026-10-24T23:14:08Z
 d6-tripwire-arms-at-import	1	2026-10-24T23:14:08Z
 d6-registry-expected-selected	1856	2026-10-24T23:14:08Z
+d6-criterion-teeth-count	7	2026-10-25T00:03:58Z
+d6-side-effects-registered	6	2026-10-25T00:03:58Z
