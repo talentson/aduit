@@ -411,6 +411,11 @@ class Settings(BaseSettings):
 
     # ─── 存储 ───
     upload_dir: str = "./output"
+    # 备份落点。以前只长在 `BackupManager()` 的构造默认值上（`backup_dir=` ./data/backups），
+    # 于是『跑一遍测试』就会往仓库里写备份件，而且没有任何注入点能改它 —— 与 N71 的
+    # `database_url` 同族（默认值是仓库内相对路径）。治法也同一条：默认行为不变，
+    # 但环境变量能把落点挪走（测试会话就是这么钉的，见 tests/conftest.py）。
+    backup_dir: str = "./data/backups"
     max_upload_size_mb: int = 50
 
     # R96: 请求体大小限制(与上传分别配置)

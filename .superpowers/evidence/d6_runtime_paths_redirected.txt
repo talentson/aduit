@@ -1,0 +1,25 @@
+# 一次性实测：跑一趟会往仓库里写东西的四个端点测试，跑前/跑后各取一次工作树的落点与 mtime
+# （任务 #30 的证据。工作树读数，不是 HEAD 读数 —— 区别在 D6 判据上是有代价的，见下）
+
+命令：pytest tests/test_dev_db_sentinel.py tests/test_backup_api.py tests/test_state_api.py tests/test_sync_tasks_real.py -q
+
+[跑前] 取于 08:53:51
+  data/state_snapshot.json   size=    8666 mtime=2026-10-25 08:29:05
+  data/sync_tasks.json       size=       2 mtime=2026-10-25 07:33:03
+  data/.startup_report       size=     832 mtime=2026-10-25 08:32:00
+  data/.secret_key           size=      43 mtime=2026-10-18 12:17:20
+  data/backups/ 条目数=30 最新=07:13:27
+
+pytest rc=0
+======================== 43 passed in 78.04s (0:01:18) ========================
+
+[跑后] 取于 08:55:11
+  data/state_snapshot.json   size=    8666 mtime=2026-10-25 08:29:05
+  data/sync_tasks.json       size=       2 mtime=2026-10-25 07:33:03
+  data/.startup_report       size=     832 mtime=2026-10-25 08:55:06
+  data/.secret_key           size=      43 mtime=2026-10-18 12:17:20
+  data/backups/ 条目数=30 最新=07:13:27
+
+结论：data/backups/ 条目数 30 -> 30（备份测试 10 条全跑过 ⇒ 应当不变）
+     state_snapshot.json / sync_tasks.json 的 mtime 若仍在跑前时刻，说明这一族的写点已被挪出工作树；
+     .startup_report 由 App 每次启动自己刷新，属**已登记的合法副作用**，不在本任务范围内。

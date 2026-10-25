@@ -49,7 +49,10 @@ _backup_manager: BackupManager | None = None
 def _get_backup_manager() -> BackupManager:
     global _backup_manager
     if _backup_manager is None:
-        _backup_manager = BackupManager()
+        # 落点从配置取（#30）：这里原来是裸 `BackupManager()`，默认 `./data/backups`，
+        # 于是每一次"列出备份 / 创建备份"的测试都往仓库里落文件，而 .gitignore 让这件事
+        # 完全不可见（D6 判据的逐文件快照第一次把它读出来：一次全量跑 = 1 个 .gz + 4 个 .meta.json）。
+        _backup_manager = BackupManager(get_settings().backup_dir)
     return _backup_manager
 
 

@@ -43,6 +43,10 @@ os.environ.setdefault("DEFAULT_ADMIN_PASSWORD", "Audit@2026!")
 _SESSION_DB_DIR = Path(tempfile.mkdtemp(prefix="audit_session_db_"))
 _DATABASE_URL_PRESET = bool(os.environ.get("DATABASE_URL", "").strip())
 os.environ.setdefault("DATABASE_URL", f"sqlite+aiosqlite:///{_SESSION_DB_DIR / 'audit.db'}")
+# 同一个道理顺手钉备份落点：`BackupManager` 的默认值是 `./data/backups`（仓库内相对路径），
+# 不钉的话，一次全量跑会往工作树里写 1 个 .gz + 4 个 .meta.json，而它们全在 .gitignore 里。
+# 配置项见 app/core/config.py 的 `backup_dir`（默认值不变 ⇒ 生产行为不变，只是有了注入点）。
+os.environ.setdefault("BACKUP_DIR", str(_SESSION_DB_DIR / "backups"))
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -50,6 +54,29 @@ def cleanup_session_db_dir():
     """会话结束把那个一次性目录收掉 —— 钉住开发库不等于在 /tmp 里堆垃圾。"""
     yield
     shutil.rmtree(_SESSION_DB_DIR, ignore_errors=True)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def redirect_repo_anchored_runtime_paths():
+    """把两个**仓库根锚定**的运行期落点挪出工作树（D6 逐文件快照抓到的那一族，任务 #30）。
+
+    为什么这两处用 monkeypatch 而不是像备份那样走配置：`app/api/state.py:28` 与
+    `app/api/sync_tasks.py:36-38` 是**模块级常量**（`_PROJECT_ROOT / "data" / ...`），
+    换个工作目录跑治不了它，只有常量本身能治。产品行为这里**不改** —— 真实部署下状态文件
+    本来就该跟着应用走；改的是"测试不许往被它自己检查的树里写"这一条，
+    与 hush 用 monkeypatch 换 `DEV_DB` 是同一口径。
+    """
+    import app.api.state as state_api
+    import app.api.sync_tasks as sync_api
+
+    mp = pytest.MonkeyPatch()
+    mp.setattr(state_api, "_SNAPSHOT_FILE", _SESSION_DB_DIR / "state_snapshot.json")
+    mp.setattr(sync_api, "_SYNC_DIR", _SESSION_DB_DIR, raising=False)
+    mp.setattr(sync_api, "_SYNC_FILE", _SESSION_DB_DIR / "sync_tasks.json")
+    try:
+        yield
+    finally:
+        mp.undo()
 
 
 # ─── N71 的结构性防线：会话级哨兵盯住 data/audit.db ───

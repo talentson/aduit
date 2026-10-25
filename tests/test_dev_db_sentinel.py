@@ -23,6 +23,7 @@ import pytest
 from conftest import (
     _CREATION_TRIPWIRE,
     _DEV_DB_PATH_ENV,
+    _SESSION_DB_DIR,
     _UNATTRIBUTABLE,
     _creation_tripwire_check,
     _dev_db_fingerprint,
@@ -297,3 +298,28 @@ def test_conftest_pinned_the_url_away_from_the_dev_db() -> None:
     explicit_pg = scheme.startswith("postgresql")
     assert pinned_to_session_dir or explicit_pg, f"DATABASE_URL 没被钉住（scheme={scheme}）"
     assert "data/audit.db" not in normalized, f"DATABASE_URL 指回了开发库（scheme={scheme}）"
+
+def test_runtime_paths_are_redirected_off_the_repo() -> None:
+    """跑一趟测试不许在**被检查的那棵树**里留下东西（任务 #30 的常驻判据）。
+
+    来历：D6 判据改成"跑前/跑后逐文件快照"之后，第一趟就在干净检出里读出 12 项新增 ——
+    `data/backups/*.gz(+.meta.json)`、`data/state_snapshot.json`、`data/sync_tasks.json`，
+    全部由产品端点在请求里写出，且全在 `.gitignore` 里 ⇒ `git status` 永远看不见。
+    这一条把"它们必须在一次性目录里"钉住：谁把 conftest 的重定向或 `BACKUP_DIR` 的钉法删掉，
+    这条就红，而不是等下一次判据跑 24 分钟才发现。
+
+    只钉三个"测试写的东西不该落在仓库里"的落点；`data/.secret_key` 那类属于
+    "应用第一次启动自己的配置"，仍按临时状态登记在名单里（见 #30 的收尾说明）。
+    """
+    from app.api import state as state_api, sync_tasks as sync_api
+    from app.core.config import get_settings
+
+    root = _SESSION_DB_DIR.resolve().as_posix()
+    checked = {
+        "state snapshot 落点": Path(str(state_api._SNAPSHOT_FILE)),
+        "sync tasks 落点": Path(str(sync_api._SYNC_FILE)),
+        "备份目录": Path(get_settings().backup_dir),
+    }
+    for label, value in checked.items():
+        got = value.resolve().as_posix()
+        assert got.startswith(root), f"{label} 仍然指向工作树：{got} 不在 {root} 之下"

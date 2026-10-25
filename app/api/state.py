@@ -34,7 +34,9 @@ def _parse_state() -> dict:
     spec = importlib.util.spec_from_file_location("_sync_state", script_path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)  # type: ignore[union-attr]
-    return mod.sync_state(_STATE_FILE)
+    # 落点由调用方给（#30）：写点长在 scripts/sync_state.py 的模块常量上，
+    # 而这里每次读都用 importlib 现加载一个新模块对象 ⇒ 换那个常量不管用，必须传进来。
+    return mod.sync_state(_STATE_FILE, snapshot_file=_SNAPSHOT_FILE)
 
 
 def _load_snapshot() -> dict | None:

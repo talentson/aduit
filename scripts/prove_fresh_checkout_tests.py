@@ -373,6 +373,20 @@ def main() -> int:
             return 2
         print(f"app 解析到: {resolved_app}")
 
+        # 2026-10-25 我自己上过的一次当：判据的 worktree 是从 **HEAD** 建的，
+        # 而我以为在测"我刚改好的东西" —— 那些改动还在工作树里没提交，于是它如实读出了
+        # 旧行为（`collected 1856` vs 预测 1857、12 项副作用）。红得完全正确，错在我。
+        # 所以这句话要在每次运行开头就打印，不靠运行的人记得这件事。
+        dirty = run(["git", "status", "--porcelain", "--", "app", "tests", "scripts"], cwd=REPO, env=git_env())
+        dirty_paths = [ln[3:] for ln in (dirty.stdout or "").splitlines() if ln.strip()]
+        if dirty_paths:
+            print(
+                f"⚠️ 工作树有 {len(dirty_paths)} 个 app/tests/scripts 下的文件**未提交** —— "
+                f"本趟测的是 {sha[:12]}，它们不在范围内；先提交再跑，否则读的是旧行为："
+                + "、".join(dirty_paths[:6])
+                + ("…" if len(dirty_paths) > 6 else "")
+            )
+
         dev_db = dest / "data" / "audit.db"
         if dev_db.exists():
             # 今天不可达（worktree 由本脚本自己建，gitignore 的东西不会出现在检出里）。

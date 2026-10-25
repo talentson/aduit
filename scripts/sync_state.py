@@ -177,9 +177,17 @@ def parse_state_md(content: str) -> dict:
     return state
 
 
-def sync_state(state_file: Path | None = None) -> dict:
-    """读取 STATE.md 并生成 JSON 快照。返回快照字典。"""
+def sync_state(state_file: Path | None = None, snapshot_file: Path | None = None) -> dict:
+    """读取 STATE.md 并生成 JSON 快照。返回快照字典。
+
+    `snapshot_file` 是给调用方的注入点（任务 #30）：以前落点只有模块级
+    `SNAPSHOT_FILE = PROJECT_ROOT / "data" / "state_snapshot.json"`，
+    于是 `GET /api/v1/state/current`（它每次读都顺手写一次快照）会往仓库里落文件，
+    而且这个写点藏在 `importlib` 动态加载的模块里 —— 只换 `app/api/state.py` 的常量治不了。
+    默认值不变 ⇒ 生产行为不变。
+    """
     sf = state_file or STATE_FILE
+    snap = snapshot_file or SNAPSHOT_FILE
     if not sf.exists():
         raise FileNotFoundError(f"状态文件不存在: {sf}")
 
@@ -189,8 +197,8 @@ def sync_state(state_file: Path | None = None) -> dict:
     state["source_file"] = str(sf)
 
     # 写入快照
-    SNAPSHOT_FILE.parent.mkdir(parents=True, exist_ok=True)
-    SNAPSHOT_FILE.write_text(
+    snap.parent.mkdir(parents=True, exist_ok=True)
+    snap.write_text(
         json.dumps(state, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
