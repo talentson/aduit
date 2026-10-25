@@ -1,0 +1,41 @@
+# D6 第八轮判据跑（2026-10-25，HEAD 467b2c3）—— #29 收尾后的干净检出：绿，且四个数都是跑之前登记的
+
+命令（逐字）:
+  .venv/Scripts/python.exe -X utf8 scripts/prove_fresh_checkout_tests.py --python "D:/工作/audit/.venv/Scripts/python.exe" --out "C:/Users/admin/_scratch_fresh8.txt" > "C:/Users/admin/_scratch_fresh8_console.txt" 2>&1
+
+判据控制台全文:
+提交: 467b2c39b4345201a466df20a82914297ac63255
+检出: C:\Users\admin\AppData\Local\Temp\audit_fresh_checkout_467b2c39b434_9548
+名单: 0 条已知红，跳过上限 9，应收集 1862 条，登记跳过点 9 处
+app 解析到: C:/Users/admin/AppData/Local/Temp/audit_fresh_checkout_467b2c39b434_9548/app/__init__.py
+⚠️ 工作树有 2 个 app/tests/scripts 下的文件**未提交** —— 本趟测的是 467b2c39b434，它们不在范围内；先提交再跑，否则读的是旧行为：scripts/ci_local.py、tests/test_audit_chain.py
+原始输出: C:/Users/admin/_scratch_fresh8.txt
+读数: {'passed': 1845, 'skipped': 9, 'deselected': 8}  collected=1862  pytest rc=0
+跑完之后那棵树新增（逐文件快照，含 gitignore 的）: ['data/.secret_key', 'data/.startup_report']
+绿：collected 1862 = 登记值，红 0 条全在名单内，跳过 9 条**逐点**与名单一致且 ≤ 上限 9，副作用 2 项全在名单内，造库陷阱已武装且全程未触发
+SCRIPT_RC=0
+
+跳过逐点身份（从原始输出 _scratch_fresh8.txt 里现取，与名单 skip_locations 九点对照）:
+SKIPPED [1] tests\test_chain_concurrency.py:357
+SKIPPED [1] tests\test_chain_concurrency.py:411
+SKIPPED [1] tests\test_chain_concurrency.py:447
+SKIPPED [1] tests\test_chain_concurrency.py:534
+SKIPPED [1] tests\test_chain_concurrency.py:558
+SKIPPED [1] tests\test_chain_concurrency.py:614
+SKIPPED [1] tests\test_chain_concurrency.py:703
+SKIPPED [1] tests\test_chain_concurrency.py:799
+SKIPPED [1] tests\test_chain_concurrency.py:871
+
+汇总行数（原始输出里的最后一行统计）:
+PASSED tests/test_parse_offload.py::test_postgres_workers_gt1_is_passed_to_uvicorn
+=== 1845 passed, 9 skipped, 8 deselected, 13 warnings in 1365.85s (0:22:45) ===
+
+干净树里真跑过的那几条（从 _scratch_fresh8.txt 现取，PASSED 行）:
+PASSED tests/test_hush_server.py::test_shape_source_falls_back_to_the_migrations_built_db
+PASSED tests/test_hush_server.py::test_server_session_takes_the_copy_source_from_the_argument
+PASSED tests/test_hush_server.py::test_server_session_without_the_argument_reads_the_global_at_call_time
+PASSED tests/test_hush_server.py::test_real_dev_db_leaves_the_module_global_alone
+PASSED tests/test_hush_server.py::test_the_synthetic_branch_is_reachable_without_touching_the_global
+PASSED tests/test_hush_server.py::test_server_session_leaves_no_listening_port_and_no_scratch_dir
+PASSED tests/test_hush_server.py::test_server_session_removes_the_scratch_dir_when_the_spawn_fails
+PASSED tests/test_hush_server.py::test_readyz_proves_the_database_is_connected_and_it_is_the_scratch_copy
