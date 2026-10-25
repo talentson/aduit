@@ -14,7 +14,8 @@
     "expected_selected 是**每个提交一个数**，不是常数：改了 tests/ 就要重登（3f3dedc 那一趟它读 1856，第一次实测是 1853 —— 差的 3 条是 `tests/test_trail_atomicity_and_lock.py` 当时还没提交，判据把这件事抓了出来。)",
     "known_side_effects 这六条是 2026-10-25 逐文件快照**实测**到的新增，不是预测。根因与 N71 同族：产品默认路径是 cwd 相对的（`app/core/backup_manager.py:42` `backup_dir=\"./data/backups\"`、`app/api/state.py` 的 state_snapshot、`app/api/sync_tasks.py` 的 sync_tasks），测试打这些端点就往工作树里写，而它们全在 .gitignore 里 ⇒ `git status` 看不见。**登记只是让它可运行，不是承认它正确**：修法（测试用 tmp 目录 / 把这些路径变成可配置注入）另立任务，做完之后这几条应当从名单里**删掉**。",
     "2026-10-25 任务 #30 之后**主动变短**：`data/backups/`、`data/state_snapshot.json`、`data/sync_tasks.json` 三项已不再登记 —— 备份走新配置项 `backup_dir`（conftest 用 BACKUP_DIR 钉到一次性目录），state/sync 两个仓库根锚定的模块常量由会话 fixture 重定向，并由 `test_runtime_paths_are_redirected_off_the_repo` 常驻钉住。如果判据又在这三个路径上读到新增，那是**回归**，不是『再登记一次』的理由。",
-    "expected_selected 1857 = 上一趟实测的 1856 + 本轮新增的那条常驻用例 `test_runtime_paths_are_redirected_off_the_repo`（数法：`grep -c \"def test\" tests/test_dev_db_sentinel.py` 从 16 变 17）。登记在前、跑在后 —— 这是预测值，不是照着本次读数写的；如果它对不上，红的是判据，改的应该是仓库而不是名单。"
+    "expected_selected 1857 = 上一趟实测的 1856 + 本轮新增的那条常驻用例 `test_runtime_paths_are_redirected_off_the_repo`（数法：`grep -c \"def test\" tests/test_dev_db_sentinel.py` 从 16 变 17）。登记在前、跑在后 —— 这是预测值，不是照着本次读数写的；如果它对不上，红的是判据，改的应该是仓库而不是名单。",
+    "2026-10-25 再收一次：`data/chroma/` 也删了 —— 它是我从'服务器起过一次'的旧观察带进来的，改成逐文件快照之后**三趟干净检出都没观测到它**（本机装不上 chromadb，向量库不会落盘）。留下的两条是实测存在的：`data/.secret_key`(43B，Settings 首构造生成)、`data/.startup_report`(App 每次启动自己刷新)。代价照实说：若哪天在装了 chromadb 的环境（比如 CI）上跑，这条会变成名单外新增 ⇒ 判据红；那时该做的是**带着出处再登记一次**，不是把上限调宽。"
   ],
   "expected_selected": 1857,
   "max_skipped": 16,
@@ -38,8 +39,7 @@
   },
   "known_side_effects": [
     "data/.secret_key",
-    "data/.startup_report",
-    "data/chroma/"
+    "data/.startup_report"
   ],
   "known_reds": {}
 }

@@ -1,0 +1,10 @@
+提交: 49de367b34e7c1ae5f4d307f569c4b5a29751067
+检出: C:\Users\admin\AppData\Local\Temp\audit_fresh_checkout_49de367b34e7_49276
+名单: 0 条已知红，跳过上限 16，应收集 1857 条，登记跳过点 16 处
+app 解析到: C:/Users/admin/AppData/Local/Temp/audit_fresh_checkout_49de367b34e7_49276/app/__init__.py
+⚠️ 工作树有 2 个 app/tests/scripts 下的文件**未提交** —— 本趟测的是 49de367b34e7，它们不在范围内；先提交再跑，否则读的是旧行为：scripts/ci_local.py、tests/test_audit_chain.py
+原始输出: C:/Users/admin/_scratch_fresh6.txt
+读数: {'passed': 1833, 'skipped': 16, 'deselected': 8}  collected=1857  pytest rc=0
+跑完之后那棵树新增（逐文件快照，含 gitignore 的）: ['data/.secret_key', 'data/.startup_report']
+绿：collected 1857 = 登记值，红 0 条全在名单内，跳过 16 条**逐点**与名单一致且 ≤ 上限 16，副作用 2 项全在名单内，造库陷阱已武装且全程未触发
+SCRIPT_RC=0
