@@ -40,7 +40,6 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
-DEV_DB = REPO / "data" / "audit.db"
 VERSIONS_DIR = REPO / "alembic" / "versions"
 HEAD = "2026_10_20_audit_seq_allocation"  # 已核：alembic/versions/2026_10_20_audit_seq_allocation.py 的 revision
 # 尾部 4 个修订（按链条顺序）与它们各自的表名；`PRE_TRAILING` 是第一个尾部修订的 down_revision。
@@ -74,18 +73,21 @@ def _alembic(db: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 @pytest.fixture
-def shaped_copy(tmp_path: Path) -> Path:
+def shaped_copy(tmp_path: Path, alembic_shaped_db: Path) -> Path:
     """N74 本尊的形状：**表已在库里、但缺尾部修订要加的那两列、且版本号落在尾部之前**。
 
     为什么必须主动把副本降级（终审 C-1，Critical）：2026-10-21 的存量库真修（R21）让
     `data/audit.db` 已经是 14 列且 stamp 在 head，于是"拷一份再 `upgrade head`"变成**跑 0 条修订** ——
     评审实测把 `ensure_columns(...)` 整行删掉，本文件 6 条用例**一条都不红**。
     一条测不到的判据不是判据，它只是给坏库发的健康证明（R8 当初就是为了治这个）。
+
+    形状来源在 2026-10-25 从"拷 `data/audit.db`"换成"alembic 从零造的那份"（任务 #29）：
+    一条**要求可复现**的迁移判据，输入不该是一个不在版本控制里的文件 ——
+    旧做法在干净检出/CI 上只能跳过（D6 判据把它数成 16 条里的 4 条），而且换台机器测的就不是同一份形状。
+    降级这一步一个字没少：不主动降回 12 列，删掉补列代码照样不会红。
     """
-    if not DEV_DB.exists():
-        pytest.skip("本机没有 data/audit.db，拿不到 N74 说的真实形状（未验证，不等于通过）")
     dest = tmp_path / "replay.db"
-    shutil.copy2(DEV_DB, dest)
+    shutil.copy2(alembic_shaped_db, dest)
     _descend_to_n74_shape(dest)
     return dest
 

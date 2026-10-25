@@ -15,10 +15,13 @@
     "known_side_effects 这六条是 2026-10-25 逐文件快照**实测**到的新增，不是预测。根因与 N71 同族：产品默认路径是 cwd 相对的（`app/core/backup_manager.py:42` `backup_dir=\"./data/backups\"`、`app/api/state.py` 的 state_snapshot、`app/api/sync_tasks.py` 的 sync_tasks），测试打这些端点就往工作树里写，而它们全在 .gitignore 里 ⇒ `git status` 看不见。**登记只是让它可运行，不是承认它正确**：修法（测试用 tmp 目录 / 把这些路径变成可配置注入）另立任务，做完之后这几条应当从名单里**删掉**。",
     "2026-10-25 任务 #30 之后**主动变短**：`data/backups/`、`data/state_snapshot.json`、`data/sync_tasks.json` 三项已不再登记 —— 备份走新配置项 `backup_dir`（conftest 用 BACKUP_DIR 钉到一次性目录），state/sync 两个仓库根锚定的模块常量由会话 fixture 重定向，并由 `test_runtime_paths_are_redirected_off_the_repo` 常驻钉住。如果判据又在这三个路径上读到新增，那是**回归**，不是『再登记一次』的理由。",
     "expected_selected 1857 = 上一趟实测的 1856 + 本轮新增的那条常驻用例 `test_runtime_paths_are_redirected_off_the_repo`（数法：`grep -c \"def test\" tests/test_dev_db_sentinel.py` 从 16 变 17）。登记在前、跑在后 —— 这是预测值，不是照着本次读数写的；如果它对不上，红的是判据，改的应该是仓库而不是名单。",
-    "2026-10-25 再收一次：`data/chroma/` 也删了 —— 它是我从'服务器起过一次'的旧观察带进来的，改成逐文件快照之后**三趟干净检出都没观测到它**（本机装不上 chromadb，向量库不会落盘）。留下的两条是实测存在的：`data/.secret_key`(43B，Settings 首构造生成)、`data/.startup_report`(App 每次启动自己刷新)。代价照实说：若哪天在装了 chromadb 的环境（比如 CI）上跑，这条会变成名单外新增 ⇒ 判据红；那时该做的是**带着出处再登记一次**，不是把上限调宽。"
+    "2026-10-25 再收一次：`data/chroma/` 也删了 —— 它是我从'服务器起过一次'的旧观察带进来的，改成逐文件快照之后**三趟干净检出都没观测到它**（本机装不上 chromadb，向量库不会落盘）。留下的两条是实测存在的：`data/.secret_key`(43B，Settings 首构造生成)、`data/.startup_report`(App 每次启动自己刷新)。代价照实说：若哪天在装了 chromadb 的环境（比如 CI）上跑，这条会变成名单外新增 ⇒ 判据红；那时该做的是**带着出处再登记一次**，不是把上限调宽。",
+    "2026-10-25 任务 #29：跳过身份表从 16 点收缩到 9 点 —— 被删的那 7 条不再『不跑了』：4 条 `test_migration_idempotent_replay.py` 与 3 条 `test_hush_server.py` 的形状来源，从『拷 `data/audit.db`』换成『`alembic upgrade head` 从零造』（`tests/conftest.py` 的 `build_alembic_shape` / 会话 fixture `alembic_shaped_db`）。这就是收缩的证据：判据同时要求 sum(skip_locations) 等于汇总行、且逐点双向相等，所以要么真少了 7 条跳，要么红。",
+    "expected_selected 1858 = 上一趟实测 1857 + 净增 1 条用例（删掉旧的'没有真库就跳'那条，换成两条新的：`test_shape_source_falls_back_to_the_migrations_built_db` 与 `test_synthetic_shape_is_not_accepted_from_a_non_database`）。工作树侧现量：`grep -c 'def test_' tests/test_hush_server.py` = 34（原 33）。",
+    "仍然留着的两条副作用（`data/.secret_key`、`data/.startup_report`）各有出处；9 条 PG 跳过是诚实的未验证，不是漏登记。"
   ],
-  "expected_selected": 1857,
-  "max_skipped": 16,
+  "expected_selected": 1858,
+  "max_skipped": 9,
   "skip_locations": {
     "tests/test_chain_concurrency.py:357": 1,
     "tests/test_chain_concurrency.py:411": 1,
@@ -28,14 +31,7 @@
     "tests/test_chain_concurrency.py:614": 1,
     "tests/test_chain_concurrency.py:703": 1,
     "tests/test_chain_concurrency.py:799": 1,
-    "tests/test_chain_concurrency.py:871": 1,
-    "tests/test_hush_server.py:513": 1,
-    "tests/test_hush_server.py:557": 1,
-    "tests/test_hush_server.py:577": 1,
-    "tests/test_migration_idempotent_replay.py:171": 1,
-    "tests/test_migration_idempotent_replay.py:177": 1,
-    "tests/test_migration_idempotent_replay.py:223": 1,
-    "tests/test_migration_idempotent_replay.py:252": 1
+    "tests/test_chain_concurrency.py:871": 1
   },
   "known_side_effects": [
     "data/.secret_key",

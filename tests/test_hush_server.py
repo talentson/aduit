@@ -18,10 +18,12 @@ import os
 import re
 import shutil
 import socket
+import sqlite3
 import stat
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import httpx
@@ -109,47 +111,83 @@ def dev_db_family_untouched_across_the_round():
     )
 
 
-def _require_real_dev_db() -> Path:
-    """三条"真起一个服务"的用例要的是**真实形状**的库 —— 没有就说未验证，不许拿空库冒充。
-
-    抽成普通函数而不是只在 fixture 里写：`@pytest.fixture` 包装过的东西 pytest 禁止直接调用
-    （2026-10-25 实测报 "Fixture called directly"），而"没有就跳"这一支必须有用例能钉住它。
-    口径沿用本仓已有的写法（`tests/test_migration_idempotent_replay.py:85-86`）：**可见的跳过**，
-    理由里写"未验证，不等于通过"。跳过面由 D6 判据里的 `max_skipped` 上限栅栏住，
-    不许哪天悄悄变宽。
-    产品侧没有因此变弱：执行器（`scripts/hush_executor`）在没有真库时仍然**拒绝跑**，
-    而那条拒绝由 `tests/test_hush_executor.py` 用注入的 DEV_DB 常驻钉着。
-    """
-    if not hush.DEV_DB.exists():
-        pytest.skip(f"{hush.DEV_DB} 不存在：拿不到真实形状（未验证，不等于通过）")
-    return Path(hush.DEV_DB)
-
-
 @pytest.fixture(scope="session")
-def real_dev_db() -> Path:
-    """`_require_real_dev_db` 的 fixture 形（2026-10-25 D6 干净检出判据量到的三条红走这里）。"""
-    return _require_real_dev_db()
+def real_dev_db(alembic_shaped_db: Path) -> Iterator[Path]:
+    """三条"真起一个服务"的用例要一份**形状正确**的库当拷贝源；没有真库就用迁移造的那份。
+
+    优先真开发库（本机）：那才是 HUSH "不许拿空库冒充" 的原意 —— 形状 + 真实行数。
+    没有真库的机器（干净检出 / CI）退回 `alembic upgrade head` 从零造的形状，
+    这**仍然不是拿空库冒充**：迁移序列就是形状的定义，而且这三条测的是服务生命周期
+    （端口有没有人听、/readyz 的 database 是不是 connected、副本被碰而原件没被碰、拆场干净），
+    一条都不依赖行数。
+
+    2026-10-25 之前这里是一句 `pytest.skip`（D6 判据把它数进 16 条跳过里的 3 条）：
+    那是"不跑了"，不是"治好了"（复审 G 条原话）。换成有来源的形状之后，
+    干净检出上这三条第一次真的被执行 —— 名单里的 `skip_locations` 应当因此**变短**，
+    那才是这次改动的验收方式（判据会盯：少跳一条就对不上身份表 ⇒ 红，除非同步收缩名单）。
+
+    "合成"这一支不能悄悄发生：走没走合成由 `shape_source_is_synthesized()` 说得出，
+    并由 `test_synthesized_shape_is_schema_complete` 钉住它有形状。
+    """
+    if hush.DEV_DB.exists():
+        yield Path(hush.DEV_DB)
+        return
+    mp = pytest.MonkeyPatch()
+    mp.setattr(hush, "DEV_DB", alembic_shaped_db)
+    try:
+        yield alembic_shaped_db
+    finally:
+        mp.undo()
 
 
-def test_real_dev_db_precondition_both_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """"没有真库就跳过"这一支自己也得有用例钉着 —— 否则哪天它悄悄不跳了（或反过来永远在跳），
-    只有那一棵干净检出的树知道，而那棵树一次要跑 25 分钟。
+def shape_source_is_synthesized() -> bool:
+    """服务要拷的那个源是不是"迁移造的"而非真开发库（同一个判据，别只写在注释里）。"""
+    return not Path(hush.DEV_DB).exists()
 
-    出处（实测，2026-10-25 05:01 那趟 `scripts/prove_fresh_checkout_tests.py`）：干净树
-    1812 passed / 4 failed / 13 skipped，其中 3 条红就是本文件那三条要真实形状的用例，
-    红在 `ServerLifecycleError: … 不存在，拿不到真实形状` —— 拒绝是对的，
-    但"别人 clone 下来跑不绿"不该是永久状态，所以改成可见的跳过，上限记在名单里。
-    三条用例**请求**这个 fixture 这件事，仍由那棵真实的干净检出证（本机有开发库，
-    跑不出跳过那一支）。
+
+def assert_shape_has_the_columns_migrations_promise(db: Path) -> None:
+    """形状核对：表在、N74 那两列在、而**行数是 0**（合成形状不该假装带数据）。"""
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        tables = {r[0] for r in con.execute("select name from sqlite_master where type='table'")}
+        cols = {r[1] for r in con.execute('PRAGMA table_info("audit_findings")')}
+        findings = int(con.execute("select count(*) from audit_findings").fetchone()[0])
+    finally:
+        con.close()
+    missing = {"audit_findings", "audit_events", "alembic_version"} - tables
+    assert not missing, f"{db} 缺表 {sorted(missing)}：那不是生产形状，别拿它冒充"
+    assert {"reviewed_by", "reviewed_at"} <= cols, sorted(cols)
+    assert findings == 0, f"合成形状里竟有 {findings} 条结论：来源被换过，本用例的口径不再成立"
+
+
+def test_shape_source_falls_back_to_the_migrations_built_db(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, alembic_shaped_db: Path
+) -> None:
+    """没有真开发库时，源必须是**迁移造的形状**而不是"没有"或空文件（#29 的底线）。
+
+    这里自己不走 fixture 的会话缓存，而是直接核对两件事：
+    判定函数说得对（真的没有原件 ⇒ 判"合成"），以及合成那份确实有形状。
     """
     monkeypatch.setattr(hush, "DEV_DB", tmp_path / "nope" / "audit.db")
-    with pytest.raises(pytest.skip.Exception):
-        _require_real_dev_db()
+    assert shape_source_is_synthesized() is True
+    assert_shape_has_the_columns_migrations_promise(alembic_shaped_db)
 
-    present = tmp_path / "audit.db"
-    present.write_bytes(b"shaped")
-    monkeypatch.setattr(hush, "DEV_DB", present)
-    assert _require_real_dev_db() == present
+    real = tmp_path / "audit.db"
+    real.write_bytes(b"an existing dev db, however it got here")
+    monkeypatch.setattr(hush, "DEV_DB", real)
+    assert shape_source_is_synthesized() is False, "原件明明在，却判成合成 ⇒ 真库那一条永远测不到"
+
+
+def test_synthetic_shape_is_not_accepted_from_a_non_database(tmp_path: Path) -> None:
+    """合成形状的核对本身必须**能红**：给一个非数据库文件，它要当场拒。
+
+    （复审补的一刀：`real_dev_db` 旧版只判 `exists()` ⇒ 塞一个垃圾文件能把三条用例
+    推到"红在错误的地方"。现在核对的是形状，不是存在性。）
+    """
+    junk = tmp_path / "audit.db"
+    junk.write_bytes(b"not a sqlite file at all")
+    with pytest.raises(sqlite3.DatabaseError):
+        assert_shape_has_the_columns_migrations_promise(junk)
 
 
 def _poisoned_base() -> dict[str, str]:

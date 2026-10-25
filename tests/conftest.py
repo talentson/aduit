@@ -12,6 +12,8 @@ import hashlib
 import os
 import re
 import shutil
+import sqlite3
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -384,6 +386,58 @@ def pytest_terminal_summary(terminalreporter) -> None:
         )
     else:
         terminalreporter.write_line("[N71 哨兵] 未运行（本会话没进过 tests/conftest.py 的会话 fixture）")
+
+
+# ─── N74 的正解：形状由 alembic 从零造，而不是拷开发库 ─────────────────────────
+# 2026-10-25 之前，"要被迁移补列的存量库形状"只有一份来源：**拷 `data/audit.db`**。
+# 后果有两层：(a) 干净检出/CI 上那 4 + 3 条用例只能跳过（D6 判据把它数成 16 条跳过里的 7 条），
+# (b) 更难看的一层是"形状只在这台机器上存在" —— 迁移重放这种**必须可复现**的判据，
+# 输入却是一个不在版本控制里的文件。
+# 所以这里把形状来源换成 `alembic upgrade head` 从一个空文件造出来：迁移序列本身就是
+# 形状的定义，谁跑都是同一份（`scripts/prove_migration_paths.py` 的 S 组早就这么验过）。
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def build_alembic_shape(dest: Path, *, python: str | None = None) -> Path:
+    """从一个空 sqlite 文件跑出生产形状，并**核对它真的有形状**（空库不算成功）。"""
+    if dest.exists():
+        dest.unlink()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    env["DATABASE_URL"] = f"sqlite+aiosqlite:///{dest.as_posix()}"
+    proc = subprocess.run(
+        [python or sys.executable, "-X", "utf8", "-m", "alembic", "upgrade", "head"],
+        cwd=str(REPO_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=600,
+    )
+    tail = ((proc.stdout or "") + (proc.stderr or ""))[-1200:]
+    if proc.returncode != 0:
+        raise AssertionError(f"`alembic upgrade head` 造形状失败（rc={proc.returncode}）：\n{tail}")
+    con = sqlite3.connect(f"file:{dest}?mode=ro", uri=True)
+    try:
+        tables = {r[0] for r in con.execute("select name from sqlite_master where type='table'")}
+    finally:
+        con.close()
+    # 只验"迁移确实跑完了"这一件事：表数会变，`audit_findings` 是 Task 3 的锚、
+    # `alembic_version` 是 alembic 自己的 —— 缺任何一个都说明这是个没塑形的空文件。
+    for required in ("audit_findings", "alembic_version"):
+        if required not in tables:
+            raise AssertionError(
+                f"{dest} 里没有 `{required}`（表数 {len(tables)}）：alembic 退出 0 但库是空的 —— "
+                "拿这种库去验补列路，判据会空过"
+            )
+    return dest
+
+
+@pytest.fixture(scope="session")
+def alembic_shaped_db(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """会话内一份**由迁移定义**的形状库（源文件；要用就先拷走）。"""
+    return build_alembic_shape(Path(tmp_path_factory.mktemp("alembic_shape")) / "shaped.db")
 
 
 # ─── 重要:测试前清理 data/.startup.lock + 设置 SKIP_LOCK ───
