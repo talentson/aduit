@@ -10,7 +10,9 @@
     "让 1838 条里只跑 18 条，判据照样打绿（复审反例 G）。",
     "known_side_effects 是跑完之后**逐文件**快照比对的放行前缀：只登记今晚有实证的那三条，",
     "其余新长出来的东西一律红，由人决定它是缺陷还是该登记（这就是校准回路本身）。",
-    "上限见脚本常量 MAX_KNOWN_REDS —— 把新红塞进这里不许成为消音手段。"
+    "上限见脚本常量 MAX_KNOWN_REDS —— 把新红塞进这里不许成为消音手段。",
+    "expected_selected 是**每个提交一个数**，不是常数：改了 tests/ 就要重登（3f3dedc 那一趟它读 1856，第一次实测是 1853 —— 差的 3 条是 `tests/test_trail_atomicity_and_lock.py` 当时还没提交，判据把这件事抓了出来。)",
+    "known_side_effects 这六条是 2026-10-25 逐文件快照**实测**到的新增，不是预测。根因与 N71 同族：产品默认路径是 cwd 相对的（`app/core/backup_manager.py:42` `backup_dir=\"./data/backups\"`、`app/api/state.py` 的 state_snapshot、`app/api/sync_tasks.py` 的 sync_tasks），测试打这些端点就往工作树里写，而它们全在 .gitignore 里 ⇒ `git status` 看不见。**登记只是让它可运行，不是承认它正确**：修法（测试用 tmp 目录 / 把这些路径变成可配置注入）另立任务，做完之后这几条应当从名单里**删掉**。"
   ],
   "expected_selected": 1856,
   "max_skipped": 16,
@@ -35,7 +37,10 @@
   "known_side_effects": [
     "data/.secret_key",
     "data/.startup_report",
-    "data/chroma/"
+    "data/chroma/",
+    "data/backups/",
+    "data/state_snapshot.json",
+    "data/sync_tasks.json"
   ],
   "known_reds": {}
 }

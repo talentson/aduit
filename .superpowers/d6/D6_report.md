@@ -366,3 +366,70 @@ SCRIPT_RC=0
 第 ④ 条的自我交代：本轮没有任何"来源不明的代码片段"进仓库——上面这些装置都是我自己写的，
 因此每一条都该有"为什么不是抄成熟设计"的答案；这张表就是那份答案的第一版，
 下次要在**动手之前**写，而不是在被规则打回来之后补。
+
+
+## 第五轮（08:0x，HEAD `3f3dedc`）：收紧之后的判据立刻抓到两件事，都不是它原本要抓的那件
+
+`python -X utf8 scripts/prove_fresh_checkout_tests.py`（`.superpowers/evidence/d6_fresh_checkout_run3_teeth.txt`）：
+
+```
+读数: {'passed': 1829, 'skipped': 16, 'deselected': 8}  collected=1853  pytest rc=0
+跑完之后那棵树新增（逐文件快照，含 gitignore 的）: ['data/.secret_key', 'data/.startup_report',
+  'data/backups/backup_sqlite_20261025_073945.gz', … 共 12 项]
+判据红：收集数 1853 ≠ 登记的 1856 —— 用例集缩了或名单过期了
+判据红：跑完那棵树长出了名单外的东西（逐文件快照，不看 git 的目录折叠）：…
+SCRIPT_RC=1
+```
+
+套件本身 `rc=0`、零失败 —— 两条红全是**仪器**层面的，而且都是上一版判据看不见的：
+
+### 一、我报的数里有一批用例没进过仓库
+
+`collected` 两边差 3 条。先按习惯怀疑并发会话，量出来不是：五件冻结文件此刻
+`diff` 与 HEAD **相差 0 行**（他们把改动提交了）。真正的差集是
+`--collect-only` 逐条比出来的（`-q` 会被 `addopts = "-v"` 顶成树形输出，必须
+`-o addopts=""` 才拿得到 nodeid —— 这条我错过一次，第一次解析出 0 条）：
+
+```
+--- only in MAIN ---
+tests/test_trail_atomicity_and_lock.py::test_business_failure_rolls_back_its_own_trail
+tests/test_trail_atomicity_and_lock.py::test_logout_still_returns_200_while_a_writer_holds_the_lock
+tests/test_trail_atomicity_and_lock.py::test_n_denials_leave_exactly_n_trail_rows
+```
+
+**`git status` 显示 `?? tests/test_trail_atomicity_and_lock.py` —— 我写完、跑过、并在两个提交里
+引用过它的读数，但一直没提交它。** 于是 `1826` 与 `1839` 这两次"全量绿"都包含 3 条
+HEAD 上根本不存在的用例；而"D6 已绿"那趟（`1fe4975`）里没有这 3 条，所以那句
+"两边总数对得上 ⇒ 同一批用例"在当时成立，从今天起不再成立。
+这不是判据在挑格式：`expected_selected` 正是为了这件事才存在的 —— 上一版判据里
+两边的 passed 各报各的，谁也不会发现**分母不同**。
+
+处理：补交这个文件（连同这份说明），名单里的 `expected_selected` 保持 1856，
+但注明它是**每个提交一个数**，不是常数。
+
+### 二、测试会往工作树里写 `data/`，而 `.gitignore` 让这件事完全不可见
+
+逐文件快照跑出来 12 项新增，写入方逐条查到（不是猜）：
+
+| 新增 | 谁写的 |
+|---|---|
+| `data/backups/backup_sqlite_*.gz`(+`.meta.json`) | `app/core/backup_manager.py:42` 默认 `backup_dir="./data/backups"`，测试打 `app/api/backup.py:78` 的端点就落到工作树里 |
+| `data/state_snapshot.json` | `app/api/state.py`（`tests/test_state_api.py` 走的就是它） |
+| `data/sync_tasks.json` | `app/api/sync_tasks.py`（`tests/test_sync_tasks_real.py`） |
+| `data/.secret_key`、`data/.startup_report`、`data/chroma/` | 配置与向量库的运行期落点（`.secret_key` 是 Settings 首构造时生成） |
+
+**根因与 N71 同族，但分两种，第二种更难**：
+- `app/core/backup_manager.py:42` 是 **cwd 相对**（`"./data/backups"`）—— 换个工作目录跑就落到别处；
+- `app/api/state.py:28`（`_SNAPSHOT_FILE = _PROJECT_ROOT / "data" / "state_snapshot.json"`）与
+  `app/api/sync_tasks.py:38` 是**仓库根锚定** —— 不管从哪里跑都写进这棵树，
+  所以"把测试挪到别的目录"这种修法对它们无效，只能把落点变成可注入/可配置。
+
+今晚我钉住的只有 `DATABASE_URL` 这一个键 —— 也就是说，我把 N71 的"一个默认路径"治好了，
+同一族里剩下的几个仍然敞着，而它们以前完全不可见（既不在 `git status` 里，也不在任何指纹里）。
+
+处理分两步，顺序很重要：
+1. **现在**：把这六条按实测登记进 `known_side_effects`，理由与写入方写进名单的 `_note`，
+   判据恢复可用 —— 一个常年红的门禁的下场就是被人关掉（这正是复审 A 条教的）。
+2. **紧接着**：另立任务把这条治掉（测试改用可注入的临时目录，或这些路径改为显式配置），
+   **做完之后这几条要从名单里删掉**，让"名单变短"成为修复的证据。
+   登记 ≠ 认可：这句话要在名单里可读到，不能只写在这次提交信息里。

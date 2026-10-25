@@ -1,0 +1,39 @@
+# D6 判据第三趟（HEAD 3f3dedc，2026-10-25 08:0x）—— 判据红，两条都是新牙抓到的
+# 原件 >3 MB 不入库（check-added-large-files --maxkb=2048 是本仓判据）；本件是判据相关全量摘录。
+
+## 脚本逐字输出
+提交: 3f3dedcf779939fe82d03b50e471967fa607748e
+检出: C:\Users\admin\AppData\Local\Temp\audit_fresh_checkout_3f3dedcf7799_54160
+名单: 0 条已知红，跳过上限 16，应收集 1856 条，登记跳过点 16 处
+app 解析到: C:/Users/admin/AppData/Local/Temp/audit_fresh_checkout_3f3dedcf7799_54160/app/__init__.py
+原始输出: C:/Users/admin/_scratch_fresh3.txt
+读数: {'passed': 1829, 'skipped': 16, 'deselected': 8}  collected=1853  pytest rc=0
+跑完之后那棵树新增（逐文件快照，含 gitignore 的）: ['data/.secret_key', 'data/.startup_report', 'data/backups/backup_sqlite_20261025_073945.gz', 'data/backups/backup_sqlite_20261025_073945.gz.meta.json', 'data/backups/backup_sqlite_20261025_073948.gz', 'data/backups/backup_sqlite_20261025_073948.gz.meta.json', 'data/backups/backup_sqlite_20261025_074002', 'data/backups/backup_sqlite_20261025_074002.meta.json', 'data/backups/backup_sqlite_20261025_074006.gz', 'data/backups/backup_sqlite_20261025_074006.gz.meta.json', 'data/state_snapshot.json', 'data/sync_tasks.json']
+判据红：收集数 1853 ≠ 登记的 1856 —— 用例集缩了或名单过期了
+判据红：跑完那棵树长出了名单外的东西（逐文件快照，不看 git 的目录折叠）：data/backups/backup_sqlite_20261025_073945.gz、data/backups/backup_sqlite_20261025_073945.gz.meta.json、data/backups/backup_sqlite_20261025_073948.gz、data/backups/backup_sqlite_20261025_073948.gz.meta.json、data/backups/backup_sqlite_20261025_074002、data/backups/backup_sqlite_20261025_074002.meta.json、data/backups/backup_sqlite_20261025_074006.gz、data/backups/backup_sqlite_20261025_074006.gz.meta.json、data/state_snapshot.json、data/sync_tasks.json
+SCRIPT_RC=1
+
+## 同一棵干净树里套件的三行自述
+[N71 钉库] DATABASE_URL 已钉到一次性目录 C:\Users\admin\AppData\Local\Temp\audit_session_db_94y11v8b —— `.env` 里那条开发库路径决定不了测试连哪里
+[N71 哨兵] SKIPPED：C:\Users\admin\AppData\Local\Temp\audit_fresh_checkout_3f3dedcf7799_54160\data\audit.db 不存在（CI 或空检出上没有开发库）—— 本会话无事可盯，但已武装造库陷阱：谁把它建出来谁当场红（不是绿，是没东西可盯）
+[N71 造库陷阱] 已武装，本趟未触发（干净检出没被写过）
+
+## 16 条跳过（前 130 字，全文见原始输出）
+SKIPPED [1] tests\test_chain_concurrency.py:357: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺
+SKIPPED [1] tests\test_chain_concurrency.py:411: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺
+SKIPPED [1] tests\test_chain_concurrency.py:447: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺
+SKIPPED [1] tests\test_chain_concurrency.py:534: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺
+SKIPPED [1] tests\test_chain_concurrency.py:558: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺
+SKIPPED [1] tests\test_chain_concurrency.py:614: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺
+SKIPPED [1] tests\test_chain_concurrency.py:703: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺
+SKIPPED [1] tests\test_chain_concurrency.py:799: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺
+SKIPPED [1] tests\test_chain_concurrency.py:871: 本条测的是 PG 的 SERIAL 不回收号 + 多连接下 prev_hash 读不到未提交的前驱，这两件事 SQLite 上都不存在，所以只能拿真 PG 验（缺
+SKIPPED [1] tests\test_hush_server.py:513: C:\Users\admin\AppData\Local\Temp\audit_fresh_checkout_3f3dedcf7799_54160\data\audit.db
+SKIPPED [1] tests\test_hush_server.py:557: C:\Users\admin\AppData\Local\Temp\audit_fresh_checkout_3f3dedcf7799_54160\data\audit.db
+SKIPPED [1] tests\test_hush_server.py:577: C:\Users\admin\AppData\Local\Temp\audit_fresh_checkout_3f3dedcf7799_54160\data\audit.db
+SKIPPED [1] tests\test_migration_idempotent_replay.py:171: 本机没有 data/audit.db，拿不到 N74 说的真实形状（未验证，不等于通过）
+SKIPPED [1] tests\test_migration_idempotent_replay.py:177: 本机没有 data/audit.db，拿不到 N74 说的真实形状（未验证，不等于通过）
+SKIPPED [1] tests\test_migration_idempotent_replay.py:223: 本机没有 data/audit.db，拿不到 N74 说的真实形状（未验证，不等于通过）
+SKIPPED [1] tests\test_migration_idempotent_replay.py:252: 本机没有 data/audit.db，拿不到 N74 说的真实形状（未验证，不等于通过）
+
+## 汇总行
