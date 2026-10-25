@@ -23,7 +23,6 @@ import stat
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
 from pathlib import Path
 
 import httpx
@@ -78,6 +77,8 @@ SENTINEL_KEYS = ("PROVE_DEMO", "HUSH_LEAK_PROBE")
 
 # 整轮守卫的基线：在**本文件被收集的那一刻**取，比会话 fixture 更早一点。
 _DEV_DB_AT_IMPORT = hush.db_family_fingerprint(hush.DEV_DB)
+# 同一时刻的路径基线：钉"会话里没人重指过这个全局"（见 test_real_dev_db_…）。
+_DEV_DB_PATH_AT_IMPORT = Path(hush.DEV_DB)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -111,8 +112,21 @@ def dev_db_family_untouched_across_the_round():
     )
 
 
-@pytest.fixture(scope="session")
-def real_dev_db(alembic_shaped_db: Path) -> Iterator[Path]:
+def pick_shape_source(dev_db: Path, shaped_db: Path) -> Path:
+    """拷贝源怎么选：真开发库在就用它，不在就用迁移从零造的那份形状。
+
+    抽成函数（不埋在 fixture 里）有两个理由：
+      * 有真库的机器上，fixture 的合成分支永远走不到，判据若只写死在 fixture 里就没被验过；
+      * 它必须**只回路径、不改 `hush.DEV_DB`** —— 只有当函数看得到"传进来的 dev_db"和
+        "读到的全局"是两个东西，这条约定才测得出来（见 test_pick_shape_source_…）。
+    """
+    if dev_db.exists():
+        return Path(dev_db)
+    return Path(shaped_db)
+
+
+@pytest.fixture
+def real_dev_db(alembic_shaped_db: Path) -> Path:
     """三条"真起一个服务"的用例要一份**形状正确**的库当拷贝源；没有真库就用迁移造的那份。
 
     优先真开发库（本机）：那才是 HUSH "不许拿空库冒充" 的原意 —— 形状 + 真实行数。
@@ -126,18 +140,17 @@ def real_dev_db(alembic_shaped_db: Path) -> Iterator[Path]:
     干净检出上这三条第一次真的被执行 —— 名单里的 `skip_locations` 应当因此**变短**，
     那才是这次改动的验收方式（判据会盯：少跳一条就对不上身份表 ⇒ 红，除非同步收缩名单）。
 
+    **这个 fixture 只回路径，不碰 `hush.DEV_DB`**（2026-10-25 干净检出的两条红教的）：
+    旧版是会话级的并且 `mp.setattr(hush, "DEV_DB", …)`，两件事都是错的 ——
+    ①会话级补丁漏进不请求它的用例：`test_original_db_family_is_anchored_to_the_pinned_md5`
+    在运行期读 `hush.DEV_DB`，于是拿迁移库的 md5 去比钉住的好值，红在一个跟改动无关的地方；
+    ②补丁本来也换不动拷贝源：`make_scratch_db` 的 `source=DEV_DB` 是定义期绑死的默认参数。
+    ⇒ 现在拷贝源经 `server_session(..., source=…)` 显式传，全局保持它是谁就是谁。
+
     "合成"这一支不能悄悄发生：走没走合成由 `shape_source_is_synthesized()` 说得出，
-    并由 `test_synthesized_shape_is_schema_complete` 钉住它有形状。
+    并由 `test_shape_source_falls_back_to_the_migrations_built_db` 钉住它的判定与形状。
     """
-    if hush.DEV_DB.exists():
-        yield Path(hush.DEV_DB)
-        return
-    mp = pytest.MonkeyPatch()
-    mp.setattr(hush, "DEV_DB", alembic_shaped_db)
-    try:
-        yield alembic_shaped_db
-    finally:
-        mp.undo()
+    return pick_shape_source(Path(hush.DEV_DB), alembic_shaped_db)
 
 
 def shape_source_is_synthesized() -> bool:
@@ -188,6 +201,98 @@ def test_synthetic_shape_is_not_accepted_from_a_non_database(tmp_path: Path) -> 
     junk.write_bytes(b"not a sqlite file at all")
     with pytest.raises(sqlite3.DatabaseError):
         assert_shape_has_the_columns_migrations_promise(junk)
+
+
+class _StopBeforeSpawn(RuntimeError):
+    """spy 用来在"拷库"这一步就掐断 `server_session`：不许为了测一条口径真起一个服务。"""
+
+
+def _spy_make_scratch_db(seen: dict[str, object]) -> object:
+    def _spy(scratch_dir: Path, *, source: Path = hush.DEV_DB) -> Path:
+        seen["source"] = Path(source)
+        raise _StopBeforeSpawn("spy：到此为止")
+
+    return _spy
+
+
+def test_server_session_takes_the_copy_source_from_the_argument(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`server_session(source=…)` 必须把那个源**交到手上的** `make_scratch_db`（#29 的第一条红）。
+
+    改之前这里写的是 `make_scratch_db(scratch_dir)`，而 `def make_scratch_db(..., source: Path = DEV_DB)`
+    的默认参数在**函数定义那一刻**就固化了 ⇒ 换 `hush.DEV_DB` 换不动拷贝源。
+    这条用例把拷贝动作换成 spy，断言 spy 收到的就是传进去的那个路径 ——
+    于是"参数被忽略、默认值说了算"这个改动会当场红，而不是等到干净检出上花 6 分钟起服务才发现。
+    """
+    seen: dict[str, object] = {}
+    monkeypatch.setattr(hush, "make_scratch_db", _spy_make_scratch_db(seen))
+    wanted = tmp_path / "explicit-source.db"
+    with pytest.raises(_StopBeforeSpawn):
+        with hush.server_session(
+            scratch_dir=tmp_path / "s1", admin_password=FAKE_ADMIN_PASSWORD, source=wanted
+        ):
+            pytest.fail("spy 已经抛了，不该进到 with 体")
+    assert seen["source"] == wanted, f"传了 source={wanted}，拷贝却拿到的 {seen.get('source')} —— 参数没生效"
+
+
+def test_server_session_without_the_argument_reads_the_global_at_call_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """不传 `source` 时，源必须在**调用时**读 `hush.DEV_DB`（同一处改动的另一半）。
+
+    这一条钉的是"干净检出上换全局到底有没有用"：以前没用（定义期绑定），现在有用。
+    两条一起才说明 `server_session` 不再依赖模块导入的顺序。
+    """
+    seen: dict[str, object] = {}
+    monkeypatch.setattr(hush, "make_scratch_db", _spy_make_scratch_db(seen))
+    decoy = tmp_path / "call-time.db"
+    monkeypatch.setattr(hush, "DEV_DB", decoy)
+    with pytest.raises(_StopBeforeSpawn):
+        with hush.server_session(scratch_dir=tmp_path / "s2", admin_password=FAKE_ADMIN_PASSWORD):
+            pytest.fail("spy 已经抛了，不该进到 with 体")
+    assert seen["source"] == decoy, (
+        f"运行期把 hush.DEV_DB 换成了 {decoy}，拷贝却拿到 {seen.get('source')} —— "
+        "定义期绑死的默认参数又回来了（这正是 #29 在干净检出上红的成因）"
+    )
+
+
+def test_real_dev_db_leaves_the_module_global_alone(
+    real_dev_db: Path, tmp_path: Path
+) -> None:
+    """`real_dev_db` 只回路径，**不许**重指 `hush.DEV_DB`（#29 的第二条红）。
+
+    旧版是会话级 fixture 且 `mp.setattr(hush, "DEV_DB", …)`：补丁活过用例边界，于是
+    `test_original_db_family_is_anchored_to_the_pinned_md5` 在自己的机器上被喂了迁移库的 md5
+    （实测 9df3959965ff949f62d2ba4986cea0d3 ≠ 钉住的 e3bc3f69e50025fdcd4ce927bd4cdc18）。
+    这条故意**先**跑一次那个 fixture 再核对全局，把"补丁会漏"这条路堵死。
+    """
+    assert Path(hush.DEV_DB) == _DEV_DB_PATH_AT_IMPORT, (
+        f"hush.DEV_DB 被从 {_DEV_DB_PATH_AT_IMPORT} 重指成了 {hush.DEV_DB} —— "
+        "会话内任何用例读这个全局都会拿到假原件（md5 锚点就是这么红的）"
+    )
+    assert Path(real_dev_db).exists(), f"拷贝源不存在：{real_dev_db}"
+    if shape_source_is_synthesized():
+        assert Path(real_dev_db) != Path(hush.DEV_DB), "合成形状应当另有所在，不该顶掉原件路径"
+        assert_shape_has_the_columns_migrations_promise(Path(real_dev_db))
+
+
+def test_the_synthetic_branch_is_reachable_without_touching_the_global(
+    tmp_path: Path, alembic_shaped_db: Path
+) -> None:
+    """合成分支在**有真开发库的机器上**也必须测得到：直接调 `pick_shape_source`。
+
+    只靠上一条的话，本机（有 `data/audit.db`）永远走 fixture 的第一支，"回落到迁移形状"
+    这一支就只有干净检出跑过 —— 而干净检出是判据，不是每条口径都重跑一次的回归网。
+    """
+    absent = tmp_path / "no-such-checkout" / "audit.db"
+    assert not absent.exists()
+    picked = pick_shape_source(absent, alembic_shaped_db)
+    assert picked == Path(alembic_shaped_db), f"没有真库时应当回落到迁移形状，实际给了 {picked}"
+    assert picked.exists() and picked != Path(hush.DEV_DB), (
+        f"回落到的形状应当是那个**真实存在的迁移库**（{picked}），不是原件路径"
+    )
+    assert Path(hush.DEV_DB) == _DEV_DB_PATH_AT_IMPORT, "选源函数把全局改了：它只许返回值"
 
 
 def _poisoned_base() -> dict[str, str]:
@@ -559,8 +664,9 @@ def test_server_session_leaves_no_listening_port_and_no_scratch_dir(
     为什么"端口没人接"这条不是凑数：探针 #6 实测真服务的**监听套接字在子进程手上**
     （uv 的 `.venv/Scripts/python.exe` 重定向器 → 真解释器），所以端口能连上 = 孩子还活着，
     这一条断的是树的可观测后果，而不是一句口号。
-    末参数 `real_dev_db` 是**前提**不是摆设：`server_session` 内部拷的就是它，
-    没有真库时这条应当**跳过**（可见的未验证）而不是红成一个缺陷 —— 见该 fixture。
+    `real_dev_db` 是**拷贝源**，显式经 `source=` 传进 `server_session`：它不是摆设，也不靠
+    换全局生效（换不动，见该 fixture 的文档）。没有真库的机器上它是迁移从零造的形状，
+    所以这条在干净检出上真的跑 —— 这里不该再出现"没有真库就跳过"。
     """
     scratch = tmp_path / "hush-real-run"
 
@@ -570,7 +676,12 @@ def test_server_session_leaves_no_listening_port_and_no_scratch_dir(
     handle = None
     started = time.monotonic()
     with pytest.raises(_CallerCrash) as raised:
-        with hush.server_session(scratch_dir=scratch, admin_password=FAKE_ADMIN_PASSWORD, ready_timeout_s=90.0) as h:
+        with hush.server_session(
+            scratch_dir=scratch,
+            admin_password=FAKE_ADMIN_PASSWORD,
+            ready_timeout_s=90.0,
+            source=real_dev_db,
+        ) as h:
             handle = h
             resp = httpx.get(f"{handle.base_url}{hush.READY_PATH}", timeout=5.0)
             assert resp.status_code == 200, f"with 体内 {handle.base_url} 已经不在服务了：{resp.status_code}"
@@ -597,8 +708,8 @@ def test_server_session_removes_the_scratch_dir_when_the_spawn_fails(
 ) -> None:
     """M-2 的另一半：连 `Popen` 都失败了，scratch 也不许留下（否则下一轮 ls 到一堆目录）。
 
-    `real_dev_db` 是前提：`server_session` 第一步就是拷库，拷不到会在"spawn 失败"之前就抛，
-    那时断 `"子进程起不来"` 会红在错误的理由上 —— 台账会记错成因。
+    `real_dev_db` 是拷贝源：`server_session` 第一步就是拷库，拷不到会在"spawn 失败"之前就抛，
+    那时断 `"子进程起不来"` 会红在错误的理由上 —— 台账会记错成因。所以源显式传进来。
     """
     scratch = tmp_path / "hush-spawn-fails"
     with pytest.raises(hush.ServerLifecycleError) as exc:
@@ -606,6 +717,7 @@ def test_server_session_removes_the_scratch_dir_when_the_spawn_fails(
             scratch_dir=scratch,
             admin_password=FAKE_ADMIN_PASSWORD,
             python=str(tmp_path / "not-a-real-python.exe"),
+            source=real_dev_db,
         ):
             pytest.fail("spawn 明明失败了，却进到了 with 体里")
     assert "子进程起不来" in str(exc.value), str(exc.value)
@@ -623,15 +735,20 @@ def test_readyz_proves_the_database_is_connected_and_it_is_the_scratch_copy(
          `{"name":"database","status":"ok","detail":{"status":"connected"}}`，一个路径都没有
          （`app/infrastructure/database.py:219` 的 health() 只回状态）。
          所以这里用**副作用的不对称**来证：服务在的时候副本家族（hush-audit.db 及 -wal/-shm）
-         指纹动了，而原件家族纹丝不动。这比读一个 URL 字符串强 ——
+         指纹动了，而拷贝源纹丝不动。这比读一个 URL 字符串强 ——
          把 DATABASE_URL 指到别处，副本就不会被碰，而 `_health_ping` 照样 200。
+
+    2026-10-25 干净检出后补的口径：源用 `real_dev_db`（这条真正拷的那个文件），不用全局
+    `hush.DEV_DB` —— 后者在干净检出里不存在，两次指纹都是"不存在"，drift 恒为 [] 就绿得没内容。
+    源这一侧只比 md5：会话级共享的形状库可能被别人的只读打开留下 `-shm`，那不是"服务写到了源上"，
+    把它算进断言会红在无关的地方（副本那一路仍比整个家族，因为"副本被碰"要抓的正是旁路文件）。
     """
     scratch = tmp_path / "hush-readyz"
     scratch.mkdir()
     db = hush.make_scratch_db(scratch, source=real_dev_db)
     assert db.name == "hush-audit.db"
     copy_before = hush.db_family_fingerprint(db)
-    orig_before = hush.db_family_fingerprint(hush.DEV_DB)
+    source_md5_before = hush.file_md5(real_dev_db)
     port = hush.pick_free_port()
     handle = hush.spawn_server(
         db_path=db, port=port, log_path=scratch / "server.log", admin_password=FAKE_ADMIN_PASSWORD
@@ -648,7 +765,10 @@ def test_readyz_proves_the_database_is_connected_and_it_is_the_scratch_copy(
             f"服务跑了一轮而副本家族指纹没动（{db}）—— 它连的不是这份副本，"
             "而 _health_ping 依然会回 200，所以这条必须断"
         )
-        assert hush.fingerprint_drift(orig_before, hush.db_family_fingerprint(hush.DEV_DB)) == [], "服务写到了原件上"
+        assert hush.file_md5(real_dev_db) == source_md5_before, (
+            f"服务把拷贝源 {real_dev_db} 改了（md5 {source_md5_before} → {hush.file_md5(real_dev_db)}）"
+            "—— 它连的不是副本，而是被拷的那个库本身"
+        )
     finally:
         hush.shutdown(handle, grace_s=20.0)
         hush.remove_scratch_dir(scratch, timeout_s=15.0)

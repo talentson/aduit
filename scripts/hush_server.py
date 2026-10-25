@@ -395,6 +395,7 @@ def server_session(
     ready_timeout_s: float = READY_TIMEOUT_DEFAULT_S,
     shutdown_grace_s: float = 20.0,
     python: str | None = None,
+    source: Path | None = None,
 ):
     """M-2：把"起服务 → 等就绪 → 交出去 → 无论成败都拆场"收成一个出口。
 
@@ -405,11 +406,17 @@ def server_session(
       * `shutdown` 与 `remove_scratch_dir` 各包一次，保证前者的残留不会让后者不被执行；
       * 拆场自己出问题一定重新抛出，不静默。
     口令仍由调用方传入（R-H1：HUSH 不轮转、不读取仓库里的口令）。
+
+    `source` 在这里**在调用时**读 `DEV_DB`，不是 `make_scratch_db` 那种定义期绑死的默认参数：
+    `def make_scratch_db(..., source: Path = DEV_DB)` 的默认值在函数定义那一刻就固化了，
+    所以 `monkeypatch.setattr(hush, "DEV_DB", …)` 换不动它 —— 2026-10-25 干净检出第一次真跑
+    这三条生命周期用例时，红就是这么来的（见 tests/test_hush_server.py 的 `real_dev_db`）。
+    要换拷贝源，走这个参数。
     """
     scratch_dir.mkdir(parents=True, exist_ok=True)
     handle: ServerHandle | None = None
     try:
-        db_path = make_scratch_db(scratch_dir)
+        db_path = make_scratch_db(scratch_dir, source=source if source is not None else DEV_DB)
         port = pick_free_port()
         handle = spawn_server(
             db_path=db_path,

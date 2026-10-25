@@ -18,9 +18,11 @@
     "2026-10-25 再收一次：`data/chroma/` 也删了 —— 它是我从'服务器起过一次'的旧观察带进来的，改成逐文件快照之后**三趟干净检出都没观测到它**（本机装不上 chromadb，向量库不会落盘）。留下的两条是实测存在的：`data/.secret_key`(43B，Settings 首构造生成)、`data/.startup_report`(App 每次启动自己刷新)。代价照实说：若哪天在装了 chromadb 的环境（比如 CI）上跑，这条会变成名单外新增 ⇒ 判据红；那时该做的是**带着出处再登记一次**，不是把上限调宽。",
     "2026-10-25 任务 #29：跳过身份表从 16 点收缩到 9 点 —— 被删的那 7 条不再『不跑了』：4 条 `test_migration_idempotent_replay.py` 与 3 条 `test_hush_server.py` 的形状来源，从『拷 `data/audit.db`』换成『`alembic upgrade head` 从零造』（`tests/conftest.py` 的 `build_alembic_shape` / 会话 fixture `alembic_shaped_db`）。这就是收缩的证据：判据同时要求 sum(skip_locations) 等于汇总行、且逐点双向相等，所以要么真少了 7 条跳，要么红。",
     "expected_selected 1858 = 上一趟实测 1857 + 净增 1 条用例（删掉旧的'没有真库就跳'那条，换成两条新的：`test_shape_source_falls_back_to_the_migrations_built_db` 与 `test_synthetic_shape_is_not_accepted_from_a_non_database`）。工作树侧现量：`grep -c 'def test_' tests/test_hush_server.py` = 34（原 33）。",
+    "1858 那一趟**是红的**（3 条名单外失败），红的是 #29 自己的两处机制：`server_session` 靠定义期绑死的 `source=DEV_DB` 默认参数拷库（换全局换不动，干净检出上拷的是不存在的 data/audit.db），而会话级 `real_dev_db` 的 `mp.setattr(hush,\"DEV_DB\",…)` 漏进了不请求它的 md5 锚点用例。修的是仓库，名单里 expected_selected/max_skipped/skip_locations 一个没动 —— 见 tests/test_hush_server.py 的 pick_shape_source。",
+    "expected_selected 1862 = 上一趟实测 1858 + 净增 4 条用例（两条 spy 版 `server_session` 源解析、两条'全局不被重指'）。工作树侧现量：`grep -c 'def test_' tests/test_hush_server.py` = 38（原 34），本机 `pytest --collect-only -q -o addopts=\"\"` = 1862。登记在前、跑在后；对不上就红判据，不许改名单。",
     "仍然留着的两条副作用（`data/.secret_key`、`data/.startup_report`）各有出处；9 条 PG 跳过是诚实的未验证，不是漏登记。"
   ],
-  "expected_selected": 1858,
+  "expected_selected": 1862,
   "max_skipped": 9,
   "skip_locations": {
     "tests/test_chain_concurrency.py:357": 1,
