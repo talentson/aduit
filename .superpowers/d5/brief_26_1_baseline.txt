@@ -1,0 +1,15 @@
+# brief #26-1 的两条定向命令，控制者逐字预跑（改动前基线）
+
+$ D:/工作/audit/.venv/Scripts/python.exe -X utf8 -m pytest tests/test_privileged_actions_chain.py -q
+RC=0
+
+[N71 钉库] DATABASE_URL 已钉到一次性目录 C:\Users\admin\AppData\Local\Temp\audit_session_db_br0pml_f —— `.env` 里那条开发库路径决定不了测试连哪里
+[N71 哨兵] CLEAN：D:\工作\audit\data\audit.db 会话首尾指纹一致（md5=e3bc3f69e50025fdcd4ce927bd4cdc18）
+============================= 10 passed in 39.87s =============================
+
+$ D:/工作/audit/.venv/Scripts/python.exe -X utf8 -m pytest tests/test_security_authorization.py tests/test_human_journey_findings.py -q
+RC=0
+
+[N71 钉库] DATABASE_URL 已钉到一次性目录 C:\Users\admin\AppData\Local\Temp\audit_session_db_9qurq4xj —— `.env` 里那条开发库路径决定不了测试连哪里
+[N71 哨兵] CLEAN：D:\工作\audit\data\audit.db 会话首尾指纹一致（md5=e3bc3f69e50025fdcd4ce927bd4cdc18）
+======================= 332 passed in 129.30s (0:02:09) =======================

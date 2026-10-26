@@ -1,0 +1,13 @@
+# #24 D1-C 简报的两条既有回归基线，控制者逐字预跑（HEAD 085e81c；注意 app/api 下另有并发会话的未提交改动）
+
+$ D:/工作/audit/.venv/Scripts/python.exe -X utf8 -m pytest tests/test_chain_failure_trail.py tests/test_trail_atomicity_and_lock.py -q
+RC=0
+[N71 钉库] DATABASE_URL 已钉到一次性目录 C:\Users\admin\AppData\Local\Temp\audit_session_db_edqtp08u —— `.env` 里那条开发库路径决定不了测试连哪里
+[N71 哨兵] CLEAN：D:\工作\audit\data\audit.db 会话首尾指纹一致（md5=e3bc3f69e50025fdcd4ce927bd4cdc18）
+============================= 7 passed in 23.15s ==============================
+
+$ D:/工作/audit/.venv/Scripts/python.exe -X utf8 -m pytest tests/test_privileged_actions_chain.py -q
+RC=0
+[N71 钉库] DATABASE_URL 已钉到一次性目录 C:\Users\admin\AppData\Local\Temp\audit_session_db_g_f0xl2l —— `.env` 里那条开发库路径决定不了测试连哪里
+[N71 哨兵] CLEAN：D:\工作\audit\data\audit.db 会话首尾指纹一致（md5=e3bc3f69e50025fdcd4ce927bd4cdc18）
+============================= 10 passed in 31.85s =============================
