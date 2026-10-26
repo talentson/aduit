@@ -104,7 +104,7 @@ t8-startbat-dots-venv-literal	1	2026-10-23T06:46:31Z
 t8-f12-test-exists	def test_f12_start_bat_advertises_the_port_vite_actually_listens_on() -> None:	2026-10-23T06:46:31Z
 t8-f-tests-count	10	2026-10-23T06:46:32Z
 t8-md5-pin-files	7	2026-10-23T06:47:07Z
-t8-md5-pin-occurrences	13	2026-10-25T03:07:00Z
+t8-md5-pin-occurrences	13	2026-10-26T06:34:38Z
 t8-md5-retired-occurrences	9	2026-10-23T06:48:18Z
 t8wk-exec-pip-helper	def startbat_exec_pip_lines(bat: str) -> list[str]:	2026-10-23T06:48:18Z
 t8wk-no-whole-file-assert-msg	0	2026-10-23T06:48:19Z

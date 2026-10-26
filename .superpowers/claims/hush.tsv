@@ -164,7 +164,7 @@ t8-f12-test-exists	grep -m1 "def test_f12_start_bat_advertises_the_port_vite_act
 t8-f-tests-count	grep -cE "^def test_f(9|10|11|12)_" tests/test_human_journey_findings.py
 # 2026-10-24：这三行补 `--exclude-dir=.worktrees`。起因不是它们错了，是它们**红了**：7→14、12→24、9→18 全是精确翻倍。查出来的原因是这台机器上多了一个嵌套工作树 `.worktrees/phase4-maintainability-deps`（分支同指 82bb5ce），而这三行的人群是 `grep -r … .` —— 于是它们量的不再是「仓库里有几处这个值」，而是「这台盘上恰好有几个 checkout」，一个我不该钉的量（技能里「别钉易变量」那条）。同一趟查清另外四行没有这个病：`t4-bid-writers` 与 `t6-ui-*` 点名了 `app/api/bid_review.py` 或 `frontend/src`，嵌套树不在其内 ⇒ 不给它们加排除项，加了就是修一个不存在的问题。
 t8-md5-pin-files	grep -rl e3bc3f69e50025fdcd4ce927bd4cdc18 --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=__pycache__ --exclude-dir=.superpowers --exclude-dir=.codeartsdoer --exclude-dir=backups --exclude-dir=.worktrees . | wc -l
-t8-md5-pin-occurrences	grep -rc e3bc3f69e50025fdcd4ce927bd4cdc18 --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=__pycache__ --exclude-dir=.superpowers --exclude-dir=.codeartsdoer --exclude-dir=backups --exclude-dir=.worktrees --exclude-dir=temp --exclude-dir=tmp . | awk -F: "{s+=\$2} END {print s}"
+t8-md5-pin-occurrences	git -c safe.directory='*' grep -I -c e3bc3f69e50025fdcd4ce927bd4cdc18 -- . ':!.superpowers' | awk -F: '{s+=$2} END {print s}'
 # 决策 A（2026-10-23）之后这三行的含义变了：前两行量"**当前钉值**落在几处"，第三行量"**作废值还剩几处**"。
 # 第三行钉 9 = `docs/KNOWN_GAPS.md` 3 + Phase 3 计划 3（两处都落在 R-H9 冻结、另一个会话手上的文件里）
 # + `docs/OPERATIONS.md` 3（§0 的两处实跑读数引文 + §8.6 的作废清单，**按 D 类规矩不许改**）。
