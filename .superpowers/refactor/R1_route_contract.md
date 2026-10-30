@@ -12,7 +12,32 @@
 | 方法分布 | GET 162 / POST 154 / PUT 9 / DELETE 17 | 同上 |
 | 声明了 `response_model` 的 | **61** | 两个独立口径相符：`APIRoute.response_model is not None` = 61；`responses.200.content…schema` 非空 = 61 |
 | **没有体契约**的路由 | **281** | 342 − 61 |
-| `app/api` 下含裸 SQL 的文件 | **19**（共 44 个 tracked 文件） | `git grep -l -E "session\\.execute\\(|text\\(" -- app/api \| wc -l` |
+| `app/api` 下含裸 SQL 的文件 | ~~**19**~~ → **12**（共 44 个 tracked 文件） | 见下面的"提交后 25 分钟的更正" |
+
+## 提交后 25 分钟的更正（`5bf57e2` 之后，2026-10-30 02:03）
+
+上面那一行原本是 19，**错了**：我的正则 `text\(` 会匹配到 `read_text(`。
+换成要求 `text(` 前面不是标识符字符（`[^_[:alnum:]]text\(`）之后，真实人口是 **12**，
+被误判的 7 个是 `analysis / bank_flow / document / realtime / skills / state / sync_tasks`
+（它们只有 `read_text(`，一条 SQL 都没有）。
+
+发现路径本身值得记：批 2 我按"选个最小文件先验证回路"打开 `app/api/state.py`，
+里面只有一行 `_SNAPSHOT_FILE.read_text(...)` —— 它根本不该在违反名单里。
+
+修正动作（都留了证据）：
+
+- 台账行 `refactor-sql-in-api-files-ceiling` 的命令换成新口径，钉值 19 → **12**；
+- **先证敏感再重钉**：往一个不属于 12 的文件加一行真 `await session.execute("SELECT 1")` ⇒ 12→13，
+  还原 ⇒ 13→12，文件 md5 逐字节相同；
+- 更正就地写在本文与提交信息里，不偷偷改数；`5bf57e2` 的提交信息里那个 19 保留原样
+  （那是当时那次跑的真实输出，抹掉它等于抹掉我自己的错）。
+
+⇒ 对 批 2 的实际影响：**要下沉的是 12 个文件而不是 19 个**，工作量小三成，
+而 `CLAUDE.md:187` 与现实的落差仍然是真的（12 个文件、`aggregate.py`/`audit.py` 里多处 `session.execute(`）。
+
+教训归类型：**判据虚报的另一个方向**。上一次是我把覆盖面报小（61 报成 342 的反面），
+这次是把违反数报大（19 vs 12）—— 同一条纪律管两边：**计数之前先问"这个 token 到底在数什么"**，
+而不是看到非零就当人口。
 | 声明额外 `responses` 的 | **0** | 逐条读 `APIRoute.responses` |
 
 `CLAUDE.md:187` 写的是「所有查询使用 SQLAlchemy ORM (禁止裸 SQL)」，而 19 个文件里有 —— **规则在、违反在规模上、

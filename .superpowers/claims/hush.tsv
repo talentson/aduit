@@ -296,4 +296,4 @@ d6-criterion-teeth-count	grep -c "^def test_teeth" tests/test_fresh_checkout_cri
 d6-side-effects-registered	"D:/工作/audit/.venv/Scripts/python.exe" -X utf8 -c "import json;print(len(json.load(open('scripts/fresh_checkout_known_reds.json',encoding='utf-8'))['known_side_effects']))"
 refactor-route-contract-routes	"D:/工作/audit/.venv/Scripts/python.exe" -X utf8 -c "import json;print(len(json.load(open('scripts/route_contract_baseline.json',encoding='utf-8'))['entries']))"
 refactor-routes-without-body-contract	"D:/工作/audit/.venv/Scripts/python.exe" -X utf8 -c "import json;d=json.load(open('scripts/route_contract_baseline.json',encoding='utf-8'));print(sum(1 for v in d['entries'].values() if not v['declared_model']))"
-refactor-sql-in-api-files-ceiling	git -c safe.directory='*' grep -l -E "session\.execute\(|text\(" -- app/api | wc -l
+refactor-sql-in-api-files-ceiling	git -c safe.directory='*' grep -l -E "session\.execute\(|[^_[:alnum:]]text\(" -- app/api | wc -l

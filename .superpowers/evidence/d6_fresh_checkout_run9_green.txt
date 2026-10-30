@@ -1,0 +1,19 @@
+# D6 第九轮判据跑（HEAD 9a00dc4，2026-10-30 09:40–09:46+20:41）—— #24 外部锚点落地后的第一次干净检出：绿
+
+命令（逐字）:
+  .venv/Scripts/python.exe -X utf8 scripts/prove_fresh_checkout_tests.py --python "D:/工作/audit/.venv/Scripts/python.exe" --out "C:/Users/admin/_scratch_fresh9.txt" > "C:/Users/admin/_scratch_fresh9_console.txt" 2>&1
+
+提交: 9a00dc480767b094f437032774acd0f0de49fbff
+检出: C:\Users\admin\AppData\Local\Temp\audit_fresh_checkout_9a00dc480767_29228
+名单: 0 条已知红，跳过上限 9，应收集 1909 条，登记跳过点 9 处
+app 解析到: C:/Users/admin/AppData/Local/Temp/audit_fresh_checkout_9a00dc480767_29228/app/__init__.py
+⚠️ 工作树有 12 个 app/tests/scripts 下的文件**未提交** —— 本趟测的是 9a00dc480767，它们不在范围内；先提交再跑，否则读的是旧行为：app/api/analysis.py、app/api/audit.py、app/api/document.py、app/api/sync_tasks.py、app/api/workpapers.py、app/services/ocr/paddle_ocr.py…
+原始输出: C:/Users/admin/_scratch_fresh9.txt
+读数: {'passed': 1892, 'skipped': 9, 'deselected': 8}  collected=1909  pytest rc=0
+跑完之后那棵树新增（逐文件快照，含 gitignore 的）: ['data/.secret_key', 'data/.startup_report']
+绿：collected 1909 = 登记值，红 0 条全在名单内，跳过 9 条**逐点**与名单一致且 ≤ 上限 9，副作用 2 项全在名单内，造库陷阱已武装且全程未触发
+SCRIPT_RC=0
+
+算术闭合: 1892 passed + 9 skipped = 1901 = 1909 - 8 deselected ✓
+预测方式变更：1909 是**跑前用仓外 worktree 直接 collect-only 测量**得到的（不再用 grep -c 做算术），测量在 09:47 之前的 10-26 16:0x 完成于 HEAD 6fc2128；
+本轮额外事实：机器在 10-26 之后重启过（10-19 起的六个 uvicorn 已不在，现存 python 进程全部 09:40 启动），判据是重启后第一次跑。
