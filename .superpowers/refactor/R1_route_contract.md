@@ -94,3 +94,25 @@
 **342 vs 342，差集两侧都为空，交集 0 条字段差异** ⇒ 基线对 HEAD 可复现，这才敢钉。
 （第一次我试 `git worktree add`，命令失败被 `>/dev/null` 吞掉，留下一个空目录 ——
   工具跑的是 `scripts/prove_route_contract.py`，而 HEAD 里还没有这个文件，因为我还没提交它。）
+
+## 更正二（同日 02:06）：那 12 个文件不是"裸 SQL"，是"路由层自己做数据访问"——我上一条更正仍然错在语义
+
+`session.execute(select(...))` 是**合法 ORM 用法**，`CLAUDE.md:187` 禁的是裸 SQL。所以"12 个文件违反禁令"这句话
+本身错了。真口径全部现测（tracked-only）：
+
+| 问题 | 人口 | 命令 |
+|---|---|---|
+| `app/api` 里用 SQLAlchemy 的 `text("…")` 包 SQL 的**文件** | **0** | `git grep -lE "text\(\s*(f?\"|f?')" -- app/api` |
+| 把 SQL **字符串**直接喂给 `execute(...)` 的**站点** | **4**（全在 `app/api/data_collection.py`，DBAPI `cursor.execute` 做 `SHOW TABLES`/`information_schema` 自省，其中 1 处带 `# nosec B608`，而 `CLAUDE.md:188` 正是为"少数例外须标注并说明"留的口子） | `git grep -oE "(cursor\|session)\.execute\(\s*(f?\"|f?')" -- app/api \| wc -l` |
+| 在路由层**自己发查询**（ORM 也算）的**文件** | **12** | 同上行，命令未变、**行名变了** |
+
+⇒ 台账行改名 `refactor-sql-in-api-files-ceiling` → **`refactor-routes-doing-own-dataaccess-ceiling`（钉 12）**，
+并新增 **`refactor-raw-sql-sites-in-api`（钉 4）** 让那条真禁令也可被看着收敛。两行都在检查器里 PASS。
+
+这件事对重构计划的影响是**方向性的**：批 2 不是"执法"，是**分层**——把 12 个文件里路由自己发的查询
+下沉到 service/repository。而初稿与批准版里那句"规则在、违反在规模上、没有任何东西能红"是**我读错了自己的口径**，
+真实情况是：禁令基本被遵守，缺的是"路由不该直接摸数据"这一条约束（`CLAUDE.md` 里也确实没有这条）。
+
+同一个数字（12）换了三次含义：`19 裸 SQL 文件` →（更正一）`12 含 execute/text 的文件` →（更正二）`12 路由层自己发查询的文件`。
+**每一次都是数对了、说错了**——这就是为什么计数之前必须先固定"数的单位是什么"，
+以及为什么判据的**行名**比它的数字更需要被审。
