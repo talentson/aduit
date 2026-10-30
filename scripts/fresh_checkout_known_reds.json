@@ -20,9 +20,11 @@
     "expected_selected 1858 = 上一趟实测 1857 + 净增 1 条用例（删掉旧的'没有真库就跳'那条，换成两条新的：`test_shape_source_falls_back_to_the_migrations_built_db` 与 `test_synthetic_shape_is_not_accepted_from_a_non_database`）。工作树侧现量：`grep -c 'def test_' tests/test_hush_server.py` = 34（原 33）。",
     "1858 那一趟**是红的**（3 条名单外失败），红的是 #29 自己的两处机制：`server_session` 靠定义期绑死的 `source=DEV_DB` 默认参数拷库（换全局换不动，干净检出上拷的是不存在的 data/audit.db），而会话级 `real_dev_db` 的 `mp.setattr(hush,\"DEV_DB\",…)` 漏进了不请求它的 md5 锚点用例。修的是仓库，名单里 expected_selected/max_skipped/skip_locations 一个没动 —— 见 tests/test_hush_server.py 的 pick_shape_source。",
     "expected_selected 1862 = 上一趟实测 1858 + 净增 4 条用例（两条 spy 版 `server_session` 源解析、两条'全局不被重指'）。工作树侧现量：`grep -c 'def test_' tests/test_hush_server.py` = 38（原 34），本机 `pytest --collect-only -q -o addopts=\"\"` = 1862。登记在前、跑在后；对不上就红判据，不许改名单。",
-    "仍然留着的两条副作用（`data/.secret_key`、`data/.startup_report`）各有出处；9 条 PG 跳过是诚实的未验证，不是漏登记。"
+    "仍然留着的两条副作用（`data/.secret_key`、`data/.startup_report`）各有出处；9 条 PG 跳过是诚实的未验证，不是漏登记。",
+    "expected_selected 1909 = #24 落地后的**干净树直接测量值**：在仓外临时 worktree 跑 `pytest tests/ --collect-only -q -o addopts=\"\"` 读到 1909（HEAD 6fc2128），算术口径同时闭合（1876 + 21 条 anchor_checkpoint + 12 条 anchor_verify = 1909）—— 两种方法agree 才登，今后以直接测量为准，因为 `grep -c \"def test_\"` 对 parametrize 会少数。",
+    "#24 的锚点落点不新增 known_side_effects：AUDIT_ANCHOR_DIR / AUDIT_ANCHOR_KEY_FILE 在 conftest 里 setdefault 到会话一次性目录（与 #30 同口径），emit/verify 两个脚本的写点也都走 resolve_anchor_dir —— 如果判据又在树里读到 anchors/ 或 *.key，那是回归，不是再登记一次的理由。"
   ],
-  "expected_selected": 1862,
+  "expected_selected": 1909,
   "max_skipped": 9,
   "skip_locations": {
     "tests/test_chain_concurrency.py:357": 1,
