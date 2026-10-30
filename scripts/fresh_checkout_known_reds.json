@@ -24,9 +24,10 @@
     "expected_selected 1909 = #24 落地后的**干净树直接测量值**：在仓外临时 worktree 跑 `pytest tests/ --collect-only -q -o addopts=\"\"` 读到 1909（HEAD 6fc2128），算术口径同时闭合（1876 + 21 条 anchor_checkpoint + 12 条 anchor_verify = 1909）—— 两种方法agree 才登，今后以直接测量为准，因为 `grep -c \"def test_\"` 对 parametrize 会少数。",
     "#24 的锚点落点不新增 known_side_effects：AUDIT_ANCHOR_DIR / AUDIT_ANCHOR_KEY_FILE 在 conftest 里 setdefault 到会话一次性目录（与 #30 同口径），emit/verify 两个脚本的写点也都走 resolve_anchor_dir —— 如果判据又在树里读到 anchors/ 或 *.key，那是回归，不是再登记一次的理由。",
     "expected_selected 1932 = 1909 + 重构批 2 的三笔特征化测试（`tests/test_user_settings_api.py` +7、`tests/test_aggregate_dashboard.py` +4、`tests/test_survey_nps_stats.py` +12，净 +23）。直接测量：仓外 worktree（`git worktree add --detach D:/tmp/collect_wt_20261030 443a92a`，`git status --porcelain` 空，`import app` 解析到该树的 app/__init__.py）跑 `pytest --collect-only -q -o addopts=\"\"` = `1932 tests collected in 9.00s`；单独收集那三个文件 = 23 条，两条口径对上。`grep -c '^def test_'` 这里再次少数（6/4/11 = 21）：两处 parametrize（`bad_score` [-1,11]、`bad_page_size` [1,500]）各多 1 条 —— 又一次证明数函数不如数收集。",
-    "这一笔漂移是**登记动作欠了三趟**：三批特征化测试各自加数时没同步 `expected_selected`，判据要是中途跑过就会红在'收集数 ≠ 登记值'上（那正是它该有的牙）。改的是名单，因为增量是新用例本身，不是用例集缩了。"
+    "这一笔漂移是**登记动作欠了三趟**：三批特征化测试各自加数时没同步 `expected_selected`，判据要是中途跑过就会红在'收集数 ≠ 登记值'上（那正是它该有的牙）。改的是名单，因为增量是新用例本身，不是用例集缩了。",
+    "expected_selected 1949 = 1932 + `tests/test_system_settings_api.py` 的 17 条（重构批 2 第四刀的前置裁判）。登记在前、跑在后，两口径同量：直接测量 = 在 HEAD 36072bd 的仓外 worktree 里把这份新测试文件拷进 tests/ 后跑 `pytest --collect-only -q -o addopts=\"\"` = `1949 tests collected in 10.13s`；算术 = 1932 + 17。这一次把名单更新和加用例放在**同一笔提交**里，正是为了不再复现上面那笔欠账。"
   ],
-  "expected_selected": 1932,
+  "expected_selected": 1949,
   "max_skipped": 9,
   "skip_locations": {
     "tests/test_chain_concurrency.py:357": 1,
