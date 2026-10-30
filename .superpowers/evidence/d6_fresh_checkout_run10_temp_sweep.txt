@@ -1,0 +1,15 @@
+# 第 10 趟（HEAD 36072bd）报的 122 条名单外红是环境事故，不是代码回归。
+# 决定性两行（两类根错误），原始 4.0 MB 输出已抢救到 D:/工作/scratch_audit/criterion_run10.txt：
+
+188:E   FileNotFoundError: [WinError 3] 系统找不到指定的路径。: 'C:\\Users\\admin\\AppData\\Local\\Temp\\pytest-of-admin\\pytest-1435'
+272:E   FileNotFoundError: [WinError 3] 系统找不到指定的路径。: 'C:\\Users\\admin\\AppData\\Local\\Temp\\pytest-of-admin\\pytest-1435'
+356:E   FileNotFoundError: [WinError 3] 系统找不到指定的路径。: 'C:\\Users\\admin\\AppData\\Local\\Temp\\pytest-of-admin\\pytest-1435'
+440:E   FileNotFoundError: [WinError 3] 系统找不到指定的路径。: 'C:\\Users\\admin\\AppData\\Local\\Temp\\pytest-of-admin\\pytest-1435'
+
+608:E   FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\admin\\AppData\\Local\\Temp\\audit_fresh_checkout_36072bd7200a_22700\\alembic\\migration_only.py'
+
+# 第一类 = pytest 的 basetemp（`Temp\pytest-of-admin\pytest-1435`）被删，tmp_path 全在 setup 期炸；
+# 第二类 = 判据自建的那棵 worktree 也在 %TEMP% 里被啃（跑完 `ls Temp\audit_fresh_checkout_*` 已空）。
+
+# 同一时刻被清扫的还有我自己的 %TEMP%\mut\ 变异备份（03:13:13 cp 成功、03:14:18 已不存在）。
+# 结论：判据红要先读这两类 FileNotFoundError 再归因（任务 #34 负责把 basetemp 固定到 worktree 旁边）。

@@ -1,0 +1,11 @@
+# 第 11 趟 fresh-checkout 判据（HEAD 7b94c29）—— 绿。读数全文见控制台行；原始 3.9 MB 输出在仓外 D:/工作/scratch_audit/criterion_run11.txt（同一台机器、同一趟产生，不入仓以免被改写型钩子动字节）。
+
+本趟与前一趟（第 10 趟，122 条假红）唯一的差别是临时目录落点：
+  PYTEST_DEBUG_TEMPROOT / TMPDIR / TEMP / TMP = D:/工作/scratch_audit/…，--worktree D:/工作/scratch_audit/cwt11
+
+app 解析到: D:/工作/scratch_audit/cwt11/app/__init__.py
+⚠️ 工作树有 12 个 app/tests/scripts 下的文件**未提交** —— 本趟测的是 7b94c2903210，它们不在范围内；先提交再跑，否则读的是旧行为：app/api/analysis.py、app/api/audit.py、app/api/document.py、app/api/sync_tasks.py、app/api/workpapers.py、app/services/ocr/paddle_ocr.py…
+原始输出: D:/工作/scratch_audit/criterion_run11.txt
+读数: {'passed': 1932, 'skipped': 9, 'deselected': 8}  collected=1949  pytest rc=0
+跑完之后那棵树新增（逐文件快照，含 gitignore 的）: ['data/.secret_key', 'data/.startup_report']
+绿：collected 1949 = 登记值，红 0 条全在名单内，跳过 9 条**逐点**与名单一致且 ≤ 上限 9，副作用 2 项全在名单内，造库陷阱已武装且全程未触发
