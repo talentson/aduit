@@ -42,6 +42,7 @@ from app.core.exceptions import AppError
 from app.core.logging import get_logger
 from app.core.offload import run_blocking
 from app.core.permissions import Action, Resource, require_action
+from app.services import knowledge_dedup
 from app.services.knowledge_service import KnowledgeService, reindex_status
 
 logger = get_logger("audit.knowledge_api")
@@ -631,21 +632,16 @@ async def bulk_create_items(
     svc: KnowledgeService = Depends(get_knowledge_service),
 ):
     """批量创建知识库条目,事务化保证一致性。"""
-    from sqlalchemy import select
-
-    from app.infrastructure.models import KnowledgeItem
-
     try:
         results: list[KnowledgeBulkCreateItem] = []
         created = skipped = failed = 0
 
-        # skip_duplicates 模式:先批量查重
+        # skip_duplicates 模式:先批量查重（"怎么问库"在 `app/services/knowledge_dedup.py`，
+        # 这里保留的仍是策略：要不要查、以及把本批次内已见过的 title 补进集合再判后续条目）
         existing_titles: set[str] = set()
         if body.skip_duplicates and body.items:
             titles = [it.title for it in body.items]
-            q = select(KnowledgeItem.title).where(KnowledgeItem.title.in_(titles))
-            rows = await session.execute(q)
-            existing_titles = {r[0] for r in rows.all()}
+            existing_titles = await knowledge_dedup.existing_titles(session, titles)
 
         for it in body.items:
             try:
