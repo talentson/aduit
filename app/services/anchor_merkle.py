@@ -77,11 +77,15 @@ class AnchorLeafOrderError(ValueError):
 
 
 def event_to_fields(event: Any) -> dict[str, Any]:
-    """行对象 → 叶字段的原始 dict（未规范化）。
+    """行对象（或已规范化的 dict）→ 叶字段的原始 dict（未规范化）。
 
     用 getattr 而不是 isinstance(AuditEvent)：核验器从库读的是 ORM 行，测试从纯 dict
     构造——两边过同一条规范化路径，锚点形状不允许"只有测试里才成立"的分支。
+    允许 dict 还服务第二个真实用途：异步侧必须在事务还活着的时候把行**物化成 dict**
+    （后续语句一旦 rollback，ORM 行的属性访问会触发 MissingGreenlet 惰性刷新——实测踩过）。
     """
+    if isinstance(event, Mapping):
+        return {name: event[name] for name in LEAF_FIELD_ORDER}
     return {name: getattr(event, name) for name in _ROW_ATTRS}
 
 

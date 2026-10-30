@@ -49,6 +49,13 @@ os.environ.setdefault("DATABASE_URL", f"sqlite+aiosqlite:///{_SESSION_DB_DIR / '
 # 不钉的话，一次全量跑会往工作树里写 1 个 .gz + 4 个 .meta.json，而它们全在 .gitignore 里。
 # 配置项见 app/core/config.py 的 `backup_dir`（默认值不变 ⇒ 生产行为不变，只是有了注入点）。
 os.environ.setdefault("BACKUP_DIR", str(_SESSION_DB_DIR / "backups"))
+# #24 D1-C 外部锚点同族（简报 §3）：锚点目录与私钥路径**禁止**落在仓库工作树里（含 data/），
+# 否则测试产物被 `.gitignore` 遮成隐形，D6 干净检出判据会在"名单外副作用"这一牙上判整轮红。
+# 这里只重定向**落点**；私钥文件刻意不预生成——`AUDIT_ANCHOR_KEY_FILE` 指向不存在的文件时
+# 锚点动作 BLOCKED（判据 4.4 要求的形状），需要密钥的用例（tests/test_anchor_checkpoint.py）
+# 在自己的 tmp 目录里现造一次性密钥（tmp_path 在树外，随会话清理）。
+os.environ.setdefault("AUDIT_ANCHOR_DIR", str(_SESSION_DB_DIR / "anchors"))
+os.environ.setdefault("AUDIT_ANCHOR_KEY_FILE", str(_SESSION_DB_DIR / "anchor_ed25519.key"))
 
 
 @pytest.fixture(scope="session", autouse=True)
