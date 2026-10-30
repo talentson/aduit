@@ -1862,6 +1862,9 @@ class UniversalDataCollector:
         return {
             "detected_industry": best,
             "industry_name": self.INDUSTRY_TEMPLATES[best]["name"],
+            # `confidence` 是 `命中关键词数 / 5` 封顶 1.0 —— 一个用于排序的刻度，不是概率，
+            # 也没有任何精度实测支撑它。前端必须显示 `scores` 里那个真实命中数（历史上它把这里
+            # 乘 100 显示成"置信度 %"，等于把数关键词说成把握）。
             "confidence": min(scores[best] / 5, 1.0),
             "scores": {self.INDUSTRY_TEMPLATES[k]["name"]: v for k, v in scores.items()},
             "risk_keywords": self.INDUSTRY_TEMPLATES[best]["risk_keywords"],
@@ -2029,6 +2032,8 @@ class UniversalDataCollector:
                         "table1": t1, "table2": t2,
                         "original1": orig1, "original2": orig2,
                         "join_keys": join_keys,
+                        # 只用于排序的刻度（共同键个数 × 0.3 封顶 0.9），不是概率：没有任何精度实测。
+                        # 展示层读的是 `join_keys` 的个数（见 DataCollection.tsx 的"共同键 N"）。
                         "confidence": min(len(join_keys) * 0.3, 0.9),
                         "suggested_sql": f'SELECT * FROM "{t1_safe}" t1 JOIN "{t2_safe}" t2 ON ' + f't1."{k_safe}" = t2."{k_safe}"'  # nosec B608 - 推荐SQL，标识符已清理
                     })

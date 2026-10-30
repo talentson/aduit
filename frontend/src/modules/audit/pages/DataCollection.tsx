@@ -152,7 +152,10 @@ export default function DataCollection() {
       fetchTables()
       fetchStats()
       if (res?.industry_detection) {
-        message.info(`自动检测行业类型：${res.industry_detection.industry_name}（置信度 ${Math.round((res.industry_detection.confidence || 0) * 100)}%）`)
+        // 后端那个 `confidence` 是 `min(命中关键词数 / 5, 1.0)`，是一个刻度不是概率；
+        // 直接乘 100 显示成"置信度 %"就是让审计员把一个数词的东西当成把握。改读真实依据：命中几个词。
+        const hits = res.industry_detection.scores?.[res.industry_detection.industry_name] ?? 0
+        message.info(`自动检测行业类型：${res.industry_detection.industry_name}（命中关键词 ${hits} 个，规则判定，不是概率）`)
       }
     } catch (e: any) {
       message.error(`上传失败：${e?.message || '未知错误'}`)
@@ -306,7 +309,7 @@ export default function DataCollection() {
             <Descriptions column={2} size="small">
               <Descriptions.Item label="检测结果">
                 <Tag color="blue" style={{ fontSize: 14 }}>{s.industry.industry_name}</Tag>
-                <Text type="secondary"> 置信度 {Math.round((s.industry.confidence || 0) * 100)}%</Text>
+                <Text type="secondary"> 命中关键词 {s.industry.scores?.[s.industry.industry_name] ?? 0} 个（规则判定，不是概率）</Text>
               </Descriptions.Item>
               <Descriptions.Item label="风险关键词">
                 {s.industry.risk_keywords?.slice(0, 6).map((k: string) => (
@@ -721,7 +724,9 @@ export default function DataCollection() {
                   <Button key="run" size="small" type="link" onClick={() => { setSqlText(rec.suggested_sql); setActiveTab('workbench') }}>在SQL工作台打开</Button>,
                 ]}>
                   <List.Item.Meta
-                    avatar={<Tag color="purple" style={{ fontSize: 12 }}>置信度{Math.round((rec.confidence || 0) * 100)}%</Tag>}
+                    // 后端 `confidence = min(共同键数 × 0.3, 0.9)` 只用来排序，不是概率；
+                    // 这里显示能核对的那个数：共同键有几个。
+                    avatar={<Tag color="purple" style={{ fontSize: 12 }}>共同键 {rec.join_keys?.length || 0}</Tag>}
                     title={
                       <Space>
                         <Text code>{rec.original1 || rec.table1}</Text>
