@@ -198,3 +198,31 @@ def test_the_script_never_mutates_the_repository(pfct) -> None:
     for forbidden in ('"checkout', '"restore', '"stash', '"clean'):
         assert forbidden not in source, f"判据里出现了 {forbidden} —— 它会毁掉别人的未提交工作"
     assert "created_here" in source and '"worktree", "remove"' in source
+
+
+def test_temproot_sits_beside_the_worktree_not_inside_it(pfct, tmp_path) -> None:
+    """basetemp 要是落在检出树**里面**，`tree_snapshot` 每次都会把它读成名单外副作用。"""
+    dest = tmp_path / "cwt"
+    root = pfct.pytest_temproot_for(dest, "0123456789abcdef0123456789abcdef")
+    assert root.parent == dest.parent, (root, dest)
+    assert dest not in root.parents, f"basetemp 落在了检出树里：{root}"
+
+
+def test_temproot_follows_the_worktree_out_of_the_system_temp(pfct) -> None:
+    """第 10 趟的 122 条假红就是这么来的：`%TEMP%` 被清扫器中途啃掉，
+    pytest 的 basetemp 与判据自建的检出一起没了 —— 读数像整库回归，代码一行没变。
+    所以 `--worktree` 指到哪儿，basetemp 就得跟到哪儿，并且对同一个 sha 是确定的。
+
+    这里用的是**假路径**（`Z:/...`）而不是 `tmp_path`：`tmp_path` 本身就住在系统临时目录里，
+    拿它当"树外"会把这条断言变成永远测不到东西的摆设。纯路径算术，不落盘。
+    """
+    import tempfile
+
+    dest = pathlib.Path("Z:/ops/durable_cwt")
+    sha = "a" * 40
+    first = pfct.pytest_temproot_for(dest, sha)
+    assert first == pfct.pytest_temproot_for(dest, sha), "同一份提交应当得到同一个落点"
+    assert str(tempfile.gettempdir()).lower() not in str(first).lower(), (
+        f"仍然挂在系统临时目录上：{first}"
+    )
+    assert first.parent == dest.parent, (first, dest)

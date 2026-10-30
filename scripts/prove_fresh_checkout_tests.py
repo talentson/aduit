@@ -87,6 +87,21 @@ def git_env() -> dict[str, str]:
     return env
 
 
+def pytest_temproot_for(dest: Path, sha: str) -> Path:
+    """那趟套件的 basetemp 该落在哪儿 —— 纯函数，好单独证伪。
+
+    为什么不是系统临时目录：第 10 趟（HEAD 36072bd）在 `%TEMP%` 被清扫器中途啃掉之后
+    报了 122 条名单外红，两类根错误都是 `FileNotFoundError`
+    （`Temp\\pytest-of-admin\\pytest-1435` 与判据自建的 worktree 本身），
+    读起来像"整库回归"，实际上一条代码都没变。
+    为什么不是 worktree **里面**：`tree_snapshot` 是按"这棵树新增了哪些文件"来判副作用的，
+    basetemp 放在里面就会每次自己造出名单外副作用。
+    ⇒ 放在 worktree 的**旁边**：`--worktree` 指到仓外时，basetemp 跟着出去，
+    判据不再依赖系统临时目录活多久。
+    """
+    return dest.parent / f"pytest_root_{sha[:12]}"
+
+
 def head_sha() -> str:
     proc = run(["git", "rev-parse", "HEAD"], cwd=REPO, env=git_env())
     if proc.returncode != 0:
@@ -356,6 +371,8 @@ def main() -> int:
         return 2
 
     created_here = not args.worktree
+    temproot: Path | None = None
+    temproot_created = False
     print(f"提交: {sha}")
     print(f"检出: {dest}")
     print(
@@ -397,6 +414,16 @@ def main() -> int:
 
         env = git_env()
         env.pop("DATABASE_URL", None)  # 干净机器上不该有；有就该让 conftest 去钉
+        temproot = pytest_temproot_for(dest, sha)
+        try:
+            temproot.mkdir(parents=True, exist_ok=True)
+            env["PYTEST_DEBUG_TEMPROOT"] = str(temproot)
+            temproot_created = True
+            print(f"basetemp 落点: {temproot}")
+        except OSError as exc:
+            # 建不出来就退回系统默认，但要说出来：这一趟从此暴露在"临时目录被清扫"这个
+            # 已知会造出上百条假红的风险里，读数不能当成代码结论。
+            print(f"警告：basetemp 没能钉到 {temproot}（{type(exc).__name__}: {exc}）—— 退回系统临时目录")
         before = tree_snapshot(dest)  # 探针跑完之后再取：__pycache__ 已经在里面了
         try:
             proc = run([args.python, "-X", "utf8", *SUITE_CMD], cwd=dest, env=env)
@@ -409,6 +436,10 @@ def main() -> int:
             run(["git", "worktree", "remove", "--force", str(dest)], cwd=REPO, env=git_env())
             shutil.rmtree(dest, ignore_errors=True)
             run(["git", "worktree", "prune"], cwd=REPO, env=git_env())
+        if not args.keep and temproot_created and temproot is not None:
+            # basetemp 是本脚本自己建的，所以回收它不看 `--worktree` 是谁的路径；
+            # 反过来那棵检出树只在"本脚本建的"时候才归我们删（不是就留在原地）。
+            shutil.rmtree(temproot, ignore_errors=True)
 
     text = (proc.stdout or "") + "\n" + (proc.stderr or "")
     if args.out:

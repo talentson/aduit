@@ -32,9 +32,11 @@
     "测量口径的一条新规矩（本趟踩出来的）：只把**测试文件**拷进 HEAD 的 worktree 是不够的 —— 测试一旦依赖尚未提交的 app 侧符号（这次是 `tail_verdict`/`STATUS_*`），收集会 **ImportError**。这次的错是响的（`1960 tests collected, 1 error`），所以看得见；要量准就得把测试与它依赖的 app 文件**一起**拷进去再数。",
     "expected_selected 1985 = 1981 + `tests/test_anchor_verify.py` 新加的 4 条（`custody_note`：同卷要报、换卷不报、非 SQLite 与空 URL 各说一句实话）。直接测量 = HEAD `8608627` 的仓外 worktree（`D:/工作/scratch_audit/wt_collect6`）同时拷入改后的测试与 `app/services/anchor_verify.py`、`app/services/anchor_checkpoint.py` = `1985 tests collected in 10.27s`，该文件单独收集 = 25 条（21 + 4）；算术 = 1981 + 4。",
     "这一笔顺带第一次把两个锚点 CLI 跑通（它们**过去没有任何测试**：`git grep -l \"verify_chain_anchor\\|emit_anchor_checkpoint\" -- tests` = 0 个文件）：scratch 库 `alembic upgrade head` ⇒ `emit --gen-key` ⇒ `emit --db-identity e2e-smoke`（size=0 检查点）⇒ `verify` rc=0「链尾已全部锚定」；塞两条 `audit_events` 后 `verify` 仍 rc=0 但结论变成「前缀相符…但链尾 2 条尚未锚定」；加 `--max-unanchored-tail 1` ⇒ rc=1。输出落在仓外 `D:/工作/scratch_audit/e2e_*.txt`。",
-    "expected_selected 1987 = 1985 + 2：`tests/test_dashboard_faces.py` 的降级用例从 1 条改成 3 条 parametrize（`projects` / `evidences` / `knowledge` 各一遍）。原来只演 knowledge 一个不够 —— 新造的测试库里 `projects` 与 `evidences` 本来 0 行，「伪装成 0」和「真的是 0」分不出来，所以 `_seed_dashboard_rows()` 先各给真数据再逐个注错。该文件现收集 25 条（HEAD 上 23 条），两口径同量：整体收集 1989 条里含本笔 +2 与 #34 的 +2。"
+    "expected_selected 1987 = 1985 + 2：`tests/test_dashboard_faces.py` 的降级用例从 1 条改成 3 条 parametrize（`projects` / `evidences` / `knowledge` 各一遍）。原来只演 knowledge 一个不够 —— 新造的测试库里 `projects` 与 `evidences` 本来 0 行，「伪装成 0」和「真的是 0」分不出来，所以 `_seed_dashboard_rows()` 先各给真数据再逐个注错。该文件现收集 25 条（HEAD 上 23 条），两口径同量：整体收集 1989 条里含本笔 +2 与 #34 的 +2。",
+    "expected_selected 1989 = 1987 + 2：#34 给判据的 basetemp 加了 2 条判据（`tests/test_fresh_checkout_criterion.py` 11 → 13）。加的东西是纯函数 `pytest_temproot_for(dest, sha)` —— 把那趟套件的临时根钉到检出树的**旁边**而不是里面（里面会被逐文件快照读成名单外副作用），于是 `--worktree` 指到仓外时 basetemp 跟着出去，判据不再依赖 `%TEMP%` 活多久；起因是第 10 趟 122 条假红（`Temp\\pytest-of-admin\\pytest-1435` 与判据自建检出一起被清扫器删掉）。第 11、12 趟把临时根手工挪出去后都是绿的（第 12 趟 HEAD `ce943d2`：`collected=1985`、1968 passed、9 跳过逐点对上、副作用只有登记那 2 项），这次是把它变成脚本自己的默认行为，不再依赖操作者记得设环境变量。",
+    "口径提醒（同一件事第二次踩）：测这种『测试依赖未提交的 app/scripts 侧符号』的增量，必须把依赖的文件一起拷进检出树再数，否则收集直接 ImportError。1989 的直接测量 = HEAD `317b334` 的仓外 worktree 同时拷入 `scripts/prove_fresh_checkout_tests.py` 与该测试文件 = `1989 tests collected in 11.31s`；单文件收集 13 条；算术 = 1987 + 2。"
   ],
-  "expected_selected": 1987,
+  "expected_selected": 1989,
   "max_skipped": 9,
   "skip_locations": {
     "tests/test_chain_concurrency.py:357": 1,

@@ -143,7 +143,7 @@ d5-gate-denial-action-is-a-string-contract	1	2026-10-24T22:37:18Z
 d6-judge-is-a-pure-function	1	2026-10-24T23:14:08Z
 d6-tripwire-deletes-nothing	0	2026-10-24T23:14:08Z
 d6-tripwire-arms-at-import	1	2026-10-24T23:14:08Z
-d6-registry-expected-selected	"expected_selected": 1987	2026-10-30T05:40:07Z
+d6-registry-expected-selected	"expected_selected": 1989	2026-10-30T22:46:28Z
 d6-criterion-teeth-count	7	2026-10-25T00:03:58Z
 d6-side-effects-registered	2	2026-10-25T03:07:03Z
 refactor-route-contract-routes	342	2026-10-30T01:57:50Z
