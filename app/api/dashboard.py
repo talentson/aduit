@@ -2,7 +2,7 @@
 
 设计要点:
   - Dashboard 汇总: 跨业务域的 KPI 聚合(项目/证据/知识库/规则/案例/LLM/缓存)
-  - 趋势接口: 基于内存审计日志(若有)或合成数据
+  - 趋势接口: 按 `created_at`（`audit` 用内存日志的时间戳）真实分桶，各桶之和恒等于总量
   - 审计日志: 内存中收集的最近事件(非持久化)
 """
 from __future__ import annotations
@@ -225,6 +225,50 @@ async def dashboard_summary(
     return api_success(data=payload.model_dump())
 
 
+def _to_utc(value: Any) -> datetime | None:
+    """把"一个时间点"归一成 aware UTC。
+
+    不是洁癖：同一张表里 `created_at` 与 `updated_at` 实测回来过两种脸
+    （`2026-10-30T03:17:21.739235` 与 `2026-10-30T03:17:21.757756+00:00` —— 前者 naive），
+    而内存审计日志的 `timestamp` 是 ISO 字符串（`app/workflow/audit_log.py:21`）。
+    naive 与 aware 直接比会在 Python 里抛 `TypeError`，字符串比又会把带时区后缀的排在后面。
+    归一不了的一律返回 None，由调用方**如实计入 `unplaced`**，不许静默丢。
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _spread_into_buckets(stamps: list[datetime], ends: list[datetime]) -> list[int]:
+    """按"每桶的上端"分桶。第一桶下端开放，最后一桶上端开放 ⇒ 任何时间点都必落进某一桶。
+
+    `ends[j]` 就是第 j 桶的**上端**（也就是打给前端的那个日期，`bucket`/`label` 沿用原口径，
+    最后一桶的端点是"现在"）。一个时刻归到**第一个上端大于它的桶**；
+    全都小于等于它时归最后一桶（未来的时钟差不许凭空丢行）。
+    这一处写错过一次：把 `idx` 取成 `i - 1` 之后，"刚刚"的事件会掉进倒数第二桶，
+    图上表现为最近一根柱永远空着 —— 由 `tests/test_dashboard_faces.py` 的第一条用例抓到。
+    """
+    counts = [0] * len(ends)
+    last = len(ends) - 1
+    for moment in stamps:
+        idx = last
+        for j in range(len(ends)):
+            if moment < ends[j]:
+                idx = j
+                break
+        counts[idx] += 1
+    return counts
+
+
 # ─── Dashboard 趋势 ───
 
 @router.get("/trends", summary="R20 Dashboard 趋势")
@@ -235,11 +279,17 @@ async def dashboard_trends(
     bucket_count: int = Query(default=14, ge=1, le=60),
     session: AsyncSession = Depends(get_db),
 ):
-    """R20: Dashboard 趋势数据(基于当前时间向前的分桶聚合)。
+    """R20: Dashboard 趋势数据 —— **每一桶是"那一段时间里真正产生了多少条"**。
 
-    由于审计业务的事件落库可能不全,此接口基于当前时间向前均匀划分
-    bucket,并按合理规则返回数据(对 evidences/projects 用真实全量计数,
-    对历史 bucket 给出基于总量的渐变估算)。
+    2026-10-30 改掉的行为（任务 #35 / 待入册行 N105）：原来这里不查时间，
+    把当前总量除成等差数列铺满所有桶（`per_bucket = total // n`，最后一桶给余数），
+    而 label/bucket 却是真日期 —— 首页（`Dashboard.tsx`）把它当历史趋势画出来。
+    `tests/test_dashboard_faces.py` 在改之前先钉住了那条摊派律，改它的人必须看见它变红。
+
+    口径：桶边界由 `granularity` 从"现在"往回推；第一桶下端开放（"更早的全部"），
+    最后一桶上端开放（未来的时钟差也不会凭空丢数据），所以
+    **`sum(points.value) + summary.unplaced == summary.current_total`** 恒成立 ——
+    这条不变式由测试从 HTTP 面钉住，不靠本段说明自证。
     """
     now = datetime.now(UTC)
     if granularity == "day":
@@ -252,47 +302,41 @@ async def dashboard_trends(
         delta = timedelta(days=30)
         label_fn = lambda d: d.strftime("%Y-%m")  # noqa: E731
 
-    # 当前总量
-    current_total = 0
-    if metric == "evidences":
-        current_total = int((await session.execute(select(func.count(Evidence.id)))).scalar_one() or 0)
-    elif metric == "projects":
-        current_total = int((await session.execute(select(func.count(Project.id)))).scalar_one() or 0)
-    elif metric == "knowledge":
-        current_total = int((await session.execute(select(func.count(KnowledgeItem.id)))).scalar_one() or 0)
-    elif metric == "audit":
-        current_total = len(_audit_log._entries)  # noqa: SLF001
+    edges = [now - delta * (bucket_count - 1 - i) for i in range(bucket_count)]
+
+    unplaced = 0
+    if metric == "audit":
+        raw_stamps: list[Any] = [e.timestamp for e in _audit_log._entries]  # noqa: SLF001
+    elif metric in ("evidences", "projects", "knowledge"):
+        model = {
+            "evidences": Evidence,
+            "projects": Project,
+            "knowledge": KnowledgeItem,
+        }[metric]
+        raw_stamps = list((await session.execute(select(model.created_at))).scalars().all())
     else:
         raise HTTPException(400, f"未知指标: {metric}")
 
-    points: list[DashboardTrendPoint] = []
-    if current_total <= 0:
-        # 全部为 0,直接返回空序列
-        for i in range(bucket_count):
-            d = now - delta * (bucket_count - 1 - i)
-            points.append(DashboardTrendPoint(
-                bucket=d.isoformat(),
-                label=label_fn(d),
-                value=0,
-                extra={},
-            ))
-    else:
-        # 用累计曲线模拟: 从 0 累计到 current_total
-        # 每个 bucket 的增量 = current_total / bucket_count
-        # 末尾 bucket 包含所有数据
-        per_bucket = max(1, current_total // bucket_count)
-        for i in range(bucket_count):
-            d = now - delta * (bucket_count - 1 - i)
-            if i < bucket_count - 1:
-                v = per_bucket
-            else:
-                v = current_total - per_bucket * (bucket_count - 1)
-            points.append(DashboardTrendPoint(
-                bucket=d.isoformat(),
-                label=label_fn(d),
-                value=max(0, int(v)),
-                extra={},
-            ))
+    stamps: list[datetime] = []
+    for raw in raw_stamps:
+        moment = _to_utc(raw)
+        if moment is None:
+            unplaced += 1
+        else:
+            stamps.append(moment)
+
+    counts = _spread_into_buckets(stamps, edges)
+    current_total = len(stamps) + unplaced
+
+    points: list[DashboardTrendPoint] = [
+        DashboardTrendPoint(
+            bucket=edges[i].isoformat(),
+            label=label_fn(edges[i]),
+            value=counts[i],
+            extra={},
+        )
+        for i in range(bucket_count)
+    ]
 
     payload = DashboardTrendResponse(
         metric=metric,
@@ -304,6 +348,7 @@ async def dashboard_trends(
             "per_bucket_avg": round(current_total / max(1, bucket_count), 2),
             "max_value": max((p.value for p in points), default=0),
             "min_value": min((p.value for p in points), default=0),
+            "unplaced": unplaced,
         },
     )
     return api_success(data=payload.model_dump())

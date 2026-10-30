@@ -6,22 +6,24 @@ HEAD 里只回一行，而且是 `tests/test_human_journey_findings.py:531` 的�
 （另一个端点，已由 `163e6cf` 覆盖）。也就是说 `app/api/dashboard.py` 这三张脸
 （`/summary`、`/trends`、`/audit-log/*`）**没有任何一条用例真的打过。**
 
-这批断言里最值钱的是第 1 条。`GET /dashboard/trends` 不是趋势：
-`app/api/dashboard.py:283-289` 把"当前总量"除成等差数列（前 n−1 个桶各给 `total // n`，
-最后一个桶给余数），桶的日期却是真日期（`:245-253`）。而 `Dashboard.tsx:175-181`
-把这份 label/value 直接画在首页上。所以这里用一个**没有历史可编**的口径来演示：
-`metric=audit` 读的是本进程的内存日志（`app/api/dashboard.py:264`），
-先记录 6 条全在"刚刚"的事件，再问三个桶 —— 今天的实现会给出"过去三段各 2 条"。
-这条断言在改成真实分桶之后**必须红**，那时改的是断言并在提交信息里说清为什么。
+这批断言里最值钱的是前两条。`GET /dashboard/trends` 在 `5209ad4` 那笔提交时**不是趋势**：
+`app/api/dashboard.py`（改前的 `:283-289`）把"当前总量"除成等差数列（前 n−1 个桶各给 `total // n`，
+最后一个桶给余数），桶的日期却是真日期。而 `Dashboard.tsx:175-181`
+把这份 label/value 直接画在首页上。所以那里用一个**没有历史可编**的口径来演示：
+`metric=audit` 读的是本进程的内存日志，先记录 6 条全在"刚刚"的事件，再问三个桶 ——
+旧实现给"过去三段各 2 条"，真实分桶之后必须是 `[0, 0, ≥6]`（那条断言在修复那一趟是红的，
+红在被测代码上，不是靠放宽断言过关）。第二条钉的是**改完才会成立**的那个性质：
+各桶之和（+ `unplaced`）必须等于总量 —— 旧代码是"造"出来的数列，天生相加等于总量，
+所以这条性质过去没人需要守；现在桶边界要是写歪（例如最后一桶上端不开放）就会凭空丢行。
 
-第 7 条钉的是同族的老毛病（与 `aggregate.py`、`system.py:/config` 同一类）：
+后面钉的是同族的老毛病（与 `aggregate.py`、`system.py:/config` 同一类，本笔**不修**）：
 `/summary` 里九处 `except Exception` 把"读不动"写成 0，
 而 `/trends` 用同一张表报的是真数 —— 同一个库、两个答案，看板不会说哪一个是因为什么。
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -39,7 +41,16 @@ RECENT = f"{BASE}/audit-log/recent"
 STATS = f"{BASE}/audit-log/stats"
 RECORD = f"{BASE}/audit-log/record"
 
-TREND_SUMMARY_KEYS = {"current_total", "bucket_count", "per_bucket_avg", "max_value", "min_value"}
+TREND_SUMMARY_KEYS = {
+    "current_total",
+    "bucket_count",
+    "per_bucket_avg",
+    "max_value",
+    "min_value",
+    # `unplaced` 是真实分桶带出来的第六个描述符：归一不了时间戳的行不丢，如实报数，
+    # 由 `test_trend_bars_always_sum_to_the_total` 用 "各桶之和 + unplaced == 总量" 钉住。
+    "unplaced",
+}
 POINT_KEYS = {"bucket", "label", "value", "extra"}
 
 
@@ -51,15 +62,17 @@ def _data(client: TestClient, headers: dict, path: str, **params: Any) -> dict:
     return body["data"]
 
 
-async def _add_knowledge(count: int) -> None:
+async def _add_knowledge(count: int, *, age_days: int = 0) -> None:
     db = get_container().database()
+    stamp = datetime.now(UTC) - timedelta(days=age_days)
     async with db.session() as session:
         for i in range(count):
             session.add(
                 KnowledgeItem(
-                    title=f"看板种子 {i}",
+                    title=f"看板种子 {age_days}d {i}",
                     content="正文",
                     category="general",
+                    created_at=stamp,
                 )
             )
         await session.commit()
@@ -77,28 +90,72 @@ def _record(client: TestClient, headers: dict, action: str, success: bool = True
     return resp.json()["data"]
 
 
-def test_trends_spreads_events_that_all_just_happened_across_past_buckets(
+def test_trends_puts_each_event_in_the_window_it_really_happened_in(
     client: TestClient, auth_headers: dict
 ) -> None:
-    """**今天真实存在的坏行为，也是最该修的一件**。
+    """改后的口径（本来的脸见 `5209ad4` 这笔提交的说明与 git diff）。
 
-    六条事件全部记录在本次请求里（同一秒前后），`granularity=day&bucket_count=3`
-    却把它们摊成"三天各 2 条"。用 `metric=audit` 是为了让"没有历史"这件事没有歧义：
-    这条口径读的就是本进程的内存日志，进程刚起、库里刚种，前两个桶里不可能真有过事件。
+    这一条原来钉的是**等差摊派律**：`app/api/dashboard.py` 把 `current_total` 除成
+    `per_bucket` 铺满所有桶，label/bucket 却是真日期，而首页真的在画它
+    （`frontend/src/modules/dashboard/pages/Dashboard.tsx:175-181`）。
+    用 `metric=audit` 演示最干净：那条口径读的就是本进程的内存日志，
+    刚记 6 条（全在"刚刚"）问 3 个桶，旧实现会答"过去三天各 2 条"。
+
+    **这条断言在修复那一趟是红的**（旧代码给 `[2, 2, 2]`，新代码给 `[0, 0, 6]`），
+    红得正是我们要的：改的是被测代码，不是断言迁就。现在钉的是真实分桶 ——
+    六条事件全落在最后一个桶里，前面两个桶必须是 0。
     """
     for action in ("act_a1", "act_a2", "act_a3", "act_a4", "act_a5", "act_a6"):
         _record(client, auth_headers, action)
 
     data = _data(client, auth_headers, TRENDS, metric="audit", granularity="day", bucket_count=3)
-    assert data["summary"]["current_total"] >= 6, data["summary"]
     values = [p["value"] for p in data["points"]]
     assert len(values) == 3, values
-    total = data["summary"]["current_total"]
-    assert values == [total // 3, total // 3, total - 2 * (total // 3)], (
-        f"等差摊派律变了：{values} vs total={total} —— 如果这条红了，说明 trends 改成真分桶了，"
-        "要改的是本断言（并在提交信息里说清）"
-    )
-    assert values[0] > 0, "第一个桶本应是'过去的那天'，而那天一条事件都没有"
+    assert values[2] >= 6, f"刚刚发生的 6 条没全落在当前桶：{values}"
+    assert values[0] == 0 and values[1] == 0, f"过去两天本来一条事件都没有，却在图上有了高度：{values}"
+
+
+async def test_a_backdated_row_lands_in_its_own_period_not_the_newest_bar(
+    client: TestClient, auth_headers: dict
+) -> None:
+    """**真实分桶的正例**：三条三天前的行必须落在"三天前"那一侧，两条现在的行落在最后一根柱。
+
+    这条是补齐牙用的。`tests/conftest.py` 造的测试库里所有数据都是"刚刚"造的，
+    于是"各桶之和 == 总量"那种记账式断言抓不到"放错桶"也抓不到"丢行"——
+    全落在同一根柱上时两个断言都成立。所以这里用 `created_at` **倒着种**，
+    并且只断增量（不断绝对值，避开 bootstrap 已有的几千行）：
+    - 新柱比原来高 2 ⇒ 证明"现在"的行确实进了最后一桶（写成 `idx = j - 1` 那种错位会红）；
+    - 除最后一桶以外的桶总和高 3 ⇒ 证明三天前的行没被塞进新桶，也没被丢掉。
+    """
+    before = _data(client, auth_headers, TRENDS, metric="knowledge", granularity="day", bucket_count=6)
+    bars_before = [p["value"] for p in before["points"]]
+
+    await _add_knowledge(3, age_days=3)
+    await _add_knowledge(2, age_days=0)
+
+    after = _data(client, auth_headers, TRENDS, metric="knowledge", granularity="day", bucket_count=6)
+    bars_after = [p["value"] for p in after["points"]]
+
+    assert after["summary"]["current_total"] == before["summary"]["current_total"] + 5, after["summary"]
+    assert bars_after[-1] - bars_before[-1] == 2, (bars_before, bars_after)
+    assert sum(bars_after[:-1]) - sum(bars_before[:-1]) == 3, (bars_before, bars_after)
+
+
+def test_trend_bars_always_sum_to_the_total(client: TestClient, auth_headers: dict) -> None:
+    """**这次修复要守住的不变式**：各桶之和（加上放不进时间轴的 `unplaced`）必须等于总量。
+
+    旧实现不需要这条 —— 它是"造"出来的数列，天生相加等于总量。
+    真实分桶之后这才成为一个会被写坏的性质：桶边界写歪（比如最后一桶上端不开放）
+    就会**凭空丢行**，图上看起来正常，底下的数却对不上。
+    """
+    _record(client, auth_headers, "act_sum_check")
+    for metric in ("audit", "knowledge", "projects", "evidences"):
+        data = _data(client, auth_headers, TRENDS, metric=metric, bucket_count=5)
+        s = data["summary"]
+        total_of_bars = sum(p["value"] for p in data["points"])
+        assert total_of_bars + s["unplaced"] == s["current_total"], (
+            metric, s, total_of_bars, [p["value"] for p in data["points"]]
+        )
 
 
 def test_trends_buckets_are_real_dates_ending_now(client: TestClient, auth_headers: dict) -> None:
@@ -119,7 +176,7 @@ def test_trends_single_bucket_reports_the_whole_total(client: TestClient, auth_h
     assert [p["value"] for p in one["points"]] == [one["summary"]["current_total"]], one["points"]
 
 
-def test_trends_summary_carries_exactly_the_five_descriptors(client: TestClient, auth_headers: dict) -> None:
+def test_trends_summary_carries_exactly_the_six_descriptors(client: TestClient, auth_headers: dict) -> None:
     data = _data(client, auth_headers, TRENDS, metric="audit", granularity="week", bucket_count=2)
     assert set(data["summary"]) == TREND_SUMMARY_KEYS, sorted(data["summary"])
     assert data["metric"] == "audit" and data["granularity"] == "week", data
