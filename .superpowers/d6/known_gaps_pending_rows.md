@@ -25,6 +25,11 @@ N111 是顺路读 LLM 降级链时发现的**未实测**一条（只算待测，
 **2026-10-30 04:06 更新**：N105 已由 `c6c203f` 修掉（`/dashboard/trends` 改真实分桶），
 那一行留作"曾经的坏形状 + 残留代价"的记载，入册时按 🟢 已修写；
 N106/N107/N109/N110/N111 仍未修，是登记不是放宽。
+**2026-10-30 22:50 再追加**：N112、N113 是本轮读前端代码量出来的两行**展示层编造数据**
+（假"审计问题"行带随机置信度与按行号决定的严重级；"实时运行指标"四张卡里三张不是它说的那个东西，
+其中「平均响应时间」是硬编码 0.15 秒）。这两行比数字算错更重，已立任务 #37。
+N108 同批由 🟡 改成 🟢（`cca595a` 把 basetemp 钉到检出树旁边，残留写在行内）。
+本文件现在备好 **N99–N113**（15 行），全部入册后下一号 **N114**。
 
 | # | 问题 | 证据 | 状态 |
 |---|---|---|---|
@@ -43,6 +48,9 @@ N106/N107/N109/N110/N111 仍未修，是登记不是放宽。
 | N110 | `updated_by` 只在调用者 id 能解析成 UUID 时才换（同函数里 `if updated_by:`）⇒ 非 UUID 身份那一次**值改了、署名还是上一个人的**。审计上这是"谁改的"最坏的失真：不是记错，是记成别人 | `tests/test_system_settings_api.py::test_a_non_uuid_caller_leaves_the_previous_signature`（`da1b3f1`，用 `dependency_overrides` 造了一个 `id="not-a-uuid"` 的 admin，走真实 PUT）；变异：改成无条件赋值后该用例红（`assert None == 'f809c1b2-…'`） | 🟡 待裁：正解是"署名写不上就拒绝这次写"或"写成 NULL 并标记来源不可归因"，二选一都必须让失败可见 |
 
 | N111 | provider 是 **mock** 时，知识图谱抽取的计数仍写 `method="llm"` ⇒ `llm_extracted` 会把"canned 正则产物"记成"大模型抽取"。与 `bid_review.py:30` 自己立的口径（"绝不伪造成 llm/hybrid/mock"）相冲突 | **代码阅读**（尚未实测）：`app/services/graph_extractor.py:143` 的 `method: "llm" \| "rule" \| "hybrid"`、`:189` 在 LLM 路径成功时写 `method="llm"`、`app/api/graph.py:446` 按 `extraction.method == "llm"` 累加 `llm_extracted`。要定这条需要一趟实测：`LLM_PROVIDER=mock` 起服务打抽取端点，读回 `llm_extracted` 与 `rule_extracted` | 🟡 待测：正解是 `method` 里带上 provider 身份（`llm:mock` 或另立 `mock_extracted` 计数），与 N16/N37 那条"不许静默降到 mock"是同一条性质的另一半 |
+
+| N112 | **首页"发现的问题"表里有编造的审计问题**：`frontend/src/modules/dashboard/pages/Dashboard.tsx:144-159` 只要 `summary.evidences.pending` 大于 0，就凭空造最多 10 行"待审证据 #N"塞进问题列表 —— `severity` 按**行号**决定（`i<2` 重大、`i<5` 重要、其余一般，`:151`），`confidence` 是 **`0.7 + Math.random()*0.25`**（`:155`），`detected_date` 一律写今天，`audit_target` 一律写"审计项目"。这些行还进了分页与表格，用户看到的是带严重等级与置信度的"发现" | 直接读码（本轮亲自核对：造数在 `:147-156`，`setIssuesTable` 在 `:158`）；同一条渲染路径把 `pendingIssues.length` 写进 `setPagination`（`:159`），所以表底的"共 N 条"也是造出来的 | 🔴 未修：编造**定性等级与置信度**比编造数字更重 —— 这个产品的硬约束就是"不编造法条/结论必须有出处"。正解是这张表只渲染真实 `AuditFinding`（`/api/v1/findings` 已有分页与 `created_by`），没有数据就显示空态；`Math.random()` 出现在展示层要一并清掉 |
+| N113 | 首页"实时运行指标"四张卡**三张不是它说的那个东西**（`frontend/src/modules/dashboard/pages/Dashboard.tsx:161-171`，注释还写着"从真实数据计算"）：「平均响应时间」是**硬编码 0.15 秒**（`:169`，只要有任何缓存事件就显示 0.15，并据此变黄/变绿 `:419-423`）；「错误率」= LLM 主通道失败数 ÷ 100 再截到 5%（`:170`，与请求总数无关，`:427-431` 用 1% 作红色阈值）；「请求/分钟」= 缓存命中+未命中 ÷ 进程运行秒数 ×60（`:168`，把缓存事件当 HTTP 请求）；「活跃会话」= **在办审计项目数**（`:167`） | 读码核对（`:400-431` 是展示处，卡片的标题、后缀与颜色阈值都在那里）；后端其实有真数据：`/api/v1/system/metrics` 渲染 Prometheus 的 HTTP 计数与延迟（`app/api/system.py::prometheus_metrics`），`app/core/metrics.py` 就带请求数/延迟/错误/慢请求 | 🔴 未修：要么接真源（Prometheus 那套计数或 `/dashboard/v2` 的 overview/workload），要么把卡片删掉——留着就是给审计负责人看假仪表 |
 
 补一句给读表的人：N99 与 N104 是同一条的两个方向 —— 前者说"没跑的不算证明"，
 后者说"没跑过的环境不算被测过"。这两条都不该被任何一次 rc=0 覆盖掉。
