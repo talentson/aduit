@@ -454,15 +454,25 @@ export interface ChartData {
   values: number[]
 }
 
+/**
+ * 首页「审计问题列表」的一行。字段与 `GET /api/v1/findings` 的投影对得上
+ * （`app/api/findings.py:_serialize`）—— 以前这里还带一个 `confidence: number`，
+ * 而后端**没有**任何叫置信度的列：那一列是渲染层用 `Math.random()` 造的，所以删字段而不是补来源。
+ * `audit_target` 同理被删：结论行里有 `project_id`，没有"被审计单位"。
+ */
 export interface Issue {
   id: string
   title: string
+  /** 后端 `kind`（如 collusion / compliance） */
   category: string
+  /** 后端 `severity` 已归一化成 high/medium/low，展示层翻成 重大/重要/一般 */
   severity: string
+  /** 由 `reviewed` 翻成 待复核 / 已复核；库里只有这个布尔，没有更细的状态 */
   status: string
-  audit_target: string
+  module: string
+  project_id: string | null
+  /** 后端 `created_at` —— 真实检出时间 */
   detected_date: string
-  confidence: number
 }
 
 export interface BankFlowTransaction {

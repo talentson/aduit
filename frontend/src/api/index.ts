@@ -38,6 +38,8 @@ export type {
 } from './realtime'
 export { default as api } from './client'
 export { dashboardAPI } from './dashboard'
+export { findingsAPI } from './findings'
+export type { AuditFindingRow, AuditFindingListResult } from './findings'
 export { casesAPI, rulesAPI } from './cases'
 export type { CaseItem, DomainRule } from './cases'
 export { releaseAPI } from './release'

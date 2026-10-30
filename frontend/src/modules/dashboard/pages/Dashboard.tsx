@@ -3,14 +3,12 @@ import {
   Card,
   Row,
   Col,
-  Statistic,
   Select,
   Button,
   Tag,
   Space,
   Typography,
   Spin,
-  Progress,
   Badge,
   List,
   Empty,
@@ -38,7 +36,8 @@ import {
   Legend,
   ResponsiveContainer,
 } from 'recharts'
-import { dashboardAPI } from '../../../api'
+import { dashboardAPI, findingsAPI } from '../../../api'
+import type { AuditFindingRow } from '../../../api'
 import type { KPICard, PieChartData, ChartData, Issue, DashboardSystemHealthResponse } from '../../../types'
 import { PageHeader, DataTable, MetricCard, ErrorBoundary, EmptyState } from '../../../components/common'
 import type { DataTableColumn } from '../../../components/common/DataTable'
@@ -55,12 +54,33 @@ const severityColorMap: Record<string, string> = {
   一般: 'blue',
 }
 
+/**
+ * `audit_findings.severity` 存的是归一化后的英文 token（口径见 `app/services/finding_service.py:normalize_severity`），
+ * 中文只作为入参被接受。翻译放在展示层，翻不出来就原样显示 —— 不许在这里"兜底成 medium"，
+ * 那等于把一条没归一化干净的老行谎报成中等风险。
+ */
+const SEVERITY_LABELS: Record<string, string> = { high: '重大', medium: '重要', low: '一般' }
+
+/** 排序用：认不出来的取值排在最前面，而不是被当成"最低级"沉底。 */
+const SEVERITY_RANK = ['一般', '重要', '重大']
+
+/** 状态只有后端给得出的那两种：`reviewed` 是一个布尔，没有更细的状态机。 */
 const statusColorMap: Record<string, { color: string; text: string }> = {
-  待处理: { color: 'default', text: '待处理' },
-  处理中: { color: 'processing', text: '处理中' },
-  已处理: { color: 'success', text: '已处理' },
-  已关闭: { color: 'default', text: '已关闭' },
+  待复核: { color: 'default', text: '待复核' },
+  已复核: { color: 'success', text: '已复核' },
 }
+
+const toIssue = (row: AuditFindingRow): Issue => ({
+  id: row.id,
+  title: row.title,
+  category: row.kind,
+  severity: SEVERITY_LABELS[row.severity] || row.severity,
+  status: row.reviewed ? '已复核' : '待复核',
+  module: row.module,
+  project_id: row.project_id,
+  // 后端没有"检出时间"这一列，`created_at` 就是这一行进库的那一刻
+  detected_date: row.created_at || '',
+})
 
 const kpiIconMap: Record<string, React.ReactNode> = {
   audit: <AuditOutlined style={{ fontSize: 28, color: '#1E3A8A' }} />,
@@ -78,17 +98,18 @@ export default function Dashboard() {
   const [pagination, setPagination] = useState({ page: 1, page_size: 10, total: 0 })
   const [severityFilter, setSeverityFilter] = useState<string | undefined>()
   const [categoryFilter, setCategoryFilter] = useState<string | undefined>()
-  const [realtimeMetrics, setRealtimeMetrics] = useState<Record<string, number> | null>(null)
+  const [runtimeCounters, setRuntimeCounters] = useState<Record<string, number> | null>(null)
   const [systemHealth, setSystemHealth] = useState<DashboardSystemHealthResponse | null>(null)
   const [activities, setActivities] = useState<Array<{ description: string; user: string; timestamp: string; type: string }>>([])
 
   const fetchData = useCallback(async () => {
     setLoading(true)
     try {
-      // 并行请求: 项目统计 + 仪表盘汇总 + 趋势 + 审计日志
-      const [statsResult, summaryResult, trendsResult, auditLogResult] = await Promise.allSettled([
+      // 并行请求: 项目统计 + 仪表盘汇总 + 已落库的审计结论 + 趋势 + 审计日志
+      const [statsResult, summaryResult, findingsResult, trendsResult, auditLogResult] = await Promise.allSettled([
         dashboardAPI.getStats(),
         dashboardAPI.getSummary(),
+        findingsAPI.list({ limit: 10 }),
         dashboardAPI.getTrends({ metric: 'evidences', granularity: 'day', bucket_count: 14 }),
         dashboardAPI.getAuditLog({ limit: 10 }),
       ])
@@ -140,35 +161,28 @@ export default function Dashboard() {
           }
           setIssuesDistribution(items)
         }
-        // 从cases构建问题列表
-        if (summary.evidences?.pending) {
-          const pendingIssues: Issue[] = []
-          for (let i = 0; i < Math.min(summary.evidences.pending, 10); i++) {
-            pendingIssues.push({
-              id: `E${String(i + 1).padStart(3, '0')}`,
-              title: `待审证据 #${i + 1}`,
-              category: '审计证据',
-              severity: i < 2 ? '重大' : i < 5 ? '重要' : '一般',
-              status: '待处理',
-              audit_target: '审计项目',
-              detected_date: new Date().toISOString().split('T')[0] as string,
-              confidence: 0.7 + Math.random() * 0.25,
-            })
-          }
-          setIssuesTable(pendingIssues)
-          setPagination(prev => ({ ...prev, total: pendingIssues.length }))
-        }
-        // 实时指标（从真实数据计算）
-        const uptime = summary.uptime_seconds || 0
-        const cacheHits = summary.cache?.hits || 0
-        const cacheMisses = summary.cache?.misses || 0
-        const totalRequests = cacheHits + cacheMisses
-        setRealtimeMetrics({
-          active_sessions: summary.projects?.active || 0,
-          requests_per_minute: uptime > 0 ? Math.round((totalRequests / uptime) * 60) : 0,
-          avg_response_time: totalRequests > 0 ? 0.15 : 0,
-          error_rate: summary.llm?.primary_failures ? Math.min(summary.llm.primary_failures / 100, 0.05) : 0,
+        // 运行计数（N113）：以前这四张卡里三张不是它说的那个东西 ——
+        // 「平均响应时间」是硬编码 0.15 秒，「错误率」是 `primary_failures / 100` 再截到 5%，
+        // 「请求/分钟」把缓存命中+未命中当成 HTTP 请求。现在留下的每一张都要说得出
+        // 它读的是 `/dashboard/summary` 里哪一个计数器，接不上来源的一律删掉。
+        setRuntimeCounters({
+          active_projects: summary.projects?.active || 0,
+          uptime_seconds: summary.uptime_seconds || 0,
+          llm_primary_failures: summary.llm?.primary_failures || 0,
         })
+      }
+
+      // 2b. 审计问题列表：只渲染 `GET /api/v1/findings` 真返回的行（N112）。
+      // 这一支失败/为空都要把表清空 —— 原实现是"summary 里有待审证据就现造最多 10 行"，
+      // 严重级按行号给、置信度用 Math.random()，所以取数失败时它照样能"填满"这张表。
+      if (findingsResult.status === 'fulfilled' && findingsResult.value) {
+        const found = findingsResult.value as { items?: AuditFindingRow[]; total?: number }
+        const rows = Array.isArray(found.items) ? found.items : []
+        setIssuesTable(rows.map(toIssue))
+        setPagination(prev => ({ ...prev, total: typeof found.total === 'number' ? found.total : rows.length }))
+      } else {
+        setIssuesTable([])
+        setPagination(prev => ({ ...prev, total: 0 }))
       }
 
       // 3. 处理趋势数据
@@ -229,6 +243,17 @@ export default function Dashboard() {
     })
   }, [issuesTable, severityFilter, categoryFilter])
 
+  /** 过滤项从**已经在表里的那些行**里取（N112 的同族：以前这里硬编码了四个中文分类，
+   *  而库里 `kind` 存的是 collusion/compliance 这类英文 token，那四个选项永远筛不出任何东西）。 */
+  const categoryOptions = useMemo(
+    () => Array.from(new Set(issuesTable.map(i => i.category))).sort(),
+    [issuesTable],
+  )
+  const severityOptions = useMemo(
+    () => Array.from(new Set(issuesTable.map(i => i.severity))),
+    [issuesTable],
+  )
+
   const issueColumns: DataTableColumn<Issue>[] = useMemo(() => [
     {
       title: '问题ID',
@@ -248,12 +273,7 @@ export default function Dashboard() {
       dataIndex: 'category',
       key: 'category',
       width: 120,
-      filters: [
-        { text: '财务违规', value: '财务违规' },
-        { text: '预算管理', value: '预算管理' },
-        { text: '采购违规', value: '采购违规' },
-        { text: '违反八项规定', value: '违反八项规定' },
-      ],
+      filters: categoryOptions.map(c => ({ text: c, value: c })),
       onFilter: (value, record) => record.category === value,
     },
     {
@@ -264,10 +284,7 @@ export default function Dashboard() {
       render: (severity: string) => (
         <Tag color={severityColorMap[severity] || 'default'}>{severity}</Tag>
       ),
-      sorter: (a, b) => {
-        const order = ['一般', '重要', '重大']
-        return order.indexOf(a.severity) - order.indexOf(b.severity)
-      },
+      sorter: (a, b) => SEVERITY_RANK.indexOf(a.severity) - SEVERITY_RANK.indexOf(b.severity),
     },
     {
       title: '状态',
@@ -280,35 +297,33 @@ export default function Dashboard() {
       },
     },
     {
-      title: '被审计单位',
-      dataIndex: 'audit_target',
-      key: 'audit_target',
+      title: '产出模块',
+      dataIndex: 'module',
+      key: 'module',
       width: 120,
       ellipsis: true,
+    },
+    {
+      title: '项目/记录 ID',
+      dataIndex: 'project_id',
+      key: 'project_id',
+      width: 140,
+      ellipsis: true,
+      // 结论没挂项目时后端给的就是 null —— 显示"无归属"，不显示成空串或占位编号
+      render: (v: string | null) => v || '无归属',
     },
     {
       title: '检出日期',
       dataIndex: 'detected_date',
       key: 'detected_date',
-      width: 120,
+      width: 140,
+      render: (v: string) => (v ? formatDate(v) : '—'),
       sorter: (a, b) => new Date(a.detected_date).getTime() - new Date(b.detected_date).getTime(),
       defaultSortOrder: 'descend',
     },
-    {
-      title: '置信度',
-      dataIndex: 'confidence',
-      key: 'confidence',
-      width: 100,
-      render: (conf: number) => (
-        <Progress
-          percent={Math.round(conf * 100)}
-          size="small"
-          strokeColor={conf >= 0.8 ? '#52c41a' : conf >= 0.6 ? '#faad14' : '#f5222d'}
-        />
-      ),
-      sorter: (a, b) => a.confidence - b.confidence,
-    },
-  ], [])
+    // 以前这里还有一列「置信度」，读的是 `Math.random()` 造出来的数；
+    // 后端 `audit_findings` 没有任何置信度列，所以删列，不去找来源假装补上。
+  ], [categoryOptions, severityOptions])
 
   const chartData = useMemo(() => {
     return monthlyTrend?.labels
@@ -397,42 +412,32 @@ export default function Dashboard() {
                 </Card>
               </Col>
               <Col xs={24} lg={12}>
-                <Card title="实时运行指标" size="small">
-                  {realtimeMetrics ? (
+                <Card title="进程运行计数（自启动以来）" size="small">
+                  {runtimeCounters ? (
                     <Row gutter={[16, 8]}>
-                      <Col span={12}>
+                      <Col span={8}>
                         <MetricCard
-                          title="活跃会话"
-                          value={realtimeMetrics.active_sessions || 0}
-                          prefix={<Badge count={realtimeMetrics.active_sessions || 0} showZero color="#1E3A8A" />}
+                          title="在办项目"
+                          value={runtimeCounters.active_projects || 0}
+                          prefix={<Badge count={runtimeCounters.active_projects || 0} showZero color="#1E3A8A" />}
                         />
                       </Col>
-                      <Col span={12}>
+                      <Col span={8}>
                         <MetricCard
-                          title="请求/分钟"
-                          value={realtimeMetrics.requests_per_minute || 0}
-                          suffix="RPM"
-                        />
-                      </Col>
-                      <Col span={12}>
-                        <Statistic
-                          title="平均响应时间"
-                          value={realtimeMetrics.avg_response_time || 0}
+                          title="进程运行时长"
+                          value={runtimeCounters.uptime_seconds || 0}
                           suffix="秒"
-                          valueStyle={{ color: (realtimeMetrics.avg_response_time || 0) > 0.5 ? '#faad14' : '#52c41a' }}
                         />
                       </Col>
-                      <Col span={12}>
-                        <Statistic
-                          title="错误率"
-                          value={(realtimeMetrics.error_rate || 0) * 100}
-                          suffix="%"
-                          valueStyle={{ color: (realtimeMetrics.error_rate || 0) > 0.01 ? '#f5222d' : '#52c41a' }}
+                      <Col span={8}>
+                        <MetricCard
+                          title="LLM 失败次数"
+                          value={runtimeCounters.llm_primary_failures || 0}
                         />
                       </Col>
                     </Row>
                   ) : (
-                    !loading && <Empty description="暂无实时指标数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                    !loading && <Empty description="暂无运行计数" image={Empty.PRESENTED_IMAGE_SIMPLE} />
                   )}
                 </Card>
               </Col>
@@ -506,23 +511,14 @@ export default function Dashboard() {
                     allowClear
                     style={{ width: 120 }}
                     onChange={setSeverityFilter}
-                    options={[
-                      { label: '重大', value: '重大' },
-                      { label: '重要', value: '重要' },
-                      { label: '一般', value: '一般' },
-                    ]}
+                    options={severityOptions.map(s => ({ label: s, value: s }))}
                   />
                   <Select
                     placeholder="问题分类"
                     allowClear
                     style={{ width: 140 }}
                     onChange={setCategoryFilter}
-                    options={[
-                      { label: '财务违规', value: '财务违规' },
-                      { label: '预算管理', value: '预算管理' },
-                      { label: '采购违规', value: '采购违规' },
-                      { label: '违反八项规定', value: '违反八项规定' },
-                    ]}
+                    options={categoryOptions.map(c => ({ label: c, value: c }))}
                   />
                 </Space>
               }
