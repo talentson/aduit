@@ -1,0 +1,71 @@
+# R1｜路由面契约判据（重构批 1 的交付物）
+
+生成：2026-10-30，HEAD `ce80fb1`（我提交 D1C 报告之后的头）。工具：`scripts/prove_route_contract.py`，
+基线：`scripts/route_contract_baseline.json`（63,509 字节，342 条路由）。
+
+## 现量（全部用 tracked-only 人口，理由见台账行 `t8-md5-pin-occurrences` 的历史）
+
+| 量 | 值 | 怎么量的 |
+|---|---|---|
+| APIRoute 总数（方法×路径） | **342** | 裸 `FastAPI()` + `include_router(v1_router, prefix="/api/v1")` → `app.openapi()['paths']` |
+| 去重路径 | 301 | 同上 |
+| 方法分布 | GET 162 / POST 154 / PUT 9 / DELETE 17 | 同上 |
+| 声明了 `response_model` 的 | **61** | 两个独立口径相符：`APIRoute.response_model is not None` = 61；`responses.200.content…schema` 非空 = 61 |
+| **没有体契约**的路由 | **281** | 342 − 61 |
+| `app/api` 下含裸 SQL 的文件 | **19**（共 44 个 tracked 文件） | `git grep -l -E "session\\.execute\\(|text\\(" -- app/api \| wc -l` |
+| 声明额外 `responses` 的 | **0** | 逐条读 `APIRoute.responses` |
+
+`CLAUDE.md:187` 写的是「所有查询使用 SQLAlchemy ORM (禁止裸 SQL)」，而 19 个文件里有 —— **规则在、违反在规模上、
+没有任何东西能红**。这就是这一批要补的裁判。
+
+## 工具**看不见**什么（写在这里，不允许用工具名冒充能力）
+
+281/342 的端点不声明 `response_model`，本仓统一信封是**运行时**拼的，所以**响应体结构不在 OpenAPI 里**。
+⇒ 契约快照管得到"路由面"（路径 / 方法 / 状态码 / 参数面 / 已声明模型的键），
+**管不到**那 281 条的体形状；那部分由既有逐键比对用例守着
+（先例：`tests/test_report_approval_gate.py` 的 `::test_finalize_endpoint_blocks_until_reviewed`
+里有 `assert body["data"] == _gate_details(1, 0)` —— 整个 `data` 字典相等，多一个键少一个键都会红；
+早先我在这儿写 `:387/:413` 是**旧报告里的行号**，本文件实测那两条用例在 401/424。
+行号会漂，用例名和内容不会 —— 本仓台账纪律第 8 条说的就是这个）。
+台账行 `refactor-routes-without-body-contract` 把 281 钉成**上限**：批 2 之后只许降。
+
+## 三个"能红"证明（不是"跑绿了"，是改一下就动）
+
+1. **路径改名**（`app/api/state.py` 的 `GET /current` → `GET /current-renamed-for-mutation`）
+   ⇒ `rc=1`，打印 `新增: GET /api/v1/state/current-renamed-for-mutation` / `删除: GET /api/v1/state/current`；
+   还原后 `rc=0`，文件 md5 逐字节回到 `9ad1be91…`。
+2. **被引用模型的键改动**（给 `LedgerPenetrationResponse` 加一个可选字段）
+   ⇒ `rc=1`，且只改那一条：`POST /api/v1/ledger-penetration/analyze :: resp: 'e241645c6904' → '929a2feae188'`。
+   这一条是**修完 bug 之后**才成立的证明（见下面第 2 个错）。
+3. **台账三行的敏感性**：删一条基线 ⇒ 342→341；把一条 `declared_model` 翻真 ⇒ 281→280；
+   往一个**不含匹配**的 api 文件加一行 `session.execute(` ⇒ 19→20（第一次我加在 `state.py`，
+   它本来就在 19 里，所以数字不动 —— 那是我的探针错，不是行不灵敏）。三处都还原后回到原值，
+   探针文件 md5 相同、`git status` 干净。
+
+## 工具自己的两个错（都是"判据虚报"型，比没有判据更坏）
+
+1. **空 schema 也产出 token**：`_tokenize_schema({})` 原本返回 `["leaf:unknown"]`，
+   于是 342 条全被标成"有体契约"，工具自报的覆盖面从真实的 61 虚报成 342（**5.6 倍**）。
+   修成空 schema ⇒ 零 token。
+2. **`$ref` 解析路径错**：`_SCHEMAS` 存的已经是 `components.schemas` 子树，我又从 `parts[1:]` 走
+   （= `schemas/<Name>`），于是**每个顶层 `$ref` 都解析成 `{}`** ——
+   表现就是"计数 60 而不是 61"这个我解释不了的差 1。追下去发现
+   `POST /api/v1/ledger-penetration/analyze` 明明声明了 `LedgerPenetrationResponse`，
+   它的键在契约里**全不可见**：谁改这个模型的键，契约不会红。
+   修成从整份文档根走指针，然后上面第 2 条证明确认它真的能抓。
+
+顺带记两条我自己的读数错（同一天第三次、第四次）：
+
+- `subprocess(text=True)` 读 git 输出时，git 的中文报错是 GBK，UTF-8 解码把 reader 线程直接打死
+  ⇒ 我的行命令在 python 里读到 **0**，而在 bash 里读到 **19**。差值不是世界的，是我的解码。
+- `cmd | tail; echo $?` 第四次把 `tail` 的 0 当成被检程序的 rc。
+  这次我改成"先重定向到文件、再取 `$?`"，并且把这条写进脚本注释。
+
+## 提交前必须做的那一步（差点省掉）
+
+基线是在**带着别人未提交改动**的工作树里生成的（`app/api/{analysis,audit,document,sync_tasks,workpapers}.py`
+还是 ` M`）。如果那批改动里加了新路由，我的基线就会把**HEAD 并不拥有的**面钉成契约。
+所以用 `git archive HEAD` 抽了一份纯 HEAD 树、把工具拷进去再跑一遍：
+**342 vs 342，差集两侧都为空，交集 0 条字段差异** ⇒ 基线对 HEAD 可复现，这才敢钉。
+（第一次我试 `git worktree add`，命令失败被 `>/dev/null` 吞掉，留下一个空目录 ——
+  工具跑的是 `scripts/prove_route_contract.py`，而 HEAD 里还没有这个文件，因为我还没提交它。）

@@ -1,0 +1,3790 @@
+{
+ "entries": {
+  "DELETE /api/v1/backup/{backup_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "backup_id@path!"
+   ],
+   "resp": ""
+  },
+  "DELETE /api/v1/bid-review/collusion/records/{record_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "record_id@path!"
+   ],
+   "resp": ""
+  },
+  "DELETE /api/v1/bid-review/compliance/records/{record_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "record_id@path!"
+   ],
+   "resp": ""
+  },
+  "DELETE /api/v1/bid-review/full-review/records/{record_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "record_id@path!"
+   ],
+   "resp": ""
+  },
+  "DELETE /api/v1/bid-review/records/{record_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "record_id@path!"
+   ],
+   "resp": ""
+  },
+  "DELETE /api/v1/bid-review/reports/{report_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "report_id@path!"
+   ],
+   "resp": ""
+  },
+  "DELETE /api/v1/data-collection/sql/history": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "DELETE /api/v1/data-collection/tables/{table_name}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "table_name@path!"
+   ],
+   "resp": ""
+  },
+  "DELETE /api/v1/dbconn/{name}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "name@path!"
+   ],
+   "resp": ""
+  },
+  "DELETE /api/v1/documents/{document_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "document_id@path!"
+   ],
+   "resp": ""
+  },
+  "DELETE /api/v1/knowledge/items/{item_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "item_id@path!"
+   ],
+   "resp": ""
+  },
+  "DELETE /api/v1/projects/evidences/{evidence_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "evidence_id@path!"
+   ],
+   "resp": ""
+  },
+  "DELETE /api/v1/projects/{project_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "DELETE /api/v1/reports/{report_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "report_id@path!"
+   ],
+   "resp": ""
+  },
+  "DELETE /api/v1/sync/tasks/{task_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "task_id@path!"
+   ],
+   "resp": ""
+  },
+  "DELETE /api/v1/system/settings/{key}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "key@path!"
+   ],
+   "resp": ""
+  },
+  "DELETE /api/v1/workpapers/{work_paper_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "work_paper_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/admin/api-keys": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/admin/notifications": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "only_unread@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/admin/platform-stats": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/admin/tenants": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/admin/webhooks": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/admin/webhooks/{webhook_id}/logs": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "webhook_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/aggregate/dashboard": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/aggregate/health-summary": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/analysis/skills": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/analysis/skills/metrics": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/audit-events": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "action@query",
+    "limit@query",
+    "offset@query",
+    "user_id@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/auth/me": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/backup/list": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/backup/status": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/bank-flow/analyze/anomalies": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "analysis_id@query",
+    "method@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/bank-flow/analyze/patterns": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "analysis_id@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/bank-flow/analyze/suspicious": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "analysis_id@query",
+    "anomaly_type@query",
+    "page@query",
+    "page_size@query",
+    "severity@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/bank-flow/imports": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "page@query",
+    "page_size@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/bank-flow/stats": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "analysis_id@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/bank-flow/visualization": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "analysis_id@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/bid-review/collusion/evidence-chain": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "detection_id@query!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/bid-review/collusion/records": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "page@query",
+    "page_size@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/bid-review/collusion/results": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "page@query",
+    "page_size@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/bid-review/collusion/similarity-matrix": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "detection_id@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/bid-review/collusion/supported-formats": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/bid-review/compliance/records": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "page@query",
+    "page_size@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/bid-review/compliance/records/{record_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "record_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/bid-review/compliance/results": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "page@query",
+    "page_size@query",
+    "project_id@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/bid-review/documents/batch/{batch_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "batch_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/bid-review/documents/batch/{batch_id}/image-matches": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "batch_id@path!",
+    "severity@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/bid-review/documents/image/{image_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "image_id@path!",
+    "token@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/bid-review/documents/{doc_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "doc_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/bid-review/full-review/records": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "page@query",
+    "page_size@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/bid-review/full-review/records/{record_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "record_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/bid-review/records": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "page@query",
+    "page_size@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/bid-review/records/{record_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "record_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/bid-review/reports": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "page@query",
+    "page_size@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/bid-review/reports/{report_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "report_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/bid-review/reports/{report_id}/download": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "report_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/cases/": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "domain@query",
+    "limit@query",
+    "q@query",
+    "severity@query",
+    "tag@query",
+    "year@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/cases/similar/{case_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "case_id@path!",
+    "limit@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/cases/stats": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/cases/{case_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "case_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/crossref/graph": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "depth@query",
+    "entity_id@query!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/crossref/stats": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/crossref/{entity_type}/{entity_id}/related": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "entity_id@path!",
+    "entity_type@path!",
+    "limit@query",
+    "rel_type@query",
+    "target_type@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/dashboard/audit-log/recent": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "action@query",
+    "actor@query",
+    "limit@query",
+    "since@query",
+    "success@query",
+    "target@query",
+    "until@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/dashboard/audit-log/stats": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/dashboard/summary": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/dashboard/trends": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "bucket_count@query",
+    "granularity@query",
+    "metric@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/dashboard/v2/health-deep": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/dashboard/v2/modules": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/dashboard/v2/overview": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/data-collection/capabilities": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/data-collection/export/{table_name}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "format@query",
+    "limit@query",
+    "table_name@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/data-collection/industry/detect": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/data-collection/industry/templates": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/data-collection/join-suggestions": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/data-collection/profile": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/data-collection/projects/{project_id}/items": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "page@query",
+    "page_size@query",
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/data-collection/sql/history": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "limit@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/data-collection/statistics": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/data-collection/tables": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/data-collection/tables/{table_name}/preview": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "limit@query",
+    "table_name@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/data-collection/tables/{table_name}/profile": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "table_name@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/data-collection/tables/{table_name}/profile-fast": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "table_name@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/data-collection/tables/{table_name}/suggestions": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "table_name@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/dbconn/": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "9dc1cab90797"
+  },
+  "GET /api/v1/documents/": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "page@query",
+    "page_size@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/documents/ocr/stats": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/documents/ocr/status": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/documents/project/{project_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "include_text@query",
+    "page@query",
+    "page_size@query",
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/documents/{document_id}/download": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "document_id@path!",
+    "inline@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/documents/{document_id}/preview": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "document_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/findings": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "include_runs@query",
+    "kind@query",
+    "limit@query",
+    "module@query",
+    "project_id@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/graph/entities": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "limit@query",
+    "type@query"
+   ],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/graph/entities/{entity_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "entity_id@path!"
+   ],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/graph/entities/{entity_id}/related": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "entity_id@path!",
+    "top_k@query"
+   ],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/graph/entities/{entity_id}/relations": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "direction@query",
+    "entity_id@path!",
+    "type@query"
+   ],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/graph/entities/{entity_id}/suggest-relations": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "entity_id@path!",
+    "top_k@query"
+   ],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/graph/export/{fmt}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "fmt@path!"
+   ],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/graph/graph-data": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "limit@query",
+    "relation_type@query",
+    "type@query"
+   ],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/graph/path": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "dst@query!",
+    "max_depth@query",
+    "src@query!"
+   ],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/graph/relation-types": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/graph/relations": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "limit@query"
+   ],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/graph/search-entities": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "limit@query",
+    "q@query!"
+   ],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/graph/stats": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/health/": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/health/config": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/health/detailed": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/health/live": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/health/ping": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/health/ready": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/knowledge/case/{case_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "case_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/knowledge/cases": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "category@query",
+    "highlight@query",
+    "keyword@query",
+    "top_k@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/knowledge/categories": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/knowledge/export": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "category@query",
+    "format@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/knowledge/init-status": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/knowledge/issue/{issue_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "issue_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/knowledge/issues": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "category@query",
+    "highlight@query",
+    "keyword@query",
+    "top_k@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/knowledge/items": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "category@query",
+    "page@query",
+    "page_size@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/knowledge/items/{item_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "item_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/knowledge/list-cursor": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "category@query",
+    "cursor@query",
+    "limit@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/knowledge/regulation/{issue_category}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "issue_category@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/knowledge/regulations": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "category@query",
+    "highlight@query",
+    "keyword@query",
+    "top_k@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/knowledge/search": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "category@query",
+    "query@query",
+    "top_k@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/knowledge/stats": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/masking/rules": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/projects/": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "page@query",
+    "page_size@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/projects/stats": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/projects/{project_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/projects/{project_id}/evidences": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "page@query",
+    "page_size@query",
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/projects/{project_id}/structure": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/projects/{project_id}/sync-logs": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "page@query",
+    "page_size@query",
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/projects/{project_id}/sync-status": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/realtime/sse": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "token@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/realtime/sse/{channel}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "channel@path!",
+    "token@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/realtime/stats": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/release/ab": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/release/ab/all-stats": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/release/ab/{name}/assign": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "name@path!",
+    "user_id@query!"
+   ],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/release/ab/{name}/significance": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "name@path!",
+    "variant1@query!",
+    "variant2@query!"
+   ],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/release/ab/{name}/stats": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "name@path!"
+   ],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/release/canary": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/release/canary/stats": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/release/canary/{name}/check": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "name@path!",
+    "user_id@query"
+   ],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/release/check-update": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "current_version@query!"
+   ],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/release/flags": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/release/flags/{name}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "name@path!"
+   ],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/release/flags/{name}/evaluate": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "name@path!",
+    "user_id@query"
+   ],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/reports/": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "page@query",
+    "page_size@query",
+    "project_id@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/reports/templates": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/reports/{report_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "report_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/reports/{report_id}/download": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "report_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/rules/": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "domain@query",
+    "severity@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/rules/stats": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/rules/{code}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "code@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/sampling/methods": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/settings/notifications": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/settings/system": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/skills/": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "category@query",
+    "priority@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/skills/expert-perspectives": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/skills/metrics": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/skills/pipelines": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/skills/scenes": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/state/current": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/state/metrics": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/survey/nps": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "max_score@query",
+    "min_score@query",
+    "page@query",
+    "page_size@query"
+   ],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/survey/nps/stats": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "GET /api/v1/sync/export-tasks": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "page@query",
+    "page_size@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/sync/import-tasks": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "page@query",
+    "page_size@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/sync/stats": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/sync/tasks": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "page@query",
+    "page_size@query",
+    "type@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/sync/tasks/{task_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "task_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/sync/template": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/system/config": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/system/metrics": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "GET /api/v1/system/settings": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "page@query",
+    "page_size@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/system/settings/{key}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "key@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/workpapers/": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "page@query",
+    "page_size@query",
+    "project_id@query!",
+    "status@query"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/workpapers/{work_paper_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "work_paper_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/workpapers/{work_paper_id}/evidences": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "work_paper_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/admin/api-keys": {
+   "body": "0d87979bbafa",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/admin/api-keys/revoke": {
+   "body": "20728b8339fd",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/admin/notifications/mark-read": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/admin/tenants": {
+   "body": "5210ead43f0d",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/admin/webhooks": {
+   "body": "9b576f2a655f",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/aggregate/warm-cache": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "keys@query"
+   ],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/analysis/analyze": {
+   "body": "3ae559176fa3",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/analysis/batch": {
+   "body": "e844d447b45d",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/analysis/chat": {
+   "body": "24eb1a9b6264",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/analysis/chat/messages": {
+   "body": "4e217259947a",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/analysis/chat/messages/stream": {
+   "body": "4e217259947a",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/analysis/chat/stream": {
+   "body": "24eb1a9b6264",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/analysis/forensics": {
+   "body": "2815d60a5bd7",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/analysis/skills/analyze": {
+   "body": "80b58f7ab439",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/analysis/skills/chat": {
+   "body": "a55b0e761e65",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/analysis/skills/execute": {
+   "body": "d4c3a259b9ca",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/analysis/stream": {
+   "body": "3ae559176fa3",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/analysis/workbench": {
+   "body": "5ce4c66f895d",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/analysis/workpaper-draft": {
+   "body": "fe20d58e8753",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/audit-events/verify": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/auth/change-password": {
+   "body": "6f02ac26c139",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/auth/login": {
+   "body": "b17c3bd115f0",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/auth/logout": {
+   "body": "0de0acf956e6",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/auth/mfa/disable": {
+   "body": "91807b1bfd67",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/auth/mfa/enable": {
+   "body": "5c505a89a83b",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/auth/mfa/setup": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/auth/mfa/verify": {
+   "body": "4b5211cfb6d1",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/auth/refresh": {
+   "body": "b0f770595736",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/auth/register": {
+   "body": "c6d2beab2b68",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/backup/create": {
+   "body": "35850a010da6",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/backup/restore": {
+   "body": "c55d734aa4e5",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/bank-flow/analyze": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/bank-flow/import": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/bid-review/collusion/analyze": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/bid-review/collusion/analyze-stream": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/bid-review/collusion/detect": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/bid-review/collusion/records": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/bid-review/collusion/screen-cross-project": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/bid-review/compliance/analyze": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/bid-review/compliance/analyze-stream": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/bid-review/compliance/check": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/bid-review/compliance/records": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/bid-review/documents/upload": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/bid-review/full-review/analyze": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/bid-review/full-review/records": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/bid-review/full-review/run": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/bid-review/records": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/bid-review/reports": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/cases/{case_id}/remediation": {
+   "body": "d86c962c74eb",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "case_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/crossref/index": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/dashboard/audit-log/record": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/data-collection/batch-upload": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/data-collection/collect": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/data-collection/database/connect": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/data-collection/sql/ask": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/data-collection/sql/execute": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/data-collection/sql/nl2sql": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/data-collection/tables/cleanup": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/data-collection/tables/{table_name}/duplicates": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "table_name@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/data-collection/tasks": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/data-collection/tasks/{task_id}/progress": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "task_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/data-collection/upload": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/dbconn/add": {
+   "body": "e27af6f1c0a5",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/dbconn/test": {
+   "body": "dea165827e0f",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/documents/extract": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/documents/generate": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/documents/ocr/recognize": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/documents/parse": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/documents/process": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "auto_ocr@query",
+    "max_pages@query"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/documents/upload": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/documents/upload-batch": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/documents/{document_id}/analyze": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "document_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/findings/{finding_id}/review": {
+   "body": "acec9dcd84a3",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "finding_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/graph/build/from-document": {
+   "body": "171bcf0ed883",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/graph/build/from-knowledge-base": {
+   "body": "48237d0a1b95",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/graph/entities": {
+   "body": "f391abc86af0",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/graph/export-to-file": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "formats@query",
+    "out_dir@query"
+   ],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/graph/incremental-build": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "category@query"
+   ],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/graph/qa": {
+   "body": "2e744cfe21e2",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/graph/relations": {
+   "body": "6e0bd420fbaf",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/graph/reset": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/knowledge/bulk/create": {
+   "body": "047980624734",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/knowledge/bulk/delete": {
+   "body": "a384b5662388",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/knowledge/items": {
+   "body": "5d012fa57d70",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/knowledge/items/bulk": {
+   "body": "de9bcf4f065e",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/knowledge/items/bulk-delete": {
+   "body": "a384b5662388",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/knowledge/match": {
+   "body": "dc596cfa019d",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/knowledge/qa": {
+   "body": "c9ca66183650",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/knowledge/reindex": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/knowledge/upload": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/knowledge/web-search": {
+   "body": "14c057ef29b6",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/ledger-penetration/analyze": {
+   "body": "b750081ba328",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "e241645c6904"
+  },
+  "POST /api/v1/masking/detect": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/masking/mask": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/masking/test": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/projects/": {
+   "body": "2cbd5b2286ab",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/projects/classify": {
+   "body": "ea83a5b8ec03",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/projects/evidence/ai-generate": {
+   "body": "934d75bfaf60",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/projects/evidence/{evidence_id}/confirm": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "evidence_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/projects/evidence/{evidence_id}/reject": {
+   "body": "e27a1dbcad29",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "evidence_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/projects/evidence/{evidence_id}/review": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "evidence_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/projects/evidences/{evidence_id}/ai-assist": {
+   "body": "895129ba385d",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "evidence_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/projects/evidences/{evidence_id}/legal-provisions": {
+   "body": "a0727858076f",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "evidence_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/projects/plan/generate": {
+   "body": "e14839b8c725",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/projects/{project_id}/evidences": {
+   "body": "0fc2a7d417d9",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/projects/{project_id}/organize": {
+   "body": "22625a0efd95",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/projects/{project_id}/scaffold": {
+   "body": "7a034ad386f6",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/projects/{project_id}/sync": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/realtime/broadcast": {
+   "body": "bafa350a7eb8",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/realtime/publish": {
+   "body": "68f79e33f5d6",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/realtime/tasks/complete": {
+   "body": "780cae91f041",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/realtime/tasks/progress": {
+   "body": "518e0df7418f",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/release/ab": {
+   "body": "836b5ee45ee0",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/release/ab/{name}/complete": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "name@path!"
+   ],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/release/ab/{name}/conversion": {
+   "body": "322094643b68",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "name@path!"
+   ],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/release/ab/{name}/pause": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "name@path!"
+   ],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/release/ab/{name}/start": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "name@path!"
+   ],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/release/canary": {
+   "body": "1455c8cb2b5f",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/release/canary/{name}/rollback": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "name@path!",
+    "reason@query"
+   ],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/release/canary/{name}/start": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "name@path!"
+   ],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/release/flags": {
+   "body": "04ee02534568",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/release/flags/evaluate-all": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "user_id@query"
+   ],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/release/flags/{name}/disable": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "hard@query",
+    "name@path!"
+   ],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/release/flags/{name}/enable": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "name@path!"
+   ],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/release/flags/{name}/rollout": {
+   "body": "7f498004ca8b",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "name@path!"
+   ],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/release/flags/{name}/set-users": {
+   "body": "76e42b11af85",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "name@path!"
+   ],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/release/flags/{name}/users/add": {
+   "body": "76e42b11af85",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "name@path!"
+   ],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/release/flags/{name}/users/remove": {
+   "body": "76e42b11af85",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [
+    "name@path!"
+   ],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/reports/": {
+   "body": "bd1d4a791d94",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/reports/from-project/{project_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "format@query",
+    "idempotency_key@query",
+    "project_id@path!",
+    "template_id@query"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/reports/templates": {
+   "body": "e48bac799fff",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/reports/templates/{template_id}/preview": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "template_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/reports/{report_id}/archive": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "report_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/reports/{report_id}/finalize": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "report_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/rules/match": {
+   "body": "1db9420366c1",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/sampling/monetary": {
+   "body": "f4a8a419bb7b",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/sampling/random": {
+   "body": "9990155062a7",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/sampling/stratified": {
+   "body": "d762c35afb1c",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/sampling/systematic": {
+   "body": "58437bfa2150",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/skills/agent/execute": {
+   "body": "294f53572b4b",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/skills/trigger": {
+   "body": "9d79a68453f1",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/state/sync": {
+   "body": "",
+   "codes": [
+    "200"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/survey/nps": {
+   "body": "2b3b5702779b",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": true,
+   "params": [],
+   "resp": "95fa91939291"
+  },
+  "POST /api/v1/sync/tasks": {
+   "body": "1a1edf91e93f",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/sync/tasks/{task_id}/cancel": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "task_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/sync/tasks/{task_id}/retry": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "task_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/workpapers/": {
+   "body": "29a2843f40bb",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/workpapers/generate-from-forensics": {
+   "body": "a4f45f223e8c",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "POST /api/v1/workpapers/{work_paper_id}/approve": {
+   "body": "02f987fdfeda",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "work_paper_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/workpapers/{work_paper_id}/archive": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "work_paper_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/workpapers/{work_paper_id}/evidences": {
+   "body": "a6ddf135be9f",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "work_paper_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/workpapers/{work_paper_id}/re-render": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "work_paper_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/workpapers/{work_paper_id}/reject": {
+   "body": "02f987fdfeda",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "work_paper_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/workpapers/{work_paper_id}/submit": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "work_paper_id@path!"
+   ],
+   "resp": ""
+  },
+  "PUT /api/v1/auth/profile": {
+   "body": "1f3aecd2c23c",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "PUT /api/v1/knowledge/items/{item_id}": {
+   "body": "eb3a84aaecd9",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "item_id@path!"
+   ],
+   "resp": ""
+  },
+  "PUT /api/v1/projects/evidences/{evidence_id}": {
+   "body": "dedeb6897744",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "evidence_id@path!"
+   ],
+   "resp": ""
+  },
+  "PUT /api/v1/projects/{project_id}": {
+   "body": "3e591082ec05",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "PUT /api/v1/settings/notifications": {
+   "body": "b69cd5eecaef",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "PUT /api/v1/settings/system": {
+   "body": "8a748cb0500c",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [],
+   "resp": ""
+  },
+  "PUT /api/v1/sync/tasks/{task_id}": {
+   "body": "95fa91939291",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "task_id@path!"
+   ],
+   "resp": ""
+  },
+  "PUT /api/v1/system/settings/{key}": {
+   "body": "5977c7e5327f",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "key@path!"
+   ],
+   "resp": ""
+  },
+  "PUT /api/v1/workpapers/{work_paper_id}": {
+   "body": "8f0557865734",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "work_paper_id@path!"
+   ],
+   "resp": ""
+  }
+ },
+ "routes": 342
+}
