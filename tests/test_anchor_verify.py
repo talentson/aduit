@@ -17,7 +17,14 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from app.services.anchor_checkpoint import Checkpoint, parse_checkpoint
 from app.services.anchor_merkle import tree_root_from_events
-from app.services.anchor_verify import verify
+from app.services.anchor_verify import (
+    STATUS_BLOCKED,
+    STATUS_FAIL,
+    STATUS_OK,
+    Verdict,
+    tail_verdict,
+    verify,
+)
 
 FIELDS = (
     "seq",
@@ -193,3 +200,68 @@ def test_one_unparseable_checkpoint_is_not_skipped(key, rows):
     v = _verify(docs, key, db_rows=rows)
     assert not v.ok and not v.blocked
     assert any("解析失败" in p for p in v.problems), v.problems
+
+
+# ── 复审 R2 那一刀：`ok` 不等于「相符」，链尾必须自己在结论里说话 ────────────
+# 背景：`check_against_db` 只对**前沿前缀**重算 root，链尾从来没被核过。
+# 以前 CLI 只看 `verdict.ok` 就打「相符」并 rc=0 —— 于是"删掉最新一个检查点 + 改写链尾"
+# 这种**不需要私钥**的手法能拿到一行绿。下面六条就是那条路的拦路石。
+
+
+def test_fully_anchored_is_only_true_when_the_frontier_covers_every_row(key, rows):
+    covered = _verify({"checkpoint-000000000003.txt": sign_doc(rows, key)}, key, db_rows=rows)
+    assert covered.ok and covered.fully_anchored, covered.problems
+
+    more = rows + [row(4), row(5)]
+    with_tail = _verify({"checkpoint-000000000003.txt": sign_doc(rows, key)}, key, db_rows=more)
+    assert with_tail.ok, with_tail.problems
+    assert not with_tail.fully_anchored, "链尾两条没进任何 root，不能算『全都锚住了』"
+
+
+def test_tail_verdict_keeps_green_but_names_the_unanchored_tail(key, rows):
+    more = rows + [row(4), row(5)]
+    v = _verify({"checkpoint-000000000003.txt": sign_doc(rows, key)}, key, db_rows=more)
+    status, line = tail_verdict(v)
+    assert status == STATUS_OK, (status, line, v.problems)
+    assert "未锚定" in line and "2" in line, line
+
+
+def test_tail_verdict_never_prints_the_bare_match_claim_when_a_tail_exists(key, rows):
+    """这一条防的是"回归成一句漂亮话"：结论行不许再以裸的『相符』开头。"""
+    more = rows + [row(4)]
+    v = _verify({"checkpoint-000000000003.txt": sign_doc(rows, key)}, key, db_rows=more)
+    _, line = tail_verdict(v)
+    assert not line.startswith("相符"), line
+    assert line.startswith("前缀相符"), line
+
+
+def test_tail_verdict_says_all_covered_when_the_frontier_reaches_the_tip(key, rows):
+    doc = sign_doc(rows, key)
+    v = _verify({"checkpoint-000000000003.txt": doc}, key, db_rows=rows)
+    status, line = tail_verdict(v)
+    assert status == STATUS_OK and "已全部锚定" in line, (status, line)
+
+
+@pytest.mark.parametrize(
+    ("tail", "limit", "expected_status"),
+    [(2, 1, STATUS_FAIL), (2, 2, STATUS_OK), (2, None, STATUS_OK), (0, 0, STATUS_OK)],
+)
+def test_max_unanchored_tail_is_an_operator_policy_not_a_default(
+    key, rows, tail: int, limit: int | None, expected_status: str
+) -> None:
+    """默认不设限（不改变现有部署的退出码），但运维可以把"锚点必须追到链尖"变成硬要求。"""
+    more = rows + [row(i) for i in range(4, 4 + tail)]
+    v = _verify({"checkpoint-000000000003.txt": sign_doc(rows, key)}, key, db_rows=more)
+    assert v.unanchored_tail == tail, v.unanchored_tail
+    status, line = tail_verdict(v, max_unanchored_tail=limit)
+    assert status == expected_status, (status, line)
+    if expected_status == STATUS_FAIL:
+        assert "超过策略上限" in line, line
+
+
+def test_blocked_verdict_is_never_readable_as_ok():
+    v = Verdict(ok=False, blocked=True)
+    status, line = tail_verdict(v)
+    assert status == STATUS_BLOCKED, status
+    assert "不是绿" in line, line
+    assert not v.fully_anchored, "没前沿的时候连『覆盖』都无从谈起"

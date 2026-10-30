@@ -23,7 +23,11 @@ from app.services.anchor_checkpoint import (  # noqa: E402
     load_anchor_public_key,
 )
 from app.services.anchor_verify import (  # noqa: E402
+    STATUS_BLOCKED,
+    STATUS_FAIL,
+    STATUS_OK,
     AnchorVerifyBlockedError,
+    tail_verdict,
     verify,
 )
 
@@ -68,6 +72,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pubkey-file", required=True, help="Ed25519 公钥文件（独立复核方持有）")
     parser.add_argument("--anchor-dir", default="", help=f"锚点目录（默认取 {ANCHOR_DIR_ENV}）")
     parser.add_argument("--json", action="store_true", help="机器可读输出")
+    parser.add_argument(
+        "--max-unanchored-tail",
+        type=int,
+        default=None,
+        help="策略闸：链尾未锚定的行数超过它就判红（默认 None = 不设限，只看前缀相符）",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -94,12 +104,17 @@ def main(argv: list[str] | None = None) -> int:
         db_alembic_revision=revision,
         leaf_rows_by_seq=rows,
     )
+    status, conclusion = tail_verdict(verdict, max_unanchored_tail=args.max_unanchored_tail)
     payload = {
         "ok": verdict.ok,
+        "status": status,
         "blocked": verdict.blocked,
+        "fully_anchored": verdict.fully_anchored,
         "frontier_size": verdict.frontier_size,
         "db_event_count": verdict.db_event_count,
         "unanchored_tail": verdict.unanchored_tail,
+        "max_unanchored_tail": args.max_unanchored_tail,
+        "conclusion": conclusion,
         "files": sorted(documents),
         "problems": verdict.problems,
     }
@@ -114,16 +129,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"前沿 size     : {verdict.frontier_size}  库内条数: {verdict.db_event_count}  未锚尾: {verdict.unanchored_tail}")
         for line in verdict.problems:
             print(f"问题          : {line}")
-        if verdict.blocked:
-            print("结论          : BLOCKED —— 没有锚可核（不是绿）")
-            return EXIT_BLOCKED
-        if verdict.ok:
-            print("结论          : 相符 —— 已锚定的 root/size/counter/revision 与当前库逐条对得上")
-            return EXIT_OK
-        print("结论          : 红 —— 库与已锚签名不符（见上面的问题行）")
-        return EXIT_FAIL
+        print(f"结论          : {conclusion}")
 
-    return EXIT_OK if verdict.ok else (EXIT_BLOCKED if verdict.blocked else EXIT_FAIL)
+    if status == STATUS_BLOCKED:
+        return EXIT_BLOCKED
+    if status == STATUS_FAIL:
+        return EXIT_FAIL
+    return EXIT_OK
 
 
 if __name__ == "__main__":

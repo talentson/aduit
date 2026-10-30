@@ -102,6 +102,50 @@ class Verdict:
         self.problems.append(problem)
         self.ok = False
 
+    @property
+    def fully_anchored(self) -> bool:
+        """前沿是否已经把库里的每一行都盖住（只看覆盖，不看判定红不红）。
+
+        这条是复审 R2 逼出来的：`check_against_db` 只对**前沿那一段前缀**重算 root，
+        链尾从来没被核过。以前 CLI 只看 `verdict.ok`，于是"删掉最新一个检查点 + 改写链尾"
+        这种**不需要私钥**的手法能拿到一行「相符」和 rc=0。
+        """
+        return self.frontier_size is not None and self.unanchored_tail == 0
+
+
+STATUS_BLOCKED = "blocked"
+STATUS_FAIL = "fail"
+STATUS_OK = "ok"
+
+
+def tail_verdict(verdict: Verdict, *, max_unanchored_tail: int | None = None) -> tuple[str, str]:
+    """把判定映射成 `(状态, 结论行)`。纯函数 —— CLI 只管 IO，判决逻辑不许散在脚本里。
+
+    状态是 `"ok" | "fail" | "blocked"`，退出码由调用方决定（脚本那边有 `EXIT_*` 常量）。
+    关键约束：**`ok` 不再等于「相符」**。链尾未锚定时结论行必须自己说清楚看不见什么，
+    因为那段时间里的行既没进任何 root，也没被任何签名文件覆盖。
+    `max_unanchored_tail` 是给运维的策略闸：越过它就判 `fail`（默认 None = 不设限，
+    不改变现有部署的退出码）。
+    """
+    if verdict.blocked:
+        return STATUS_BLOCKED, "BLOCKED —— 没有锚可核（不是绿）"
+    if not verdict.ok:
+        return STATUS_FAIL, "红 —— 库与已锚签名不符（见上面的问题行）"
+    tail = verdict.unanchored_tail
+    if tail > 0:
+        if max_unanchored_tail is not None and tail > max_unanchored_tail:
+            return (
+                STATUS_FAIL,
+                f"红 —— 链尾 {tail} 条未锚定，超过策略上限 {max_unanchored_tail} 条"
+                "（这段时间的改写没有任何签名文件能证明它没发生）",
+            )
+        return (
+            STATUS_OK,
+            f"前缀相符 —— 已锚定的 root/size/counter/revision 与当前库逐条对得上；"
+            f"但链尾 {tail} 条尚未锚定，那一段时间的篡改本工具看不见",
+        )
+    return STATUS_OK, "相符 —— 已锚定的 root/size/counter/revision 与当前库逐条对得上，链尾已全部锚定"
+
 
 def check_signatures(records: list[CheckpointRecord], verdict: Verdict) -> None:
     for rec in records:

@@ -27,9 +27,11 @@
     "这一笔漂移是**登记动作欠了三趟**：三批特征化测试各自加数时没同步 `expected_selected`，判据要是中途跑过就会红在'收集数 ≠ 登记值'上（那正是它该有的牙）。改的是名单，因为增量是新用例本身，不是用例集缩了。",
     "expected_selected 1949 = 1932 + `tests/test_system_settings_api.py` 的 17 条（重构批 2 第四刀的前置裁判）。登记在前、跑在后，两口径同量：直接测量 = 在 HEAD 36072bd 的仓外 worktree 里把这份新测试文件拷进 tests/ 后跑 `pytest --collect-only -q -o addopts=\"\"` = `1949 tests collected in 10.13s`；算术 = 1932 + 17。这一次把名单更新和加用例放在**同一笔提交**里，正是为了不再复现上面那笔欠账。",
     "expected_selected 1970 = 1949 + `tests/test_dashboard_faces.py` 的 21 条（任务 #35 的前置裁判，钉住 `/dashboard/trends` 的等差摊派律与 `/summary` 的降级伪装）。两口径同量：直接测量 = HEAD `e9f45f5` 的仓外 worktree（`D:/工作/scratch_audit/wt_collect3`）拷入该文件后 `pytest --collect-only -q -o addopts=\"\"` = `1970 tests collected in 8.49s`，单独收集该文件 = 21 条；算术 = 1949 + 21。旁证：第 11 趟判据在 HEAD 7b94c29（1949 那批落地之后）跑绿，读到的 collected 正是登记值 —— 见 `.superpowers/evidence/d6_fresh_checkout_run11_green.txt`；第 10 趟那 122 条红是 `%TEMP%` 清扫事故，见 `.superpowers/evidence/d6_fresh_checkout_run10_temp_sweep.txt`。",
-    "expected_selected 1972 = 1970 + `tests/test_dashboard_faces.py` 新加的 2 条（#35 修复那一趟：`test_trend_bars_always_sum_to_the_total` 钉『各桶之和 + unplaced == 总量』，`test_a_backdated_row_lands_in_its_own_period_not_the_newest_bar` 用倒着种的 `created_at` 钉真实落桶 —— 后者是因为前者不够：测试库里所有数据都是『刚刚』造的，全落同一根柱时记账式断言既抓不到放错桶也抓不到丢行）。直接测量 = HEAD `d05be7b` 的仓外 worktree（`D:/工作/scratch_audit/wt_collect4`）拷入改后的该文件 = `1972 tests collected in 8.20s`，单独收集该文件 = 23 条；算术 = 1970 + 2。"
+    "expected_selected 1972 = 1970 + `tests/test_dashboard_faces.py` 新加的 2 条（#35 修复那一趟：`test_trend_bars_always_sum_to_the_total` 钉『各桶之和 + unplaced == 总量』，`test_a_backdated_row_lands_in_its_own_period_not_the_newest_bar` 用倒着种的 `created_at` 钉真实落桶 —— 后者是因为前者不够：测试库里所有数据都是『刚刚』造的，全落同一根柱时记账式断言既抓不到放错桶也抓不到丢行）。直接测量 = HEAD `d05be7b` 的仓外 worktree（`D:/工作/scratch_audit/wt_collect4`）拷入改后的该文件 = `1972 tests collected in 8.20s`，单独收集该文件 = 23 条；算术 = 1970 + 2。",
+    "expected_selected 1981 = 1972 + `tests/test_anchor_verify.py` 新加的 9 条（#36：`Verdict.fully_anchored` 与 `tail_verdict` 的六条判据，其中策略闸那条是 4 元 parametrize）。直接测量 = HEAD `dff2fac` 的仓外 worktree 同时拷入改后的测试与 `app/services/anchor_verify.py` = `1981 tests collected in 2.49s`，该文件单独收集 = 21 条（原 12 + 9）；算术 = 1972 + 9。",
+    "测量口径的一条新规矩（本趟踩出来的）：只把**测试文件**拷进 HEAD 的 worktree 是不够的 —— 测试一旦依赖尚未提交的 app 侧符号（这次是 `tail_verdict`/`STATUS_*`），收集会 **ImportError**。这次的错是响的（`1960 tests collected, 1 error`），所以看得见；要量准就得把测试与它依赖的 app 文件**一起**拷进去再数。"
   ],
-  "expected_selected": 1972,
+  "expected_selected": 1981,
   "max_skipped": 9,
   "skip_locations": {
     "tests/test_chain_concurrency.py:357": 1,
