@@ -13,14 +13,13 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Body, Depends, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db_transaction
 from app.api.response import api_success
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
-from app.infrastructure.models import SystemSetting
+from app.services import user_settings_store
 
 logger = get_logger("audit.settings_api")
 
@@ -102,54 +101,38 @@ class UpdateSystemSettingsRequest(BaseModel):
 # ─── 辅助函数 ───
 
 async def _get_user_setting(session: AsyncSession, user_id: str, category: str) -> dict:
-    """从 SystemSetting 表读取用户设置,不存在则返回默认值。"""
-    key = f"user_settings:{user_id}:{category}"
-    result = await session.execute(
-        select(SystemSetting).where(SystemSetting.key == key)
-    )
-    setting = result.scalar_one_or_none()
-    if not setting:
-        # 返回默认值
-        if category == "notifications":
-            return _DEFAULT_NOTIFICATION_SETTINGS.copy()
-        elif category == "system":
-            return _DEFAULT_SYSTEM_SETTINGS.copy()
-        return {}
-    # 解析存储的 JSON
+    """读用户设置：存储交给 `user_settings_store`，这里只管"没有/坏了就回默认值"。"""
+    raw = await user_settings_store.read_value(session, user_settings_store.setting_key(user_id, category))
+    if raw is None:
+        return _default_for(category)
     import json
     try:
-        return json.loads(setting.value)
+        return json.loads(raw)
     except AppError:
         raise
     except Exception:
         # 存储值不是合法 JSON,返回默认值
-        logger.warning("用户设置解析失败,返回默认值: key=%s", key)
-        if category == "notifications":
-            return _DEFAULT_NOTIFICATION_SETTINGS.copy()
-        elif category == "system":
-            return _DEFAULT_SYSTEM_SETTINGS.copy()
-        return {}
+        logger.warning("用户设置解析失败,返回默认值: category=%s", category)
+        return _default_for(category)
+
+
+def _default_for(category: str) -> dict:
+    if category == "notifications":
+        return _DEFAULT_NOTIFICATION_SETTINGS.copy()
+    if category == "system":
+        return _DEFAULT_SYSTEM_SETTINGS.copy()
+    return {}
 
 
 async def _save_user_setting(session: AsyncSession, user_id: str, category: str, value: dict) -> None:
-    """保存用户设置到 SystemSetting 表(upsert 语义)。"""
+    """保存用户设置到 SystemSetting 表(upsert 语义,提交时机在请求事务里)。"""
     import json
-    key = f"user_settings:{user_id}:{category}"
-    result = await session.execute(
-        select(SystemSetting).where(SystemSetting.key == key)
+    await user_settings_store.upsert_value(
+        session,
+        user_settings_store.setting_key(user_id, category),
+        json.dumps(value, ensure_ascii=False),
+        f"用户 {user_id} 的 {category} 设置",
     )
-    setting = result.scalar_one_or_none()
-    json_value = json.dumps(value, ensure_ascii=False)
-    if setting:
-        setting.value = json_value
-    else:
-        new_setting = SystemSetting(
-            key=key,
-            value=json_value,
-            description=f"用户 {user_id} 的 {category} 设置",
-        )
-        session.add(new_setting)
-    await session.flush()
 
 
 def _merge_dict(base: dict, updates: dict) -> dict:
