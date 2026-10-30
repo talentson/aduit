@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-import uuid
-
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_db_transaction, require_admin, require_metrics_access
@@ -15,6 +12,7 @@ from app.core.config import get_settings
 from app.core.exceptions import AppError
 from app.core.utils import safe_uuid
 from app.infrastructure.models import SystemSetting
+from app.services import system_settings_store as store
 
 router = APIRouter(tags=["system_settings"])
 
@@ -62,16 +60,8 @@ async def list_settings(
     session: AsyncSession = Depends(get_db),
     user: dict = Depends(require_admin),
 ):
-    count_q = select(func.count(SystemSetting.id))
-    total = (await session.execute(count_q)).scalar_one()
-
-    result = await session.execute(
-        select(SystemSetting)
-        .order_by(SystemSetting.key.asc())
-        .limit(page_size)
-        .offset((page - 1) * page_size)
-    )
-    items = [_setting_to_response(r) for r in result.scalars().all()]
+    items_rows, total = await store.list_page(session, page=page, page_size=page_size)
+    items = [_setting_to_response(r) for r in items_rows]
     return api_success(data=PaginatedResponse.of(items=items, total=total, page=page, page_size=page_size).model_dump())
 
 
@@ -82,10 +72,7 @@ async def get_setting(
     session: AsyncSession = Depends(get_db),
     user: dict = Depends(require_admin),
 ):
-    result = await session.execute(
-        select(SystemSetting).where(SystemSetting.key == key)
-    )
-    setting = result.scalar_one_or_none()
+    setting = await store.get_by_key(session, key)
     if not setting:
         raise HTTPException(404, f"系统设置 '{key}' 不存在")
     return api_success(data=_setting_to_response(setting))
@@ -99,29 +86,14 @@ async def upsert_setting(
     user: dict = Depends(require_admin),
     session: AsyncSession = Depends(get_db_transaction),
 ):
-    result = await session.execute(
-        select(SystemSetting).where(SystemSetting.key == key)
-    )
-    setting = result.scalar_one_or_none()
-
     updated_by = str(safe_uuid(user.get("id"))) if safe_uuid(user.get("id")) else None
-
-    if setting:
-        setting.value = payload.value
-        setting.description = payload.description
-        if updated_by:
-            setting.updated_by = updated_by
-    else:
-        setting = SystemSetting(
-            id=str(uuid.uuid4()),
-            key=key,
-            value=payload.value,
-            description=payload.description,
-            updated_by=updated_by,
-        )
-        session.add(setting)
-
-    await session.flush()
+    setting = await store.save(
+        session,
+        key=key,
+        value=payload.value,
+        description=payload.description,
+        updated_by=updated_by,
+    )
     return api_success(data=_setting_to_response(setting))
 
 
@@ -132,14 +104,8 @@ async def delete_setting(
     user: dict = Depends(require_admin),
     session: AsyncSession = Depends(get_db_transaction),
 ):
-    result = await session.execute(
-        select(SystemSetting).where(SystemSetting.key == key)
-    )
-    setting = result.scalar_one_or_none()
-    if not setting:
+    if not await store.remove(session, key):
         raise HTTPException(404, f"系统设置 '{key}' 不存在")
-    await session.delete(setting)
-    await session.flush()
     return api_success(data={"deleted": True, "key": key})
 
 
@@ -186,18 +152,14 @@ async def get_public_config(
         }
 
         try:
-            result = await session.execute(
-                select(SystemSetting).where(SystemSetting.key.like("public_config:%"))
-            )
-            for setting in result.scalars().all():
-                key = setting.key.replace("public_config:", "", 1)
+            for name, raw_value in await store.public_overrides(session):
                 try:
                     import json
-                    config[key] = json.loads(setting.value)
+                    config[name] = json.loads(raw_value)
                 except AppError:
                     raise
                 except Exception:
-                    config[key] = setting.value
+                    config[name] = raw_value
         except AppError:
             raise
         except Exception:
