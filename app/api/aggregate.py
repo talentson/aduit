@@ -21,6 +21,7 @@ from app.api.response import api_success
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
 from app.infrastructure.cache import get_cache
+from app.services import aggregate_feed
 
 logger = get_logger("audit.aggregate")
 
@@ -92,28 +93,10 @@ async def get_dashboard(
             }
 
     async def fetch_recent_projects():
-        """获取最近的审计项目。"""
+        """最近的审计项目（查询本身在 `aggregate_feed`，这里只处置失败）。"""
         try:
-            from sqlalchemy import desc, select
-
-            from app.infrastructure.models import Project
             async with db.session() as session:
-                result = await session.execute(
-                    select(Project)
-                    .order_by(desc(Project.created_at))
-                    .limit(5)
-                )
-                projects = result.scalars().all()
-            return [
-                {
-                    "id": str(p.id),
-                    "name": p.name,
-                    "status": p.status,
-                    "description": p.description,
-                    "created_at": p.created_at.isoformat() if p.created_at else None,
-                }
-                for p in projects
-            ]
+                return await aggregate_feed.recent_projects(session)
         except AppError:
             raise
         except Exception as e:
@@ -121,27 +104,10 @@ async def get_dashboard(
             return []
 
     async def fetch_recent_knowledge():
-        """获取最近的知识库条目。"""
+        """最近的知识库条目（同上）。"""
         try:
-            from sqlalchemy import desc, select
-
-            from app.infrastructure.models import KnowledgeItem
             async with db.session() as session:
-                result = await session.execute(
-                    select(KnowledgeItem)
-                    .order_by(desc(KnowledgeItem.created_at))
-                    .limit(5)
-                )
-                items = result.scalars().all()
-            return [
-                {
-                    "id": str(item.id),
-                    "title": item.title,
-                    "category": item.category,
-                    "created_at": item.created_at.isoformat() if item.created_at else None,
-                }
-                for item in items
-            ]
+                return await aggregate_feed.recent_knowledge(session)
         except AppError:
             raise
         except Exception as e:
