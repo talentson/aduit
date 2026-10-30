@@ -19,6 +19,7 @@ IO 留给 `scripts/verify_chain_anchor.py`，这里只吃已经读好的数据
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -145,6 +146,45 @@ def tail_verdict(verdict: Verdict, *, max_unanchored_tail: int | None = None) ->
             f"但链尾 {tail} 条尚未锚定，那一段时间的篡改本工具看不见",
         )
     return STATUS_OK, "相符 —— 已锚定的 root/size/counter/revision 与当前库逐条对得上，链尾已全部锚定"
+
+
+def custody_note(anchor_dir: str, database_url: str) -> str | None:
+    """说清"带外"到底做到了哪一步 —— 复审 R2 的第③条。不改判定、不改退出码，只多说一句。
+
+    代码能强制的只有"锚点不许落在仓库工作树里"（`anchor_checkpoint.ensure_outside_repo_tree`），
+    而威胁模型写的是"任何有文件系统权限的人"（`anchor_merkle.py` 顶部）。
+    这两者之间有一道**在这台机器上补不上**的缝：锚目录与库同主机同凭据域时，
+    能写库的人也能写锚点，还能把最新那个检查点删掉 —— 本工具看不出来。
+    所以这里不装作"已经防住"，而是把观察到的事实报出来，让运维自己确认有没有第二份拷贝。
+
+    返回 None 表示"看不出问题"（不同卷）；纯字符串/路径算术，不碰网络也不碰磁盘。
+    """
+    url = (database_url or "").strip()
+    anchor_abs = os.path.abspath(anchor_dir) if anchor_dir else ""
+    marker = ":///"
+    if url.lower().startswith("sqlite") and marker in url:
+        db_path = url.split(marker, 1)[1].split("?")[0]
+        if not db_path:
+            return (
+                "无法从连接串里认出库的位置 —— 带外托管是否成立无从判断，"
+                "请人工确认检查点有第二份异地拷贝"
+            )
+        db_abs = os.path.abspath(db_path)
+        db_drive = os.path.normcase(os.path.splitdrive(db_abs)[0])
+        anchor_drive = os.path.normcase(os.path.splitdrive(anchor_abs)[0]) if anchor_abs else ""
+        if db_drive and db_drive == anchor_drive:
+            return (
+                f"锚点目录与库在**同一卷**（{db_drive}）：能写整库的人大概率也能写这里，"
+                "删掉最新那个检查点这一步本工具看不见。带外的真正要求是不同主机或不同凭据域，"
+                "外加检查点的第二份异地拷贝 —— 请确认，别把这条当已解决。"
+            )
+        return None
+    if url:
+        return (
+            "连接串不是 SQLite 文件路径，判断不了锚点与库是否同域（要看数据库主机）——"
+            "请确认检查点有第二份异地拷贝，且签名私钥不在库所在主机上"
+        )
+    return "DATABASE_URL 是空的 —— 连库在哪都不知道，带外托管更无从谈起"
 
 
 def check_signatures(records: list[CheckpointRecord], verdict: Verdict) -> None:

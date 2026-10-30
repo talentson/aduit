@@ -27,6 +27,7 @@ from app.services.anchor_verify import (  # noqa: E402
     STATUS_FAIL,
     STATUS_OK,
     AnchorVerifyBlockedError,
+    custody_note,
     tail_verdict,
     verify,
 )
@@ -105,6 +106,7 @@ def main(argv: list[str] | None = None) -> int:
         leaf_rows_by_seq=rows,
     )
     status, conclusion = tail_verdict(verdict, max_unanchored_tail=args.max_unanchored_tail)
+    note = custody_note(str(anchor_dir), url)
     payload = {
         "ok": verdict.ok,
         "status": status,
@@ -114,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
         "db_event_count": verdict.db_event_count,
         "unanchored_tail": verdict.unanchored_tail,
         "max_unanchored_tail": args.max_unanchored_tail,
+        "custody_note": note,
         "conclusion": conclusion,
         "files": sorted(documents),
         "problems": verdict.problems,
@@ -130,6 +133,8 @@ def main(argv: list[str] | None = None) -> int:
         for line in verdict.problems:
             print(f"问题          : {line}")
         print(f"结论          : {conclusion}")
+        if note:
+            print(f"带外托管      : {note}")
 
     if status == STATUS_BLOCKED:
         return EXIT_BLOCKED

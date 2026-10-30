@@ -22,6 +22,7 @@ from app.services.anchor_verify import (
     STATUS_FAIL,
     STATUS_OK,
     Verdict,
+    custody_note,
     tail_verdict,
     verify,
 )
@@ -265,3 +266,29 @@ def test_blocked_verdict_is_never_readable_as_ok():
     assert status == STATUS_BLOCKED, status
     assert "不是绿" in line, line
     assert not v.fully_anchored, "没前沿的时候连『覆盖』都无从谈起"
+
+
+# ── 复审 R2 第③条：`ensure_outside_repo_tree` 只挡"在仓里"，不挡"在同一台机器上" ──
+def test_custody_note_names_the_same_volume_case(tmp_path):
+    db_path = (tmp_path / "audit.db").as_posix()
+    note = custody_note(str(tmp_path / "anchors"), f"sqlite:///{db_path}")
+    assert note is not None and "同一卷" in note, note
+    assert "第二份异地拷贝" in note, note
+
+
+def test_custody_note_stays_quiet_when_the_anchor_is_on_another_volume(tmp_path):
+    """换盘符只是**看起来**不同域 —— 这里只测"不报同一卷"，不报的那句由人自己确认。"""
+    note = custody_note("D:/anchors/out_of_band", "sqlite:///C:/Users/someone/audit.db")
+    assert note is None, note
+
+
+@pytest.mark.parametrize(
+    ("url", "needle"),
+    [
+        ("postgresql+asyncpg://host/db", "判断不了"),
+        ("", "DATABASE_URL"),
+    ],
+)
+def test_custody_note_says_so_when_it_cannot_tell(url: str, needle: str) -> None:
+    note = custody_note("D:/anchors/out_of_band", url)
+    assert note is not None and needle in note, (url, note)

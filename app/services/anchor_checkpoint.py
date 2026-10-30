@@ -101,6 +101,12 @@ def ensure_outside_repo_tree(path: Path, what: str) -> Path:
     为什么不"警告后继续"：这条与 #30/N71 同族——测试产物落进被 D6 逐文件快照检查的树、
     又被 `.gitignore` 遮成隐形，判据只能在"名单外副作用"上把整轮判红。
     宁可配置错的时候跑不起来，不能让"锚点写进了仓里"这种配置把整轮交付拖红还不自知。
+
+    **这条闸的边界要说清（复审 R2 第③条）**：它判的是"在不在仓库工作树里"，
+    不等于"在不在攻击者的写权限里"。锚目录放到与库同主机的另一个盘符、
+    甚至同一个用户下另一个目录，这里都会放行 —— 而威胁模型写的是"任何有文件系统权限的人"。
+    这一层没法补那道缝（代码管不了别人的主机），所以由核验脚本自己把观察到的事实说出来：
+    `app.services.anchor_verify.custody_note`，同卷就打印一行"这条没防住，请确认第二份异地拷贝"。
     """
     if _path_inside_repo(path):
         raise AnchorPathPolicyError(
@@ -377,8 +383,14 @@ async def _read_db_state(session: AsyncSession) -> tuple[list[dict[str, Any]], i
     物化这一步不是洁癖：alembic_version 表在 create_all 造的库里不存在，查询失败要
     rollback，而 rollback 会过期所有 ORM 行——之后任何一次属性访问都是同步惰性刷新，
     在 async 引擎上是 `MissingGreenlet`（开发期实测）。dict 到手后树折叠与事务状态无关。
-    alembic revision 缺表按 "unknown" 如实记录；它只用于展示，**不参与任何核验判定**
-    （核验器不许从被验库读"应该等于什么"，简报 §2.3）。
+    alembic revision 缺表按 "unknown" 如实记录。**它参与核验，但只是弱信号**：
+    `anchor_verify.check_against_db` 会拿"当前库的 revision"与"签名文件里记的那一条"比，
+    不符就加一条 problem（形状换了，叶编码的含义也可能已换，不据此判绿）。
+    但它**不是安全性质** —— 能写整库的人同样能写 `alembic_version`，
+    两边都缺表时还是 `"unknown" == "unknown"` 通过。
+    （本段 2026-10-30 由复审 R2 更正：这里原来写的是"只用于展示，不参与任何核验判定"，
+    与核验器的实情不符。纪律 1 说的"不许从被验库读**应该**等于多少"仍然成立 ——
+    期望值来自签名文件，不是来自库。）
     """
     rows = list((await session.scalars(
         select(AuditEvent).order_by(AuditEvent.seq.asc())
