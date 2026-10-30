@@ -17,10 +17,11 @@
 表格行数两边都是 **98**（相等 ⇒ 对方这次的 ` M` 没动表尾）⇒ 下一号仍是 **N99**。
 入册前这条必须再测一遍，别照抄这里写的数。
 
-**2026-10-30 03:30 追加**：本文件现在备好的行是 **N99–N110**（12 行）—— N99–N104 是前几轮攒下的，
+**2026-10-30 03:30 追加**：本文件现在备好的行是 **N99–N111**（13 行）—— N99–N104 是前几轮攒下的，
 N105–N110 是重构批 2 这四刀现量出来的（`/dashboard/trends` 编造曲线、`/summary` 的九处伪装、
-两个"审计日志"、判据被 `%TEMP%` 清扫器打成假红、PUT 清 description、非 UUID 调用者留旧署名）。
-全部入册之后下一号是 **N111**。
+两个"审计日志"、判据被 `%TEMP%` 清扫器打成假红、PUT 清 description、非 UUID 调用者留旧署名），
+N111 是顺路读 LLM 降级链时发现的**未实测**一条（只算待测，别当证据用）。
+全部入册之后下一号是 **N112**。
 
 | # | 问题 | 证据 | 状态 |
 |---|---|---|---|
@@ -37,6 +38,8 @@ N105–N110 是重构批 2 这四刀现量出来的（`/dashboard/trends` 编造
 | N108 | fresh-checkout 判据**会被 `%TEMP%` 清扫器打成整片假红**：第 10 趟（HEAD `36072bd`）报 122 条名单外失败（52 failed / 70 error），两类根错误都是"跑途中临时目录被删"——`FileNotFoundError: …\Temp\pytest-of-admin\pytest-1435`（pytest basetemp 没了，`tmp_path` 全在 setup 期炸）与 `…\Temp\audit_fresh_checkout_36072bd7200a_22700\alembic\migration_only.py`（判据自建的 worktree 也在 `%TEMP%` 里被啃） | 原始输出 `D:/工作/scratch_audit/criterion_run10.txt`（4.0 MB，已从 `%TEMP%` 抢救出来）；同一时刻我自己的 `%TEMP%\mut\` 变异备份与全部读数也被清掉（03:13:13 还 `cp` 成功、03:14:18 已不存在），而仓库内 4 个 `shutil.rmtree` 调用点都不是凶手 | 🟡 待办（任务 #34）：把 `PYTEST_DEBUG_TEMPROOT` 固定到 worktree 旁边的自建目录并打印落点，配一条 teeth 用例；手工绕过已验证可用（第 11 趟 `--worktree D:/工作/scratch_audit/cwt11`）。**在修好之前，任何一次判据红都要先读原始日志的两类 FileNotFoundError 再归因** |
 | N109 | `PUT /api/v1/system/settings/{key}` 不带 `description` 会把已有说明**清掉**（`app/api/system.py::upsert_setting` → `app/services/system_settings_store.py::save` 无条件赋值），而同仓用户偏好那条路是 `_merge_dict`（只合并非 None 字段）⇒ 同一个 `system_settings` 表上并存"整体替换"和"部分更新"两个口径 | `tests/test_system_settings_api.py::test_put_without_description_clears_the_previous_one`（`da1b3f1`）；变异证明有牙：改成"非 None 才写"后该用例红（`'别丢' is not None`） | 🟡 待裁：选一个口径。分层那一刀不许顺手改，所以先钉住 |
 | N110 | `updated_by` 只在调用者 id 能解析成 UUID 时才换（同函数里 `if updated_by:`）⇒ 非 UUID 身份那一次**值改了、署名还是上一个人的**。审计上这是"谁改的"最坏的失真：不是记错，是记成别人 | `tests/test_system_settings_api.py::test_a_non_uuid_caller_leaves_the_previous_signature`（`da1b3f1`，用 `dependency_overrides` 造了一个 `id="not-a-uuid"` 的 admin，走真实 PUT）；变异：改成无条件赋值后该用例红（`assert None == 'f809c1b2-…'`） | 🟡 待裁：正解是"署名写不上就拒绝这次写"或"写成 NULL 并标记来源不可归因"，二选一都必须让失败可见 |
+
+| N111 | provider 是 **mock** 时，知识图谱抽取的计数仍写 `method="llm"` ⇒ `llm_extracted` 会把"canned 正则产物"记成"大模型抽取"。与 `bid_review.py:30` 自己立的口径（"绝不伪造成 llm/hybrid/mock"）相冲突 | **代码阅读**（尚未实测）：`app/services/graph_extractor.py:143` 的 `method: "llm" \| "rule" \| "hybrid"`、`:189` 在 LLM 路径成功时写 `method="llm"`、`app/api/graph.py:446` 按 `extraction.method == "llm"` 累加 `llm_extracted`。要定这条需要一趟实测：`LLM_PROVIDER=mock` 起服务打抽取端点，读回 `llm_extracted` 与 `rule_extracted` | 🟡 待测：正解是 `method` 里带上 provider 身份（`llm:mock` 或另立 `mock_extracted` 计数），与 N16/N37 那条"不许静默降到 mock"是同一条性质的另一半 |
 
 补一句给读表的人：N99 与 N104 是同一条的两个方向 —— 前者说"没跑的不算证明"，
 后者说"没跑过的环境不算被测过"。这两条都不该被任何一次 rc=0 覆盖掉。
