@@ -31,3 +31,33 @@ EXTERNAL-UNVERIFIED，我未复核日期。
 补记：pre-commit 的 ruff（B905）要求 `zip(..., strict=False)`，这是仓内钩子的合法改写，
 改后 `anchor_merkle.py` 的 md5 从 `cf00eea9…` 变为最终入库值 `1b14823bc96d245be9b990d7f3fb5daf`
 （14 passed 重跑确认）；上面两次变异的基线是改写前的 `cf00eea9…`，还原核对一致。
+
+## 工作项 2 收尾（控制者接手，commit `ba7e38c`）
+
+- **结论**：检查点 = `size` + `root` + `audit_seq_counter` + alembic revision + 生成时间 + 库标识，Ed25519 签名，一文件一检查点、文件名按 size 单调；私钥只从 `AUDIT_ANCHOR_KEY_FILE` 读，缺失 = BLOCKED。
+- **反例（最硬的一条，不是产品反例，是过程反例）**：接手时 `anchor_checkpoint.py:159` 是
+  `master = None  # MUTATION-DISABLE-DERIVED-GUARD` —— 实现者在演示"这条守卫能红"的变异跑到一半时被当日额度打断，
+  变异留在了源码里。于是"禁止用本仓派生链密钥签锚点"这条纪律**代码在、docstring 在、21 条用例在，实际一条不守**。
+  读数：接手 `34 passed / 1 failed`（`test_derived_chain_key_shapes_are_all_rejected` ⇒ `DID NOT RAISE`）→ 恢复后 `35 passed`。
+- **非我产生的证据**：红的那条用例是**实现者自己写的**，它抓住了作者的守卫是空的 —— 这是本仓"判据必须能红"第一次
+  在**控制者接手环节**救回一条死守卫（不是我设计的，是它已经在那里且真的红了）。
+- **处置**：恢复 `_chain_master_secret()`；`anchor_merkle` 的 Mapping 分支判定为正当特性保留；4 文件单提交。
+
+## 工作项 3+4（控制者本人写，commit `6fc2128`）
+
+- **结论**：核验判定做成纯函数（`app/services/anchor_verify.py`），IO 在 `scripts/verify_chain_anchor.py` /
+  `scripts/emit_anchor_checkpoint.py`；退出码三态 `0 相符 / 1 红 / 2 BLOCKED`。root 只来自签名文件，
+  永不由被验的库提供期望值。
+- **反例四条（都有用例，`tests/test_anchor_verify.py` 12 passed / 0.96s）**：
+  ①改内容**并改 hash 列**（链内自洽形状）⇒ `root 与已锚定的 size=3 不符`；②删链尾 ⇒ `链尾被截掉了 1 条`；
+  ③同 size 两个 root ⇒ 分叉红、文件名与体内 size 不符 ⇒ 改名重放红、`seq_counter` 回拨红、revision 不符红；
+  ④零检查点 ⇒ BLOCKED（`blocked=True` 且不是绿）、错公钥 ⇒ 签名红、坏文件 ⇒ 不静默跳过。
+  两条绿对照同批存在（未篡改相符 / 未锚尾只报告）——只有红的判据是恒红装饰品。
+- **非我产生的证据**：变异 M1（root 比较自证自）与 M2（摘掉零检查点 BLOCKED）**各打红一条**，
+  跑完文件 md5 逐字节回到 `394c6d0b…`；端到端对 `data/audit.db` 的**副本**跑，实得 `0/0/1/1` 与期望逐位相符，
+  原件 md5 跑后仍是 `e3bc3f69e50025fdcd4ce927bd4cdc18`。
+- **量出来的真实缺口（登记，不粉饰）**：`data/audit.db` 里 `audit_events` **0 行**（副本上 `SELECT COUNT(*)` 实测；
+  22 MB 都在别的表）。⇒ 链与锚点在**真实历史数据上没有任何可验对象**，今天所有绿都建立在测试自造的库上。
+  这一条要进 KNOWN_GAPS，性质与"9 条 PG 跳过"同类：不是坏了，是没被验过。
+- **我自己在这两件事里的三处错**（写下来因为同类在复发）：`load_anchor_private_key(args.key_file)` 传空串顶掉环境变量；
+  `size_from_filename(n) or -1` 把合法的 size=0 显示成 -1；`cmd | tail; echo $?` 第三次读到 `tail` 的 0 冒充被检程序的 rc。
