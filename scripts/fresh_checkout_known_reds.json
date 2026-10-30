@@ -31,9 +31,10 @@
     "expected_selected 1981 = 1972 + `tests/test_anchor_verify.py` 新加的 9 条（#36：`Verdict.fully_anchored` 与 `tail_verdict` 的六条判据，其中策略闸那条是 4 元 parametrize）。直接测量 = HEAD `dff2fac` 的仓外 worktree 同时拷入改后的测试与 `app/services/anchor_verify.py` = `1981 tests collected in 2.49s`，该文件单独收集 = 21 条（原 12 + 9）；算术 = 1972 + 9。",
     "测量口径的一条新规矩（本趟踩出来的）：只把**测试文件**拷进 HEAD 的 worktree 是不够的 —— 测试一旦依赖尚未提交的 app 侧符号（这次是 `tail_verdict`/`STATUS_*`），收集会 **ImportError**。这次的错是响的（`1960 tests collected, 1 error`），所以看得见；要量准就得把测试与它依赖的 app 文件**一起**拷进去再数。",
     "expected_selected 1985 = 1981 + `tests/test_anchor_verify.py` 新加的 4 条（`custody_note`：同卷要报、换卷不报、非 SQLite 与空 URL 各说一句实话）。直接测量 = HEAD `8608627` 的仓外 worktree（`D:/工作/scratch_audit/wt_collect6`）同时拷入改后的测试与 `app/services/anchor_verify.py`、`app/services/anchor_checkpoint.py` = `1985 tests collected in 10.27s`，该文件单独收集 = 25 条（21 + 4）；算术 = 1981 + 4。",
-    "这一笔顺带第一次把两个锚点 CLI 跑通（它们**过去没有任何测试**：`git grep -l \"verify_chain_anchor\\|emit_anchor_checkpoint\" -- tests` = 0 个文件）：scratch 库 `alembic upgrade head` ⇒ `emit --gen-key` ⇒ `emit --db-identity e2e-smoke`（size=0 检查点）⇒ `verify` rc=0「链尾已全部锚定」；塞两条 `audit_events` 后 `verify` 仍 rc=0 但结论变成「前缀相符…但链尾 2 条尚未锚定」；加 `--max-unanchored-tail 1` ⇒ rc=1。输出落在仓外 `D:/工作/scratch_audit/e2e_*.txt`。"
+    "这一笔顺带第一次把两个锚点 CLI 跑通（它们**过去没有任何测试**：`git grep -l \"verify_chain_anchor\\|emit_anchor_checkpoint\" -- tests` = 0 个文件）：scratch 库 `alembic upgrade head` ⇒ `emit --gen-key` ⇒ `emit --db-identity e2e-smoke`（size=0 检查点）⇒ `verify` rc=0「链尾已全部锚定」；塞两条 `audit_events` 后 `verify` 仍 rc=0 但结论变成「前缀相符…但链尾 2 条尚未锚定」；加 `--max-unanchored-tail 1` ⇒ rc=1。输出落在仓外 `D:/工作/scratch_audit/e2e_*.txt`。",
+    "expected_selected 1987 = 1985 + 2：`tests/test_dashboard_faces.py` 的降级用例从 1 条改成 3 条 parametrize（`projects` / `evidences` / `knowledge` 各一遍）。原来只演 knowledge 一个不够 —— 新造的测试库里 `projects` 与 `evidences` 本来 0 行，「伪装成 0」和「真的是 0」分不出来，所以 `_seed_dashboard_rows()` 先各给真数据再逐个注错。该文件现收集 25 条（HEAD 上 23 条），两口径同量：整体收集 1989 条里含本笔 +2 与 #34 的 +2。"
   ],
-  "expected_selected": 1985,
+  "expected_selected": 1987,
   "max_skipped": 9,
   "skip_locations": {
     "tests/test_chain_concurrency.py:357": 1,

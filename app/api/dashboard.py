@@ -12,7 +12,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.cases import get_case_library
@@ -31,6 +30,7 @@ from app.core.exceptions import AppError
 from app.core.health import get_uptime_seconds
 from app.core.logging import get_logger
 from app.infrastructure.models import Evidence, KnowledgeItem, Project
+from app.services import dashboard_feed as feed
 from app.workflow.audit_log import AuditLogEntry, WorkflowAuditLog
 
 logger = get_logger("audit.dashboard_api")
@@ -99,11 +99,9 @@ async def dashboard_summary(
     try:
         project_count = (core or {}).get("projects_total")
         if project_count is None:
-            project_count = (await session.execute(select(func.count(Project.id)))).scalar_one()
+            project_count = await feed.project_total(session)
         project_count = int(project_count or 0)
-        active_count = (await session.execute(
-            select(func.count(Project.id)).where(Project.status == "in_progress")
-        )).scalar_one()
+        active_count = await feed.project_active(session)
         summary["projects"] = {
             "total": project_count,
             "active": int(active_count or 0),
@@ -118,13 +116,9 @@ async def dashboard_summary(
     try:
         evidence_count = (core or {}).get("evidences_total")
         if evidence_count is None:
-            evidence_count = (await session.execute(select(func.count(Evidence.id)))).scalar_one()
-        pending_count = (await session.execute(
-            select(func.count(Evidence.id)).where(Evidence.status == "pending")
-        )).scalar_one()
-        total_amount = (await session.execute(
-            select(func.coalesce(func.sum(Evidence.amount), 0.0))
-        )).scalar_one()
+            evidence_count = await feed.evidence_total(session)
+        pending_count = await feed.evidence_pending(session)
+        total_amount = await feed.evidence_amount_sum_raw(session)
         summary["evidences"] = {
             "total": int(evidence_count or 0),
             "pending": int(pending_count or 0),
@@ -137,7 +131,7 @@ async def dashboard_summary(
         summary["evidences"] = {"total": 0, "pending": 0, "total_amount": 0.0}
     # 3. 知识库
     try:
-        knowledge_count = (await session.execute(select(func.count(KnowledgeItem.id)))).scalar_one()
+        knowledge_count = await feed.knowledge_total(session)
         summary["knowledge"] = {"total": int(knowledge_count or 0)}
     except AppError:
         raise
@@ -313,7 +307,7 @@ async def dashboard_trends(
             "projects": Project,
             "knowledge": KnowledgeItem,
         }[metric]
-        raw_stamps = list((await session.execute(select(model.created_at))).scalars().all())
+        raw_stamps = await feed.created_at_column(session, model)
     else:
         raise HTTPException(400, f"未知指标: {metric}")
 

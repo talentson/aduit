@@ -116,3 +116,36 @@
 同一个数字（12）换了三次含义：`19 裸 SQL 文件` →（更正一）`12 含 execute/text 的文件` →（更正二）`12 路由层自己发查询的文件`。
 **每一次都是数对了、说错了**——这就是为什么计数之前必须先固定"数的单位是什么"，
 以及为什么判据的**行名**比它的数字更需要被审。
+
+---
+
+## 2026-10-30 更正三（这一行不该停在"钉 12"）
+
+上面那句"**12**"是**批 2 开工前**的人口，现在它因为真实工作降到了 **7**。
+台账行 `refactor-routes-doing-own-dataaccess-ceiling` 现读 7（工作树与 `HEAD` 两种形式都是 7，
+命令原样重跑：`git grep -l -E "session\.execute\(|[^_[:alnum:]]text\(" -- app/api | wc -l`）。
+
+每一刀都单独提交、单独重钉，且**都先有特征化测试再动代码**：
+
+| 刀 | 落点 | 提交 | 上限 |
+|---|---|---|---|
+| 1 | `app/api/settings.py` → `app/services/user_settings_store.py` | `977dccf` | 12 → 11 |
+| 2 | `app/api/aggregate.py` → `app/services/aggregate_feed.py` | `fe1c868` | 11 → 10 |
+| 3 | `app/api/survey.py` → `app/services/nps_stats.py` | `36072bd` | 10 → 9 |
+| 4 | `app/api/system.py` → `app/services/system_settings_store.py` | `7b94c29` | 9 → 8 |
+| 5 | `app/api/dashboard.py` → `app/services/dashboard_feed.py` | 本笔（这段更正与第五刀同一次提交，SHA 见 `git log` 首行） | 8 → 7 |
+
+剩 7 个：`audit.py`、`auth.py`、`bid_review.py`、`findings.py`、`knowledge.py`、`report_v2.py`、`workpapers.py`。
+其中 `audit.py` 与 `workpapers.py` **被并发会话持有**（现量 `git status --porcelain` 是 ` M`），本批不碰。
+
+两件从这一串里学到的、值得写进约定的事：
+
+1. **一条查询一个函数**。第一版 `dashboard_feed` 想把六条计数打包成一次调用，
+   马上发现症状会被合并：`/summary` 那七个板块各自包在 `except Exception` 里（登记项 N106），
+   "只有知识库那一节归零"是能被观测到的故障形状；合并之后读不动 `evidences` 会连带把
+   `projects` 一起拖成 0，那条钉住降级的用例也没法再表达。**分层不该改变可观测的失败粒度。**
+2. **注入点会跟着代码往下走，但断言不许跟着改**。`tests/test_dashboard_faces.py` 里那条
+   降级用例原来打 `app.api.dashboard.KnowledgeItem`，下沉之后要改打
+   `app.services.dashboard_feed.KnowledgeItem` —— 换的是"从哪里把故障注进去"，
+   断言一个字没动。这属于分层提交的正常账，必须在提交信息里说清，
+   否则下一个人看到的是"测试改了"，分不清是断言让路还是注入点搬家。

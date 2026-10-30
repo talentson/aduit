@@ -32,7 +32,7 @@ from sqlalchemy import func, select
 
 from app.core.container import get_container
 from app.infrastructure.audit_models import AuditEvent
-from app.infrastructure.models import KnowledgeItem
+from app.infrastructure.models import Evidence, KnowledgeItem, Project
 
 BASE = "/api/v1/dashboard"
 SUMMARY = f"{BASE}/summary"
@@ -62,6 +62,24 @@ def _data(client: TestClient, headers: dict, path: str, **params: Any) -> dict:
     return body["data"]
 
 
+ZEROED = {
+    "projects": {"total": 0, "active": 0, "draft": 0},
+    "evidences": {"total": 0, "pending": 0, "total_amount": 0.0},
+    "knowledge": {"total": 0},
+}
+# 降级注入打的是**服务层**的名字：查询下沉（批 2 第五刀）之后 `select(func.count(...))`
+# 发生在 `dashboard_feed` 里，换 API 层那个符号已经打不到这条路了。
+# 断言本身没改 —— 变的只是"从哪儿把故障注进去"。
+MODEL_IN_FEED = {"projects": "Project", "evidences": "Evidence", "knowledge": "KnowledgeItem"}
+
+
+class _Broken:
+    """让查询在**构造期**就炸：`func.count(_Broken.id)` 走的是 AttributeError。"""
+
+    created_at = None
+    __tablename__ = "broken_probe"
+
+
 async def _add_knowledge(count: int, *, age_days: int = 0) -> None:
     db = get_container().database()
     stamp = datetime.now(UTC) - timedelta(days=age_days)
@@ -73,6 +91,39 @@ async def _add_knowledge(count: int, *, age_days: int = 0) -> None:
                     content="正文",
                     category="general",
                     created_at=stamp,
+                )
+            )
+        await session.commit()
+
+
+async def _seed_dashboard_rows() -> None:
+    """三种 metric 各给点真数据：1 个项目、1 条待处理证据、3 条知识。
+
+    为什么不只用知识：测试库是新造的，`projects` 与 `evidences` 本来 0 行 ——
+    那时"读失败伪装成 0"根本看不出来（0 与 0 相等），断言会变成摆设。
+    """
+    db = get_container().database()
+    now = datetime.now(UTC)
+    async with db.session() as session:
+        project = Project(name="看板种子项目", created_by="seeder", created_at=now)
+        session.add(project)
+        await session.flush()
+        session.add(
+            Evidence(
+                project_id=project.id,
+                issue="看板种子证据",
+                amount=12.5,
+                status="pending",
+                created_at=now,
+            )
+        )
+        for i in range(3):
+            session.add(
+                KnowledgeItem(
+                    title=f"看板种子 {i}",
+                    content="正文",
+                    category="general",
+                    created_at=now,
                 )
             )
         await session.commit()
@@ -225,31 +276,42 @@ def test_every_summary_metric_has_a_trends_twin(client: TestClient, auth_headers
     assert trends["summary"]["current_total"] == mine, (metric, mine, trends["summary"])
 
 
+@pytest.mark.parametrize("metric", sorted(ZEROED))
 async def test_summary_read_failure_currently_shows_up_as_zero_for_that_section(
-    client: TestClient, auth_headers: dict, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, auth_headers: dict, monkeypatch: pytest.MonkeyPatch, metric: str
 ) -> None:
-    """**今天真实存在的坏行为**（与 `aggregate.py`、`system.py:/config` 同族）。
+    """**今天真实存在的坏行为**（与 `aggregate.py`、`system.py:/config` 同族，登记为 N106）。
 
-    `dashboard.py:139-146` 把知识库统计包在 `except Exception: 写 0` 里。
-    先让 `/trends` 用真数证明"库里确实有内容"，再把 `KnowledgeItem` 换成会让查询
-    构造期就炸的对象：`/summary` 照旧 200，`knowledge.total` 变成 0，
-    而**其它六节仍是真数** —— 这种"只有一节归零"的响应最难被看出是故障。
+    `app/api/dashboard.py` 把每个板块各自包在 `except Exception: 写 0` 里。
+    先让 `/trends` 用真数证明"库里确实有内容"，再把查询所在那一层的模型换成
+    构造期就炸的对象：`/summary` 照旧 200，那一节变成 0，而**其它节仍是真数** ——
+    这种"只有一节归零"的响应最难被看出是故障。
+
+    三个 DB 板块各跑一遍（原来只演了 knowledge 一个）：只测 knowledge 是不够的，
+    `projects` 与 `evidences` 在新造的测试库里本来 0 行，"伪装成 0"和"真的是 0"
+    没法区分 —— 所以 `_seed_dashboard_rows()` 先各给点真数据，再逐个注错。
+
+    注入点写的是 `app.services.dashboard_feed.<模型>` 而不是 API 层那个名字：
+    查询下沉（批 2 第五刀）之后 `select(func.count(...))` 发生在服务层，
+    换 API 模块里的名字已经打不到这条路了。**断言本身一个没改** ——
+    变的只是"从哪儿把故障注进去"。
     """
-    await _add_knowledge(3)
-    trends = _data(client, auth_headers, TRENDS, metric="knowledge", bucket_count=1)
-    assert trends["summary"]["current_total"] >= 3, trends["summary"]
+    await _seed_dashboard_rows()
+    trends = _data(client, auth_headers, TRENDS, metric=metric, bucket_count=1)
+    assert trends["summary"]["current_total"] > 0, f"前提没立住：{metric} 一个都没有，注错也看不出来"
     before = _data(client, auth_headers, SUMMARY)
-    assert before["knowledge"]["total"] == trends["summary"]["current_total"], before
 
-    class _Broken:
-        created_at = None
-        __tablename__ = "knowledge_items"
-
-    monkeypatch.setattr("app.api.dashboard.KnowledgeItem", _Broken)
+    monkeypatch.setattr(f"app.services.dashboard_feed.{MODEL_IN_FEED[metric]}", _Broken)
     summary = _data(client, auth_headers, SUMMARY)
-    assert summary["knowledge"] == {"total": 0}, summary["knowledge"]
-    assert summary["projects"] == before["projects"], "归零的不止那一节，这条读数的意义就变了"
-    assert summary["evidences"] == before["evidences"], "同上"
+    assert summary[metric] == ZEROED[metric], summary[metric]
+    for other in sorted(ZEROED):
+        if other != metric:
+            assert summary[other] == before[other], f"归零的不止 {metric} 那一节，这条读数的意义就变了"
+
+    # 同一个库、同一个 metric，走 `/trends` 仍然是真数：两节面互相矛盾而 HTTP 都是 200。
+    after = _data(client, auth_headers, TRENDS, metric=metric, bucket_count=1)
+    assert after["summary"]["current_total"] == trends["summary"]["current_total"], metric
+    assert after["summary"]["current_total"] > 0, metric
 
 
 def test_record_then_recent_round_trips_the_same_entry(client: TestClient, auth_headers: dict) -> None:
