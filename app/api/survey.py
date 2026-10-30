@@ -15,13 +15,13 @@ import json
 
 from fastapi import APIRouter, Body, Depends, Query
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_db_transaction
 from app.api.response import api_success
 from app.core.logging import get_logger
 from app.models.survey import NPSSurvey
+from app.services import nps_stats
 
 logger = get_logger("audit.survey_api")
 router = APIRouter(dependencies=[Depends(get_current_user)])
@@ -178,9 +178,8 @@ async def get_nps_stats(
       - avg_score: 平均评分
       - feature_avg_satisfaction: 各功能模块平均满意度
     """
-    # 总数统计
-    total_result = await session.execute(select(func.count(NPSSurvey.id)))
-    total = total_result.scalar() or 0
+    # 总数统计（查询在 `nps_stats`，口径与取整留在这里）
+    total = await nps_stats.total_count(session)
 
     if total == 0:
         return api_success(data={
@@ -193,26 +192,10 @@ async def get_nps_stats(
             "feature_avg_satisfaction": {},
         })
 
-    # 按类别统计
-    # Promoters: 9-10分
-    promoters_result = await session.execute(
-        select(func.count(NPSSurvey.id)).where(NPSSurvey.score >= 9)
-    )
-    promoters = promoters_result.scalar() or 0
-
-    # Passives: 7-8分
-    passives_result = await session.execute(
-        select(func.count(NPSSurvey.id)).where(
-            (NPSSurvey.score >= 7) & (NPSSurvey.score < 9)
-        )
-    )
-    passives = passives_result.scalar() or 0
-
-    # Detractors: 0-6分
-    detractors_result = await session.execute(
-        select(func.count(NPSSurvey.id)).where(NPSSurvey.score < 7)
-    )
-    detractors = detractors_result.scalar() or 0
+    # 按类别统计：Promoters 9-10 分、Passives 7-8 分、Detractors 0-6 分
+    promoters = await nps_stats.promoter_count(session)
+    passives = await nps_stats.passive_count(session)
+    detractors = await nps_stats.detractor_count(session)
 
     # 计算 NPS 分数: (推荐者% - 贬损者%)
     promoters_pct = (promoters / total) * 100
@@ -220,29 +203,20 @@ async def get_nps_stats(
     nps_score = round(promoters_pct - detractors_pct, 2)
 
     # 平均评分
-    avg_result = await session.execute(select(func.avg(NPSSurvey.score)))
-    avg_score = avg_result.scalar()
-    if avg_score is not None:
-        avg_score = round(float(avg_score), 2)
-    else:
-        avg_score = 0.0
+    avg_score_value = await nps_stats.average_score_raw(session)
+    avg_score = round(avg_score_value, 2) if avg_score_value is not None else 0.0
 
     # 各功能模块平均满意度
     # 需要遍历所有记录的 feature_satisfaction 字段
-    feature_result = await session.execute(
-        select(NPSSurvey.feature_satisfaction).where(
-            NPSSurvey.feature_satisfaction.isnot(None)
-        )
-    )
-    feature_rows = feature_result.all()
+    feature_values = await nps_stats.feature_satisfaction_json_values(session)
 
     feature_totals: dict[str, float] = {}
     feature_counts: dict[str, int] = {}
 
-    for row in feature_rows:
-        if row[0]:
+    for raw in feature_values:
+        if raw:
             try:
-                feature_dict = json.loads(row[0])
+                feature_dict = json.loads(raw)
                 if isinstance(feature_dict, dict):
                     for feature_name, score in feature_dict.items():
                         if isinstance(score, (int, float)):
@@ -282,28 +256,9 @@ async def list_nps_surveys(
 
     支持按评分范围筛选,返回分页结果。
     """
-    # 构建查询
-    query = select(NPSSurvey)
-    count_query = select(func.count(NPSSurvey.id))
-
-    if min_score is not None:
-        query = query.where(NPSSurvey.score >= min_score)
-        count_query = count_query.where(NPSSurvey.score >= min_score)
-
-    if max_score is not None:
-        query = query.where(NPSSurvey.score <= max_score)
-        count_query = count_query.where(NPSSurvey.score <= max_score)
-
-    # 总数
-    total_result = await session.execute(count_query)
-    total = total_result.scalar() or 0
-
-    # 分页查询
-    offset = (page - 1) * page_size
-    query = query.order_by(NPSSurvey.created_at.desc()).offset(offset).limit(page_size)
-
-    result = await session.execute(query)
-    surveys = result.scalars().all()
+    surveys, total = await nps_stats.list_surveys(
+        session, page=page, page_size=page_size, min_score=min_score, max_score=max_score
+    )
 
     items = [_survey_to_response(s).model_dump() for s in surveys]
 
