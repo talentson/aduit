@@ -192,6 +192,12 @@ export default function DataTable<T extends object>({
   onRowClick,
   error,
   onRetry,
+  // 这两个必须**从 restProps 里摘出来**：以前它们留在 restProps 里，而 `{...restProps}` 展开在
+  // 组件自己那份 `pagination`/`onChange` 之后 ⇒ 调用方给一个半截对象（如 `{pageSize: 15}`）
+  // 就把内部那份整块替换掉：`total`、`showTotal`、`pageSizeOptions`、受控的 `current` 全丢，
+  // 而组件仍在按**内部状态**切片数据，于是 antd 显示的页码与实际数据开始各说各话。
+  pagination: paginationProp,
+  onChange: onChangeProp,
   ...restProps
 }: DataTableProps<T>) {
   const [filters, setFilters] = useState<Record<string, FilterValue | null>>({})
@@ -325,10 +331,17 @@ export default function DataTable<T extends object>({
                 showSizeChanger: true,
                 showQuickJumper: true,
                 showTotal: (total) => `共 ${total} 条`,
+                // 调用方的字段**叠加**在内部那份之上（不是替换）：想覆盖 `pageSize` 的页面
+                // 照旧生效，而 `total`/`showTotal`/受控 `current` 不再凭空消失。
+                ...(paginationProp && typeof paginationProp === 'object' ? paginationProp : {}),
               }
-            : false
+            : (paginationProp ?? false)
         }
-        onChange={handleTableChange}
+        onChange={(pag, filt, sort, extra) => {
+          // 内部切片状态要先更新，再让调用方接手（它若自己也记页码，两边看到的是同一次变化）
+          handleTableChange(pag, filt, sort)
+          onChangeProp?.(pag, filt, sort, extra)
+        }}
         onRow={(record) => ({
           onClick: () => onRowClick?.(record),
           style: onRowClick ? { cursor: 'pointer' } : undefined,

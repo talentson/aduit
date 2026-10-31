@@ -123,6 +123,16 @@ describe('DataTable Component', () => {
       expect(screen.queryByText('王五')).not.toBeInTheDocument()
     })
 
+    it('调用方传半截 pagination 时，内部那份 total / showTotal 不再被整块替换（缺陷 S9 另一半）', () => {
+      // 旧写法：`{...restProps}` 展开在内部 pagination 之后 ⇒ 这里传进去的 `{pageSize: 2}`
+      // 把整份替换掉，`total`/`showTotal`/受控 `current` 全丢，pager 上再也读不出"共 5 条"。
+      render(
+        <DataTable columns={baseColumns} data={mockData} enablePagination pageSize={2}
+          pagination={{ pageSize: 2 }} />,
+      )
+      expect(screen.getByText('共 5 条')).toBeTruthy()
+    })
+
     it('禁用分页时应该显示所有数据', () => {
       render(<DataTable columns={baseColumns} data={mockData} enablePagination={false} />)
 
