@@ -541,9 +541,14 @@ export default function Projects() {
               {detectedType && (
                 <Tag icon={<AuditOutlined />} color="blue">
                   系统识别：{detectedType.type_name}
-                  {detectedType.confidence > 0 && detectedType.method === 'rule_based'
-                    ? `（可信度 ${(detectedType.confidence * 100).toFixed(0)}%）`
-                    : ''}
+                  {/* `confidence` 是关键词权重份额（`app/services/project_setup.py:323`），不是概率：
+                      只命中 2 个词、其余类型一个没中，它就等于 100%。以前这里印「可信度 100%」，
+                      等于把"没有竞争者"说成"有把握"（N112 同族）。改成把依据本身摆出来。 */}
+                  {detectedType.method === 'rule_based' && detectedType.reasons?.length
+                    ? `（按 ${detectedType.reasons.length} 个关键词判定：${detectedType.reasons.join('、')}）`
+                    : detectedType.method === 'llm' && detectedType.llm_reasons?.length
+                      ? `（模型判断：${detectedType.llm_reasons.join('、')}）`
+                      : ''}
                 </Tag>
               )}
             </Space>

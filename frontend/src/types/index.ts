@@ -77,9 +77,16 @@ export type ProjectStatus = 'draft' | 'in_progress' | 'completed' | 'archived'
 export interface AuditTypeClassification {
   type_key: string
   type_name: string
-  confidence: number
+  /**
+   * 关键词**权重份额**（`app/services/project_setup.py:323`：`best_score / total`），不是概率，
+   * 也没有任何精度实测支撑。LLM 覆盖类型时为 `null` —— 那个份额是给旧胜者算的，贴在结论上就是张冠李戴。
+   * 展示层因此不再把它印成「可信度 %」。
+   */
+  confidence: number | null
   reasons: string[]
   candidates: { type_key: string; type_name: string; score: number }[]
+  /** 后端只在 `use_llm=True` 且模型给了结果时带上（`project_setup.py:344`） */
+  llm_reasons?: string[]
   method: string
 }
 

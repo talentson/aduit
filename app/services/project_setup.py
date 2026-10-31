@@ -342,6 +342,10 @@ def classify_audit_type(
                 result["type_key"] = llm_result["type_key"]
                 result["type_name"] = AUDIT_TYPE_REGISTRY[llm_result["type_key"]].name
                 result["method"] = "llm"
+                # `confidence` 是规则给**旧胜者**算的关键词权重份额（`:323`），
+                # 类型一旦被 LLM 换掉，那个数说的就不是这一行了 —— 我们也没有任何
+                # 校准过的把握可给，所以置 None，而不是留着一个会张冠李戴的数字。
+                result["confidence"] = None
                 result["llm_reasons"] = llm_result.get("reasons", [])
         except Exception:
             # LLM 不可用或失败 → 保持规则结果
