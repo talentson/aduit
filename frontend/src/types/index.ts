@@ -500,30 +500,7 @@ export interface BankFlowTransaction {
   anomaly_title?: string
 }
 
-export type Knowledge = KnowledgeItem
-
-export interface DashboardKPICardsResponse {
-  success: boolean
-  cards: KPICard[]
-}
-
-export interface DashboardIssuesDistributionResponse {
-  success: boolean
-  data: PieChartData[]
-}
-
-export interface DashboardMonthlyTrendResponse {
-  success: boolean
-  data: ChartData
-}
-
-export interface DashboardIssuesTableResponse {
-  success: boolean
-  data: Issue[]
-  pagination?: { total: number }
-}
-
-/**
+export type Knowledge = KnowledgeItem/**
  * 首页「系统健康状态」的一行。`status` 只允许三种说法，`unknown` 是给"没有探测器"用的：
  * 以前这里只有 healthy/warning 两档，于是"LLM 配了但没探过"被归进 healthy。
  * `detail` 取代 `uptime`：三行里一行是进程运行秒数、一行是提供方名字、一行是命中计数，
@@ -532,23 +509,7 @@ export interface DashboardIssuesTableResponse {
 export interface DashboardSystemHealthResponse {
   success: boolean
   components: Array<{ component: string; status: 'healthy' | 'degraded' | 'unknown'; detail: string }>
-}
-
-export interface DashboardRealtimeMetricsResponse {
-  success: boolean
-  data: Record<string, number>
-}
-
-export interface DashboardRecentActivitiesResponse {
-  success: boolean
-  activities: Array<{ description: string; user: string; timestamp: string; type: string }>
-}
-
-export interface DashboardExportResponse {
-  success: boolean
-}
-
-export interface WebSearchResponse {
+}export interface WebSearchResponse {
   results?: Array<{
     id: string
     title: string
