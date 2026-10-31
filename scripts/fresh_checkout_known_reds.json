@@ -35,9 +35,10 @@
     "expected_selected 1987 = 1985 + 2：`tests/test_dashboard_faces.py` 的降级用例从 1 条改成 3 条 parametrize（`projects` / `evidences` / `knowledge` 各一遍）。原来只演 knowledge 一个不够 —— 新造的测试库里 `projects` 与 `evidences` 本来 0 行，「伪装成 0」和「真的是 0」分不出来，所以 `_seed_dashboard_rows()` 先各给真数据再逐个注错。该文件现收集 25 条（HEAD 上 23 条），两口径同量：整体收集 1989 条里含本笔 +2 与 #34 的 +2。",
     "expected_selected 1989 = 1987 + 2：#34 给判据的 basetemp 加了 2 条判据（`tests/test_fresh_checkout_criterion.py` 11 → 13）。加的东西是纯函数 `pytest_temproot_for(dest, sha)` —— 把那趟套件的临时根钉到检出树的**旁边**而不是里面（里面会被逐文件快照读成名单外副作用），于是 `--worktree` 指到仓外时 basetemp 跟着出去，判据不再依赖 `%TEMP%` 活多久；起因是第 10 趟 122 条假红（`Temp\\pytest-of-admin\\pytest-1435` 与判据自建检出一起被清扫器删掉）。第 11、12 趟把临时根手工挪出去后都是绿的（第 12 趟 HEAD `ce943d2`：`collected=1985`、1968 passed、9 跳过逐点对上、副作用只有登记那 2 项），这次是把它变成脚本自己的默认行为，不再依赖操作者记得设环境变量。",
     "口径提醒（同一件事第二次踩）：测这种『测试依赖未提交的 app/scripts 侧符号』的增量，必须把依赖的文件一起拷进检出树再数，否则收集直接 ImportError。1989 的直接测量 = HEAD `317b334` 的仓外 worktree 同时拷入 `scripts/prove_fresh_checkout_tests.py` 与该测试文件 = `1989 tests collected in 11.31s`；单文件收集 13 条；算术 = 1987 + 2。",
-    "expected_selected 2000 = 1989 + 11：重构批 2 第六刀的前置裁判 `tests/test_knowledge_bulk_dedup.py`（11 条，含 1 条 2 元 parametrize 的登录用例）。这又是一笔**登记欠在提交之后**：`7462291` 那笔只改了代码与测试、没同步本行，判据要是当时跑过就会红在『收集数 ≠ 登记值』——牙是对的，欠账也是我自己的。两口径同量：直接测量 = HEAD `e594077` 的仓外 worktree（`D:/工作/scratch_audit/wt_collect8`，`git status --porcelain` 为空）跑 `pytest tests/ --collect-only -q -o addopts=\"\"` = `2000 tests collected in 10.67s`；算术 = 1989 + 11（那 11 条是本次实测通过的 11 条，输出贴在提交信息里）。"
+    "expected_selected 2000 = 1989 + 11：重构批 2 第六刀的前置裁判 `tests/test_knowledge_bulk_dedup.py`（11 条，含 1 条 2 元 parametrize 的登录用例）。这又是一笔**登记欠在提交之后**：`7462291` 那笔只改了代码与测试、没同步本行，判据要是当时跑过就会红在『收集数 ≠ 登记值』——牙是对的，欠账也是我自己的。两口径同量：直接测量 = HEAD `e594077` 的仓外 worktree（`D:/工作/scratch_audit/wt_collect8`，`git status --porcelain` 为空）跑 `pytest tests/ --collect-only -q -o addopts=\"\"` = `2000 tests collected in 10.67s`；算术 = 1989 + 11（那 11 条是本次实测通过的 11 条，输出贴在提交信息里）。",
+    "expected_selected 2002 = 2000 + 2：`tests/test_report_idempotency_commit_ordering.py`（幂等键与事务边界的先后：一条钉 R103 的承诺仍走缓存，一条钉回滚之后不得从缓存承认一份不存在的报告）。这一笔与加用例**同一提交**（上一笔的欠账刚记完，不再复现第三次）。两口径同量：直接测量 = HEAD `aabb34f` 的仓外 worktree（`D:/工作/scratch_audit/wt_collect9`）同时拷入新测试与改后的 `app/api/report_v2.py` = `2002 tests collected in 10.79s`；算术 = 2000 + 2。判别力：把 `app/api/report_v2.py` 换回 HEAD（同一份测试）⇒ `1 failed, 1 passed`，红在第 115 行『上一笔已经回滚，这一笔必须是真正重新执行』；承诺那条在两个版本下都绿，是它该有的样子。"
   ],
-  "expected_selected": 2000,
+  "expected_selected": 2002,
   "max_skipped": 9,
   "skip_locations": {
     "tests/test_chain_concurrency.py:357": 1,

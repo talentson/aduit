@@ -47,7 +47,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_db_transaction, get_report_service
@@ -58,6 +58,7 @@ from app.core.exceptions import AppError
 from app.core.logging import get_logger
 from app.core.permissions import Action, Resource, require_action
 from app.core.resilience import (
+    IdempotencyStore,
     get_idempotency_store,
     make_idempotency_key,
 )
@@ -324,6 +325,44 @@ async def _log_document_event(
     )
 
 
+def _cache_idempotent_after_commit(
+    session: AsyncSession,
+    store: IdempotencyStore,
+    cache_key: str,
+    *,
+    response: dict[str, Any],
+    status_code: int = 200,
+) -> None:
+    """把"这个幂等键已完成"挂到**事务真的提交成功之后**，而不是写在正文里。
+
+    存在理由（读码查出的假接受，不是推测）：本端点的提交发生在处理函数返回之后
+    （`app/api/deps.py:54` 的 `async with db.transaction()`），所以原先那句
+    `idem_store.finish(...)` 一执行，报告行**还没落地**就已经进了缓存。此后任何一步失败
+    （收尾留痕、提交本身冲突）都会让外层回滚，而 `abort()` 只清 `_in_progress`、
+    不撤下 `completed=True` 的条目（`app/core/resilience.py:214-217`）⇒ 同一个键再发一次
+    会命中缓存，拿到一份**库里查无此行**的 200 响应（`generate_from_project` 的
+    `if cached is not None and cached.completed: return ...` 那一条支路）。
+
+    回滚那一支必须一起挂 `after_rollback` → `abort()`：`_in_progress` 没有 TTL，
+    不然这个键会永久卡在"处理中"，之后的重试只拿得到 400。
+
+    残留窗口照实说：提交与回调之间（毫秒级）同键并发仍会被 `_in_progress` 判成 409，
+    这是"还在执行"的正确语义，不是缺陷；跨进程/重启的持久化不在本票范围（见幂等键调研）。
+    """
+    sync_session = session.sync_session
+
+    def _on_commit(_session: Any) -> None:
+        store.finish(cache_key, response=response, status_code=status_code)
+
+    def _on_rollback(_session: Any) -> None:
+        store.abort(cache_key)
+
+    # `once=True` 而不是在回调里 `event.remove(...)`：后者会在 SQLAlchemy 正遍历
+    # 监听器队列时改它，实测抛 `RuntimeError: deque mutated during iteration`（500）。
+    event.listen(sync_session, "after_commit", _on_commit, once=True)
+    event.listen(sync_session, "after_rollback", _on_rollback, once=True)
+
+
 @router.post("/", summary="R46 生成报告")
 async def generate_report(
     request: Request,
@@ -517,9 +556,9 @@ async def generate_from_project(
         )
         resp = _to_report_response(report).model_dump()
         resp["task_id"] = task_id
-        # R103: 缓存结果
+        # R103: 缓存结果 —— 但要等这一笔事务提交成功之后（理由见 `_cache_idempotent_after_commit`）
         if cache_key:
-            idem_store.finish(cache_key, response=resp, status_code=200)
+            _cache_idempotent_after_commit(session, idem_store, cache_key, response=resp)
         # R188: 任务完成推送
         await tracker.complete({"report_id": resp.get("id"), "task_id": task_id})
         await _log_document_event(
