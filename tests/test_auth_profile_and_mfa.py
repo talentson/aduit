@@ -803,35 +803,31 @@ async def test_mfa_verify_after_the_account_was_disabled_is_the_same_401(client:
     assert _message(resp) == "用户不存在或已禁用"
 
 
-def test_mfa_verify_with_a_bogus_session_token_today_is_a_500_not_the_intended_401(
+def test_mfa_verify_with_a_bogus_session_token_is_the_intended_401(
     client: TestClient,
 ) -> None:
-    """`:748` 那句 401「MFA验证会话已过期，请重新登录」**今天打不到** —— 先被 `:747` 那行日志炸掉。
+    """假 token 走的就是 `:748` 那一支：401「MFA验证会话已过期，请重新登录」。
 
-    实测形状（原文贴在报告 §3/§5）：`{"code":500,"message":"服务暂时不可用,请稍后重试",
-    "data":null,"request_id":…,"error_type":"TypeError",…}`。
+    这条在 R2 票里钉的是 **500**，并写明"修好之后这条要连着改成 401 + 那句文案"——
+    现在就是那次"修好"。当时的链子：`auth.py:747` 的
+    `logger.warning("MFA验证失败 - 无效临时token: %s", e)` 里 `%s` 被
+    `SensitiveDataFilter` 当成敏感值替掉、`record.args` 却留着 ⇒
+    `msg % args` 抛 `TypeError: not all arguments converted during string formatting`
+    ⇒ `app/middleware/error_boundary.py` 兜成 500 ⇒ "会话过期"这个**正常结果**降级成服务端错误，
+    `:748` 恒不可达。修在过滤器：先渲染后脱敏，判据见 `tests/test_logging_scrub_filter.py`。
 
-    链子是：`auth.py:747 logger.warning("MFA验证失败 - 无效临时token: %s", e)`
-    → `app/core/logging.py:190 SensitiveDataFilter.filter` 把 `record.msg` **原地**改写
-    （`_VALUE_PATTERN` 看见 `token: %s` 就把 `%s` 当值替成 `***REDACTED***`）
-    → `record.args` 还留着那一个参数 → `msg % args` 抛
-    `TypeError: not all arguments converted during string formatting`
-    → `app/middleware/error_boundary.py` 兜成 500。
+    它对本票的其余用例仍然是那个含义：`:757` 那条查询在这一支**不执行**，
+    所以 verify 的 401/400 不能拿"token 是假的"去造 —— 只有真 `mfa_pending` token 才走得到查询点。
 
-    **现状，非主张（这是 bug）**：任何进到这个 `except` 的请求（token 过期 / 类型不对 /
-    根本不是 JWT）都是 500，`:748` 那一支恒不可达。觉得该修的是另一票；
-    修好之后这条要连着改成 401 +「MFA验证会话已过期，请重新登录」。
-
-    它对本票的意义是：`:757` 那条查询在这里**根本没执行**，所以上面几条 verify 用例的
-    401/400 不能拿"token 是假的"去造 —— 只有**真 mfa_pending token** 才走得到查询点。
+    断言是**按修复后的契约重写**的，不是删掉：原文钉 500 + `error_type=TypeError`，
+    现在钉 401 + 那句中文文案。实测本条现在返回
+    `{"code":401,"message":"MFA验证会话已过期，请重新登录", …}`。
     """
     resp = client.post(MFA_VERIFY, json={"mfa_token": "not-a-real-mfa-token", "code": "123456"})
-    assert resp.status_code == 500, (
-        f"今天假 token 得到的是 500（`:747` 那行日志把格式化炸了）；"
-        f"变成了 {resp.status_code} 说明日志或 error_boundary 改了，本条要重写：{resp.text[:300]}"
+    assert resp.status_code == 401, (
+        f"会话过期必须是 401「请重新登录」，不能再是 500：{resp.status_code} {resp.text[:300]}"
     )
-    assert _message(resp) == "服务暂时不可用,请稍后重试"
-    assert resp.json()["error_type"] == "TypeError", resp.json().keys()
+    assert _message(resp) == "MFA验证会话已过期，请重新登录", resp.text[:300]
 
 
 def test_mfa_verify_ignores_the_authorization_header(client: TestClient) -> None:

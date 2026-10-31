@@ -190,21 +190,37 @@ def scrub_sensitive(text: str) -> str:
 class SensitiveDataFilter(logging.Filter):
     """R71-R80: filter that scrubs sensitive data from log records.
 
-    Mutates record.msg and record.args so the redaction applies regardless of
-    whether the formatter uses lazy % formatting. Safe to attach to any
-    handler; never blocks a record.
+    先渲染、后脱敏（`record.getMessage()` → `scrub_sensitive` → 清空 `args`）。
+
+    为什么不直接改写 `record.msg`：`scrub_sensitive` 认的是 "token: 值" 这类形状，
+    而日志里最常见的写法恰好就是 `logger.warning("…token: %s", e)` —— 于是 `%s`
+    被当成"敏感值"吃掉了，`record.args` 却还留着。之后 `msg % args` 抛
+    `TypeError: not all arguments converted during string formatting`，
+    这个异常被 logging 自己在 `Handler.emit` 里吞掉（`raiseExceptions=True` 只把它
+    打到 stderr），**这一条记录整个消失**：实测 `--- Logging error ---` + handler 输出 `''`。
+    也就是说旧写法既没保住秘密（记录都没了），也没保住可观测性。
+
+    顺带修掉一个真泄漏：`"Authorization: Bearer %s"` 这种消息里 `%s` 不匹配
+    `_BEARER_PATTERN` 的字符集，旧实现只 scrub `args` 里的裸 token（不含 key 名，匹配不上），
+    渲染出来就是原文 —— Bearer token 照抄进日志。渲染后再脱敏，整串才归一。
     """
 
     def filter(self, record: logging.LogRecord) -> bool:
         try:
-            if isinstance(record.msg, str):
-                record.msg = scrub_sensitive(record.msg)
-            if record.args:
-                record.args = tuple(
-                    scrub_sensitive(a) if isinstance(a, str) else a
-                    for a in record.args
-                ) if isinstance(record.args, tuple) else record.args
+            rendered = record.getMessage()
         except Exception:  # noqa: BLE001
+            # 消息与参数本来就对不上（`%s` 少了/多了）：不能让它静默消失，
+            # 退成「msg 原料 + args 原料」的形式 —— 变糙但比一条不见的日志强，而且不再抛。
+            try:
+                record.msg = f"{record.msg!r} args={record.args!r}"
+                record.args = None
+            except Exception:  # noqa: BLE001
+                pass
+            return True
+        try:
+            record.msg = scrub_sensitive(rendered)
+            record.args = None
+        except Exception:  # noqa: BLE001 - "never blocks a record"
             pass
         return True
 
