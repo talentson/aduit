@@ -122,7 +122,9 @@ export default function Dashboard() {
           { id: '1', title: '项目总数', value: stats.total_projects || 0, icon: 'audit' },
           { id: '2', title: '进行中', value: stats.active_projects || 0, icon: 'warning' },
           { id: '3', title: '证据总量', value: stats.total_evidences || 0, icon: 'check' },
-          { id: '4', title: '待审项目', value: stats.pending_reviews || 0, icon: 'accuracy' },
+          // `pending_reviews` 实测是 `COUNT(Evidence.id WHERE status='pending')`
+          // （`app/api/audit.py:453`），数的是**待审证据**，不是待审项目。
+          { id: '4', title: '待审证据', value: stats.pending_reviews || 0, icon: 'accuracy' },
         ])
       }
 
@@ -139,6 +141,9 @@ export default function Dashboard() {
           ])
         }
         // 问题分布（从rules.by_severity构建）
+        // ⚠️ 名字要说得出口：`summary.rules.by_severity` 数的是**规则定义条数**
+        // （`app/api/dashboard.py:142-148` 遍历 `eng._rules` 按 `r.severity` 计数），
+        // 不是"检出的问题"。所以这张卡现在叫「规则库按风险级别」。
         if (summary.rules?.by_severity) {
           const sev = summary.rules.by_severity
           const total = (sev.high || 0) + (sev.medium || 0) + (sev.low || 0)
@@ -482,7 +487,7 @@ export default function Dashboard() {
 
             <Row gutter={[16, 16]} className={styles.section}>
               <Col xs={24} lg={12}>
-                <Card title="问题分类分布">
+                <Card title="规则库按风险级别">
                   {issuesDistribution.length > 0 ? (
                     <ResponsiveContainer width="100%" height={280}>
                       <PieChart>
@@ -511,7 +516,7 @@ export default function Dashboard() {
                 </Card>
               </Col>
               <Col xs={24} lg={12}>
-                <Card title="月度问题趋势">
+                <Card title="证据量趋势（按日）">
                   {chartData.length > 0 ? (
                     <ResponsiveContainer width="100%" height={280}>
                       <LineChart data={chartData}>
@@ -523,7 +528,7 @@ export default function Dashboard() {
                         <Line
                           type="monotone"
                           dataKey="value"
-                          name="问题数量"
+                          name="证据数"
                           stroke="#1E3A8A"
                           strokeWidth={2}
                           dot={{ fill: '#1E3A8A', r: 4 }}

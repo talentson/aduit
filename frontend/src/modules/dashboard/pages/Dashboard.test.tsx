@@ -96,7 +96,7 @@ const HEALTH_DEEP_OK = {
 beforeEach(() => {
   vi.clearAllMocks()
   mockDashboardAPI.getStats.mockResolvedValue({
-    total_projects: 2, active_projects: 1, total_evidences: 5, pending_reviews: 0,
+    total_projects: 2, active_projects: 1, total_evidences: 5, pending_reviews: 7,
   })
   mockDashboardAPI.getSummary.mockResolvedValue(SUMMARY)
   mockDashboardAPI.getTrends.mockResolvedValue({ points: [] })
@@ -207,5 +207,28 @@ describe('KPI 卡：没有算过的东西不许印（复审 R1 的 S2/S4）', ()
     await waitFor(() => expect(screen.getByText('项目总数')).toBeTruthy())
     expect(screen.queryByText('较上月')).toBeNull()
     expect(screen.queryByText(/^0%$/)).toBeNull()
+  })
+})
+
+describe('卡片标题要说得出数的是谁（复审 R1 的 S3 / S7）', () => {
+  it('规则定义的级别分布不再被叫成「问题分类分布」', async () => {
+    renderDashboard()
+    await waitFor(() => expect(screen.getByText('规则库按风险级别')).toBeTruthy())
+    // `summary.rules.by_severity` 遍历的是 `eng._rules`（规则**定义**条数，`app/api/dashboard.py:142-148`）
+    expect(screen.queryByText('问题分类分布')).toBeNull()
+    // 趋势取的是 `metric=evidences, granularity=day`，既不是月度也不是"问题"
+    expect(screen.queryByText('月度问题趋势')).toBeNull()
+    expect(screen.getByText('证据量趋势（按日）')).toBeTruthy()
+  })
+
+  it('汇总拿不到时的兜底那一格数的是待审证据，不是待审项目', async () => {
+    // 兜底分支只在 `summary` 不可用时生效：`pending_reviews` 实测是
+    // `COUNT(Evidence.id WHERE status='pending')`（`app/api/audit.py:453`）
+    mockDashboardAPI.getSummary.mockRejectedValue(new Error('汇总不可用'))
+    renderDashboard()
+    await waitFor(() => expect(screen.getByText('待审证据')).toBeTruthy())
+    expect(screen.queryByText('待审项目')).toBeNull()
+    const card = screen.getByText('待审证据').closest('.ant-card') as HTMLElement
+    expect(card.textContent).toContain('7')  // fixture: stats.pending_reviews = 7
   })
 })
