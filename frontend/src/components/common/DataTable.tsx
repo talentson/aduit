@@ -63,12 +63,26 @@ function buildAntColumns<T extends object>(
     }
 
     if (enableSorting && col.sorter) {
-      antCol.sorter = (a: any, b: any) => {
-        const valA = a[col.dataIndex as keyof T]
-        const valB = b[col.dataIndex as keyof T]
-        if (typeof valA === 'number' && typeof valB === 'number') return valA - valB
-        return String(valA ?? '').localeCompare(String(valB ?? ''), 'zh-CN')
-      }
+      // 调用方给的是**比较函数**时就用它本身。以前这里无条件覆盖成
+      // "数字相减 / localeCompare('zh-CN')"，于是自定义排序被悄悄换掉 ——
+      // 首页严重级排的是「重大>重要>一般」，实际出来是拼音序（一般→重大→重要）。
+      antCol.sorter = typeof col.sorter === 'function'
+        ? col.sorter
+        : (a: any, b: any) => {
+          const valA = a[col.dataIndex as keyof T]
+          const valB = b[col.dataIndex as keyof T]
+          if (typeof valA === 'number' && typeof valB === 'number') return valA - valB
+          return String(valA ?? '').localeCompare(String(valB ?? ''), 'zh-CN')
+        }
+    }
+
+    // 这三项以前**完全没往下传**：调用方写 `defaultSortOrder` / antd 原生 `filters` + `onFilter`
+    // 都不生效（首页「分类」列就是 `filters` + `onFilter`，点了没反应）。
+    // `filterType` 那一路（组件自己的搜索/日期下拉）保持不变，只在没有 `filterType` 时透传。
+    if (col.defaultSortOrder) antCol.defaultSortOrder = col.defaultSortOrder
+    if (enableFiltering && !col.filterType) {
+      if (col.filters) antCol.filters = col.filters
+      if (col.onFilter) antCol.onFilter = col.onFilter
     }
 
     if (enableFiltering && col.filterType) {
