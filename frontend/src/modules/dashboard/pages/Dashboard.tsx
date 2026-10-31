@@ -17,8 +17,6 @@ import {
 import {
   WarningOutlined,
   CheckCircleOutlined,
-  RiseOutlined,
-  FallOutlined,
   ReloadOutlined,
   ExperimentOutlined,
   AuditOutlined,
@@ -36,7 +34,7 @@ import {
   Legend,
   ResponsiveContainer,
 } from 'recharts'
-import { dashboardAPI, findingsAPI } from '../../../api'
+import { dashboardAPI, dashboardV2API, findingsAPI } from '../../../api'
 import type { AuditFindingRow } from '../../../api'
 import type { KPICard, PieChartData, ChartData, Issue, DashboardSystemHealthResponse } from '../../../types'
 import { PageHeader, DataTable, MetricCard, ErrorBoundary, EmptyState } from '../../../components/common'
@@ -105,48 +103,40 @@ export default function Dashboard() {
   const fetchData = useCallback(async () => {
     setLoading(true)
     try {
-      // 并行请求: 项目统计 + 仪表盘汇总 + 已落库的审计结论 + 趋势 + 审计日志
-      const [statsResult, summaryResult, findingsResult, trendsResult, auditLogResult] = await Promise.allSettled([
+      // 并行请求: 项目统计 + 仪表盘汇总 + 已落库的审计结论 + 深度健康探测 + 趋势 + 审计日志
+      const [statsResult, summaryResult, findingsResult, healthResult, trendsResult, auditLogResult] = await Promise.allSettled([
         dashboardAPI.getStats(),
         dashboardAPI.getSummary(),
         findingsAPI.list({ limit: 10 }),
+        dashboardV2API.getHealthDeep(),
         dashboardAPI.getTrends({ metric: 'evidences', granularity: 'day', bucket_count: 14 }),
         dashboardAPI.getAuditLog({ limit: 10 }),
       ])
 
       // 1. 处理项目统计（兼容旧逻辑）
+      // KPI 上以前还带 `trend:'up'` + `change:0`，渲染层据此在每张卡下面印「↑ 0% 较上月」——
+      // 没有任何地方算过环比，所以那一行整条删掉（见下面的 KPI 渲染）。
       if (statsResult.status === 'fulfilled' && statsResult.value) {
         const stats = statsResult.value as any
         setKpiCards([
-          { id: '1', title: '项目总数', value: stats.total_projects || 0, icon: 'audit', trend: 'up', change: 0 },
-          { id: '2', title: '进行中', value: stats.active_projects || 0, icon: 'warning', trend: 'up', change: 0 },
-          { id: '3', title: '证据总量', value: stats.total_evidences || 0, icon: 'check', trend: 'up', change: 0 },
-          { id: '4', title: '待审项目', value: stats.pending_reviews || 0, icon: 'accuracy', trend: 'down', change: 0 },
+          { id: '1', title: '项目总数', value: stats.total_projects || 0, icon: 'audit' },
+          { id: '2', title: '进行中', value: stats.active_projects || 0, icon: 'warning' },
+          { id: '3', title: '证据总量', value: stats.total_evidences || 0, icon: 'check' },
+          { id: '4', title: '待审项目', value: stats.pending_reviews || 0, icon: 'accuracy' },
         ])
       }
 
-      // 2. 处理仪表盘汇总数据（更丰富的 KPI + 系统健康）
+      // 2. 处理仪表盘汇总数据（更丰富的 KPI）
       if (summaryResult.status === 'fulfilled' && summaryResult.value) {
         const summary = summaryResult.value as any
         // 用汇总数据覆盖 KPI（更全面）
         if (summary.projects || summary.evidences || summary.knowledge) {
           setKpiCards([
-            { id: '1', title: '项目总数', value: summary.projects?.total || 0, icon: 'audit', trend: 'up', change: 0 },
-            { id: '2', title: '进行中项目', value: summary.projects?.active || 0, icon: 'warning', trend: 'up', change: 0 },
-            { id: '3', title: '证据总量', value: summary.evidences?.total || 0, icon: 'check', trend: 'up', change: 0 },
-            { id: '4', title: '知识库条目', value: summary.knowledge?.total || 0, icon: 'accuracy', trend: 'up', change: 0 },
+            { id: '1', title: '项目总数', value: summary.projects?.total || 0, icon: 'audit' },
+            { id: '2', title: '进行中项目', value: summary.projects?.active || 0, icon: 'warning' },
+            { id: '3', title: '证据总量', value: summary.evidences?.total || 0, icon: 'check' },
+            { id: '4', title: '知识库条目', value: summary.knowledge?.total || 0, icon: 'accuracy' },
           ])
-        }
-        // 系统健康状态
-        if (summary.uptime_seconds || summary.llm || summary.cache) {
-          setSystemHealth({
-            success: true,
-            components: [
-              { component: '数据库', status: 'healthy', uptime: `${Math.round(summary.uptime_seconds || 0)}s` },
-              { component: 'LLM 服务', status: summary.llm?.provider ? 'healthy' : 'warning', uptime: summary.llm?.provider || '未配置' },
-              { component: '缓存服务', status: 'healthy', uptime: `命中 ${summary.cache?.hits || 0}` },
-            ],
-          })
         }
         // 问题分布（从rules.by_severity构建）
         if (summary.rules?.by_severity) {
@@ -169,6 +159,51 @@ export default function Dashboard() {
           active_projects: summary.projects?.active || 0,
           uptime_seconds: summary.uptime_seconds || 0,
           llm_primary_failures: summary.llm?.primary_failures || 0,
+        })
+      }
+
+      // 2a. 系统健康：只报 `GET /dashboard/v2/health-deep` 真探出来的东西。
+      // 以前这三行的 `status: 'healthy'` 是**写死在渲染层**的（`app/api/dashboard.py` 把
+      // 读库失败咽成 0 并照样回 200），所以数据库断了首页也亮绿点；而真正会去
+      // `cache.set/get` 一次、并调 `db.health()` 的探测口一直在那儿（`app/api/dashboard_v2.py:104`，
+      // 只要登录就能拿）。LLM 那一行没有探测器，就标 `unknown` 并写清它是"配置"不是"健康"。
+      const llmProvider = summaryResult.status === 'fulfilled'
+        ? ((summaryResult.value as any)?.llm?.provider as string | undefined)
+        : undefined
+      if (healthResult.status === 'fulfilled' && healthResult.value) {
+        const hd = healthResult.value as {
+          overall?: string
+          checks?: Record<string, { ok?: boolean; status?: string; error?: string; message?: string; stats?: { hits?: number } }>
+        }
+        const db = hd.checks?.database
+        const cache = hd.checks?.cache
+        const dbUp = db?.status === 'connected' || db?.ok === true
+        const cacheUp = cache?.ok === true
+        setSystemHealth({
+          success: hd.overall === 'ok',
+          components: [
+            {
+              component: '数据库',
+              status: dbUp ? 'healthy' : 'degraded',
+              detail: dbUp ? '探测：连接正常' : `探测失败：${db?.error || db?.message || db?.status || '未知'}`,
+            },
+            {
+              component: '缓存',
+              status: cacheUp ? 'healthy' : 'degraded',
+              detail: cacheUp ? `探测：写入读回一致，命中 ${cache?.stats?.hits ?? 0}` : `探测失败：${cache?.error || '未知'}`,
+            },
+            {
+              component: 'LLM 提供方',
+              status: 'unknown',
+              detail: llmProvider ? `已配置（未探测）：${llmProvider}` : '未配置（未探测）',
+            },
+          ],
+        })
+      } else {
+        // 探测本身失败 ⇒ 不许保留上一次的绿点，也不许写"正常"
+        setSystemHealth({
+          success: false,
+          components: [{ component: '健康探测', status: 'degraded', detail: 'health-deep 请求失败，组件状态未知' }],
         })
       }
 
@@ -230,8 +265,11 @@ export default function Dashboard() {
     }
   }, [])
 
-  const handleRefresh = useCallback(() => {
-    fetchData()
+  const handleRefresh = useCallback(async () => {
+    // 以前这里 `fetchData()` 不 await 就立刻弹「数据已刷新」：那六个请求是 `allSettled`，
+    // 按钮点下去时一个都还没回，提示已经在说"刷新完了"。失败时 `fetchData` 自己会报错，
+    // 所以这里只在全部落定后报成功。
+    await fetchData()
     message.success('数据已刷新')
   }, [fetchData])
 
@@ -370,11 +408,8 @@ export default function Dashboard() {
                         <div className={styles.kpiInfo}>
                           <Text type="secondary">{card.title}</Text>
                           <div className={styles.kpiValue}>{card.value}</div>
-                          <div className={`${styles.kpiChange} ${styles[card.trend!]}`}>
-                            {card.trend === 'up' ? <RiseOutlined /> : <FallOutlined />}
-                            <span>{Math.abs(card.change ?? 0)}%</span>
-                            <Text type="secondary" className={styles.kpiChangeText}>较上月</Text>
-                          </div>
+                          {/* 这里原来印的是「↑ 0% 较上月」：`trend`/`change` 两个字段在
+                              八个 KPI 构造点上是写死的字面量（'up' / 0），没有任何地方算过环比。 */}
                         </div>
                       </div>
                     </Card>
@@ -399,10 +434,12 @@ export default function Dashboard() {
                       renderItem={item => (
                         <List.Item>
                           <Space>
-                            <Badge status={item.status === 'healthy' ? 'success' : 'warning'} />
+                            <Badge status={item.status === 'healthy' ? 'success' : item.status === 'degraded' ? 'error' : 'default'} />
                             <Text>{item.component}</Text>
                           </Space>
-                          <Text type="secondary">运行时间: {item.uptime}</Text>
+                          {/* 以前这一栏的标签写死成「运行时间:」，而三行里一行是提供方名字、
+                              一行是命中计数 —— 实测印出 `运行时间: deepseek`。改成如实的 detail。 */}
+                          <Text type="secondary">{item.detail}</Text>
                         </List.Item>
                       )}
                     />

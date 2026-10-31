@@ -31,7 +31,7 @@ vi.mock('./Dashboard.module.css', () => ({
   default: { container: 'container', section: 'section' },
 }))
 
-const { mockDashboardAPI, mockFindingsAPI, mockMessage } = vi.hoisted(() => ({
+const { mockDashboardAPI, mockDashboardV2API, mockFindingsAPI, mockMessage } = vi.hoisted(() => ({
   mockDashboardAPI: {
     getStats: vi.fn(),
     getSummary: vi.fn(),
@@ -39,12 +39,14 @@ const { mockDashboardAPI, mockFindingsAPI, mockMessage } = vi.hoisted(() => ({
     getAuditLog: vi.fn(),
     getAuditLogStats: vi.fn(),
   },
+  mockDashboardV2API: { getHealthDeep: vi.fn() },
   mockFindingsAPI: { list: vi.fn() },
   mockMessage: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
 }))
 
 vi.mock('../../../api', () => ({
   dashboardAPI: mockDashboardAPI,
+  dashboardV2API: mockDashboardV2API,
   findingsAPI: mockFindingsAPI,
 }))
 
@@ -80,6 +82,17 @@ const FINDING_ROWS = [
   },
 ]
 
+/** `GET /dashboard/v2/health-deep` 的真实形状（`app/api/dashboard_v2.py:104-148`）。 */
+const HEALTH_DEEP_OK = {
+  overall: 'ok',
+  checks: {
+    cache: { ok: true, stats: { hits: 40, misses: 10 } },
+    database: { status: 'connected' },
+    memory: {},
+  },
+  timestamp: 1_700_000_000,
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   mockDashboardAPI.getStats.mockResolvedValue({
@@ -89,6 +102,7 @@ beforeEach(() => {
   mockDashboardAPI.getTrends.mockResolvedValue({ points: [] })
   mockDashboardAPI.getAuditLog.mockResolvedValue({ items: [] })
   mockFindingsAPI.list.mockResolvedValue({ items: FINDING_ROWS, total: FINDING_ROWS.length })
+  mockDashboardV2API.getHealthDeep.mockResolvedValue(HEALTH_DEEP_OK)
 })
 
 describe('审计问题列表：只渲染后端真的有的行', () => {
@@ -145,5 +159,53 @@ describe('运行指标：每张卡都说得出读数来自哪个计数器', () =
     expect(cardOf('在办项目').textContent).toContain('1')
     expect(cardOf('进程运行时长').textContent).toContain('950')
     expect(cardOf('LLM 失败次数').textContent).toContain('2')
+  })
+})
+
+describe('系统健康状态：绿点必须是探出来的（复审 R1 的 S1）', () => {
+  it('探测说数据库断了，首页就不给数据库发绿点', async () => {
+    mockDashboardV2API.getHealthDeep.mockResolvedValue({
+      overall: 'degraded',
+      checks: {
+        cache: { ok: true, stats: { hits: 40 } },
+        database: { status: 'disconnected', message: 'unable to open database file' },
+      },
+      timestamp: 1_700_000_000,
+    })
+    renderDashboard()
+    await waitFor(() => expect(screen.getByText('数据库')).toBeTruthy())
+    const row = screen.getByText('数据库').closest('li') as HTMLElement
+    expect(row.textContent).toContain('unable to open database file')
+    expect(row.querySelector('.ant-badge-status-success')).toBeNull()
+    expect(row.querySelector('.ant-badge-status-error')).toBeTruthy()
+  })
+
+  it('探测请求本身失败时，明说"未知"，不保留上一次的健康形状', async () => {
+    mockDashboardV2API.getHealthDeep.mockRejectedValue(new Error('boom'))
+    renderDashboard()
+    await waitFor(() => expect(screen.getByText('健康探测')).toBeTruthy())
+    expect(screen.getByText('健康探测').closest('li')?.textContent).toContain('组件状态未知')
+    expect(screen.queryByText('数据库')).toBeNull()
+  })
+
+  it('没有探测器的组件不再被冒充成 healthy，运行时间这个前缀也不再说瞎话', async () => {
+    renderDashboard()
+    await waitFor(() => expect(screen.getByText('LLM 提供方')).toBeTruthy())
+    const llmRow = screen.getByText('LLM 提供方').closest('li') as HTMLElement
+    expect(llmRow.textContent).toContain('未探测')
+    expect(llmRow.querySelector('.ant-badge-status-success')).toBeNull()
+    // 三行都冠以「运行时间:」时，实测会印出 `运行时间: deepseek` 这种句子
+    expect(screen.queryByText(/运行时间:/)).toBeNull()
+    // 默认这份 mock 是"探测通过"，所以绿话必须由探测说出来（不是写死的）
+    expect(screen.getByText('数据库').closest('li')?.textContent).toContain('连接正常')
+  })
+})
+
+describe('KPI 卡：没有算过的东西不许印（复审 R1 的 S2/S4）', () => {
+  it('八张卡上的 trend/change 是写死的字面量，所以"较上月"那一行整条不许出现', async () => {
+    renderDashboard()
+    await waitFor(() => expect(screen.getByText('项目总数')).toBeTruthy())
+    expect(screen.queryByText('较上月')).toBeNull()
+    expect(screen.queryByText(/^0%$/)).toBeNull()
   })
 })

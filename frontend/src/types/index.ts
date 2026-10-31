@@ -516,9 +516,15 @@ export interface DashboardIssuesTableResponse {
   pagination?: { total: number }
 }
 
+/**
+ * 首页「系统健康状态」的一行。`status` 只允许三种说法，`unknown` 是给"没有探测器"用的：
+ * 以前这里只有 healthy/warning 两档，于是"LLM 配了但没探过"被归进 healthy。
+ * `detail` 取代 `uptime`：三行里一行是进程运行秒数、一行是提供方名字、一行是命中计数，
+ * 但渲染层给它们统一加了「运行时间:」前缀（实测印出 `运行时间: deepseek`）。
+ */
 export interface DashboardSystemHealthResponse {
   success: boolean
-  components: Array<{ component: string; status: string; uptime: string }>
+  components: Array<{ component: string; status: 'healthy' | 'degraded' | 'unknown'; detail: string }>
 }
 
 export interface DashboardRealtimeMetricsResponse {
