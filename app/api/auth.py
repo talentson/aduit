@@ -19,7 +19,6 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, Field, field_validator
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_db_transaction
@@ -49,6 +48,7 @@ from app.core.token_blacklist import get_blacklist
 # R61: audit log - lazy import to avoid module-missing crash; see _get_audit_logger() in login()
 from app.core.utils import to_uuid_str
 from app.infrastructure.models import User
+from app.services import user_lookup
 from app.services.chain_audit import record_standalone_event
 
 logger = get_logger("audit.auth")
@@ -159,10 +159,8 @@ async def register(
     settings: Settings = Depends(get_settings),
 ):
     """注册新用户 (默认 role=user)。"""
-    existing = await session.execute(
-        select(User).where((User.username == body.username) | (User.email == body.email))
-    )
-    if existing.scalar_one_or_none():
+    existing = await user_lookup.conflicting_account(session, body.username, body.email)
+    if existing:
         raise HTTPException(409, "用户名或邮箱已存在")
 
     user = User(
@@ -224,9 +222,7 @@ async def login(
                 headers={"Retry-After": str(remaining)},
             )
 
-    user = (await session.execute(
-        select(User).where(User.username == body.username)
-    )).scalar_one_or_none()
+    user = await user_lookup.by_username(session, body.username)
 
     if not user:
         # 仍执行 bcrypt 防止时间侧信道
@@ -369,9 +365,7 @@ async def refresh(
     except ValueError:
         raise HTTPException(401, "无效的刷新令牌")
 
-    user = (await session.execute(
-        select(User).where(User.id == user_id)
-    )).scalar_one_or_none()
+    user = await user_lookup.by_id(session, user_id)
 
     if not user or not user.is_active:
         raise HTTPException(401, "用户不存在或已被禁用")
@@ -393,9 +387,7 @@ async def me(
 ):
     """获取当前登录用户信息。"""
     user_id = user["id"]
-    db_user = (await session.execute(
-        select(User).where(User.id == user_id)
-    )).scalar_one_or_none()
+    db_user = await user_lookup.by_id(session, user_id)
 
     if not db_user:
         raise HTTPException(401, "用户不存在")
@@ -523,18 +515,14 @@ async def update_profile(
     full_name/phone 暂未在模型中实现,传入会被忽略。
     """
     user_id = user["id"]
-    db_user = (await session.execute(
-        select(User).where(User.id == user_id)
-    )).scalar_one_or_none()
+    db_user = await user_lookup.by_id(session, user_id)
     if not db_user:
         raise HTTPException(404, "用户不存在")
 
     updated_fields: list[str] = []
     if body.email is not None and body.email != db_user.email:
         # 检查邮箱是否已被占用
-        existing = (await session.execute(
-            select(User).where(User.email == body.email, User.id != user_id)
-        )).scalar_one_or_none()
+        existing = await user_lookup.other_with_email(session, body.email, exclude_user_id=user_id)
         if existing:
             raise HTTPException(409, "该邮箱已被其他用户占用")
         db_user.email = body.email
@@ -591,9 +579,7 @@ async def change_password(
     要求提供当前密码验证身份,新密码需满足强度规则。
     """
     user_id = user["id"]
-    db_user = (await session.execute(
-        select(User).where(User.id == user_id)
-    )).scalar_one_or_none()
+    db_user = await user_lookup.by_id(session, user_id)
     if not db_user:
         raise HTTPException(404, "用户不存在")
 
@@ -641,9 +627,7 @@ async def mfa_setup(
 ):
     """生成MFA TOTP密钥和配置URI（尚未启用，需调用/mfa/enable验证后激活）。"""
     user_id = user_dict["id"]
-    db_user = (await session.execute(
-        select(User).where(User.id == user_id)
-    )).scalar_one_or_none()
+    db_user = await user_lookup.by_id(session, user_id)
     if not db_user:
         raise HTTPException(404, "用户不存在")
     if db_user.mfa_enabled:
@@ -688,9 +672,7 @@ async def mfa_enable(
 ):
     """验证TOTP码并启用MFA。"""
     user_id = user_dict["id"]
-    db_user = (await session.execute(
-        select(User).where(User.id == user_id)
-    )).scalar_one_or_none()
+    db_user = await user_lookup.by_id(session, user_id)
     if not db_user:
         raise HTTPException(404, "用户不存在")
     if db_user.mfa_enabled:
@@ -717,9 +699,7 @@ async def mfa_disable(
 ):
     """验证当前密码后禁用MFA。"""
     user_id = user_dict["id"]
-    db_user = (await session.execute(
-        select(User).where(User.id == user_id)
-    )).scalar_one_or_none()
+    db_user = await user_lookup.by_id(session, user_id)
     if not db_user:
         raise HTTPException(404, "用户不存在")
     if not verify_password(body.current_password, db_user.hashed_password):
@@ -754,9 +734,7 @@ async def mfa_verify(
     except ValueError:
         raise HTTPException(401, "无效的MFA验证会话")
 
-    db_user = (await session.execute(
-        select(User).where(User.id == user_id)
-    )).scalar_one_or_none()
+    db_user = await user_lookup.by_id(session, user_id)
     if not db_user or not db_user.is_active:
         raise HTTPException(401, "用户不存在或已禁用")
     if not db_user.mfa_enabled or not db_user.mfa_secret:
