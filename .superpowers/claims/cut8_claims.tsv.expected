@@ -1,0 +1,14 @@
+venv-python	Python 3.12.15	2026-11-01T03:20:08Z
+head-hash	0496e0c	2026-11-01T03:20:08Z
+ceiling-files-join	app/api/audit.py app/api/bid_review.py app/api/findings.py app/api/report_v2.py app/api/workpapers.py	2026-11-01T03:20:08Z
+reportv2-execute-sites	5	2026-11-01T03:20:09Z
+expected-selected	2059	2026-11-01T03:20:09Z
+tests-hit-template-conflict-msg	0	2026-11-01T03:20:09Z
+tests-hit-templates-endpoint	0	2026-11-01T03:20:09Z
+tests-hit-project-not-found-msg	2	2026-11-01T03:20:10Z
+tests-project-not-found-is-mock	2	2026-11-01T03:20:10Z
+tests-hit-reject-word	0	2026-11-01T03:20:10Z
+tests-hit-workpaper	3	2026-11-01T03:20:11Z
+tests-hit-severity-projection	1	2026-11-01T03:20:11Z
+contract-baseline-routes	342	2026-11-01T03:20:11Z
+frontend-datatable-caller-files	11	2026-11-01T03:20:11Z

@@ -1,0 +1,17 @@
+# 第八刀（report_v2 下沉）brief 的断言账本 —— 每条都是"命令的合并 stdout+stderr 就是值"
+# 用法：bash C:/Users/admin/.qoder-cn/skills/evidence-grade-report/scripts/claims-check.sh --update D:/工作/audit/.superpowers/claims/cut8_claims.tsv
+# 纪律：不 pin 会变动的读数（并发会话在同一棵树里）；下面凡带 volatile 注记的行只记录不判定。
+venv-python	"D:/工作/audit/.venv/Scripts/python.exe" -V
+head-hash	git -C 'D:/工作/audit' log --oneline -n 1 | cut -c1-7
+ceiling-files-join	git -c safe.directory='*' -C 'D:/工作/audit' grep -l -E "session\.execute\(|[^_[:alnum:]]text\(" -- app/api | sort | tr '\n' ' '
+reportv2-execute-sites	git -C 'D:/工作/audit' grep -c "session\.execute" app/api/report_v2.py | awk -F: '{print $NF}'
+expected-selected	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import json;print(json.load(open('D:/工作/audit/scripts/fresh_checkout_known_reds.json',encoding='utf-8'))['expected_selected'])"
+tests-hit-template-conflict-msg	git -C 'D:/工作/audit' grep -l "模板名称已存在" HEAD -- tests | wc -l
+tests-hit-templates-endpoint	git -C 'D:/工作/audit' grep -l "/templates" HEAD -- tests | wc -l
+tests-hit-project-not-found-msg	git -C 'D:/工作/audit' grep -l "项目不存在" HEAD -- tests | wc -l
+tests-project-not-found-is-mock	git -C 'D:/工作/audit' grep -h -E "httpx\.Response\(4..*项目不存在" HEAD -- tests | wc -l
+tests-hit-reject-word	git -C 'D:/工作/audit' grep -l "驳回" HEAD -- tests | wc -l
+tests-hit-workpaper	git -C 'D:/工作/audit' grep -l -i "workpaper" HEAD -- tests | wc -l
+tests-hit-severity-projection	git -C 'D:/工作/audit' grep -l "test_from_project_counts_the_high_evidence_it_was_given" HEAD -- tests | wc -l
+contract-baseline-routes	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import json;d=json.load(open('D:/工作/audit/scripts/route_contract_baseline.json',encoding='utf-8'));print(len(d['entries']))"
+frontend-datatable-caller-files	grep -rl "<DataTable" D:/工作/audit/frontend/src --include=*.tsx | wc -l
