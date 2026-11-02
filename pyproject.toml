@@ -126,7 +126,10 @@ Documentation = "https://github.com/audit-system/audit-system/tree/main/docs"
 audit-system = "app.main:run"
 
 [tool.setuptools.packages.find]
-include = ["app*"]
+# auditengine* 是重构 M1 加的顶层包（技能层 standards 侧 9 个脚本的仓内副本）。
+# 必须放 packages.find 的 include 里：不放则 `python -m auditengine` 在 editable 安装下起不来。
+# 它刻意在 app* 之外——coverage 的 source_pkgs=["app"] + fail_under=80 会被稀释（设计文档 §4）。
+include = ["app*", "auditengine*"]
 exclude = ["tests*", "scripts*", "migrations*", "alembic*"]
 
 [tool.setuptools.package-data]
