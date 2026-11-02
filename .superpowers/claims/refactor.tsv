@@ -26,9 +26,10 @@ mig-create-table-unique-at-HEAD	git -C 'D:/工作/audit' grep -h -o -E "create_t
 dev-db-md5	md5sum 'D:/工作/audit/data/audit.db' | cut -c1-32
 dev-db-rows-events-findings-artifacts-projects-knowledge	"D:/工作/audit/.venv/Scripts/python.exe" -B -c "import sqlite3;c=sqlite3.connect('file:D:/工作/audit/data/audit.db?mode=ro',uri=True);print(*[c.execute('select count(*) from \"%s\"'%t).fetchone()[0] for t in ('audit_events','audit_findings','bid_review_artifacts','projects','knowledge_items')])"
 dev-db-alembic-head	"D:/工作/audit/.venv/Scripts/python.exe" -B -c "import sqlite3;print(*[r[0] for r in sqlite3.connect('file:D:/工作/audit/data/audit.db?mode=ro',uri=True).execute('select version_num from alembic_version')])"
-zero-call-domain-audit-events-filehits	MSYS_NO_PATHCONV=1 git -C 'D:/工作/audit' grep -l -E '/audit-events' HEAD -- frontend/src ':(exclude)frontend/src/locales' | wc -l
-zero-call-domain-skills-filehits	MSYS_NO_PATHCONV=1 git -C 'D:/工作/audit' grep -l -E '/skills' HEAD -- frontend/src ':(exclude)frontend/src/locales' | wc -l
-zero-call-domain-ledger-penetration-filehits	MSYS_NO_PATHCONV=1 git -C 'D:/工作/audit' grep -l -E '/ledger-penetration' HEAD -- frontend/src ':(exclude)frontend/src/locales' | wc -l
+zero-call-domain-audit-events-filehits	MSYS_NO_PATHCONV=1 git -C 'D:/工作/audit' grep -l -E '/api/v1/audit-events|/audit-events' HEAD -- frontend ':(exclude)frontend/src/locales' ':(exclude)frontend/dist' | wc -l
+zero-call-domain-skills-filehits	MSYS_NO_PATHCONV=1 git -C 'D:/工作/audit' grep -l -E '/api/v1/skills|/skills' HEAD -- frontend ':(exclude)frontend/src/locales' ':(exclude)frontend/dist' | wc -l
+zero-call-domain-ledger-penetration-filehits	MSYS_NO_PATHCONV=1 git -C 'D:/工作/audit' grep -l -E '/api/v1/ledger-penetration|/ledger-penetration' HEAD -- frontend ':(exclude)frontend/src/locales' ':(exclude)frontend/dist' | wc -l
+positive-control-auth-both-forms-files	MSYS_NO_PATHCONV=1 git -C 'D:/工作/audit' grep -l -E '/api/v1/auth|/auth' HEAD -- frontend ':(exclude)frontend/src/locales' ':(exclude)frontend/dist' | wc -l
 positive-control-auth-login-files	git -C 'D:/工作/audit' grep -l -F "auth/login" HEAD -- frontend/src | wc -l
 frontend-full-prefix-files-count	MSYS_NO_PATHCONV=1 git -C 'D:/工作/audit' grep -l '/api/v1/' HEAD -- frontend | wc -l
 app-skills-importers-outside-pkg	git -C 'D:/工作/audit' grep -l -E "app\.skills" HEAD -- 'app/**' 'tests/**' 'scripts/**' ':(exclude)app/skills' | wc -l
