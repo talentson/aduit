@@ -1,0 +1,54 @@
+# 重构（技能层升格为 auditengine）断言账本 —— 每条命令的合并 stdout+stderr 就是值
+# 用法：bash C:/Users/admin/.qoder-cn/skills/evidence-grade-report/scripts/claims-check.sh --update D:/工作/audit/.superpowers/claims/refactor.tsv
+#       bash C:/Users/admin/.qoder-cn/skills/evidence-grade-report/scripts/claims-check.sh D:/工作/audit/.superpowers/claims/refactor.tsv
+# 口径（沿用 hush.tsv / cut8_claims.tsv 的仓内惯例）：
+#   1) 凡计数一律 `git … grep … HEAD --`：读提交态而非工作树——同一棵树可能有别的会话在跑，
+#      工作树读数不是证据（2026-10-22 一次接线让 16 行行号锚集体假 DRIFT）。
+#   2) 内容锚用 grep -m1 不带行号；行号只留给"这一行本身是证据"的固定条款。
+#   3) 易变值（head/dirty）行首加 # 只记录不判定。
+#   4) 特意钉"重构应当改变它"的值：endpoints-total / dev-db-rows / cad-deps-presence /
+#      skills-under-git / app-skills-importers —— 这几行 DRIFT 是进度本身，不是报警。
+#   5) 单位写进 label，否则数字不可复现（`grep -c` 数的是每文件匹配行数，不是文件数）。
+#   6) 本账本不证明"测试全绿"：374 passed 是跑出来的（见 spec §验证），不是一行 grep。
+#   7) 本机 Git Bash 的 MSYS 会把"以 / 开头的参数"当绝对路径改写，于是 `git grep '/auth/login'`
+#      恒 0 命中——是仪器坏，不是没有。凡模式以 / 开头一律加 MSYS_NO_PATHCONV=1，且每批零读数
+#      必须配一个能命中的正对照（2026-11-02 实测：不加 → auth 也报 0；加了 → auth=15 文件、
+#      audit-events/skills/ledger-penetration 仍 0，此时 0 才是证据）。
+#      同源二次伤害：早前"`git grep -F '/api/v1/'` 得 0"被我用来说"前端不写全前缀"，
+#      实为假零——HEAD 上有 8 个文件含 /api/v1/，可达面测量必须同时覆盖 '/x' 与 '/api/v1/x' 两种写法。
+#head-hash	git -C 'D:/工作/audit' log --oneline -n 1 | cut -c1-7
+#dirty	git -C 'D:/工作/audit' status --porcelain | wc -l
+venv-python	"D:/工作/audit/.venv/Scripts/python.exe" -V
+endpoints-total-HEAD	git -C 'D:/工作/audit' grep -h -c -E "^@router\.(get|post|put|patch|delete)" HEAD -- 'app/api/*.py' | awk '{s+=$1} END{print s}'
+api-py-files-at-HEAD	git -C 'D:/工作/audit' ls-tree -r --name-only HEAD -- app/api | grep -c '\.py$'
+route-modules-listed-at-HEAD	git -C 'D:/工作/audit' grep -c -E '^\s+\("app\.api\.' HEAD -- app/api/v1/router.py | awk -F: '{print $NF}'
+mig-create-table-unique-at-HEAD	git -C 'D:/工作/audit' grep -h -o -E "create_table\(['\"][a-z_]+" HEAD -- 'alembic/versions/*' | grep -o -E "[a-z_]+$" | sort -u | wc -l
+dev-db-md5	md5sum 'D:/工作/audit/data/audit.db' | cut -c1-32
+dev-db-rows-events-findings-artifacts-projects-knowledge	"D:/工作/audit/.venv/Scripts/python.exe" -B -c "import sqlite3;c=sqlite3.connect('file:D:/工作/audit/data/audit.db?mode=ro',uri=True);print(*[c.execute('select count(*) from \"%s\"'%t).fetchone()[0] for t in ('audit_events','audit_findings','bid_review_artifacts','projects','knowledge_items')])"
+dev-db-alembic-head	"D:/工作/audit/.venv/Scripts/python.exe" -B -c "import sqlite3;print(*[r[0] for r in sqlite3.connect('file:D:/工作/audit/data/audit.db?mode=ro',uri=True).execute('select version_num from alembic_version')])"
+zero-call-domain-audit-events-filehits	MSYS_NO_PATHCONV=1 git -C 'D:/工作/audit' grep -l -E '/audit-events' HEAD -- frontend/src ':(exclude)frontend/src/locales' | wc -l
+zero-call-domain-skills-filehits	MSYS_NO_PATHCONV=1 git -C 'D:/工作/audit' grep -l -E '/skills' HEAD -- frontend/src ':(exclude)frontend/src/locales' | wc -l
+zero-call-domain-ledger-penetration-filehits	MSYS_NO_PATHCONV=1 git -C 'D:/工作/audit' grep -l -E '/ledger-penetration' HEAD -- frontend/src ':(exclude)frontend/src/locales' | wc -l
+positive-control-auth-login-files	git -C 'D:/工作/audit' grep -l -F "auth/login" HEAD -- frontend/src | wc -l
+frontend-full-prefix-files-count	MSYS_NO_PATHCONV=1 git -C 'D:/工作/audit' grep -l '/api/v1/' HEAD -- frontend | wc -l
+app-skills-importers-outside-pkg	git -C 'D:/工作/audit' grep -l -E "app\.skills" HEAD -- 'app/**' 'tests/**' 'scripts/**' ':(exclude)app/skills' | wc -l
+ledger-header-widths-cols-enums-stages-idprefix	"D:/工作/audit/.venv/Scripts/python.exe" -B -c "import sys;sys.path.insert(0,r'C:\Users\admin\.qoder-cn\skills\audit-standards\scripts');import audit_lib as a;print(len(a.PROJECT_HEADER),len(a.ITEM_HEADER),len(a.ISSUE_HEADER),len(a.EVIDENCE_HEADER),len(a.ENUMS),len(a.STAGES),len(a.ID_PREFIX))"
+gate-code-tokens-in-checkproject-distinct	grep -o -E '"[A-Z][A-Z_]{4,}"' 'C:/Users/admin/.qoder-cn/skills/audit-standards/scripts/check_project.py' | tr -d '"' | sort -u | wc -l
+gate-codes-excluding-level-token-distinct	grep -o -E '"[A-Z][A-Z_]{4,}"' 'C:/Users/admin/.qoder-cn/skills/audit-standards/scripts/check_project.py' | tr -d '"' | grep -v '^ERROR$' | sort -u | wc -l
+standards-scripts-loc	find 'C:/Users/admin/.qoder-cn/skills/audit-standards/scripts' -name '*.py' -not -path '*__pycache__*' | xargs cat | wc -l
+standards-tests-def-count	grep -h -c -E '^def test_|^    def test_' 'C:/Users/admin/.qoder-cn/skills/audit-standards/tests/'*.py | awk '{s+=$1} END{print s}'
+cad-deps-presence-in-repo-venv	"D:/工作/audit/.venv/Scripts/python.exe" -B -c "import importlib.util as u;print(','.join(m for m in ['ezdxf','matplotlib','rapidocr_onnxruntime'] if u.find_spec(m)) or 'MISS')"
+tests-name-collision-repo-vs-skill	"D:/工作/audit/.venv/Scripts/python.exe" -B -c "import os;R=set(f for f in os.listdir(r'D:/工作/audit/tests') if f.endswith('.py'));S=set(f for f in os.listdir(r'C:/Users/admin/.qoder-cn/skills/audit-standards/tests') if f.endswith('.py'));print(len(R),len(S),len(R&S))"
+gitignore-db-rule-line	grep -m1 -n '^\*\.db$' 'D:/工作/audit/.gitignore'
+setuptools-include-line	grep -m1 'include = \[' 'D:/工作/audit/pyproject.toml'
+coverage-source-pkgs-line	grep -m1 'source_pkgs' 'D:/工作/audit/pyproject.toml'
+coverage-fail-under-line	grep -m1 'fail_under' 'D:/工作/audit/pyproject.toml'
+precommit-ruff-files-line	grep -m1 'files: \^(app' 'D:/工作/audit/.pre-commit-config.yaml'
+rc5-return-sites-scripts	grep -l 'return 5' 'C:/Users/admin/.qoder-cn/skills/audit-standards/scripts/'*.py | xargs -n1 basename | tr '\n' ' '
+ledger-main-return-codes	grep -A 60 '^def main' 'C:/Users/admin/.qoder-cn/skills/audit-standards/scripts/ledger.py' | grep -o -E 'return [0-9]' | grep -o -E '[0-9]' | sort -u | tr '\n' ' '
+make-root-helper-anchor	grep -m1 'def make_root' 'C:/Users/admin/.qoder-cn/skills/audit-standards/tests/helpers.py'
+documented-cmds-regex-anchor	grep -m1 'CMD_RE = re.compile' 'C:/Users/admin/.qoder-cn/skills/audit-standards/tests/test_documented_commands.py'
+documented-cmds-skills-root-derived-from-self	grep -m1 'SKILLS = HERE.parent.parent' 'C:/Users/admin/.qoder-cn/skills/audit-standards/tests/test_documented_commands.py'
+skills-under-git	git -C 'C:/Users/admin/.qoder-cn/skills' rev-parse --is-inside-work-tree 2>/dev/null || echo NOGIT
+root-empty-files-at-repo-top	find 'D:/工作/audit' -maxdepth 1 -type f -empty | wc -l
+business-root-file-count	find 'D:/审计业务' -type f | wc -l

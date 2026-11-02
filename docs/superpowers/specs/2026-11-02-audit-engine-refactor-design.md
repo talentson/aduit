@@ -1,0 +1,132 @@
+# 审计平台重构设计：技能层升格为 auditengine
+
+日期：2026-11-02　状态：待实施（M0 已完成，见 §9）
+范围：`D:\工作\audit`（FastAPI + React 审计平台）与 `C:\Users\admin\.qoder-cn\skills\audit-*`（Qoder 技能层）
+取代：`docs/superpowers/specs/2026-05-15-audit-system-comprehensive-analysis-design.md`（四层 DDD 路线）的**架构章节**；该文的核查方法不作废，但"以平台为主体重构"这条主轴由本文推翻。
+断言账本：`.superpowers/claims/refactor.tsv`（本文每个数字都由其中一行命令产出；未经该账本复跑的数字不得进入实施brief）
+
+## 1. 为什么要重构：不是"代码脏"，是两套真相互不相认
+
+这台机器上并存三套审计系统，彼此零调用：
+
+| 层 | 体量（账本行） | 真相载体 | 谁调用它 |
+|---|---|---|---|
+| Web 平台 `app/` | 339 端点（`endpoints-total-HEAD`）/ 44 个 api 文件 | `data/audit.db` 18 张表 | 前端与自家测试；**审计-events/skills/ledger-penetration 三域前端零调用**（正对照 auth=15 文件命中） |
+| 平台内 `app/skills/` | 6,781 行（15 文件） | 无自有状态 | **仅 7 个包外文件引用**（`app-skills-importers-outside-pkg`；19 是含包内自引用的总数） |
+| Qoder 技能 `audit-*` | 脚本 5,366 行 + 测试 5,765 行（`standards-scripts-loc`/`standards-tests-def-count` 348 个 def，实跑 374 passed） | `D:\审计业务` 下 5 张 CSV 台账 + 目录树 + docx | 用户与 AI 基座的日常办案路径 |
+
+决定性证据是**平台没有承载办案流程**：`audit_events=0`、`audit_findings=0`、`bid_review_artifacts=0`、`audit_seq_counter=('audit_events',0)`——Phase 1 建的防篡改哈希链**一次都没发过号**（`dev-db-rows-…`）。库里 18 张表**没有一张表示"审计事项"**；问题台账 38 列（`ledger-header-widths-…` 实测 `18 8 38 16 17 8 5`）里的 本质发现/制度建议/流转状态/复核留痕/依据全文状态/销号/三标注/立卷/卷内/证据序号，在 `app/`+`alembic/` 全量 grep 均 0 命中。主键还是 UUID vs `2026-001`+`SX-###` 两套口径。
+
+所以"技能化还是程序化"是假问题。真问题是**谁保证规则被执行**，而这件事在技能层已经被验证、在平台层被平台自己的文档否认（`docs/KNOWN_GAPS.md` N12 的 `alembic … || echo "Migration skipped"`；N85 那个结构上必定为空的索引 → 恒 `Hygiene OK` / rc 0）。
+
+## 2. 目标与非目标
+
+目标：办案全流程由**一个受版本控制的引擎**执行并强制校验；唯一真相是业务根上的 SQLite 单文件库；技能层退到只做判断与措辞。
+
+阶段口径要说清，否则"六阶段"与"8 个 STAGES"看着自相矛盾：`audit_lib.STAGES` 有 **8** 个成员（计划/准备/实施/报告/处理/整改/归档/结项，账本 `ledger-header-widths-…` 末位），而 `check_project.py` 实际只有 **6** 条阶段分支（`准备/实施/报告/处理/整改/归档`，`grep -o 'stage == "..."'` 实测），`计划` 与 `结项` 没有门禁分支、请求它们会命中 `STAGE_NO_GATE`。
+
+这里有一条本仓已有的治病先例值得引用与推广——`workflow-gates.md:180` 对 `STAGE_NO_GATE` 的说明原文是"**此前静默返回空表，退出码 0 会被读成'可以通过'，属假通过；现改为显式报错**"。本次重构新增的每一条门禁都按这个标准设计：宁可显式报错，不可返回"空但 rc=0"。
+
+非目标（做了就是给没人用的 UI 后端续命，一律拒绝）：新增 FastAPI 端点 / pydantic schema / 前端 api client；修 dashboard、graph、knowledge、release、admin；PG 双方言兼容层与 `query_stats`/pg_trgm 那族物件；给 `app/skills/` 框架第二次机会；在 `.planning/STATE.md` 再写一次"生产就绪"。
+
+## 3. 分界原则（本文唯一不可让步的东西）
+
+- **可强制执行的** → 引擎代码：编号顺延、枚举值域、阶段门禁、时限计算、哈希链、模板骨架、docx staleness（手改保护）。
+- **判断与措辞** → SKILL.md：该用哪个命令、结论怎么表述、证据够不够定性、什么不能编。
+- **知识** → references 单一来源：法规全文、格式契约、审计类型插件、枚举值域定义点。
+
+理由是本仓自己的历史：**散文禁令无人遵守，只有 checker 管用**。因此任何写进 SKILL.md 的"必须/不得"若没有对应可执行判据，视为未实现，不得在状态文档里计为完成。
+
+## 4. 架构
+
+```
+Qoder 会话（判断层）
+  audit-*/SKILL.md + references      ← 只讲"用哪个命令、结论怎么表述"
+        │ 单一口径 --root（AUDIT_ROOT 与 DEFAULT_ROOT 硬编码退场）
+        ▼
+auditengine/（现仓顶层包，受 git + pre-commit + CI 约束）   ← 执行层
+  lib / bootstrap / ledger / gates / dictionary / basis / render / extract
+  doc_contract / chain / dualrun / config / migrations
+        │ 唯一写入口
+        ▼
+<业务根>\_系统\台账.db（SQLite 单文件，独立 alembic 链）
+   ├─ 导出 5 张 CSV（只读产物，utf-8-sig，表头严格顺序）
+   ├─ 渲染 28 份红头 docx（模板入包）
+   └─ append-only audit_events 哈希链 + 门禁报告 md
+```
+
+引擎包**必须是顶层包**而不是 `app/` 的子包，两个实测理由：`pyproject.toml` 的 `coverage source_pkgs = ["app"]` + `fail_under = 80`（放里面会稀释覆盖率口径）；`.pre-commit-config.yaml` 的 ruff `files: ^(app|tests|scripts)/`（放里面会被一次淹没几百条 reformat，诱发 `--no-verify`）。
+
+真相库**必须落在业务根**而不是仓内：`.gitignore:98` 有 `*.db`，放仓内会被静默不跟踪——一个"存在但不受版本控制"的库正是本次重构要消灭的病症。
+
+## 5. 数据模型（13 表）
+
+`project`(18 列, PK `code` TEXT `2026-001`)、`item`(8)、`issue`(38)、`evidence`(16)、`workpaper`(DG：路径 + sha256，文件仍是真身、库为索引)、`report_doc`(BG)、`issue_review`(append-only 镜像 流转状态/复核留痕)、`dict_item`(13, PK `DS-####`)、`dict_category`(8)、`dict_aux`(6)、`dict_data_category`(2)、`id_seq`(project_code + prefix + year 作用域)、`audit_events`。
+
+- 追溯链 FK：`item.code→project`；`issue.来源事项→item`、`issue.底稿编号→workpaper`、`issue.报告编号→report_doc`；`evidence.{问题编号,底稿编号}→issue/workpaper`；一律 `ON DELETE RESTRICT`。**每条连接都要显式 `PRAGMA foreign_keys=ON`**（SQLite 默认关，这是下一个"结构上不可能变红"的坑）。
+- `issue_review` 是**有意的第二份**（v1 同时在 `issue` 保留那两列，以保证 38 列导出保真）。必须登记进 `docs/KNOWN_GAPS.md` 一条新 N__ 并写明收口条件，否则就是在制造本次重构要消灭的那个病。
+- 编号即主键，不建 UUID 主键；目录名不落库，由 `{code}_*` glob 派生（避免库与盘两套真相）。
+- 平台旧 18 张表**一律不继承**（`projects` 全是 `status='draft'` 的 E2E 号；`knowledge_items` 是 RAG 语料不是事项；法规真身在 `_系统/法规库/*.txt`）。`data/audit.db` 连 `-wal/-shm` 转只读档案，md5 由 `tests/conftest.py` 哨兵继续盯（基线 `dev-db-md5` = `e3bc3f69…`）。
+- 哈希链：移植 `app/services/chain_audit.py` 的三条约定（naive-UTC 规范化、`prev_hash` 按 `seq-1` 定位、`hash` 先空后回填）到 `auditengine/chain.py`，`seq` 由 `id_seq` 同事务取号；表在新库重建。
+- alembic 走**独立一条链**（`auditengine/migrations/`，自有 `script_location` 与 `alembic_version`，head 从 `0001_ledger` 起），不与 `alembic/versions/` 那 8 条混头；PG-only 物件一条不带（`env.py:81,94` advisory lock、`r171:63-64` pg_trgm/unaccent、`:82-83` gin、`:168-179` tsvector、`:183-198` query_stats、`audit_seq_allocation:149-157` 序列）。
+- SQLite 跨进程无锁的对策：`journal_mode=WAL` + `busy_timeout=5000` + 把"取号→读前驱→INSERT→回填 hash"整段包进 `BEGIN IMMEDIATE`；并配一条**双进程并发追加 100 事件后 `verify_chain` 无断链**的用例。
+
+## 6. CLI 契约
+
+`bootstrap.py --project --unit --type` → `engine project new`（建根骨架另立 `engine init`）；`check_project.py --project/--all/--stage/--index` → `engine check …`；`ledger.py add|update|query --kind … --id … --set K=V` → `engine ledger …`（**参数名一字不改**，把 SKILL.md 改写面压到最小）；`dictionary.py …` → `engine dict …`；`find_basis.py` → `engine basis`；`render_docx.py` → `engine render`；`read_docx.py` → `engine extract`；`check_skill_docs.py` → `engine doc-contract`。新增 `engine migrate / import-csv / export / dual-run / events verify`。
+
+退出码沿用**每脚本实测集**，不新增码、不假装存在统一 0–5 契约。实测口径（账本 `rc5-return-sites-scripts`、`ledger-main-return-codes`）：rc=5 只出现在 `render_docx.py`；`ledger.py` 的 main 只发 `0 1 3 4`，**没有 rc=2**。新增码会让文档与代码再次分家，正是本仓的老病。
+
+`--root` 单点解析（`--root` > `AUDIT_ROOT` > 常量）。现状是**两套口径并存**：standards 侧用 `--root` + `DEFAULT_ROOT = r"D:\审计业务"`（`audit_lib.py:7` 硬编码），drawing 侧三个脚本读 `os.environ.get("AUDIT_ROOT")`。统一到 `config.resolve_root()`。
+
+搬家触点里有两个是可执行代码而非注释：`render_docx.py` 的 `FORM_DOCS`/`PARAGRAPH_FORM_DOCS` 两组写死的表单族名单（缺骨架直接拒绝出文）必须留在渲染层契约里；`test_documented_commands.py:23` 的 `SKILLS = HERE.parent.parent` 用**自身位置反推技能根**，搬进仓内后这行必改——它是"技能自检器"能否继续守门的开关。
+
+## 7. 迁移与退场
+
+`先整体导入 → 逐能力旧路/新路双跑对齐 → 旧 CSV 只读退役`，**禁止双写**。
+
+双跑装置（`auditengine/dualrun.py` + `tests/engine/test_dual_run.py`）四条设计约束：
+
+1. **输入固定**：`helpers.make_root()` 造临时根；案例两档缺一不可——合成案（SX/WT/DG/ZJ 全链）与**真案脱敏副本**（`cp -r /d/审计业务/2026-100_* $T/`）。只给合成案的装置不算交付：`取证方式`(14 种写法)/`证据来源`(35 种且混文件路径) 这类开放词表在合成案里各只出现一次，会给出"字段全等"的假安心。
+2. **diff 四层**：表头逐字同序（18/8/38/16 缺一即红）→ 行集与业务编号全外连接（`SX-00n` 顺延逐字相等）→ 38 列逐字段字符串相等（只归一 `None→""` 与日期；**金额不做数值归一**，`"2.3万"` vs `"23000"` 必须报差）→ 枚举值域（要求"旧路能写而新路拒绝的行数 == 0"，非 0 逐条进例外表）。字节层单独断言导出仍是 `utf-8-sig`。
+3. **最强一条不是字段 diff 而是门禁等价**：同一棵树旧路 vs 新路，`check` 的 finding `(code, level)` 多重集相等**且 rc 相等**。字段对了而门禁结论变，一样红。
+4. **装置必须自带能变红的证明**：`AUDIT_DUAL_CANARY` = `field:本质发现` / `seq` / `gate:<码>` 三次，各要求 rc=1 且点名到那一列/那一码；rc=0 则 `test_dual_run_canary_breaks` 红。另加**落点围栏**：autouse fixture 记录 `lib.log` 与 `gates._write_report` 的落点，断言全部在临时根内——"跑在真业务根上即红"。
+
+顺带纠正一条我自己犯过的错：技能测试"无副作用"只对**临时根**成立。`check_project._write_report()` 会写 `<root>/_系统/日志/门禁_*.md`、`audit_lib.log()` 追加 `变更日志.md`；1343→1343 之所以成立是因为测试用 `make_root()`。任何"在真根上跑一次看看"都会写盘。
+
+## 8. 删除与收缩（允许删，但每批要能复测）
+
+零调用域 `audit-events`/`skills`/`ledger-penetration` → "有 client 无 UI 消费者"的 13 域 → `app/skills/` 6,781 行 → 零引用 core 模块 → 仓根 36 个 0 字节碎片。每批"复测命令 → 删 → 仍绿判据"，一条删除批**独占一次提交**（本仓钩子会把未 stage 文件暂回 HEAD）。
+
+不可删与假读数清单：`_route_modules` 里前端仍在调的域经 `importlib` 字符串挂载（`app/api/v1/router.py:89`），静态 import 图看不见；`@router.websocket` 2 条不在 339 口径内；`router.py:73` 那句"Stub 返 501，前端有调用"的注释**不可信也不可据此保留**；`pyproject.toml` mypy overrides 里的模块名是**假引用**，删模块不同批删它就 `mypy app/` 报 unknown module 变红；`app/infrastructure/audit_models.py:AuditEvent` 与 `chain_audit.py` 是先移植后删的资产。
+
+## 9. M0 已完成的事实（本会话产出）
+
+- `.superpowers/claims/refactor.tsv` 34 行钉基线，复跑 `PASS=34 DRIFT=0 ERROR=0 EMPTY=0 ORPHAN=0 MALFORMED=0 STALE=0`，rc=0。
+- 技能层第一个提交 `7f0db94`（147 文件，工作树干净）。**未改动一个字符**是量出来的：提交前后 `cat audit-standards/scripts/*.py | md5sum` 同为 `037f7d103fbd0cd92ad64de0ece5212a`。因本机 `core.autocrlf=true` 而技能脚本全为 LF，快照仓加了 `.gitattributes` 声明 `* -text` 阻断行尾规范化。
+- 本文档。
+
+M0 期间推翻了 3 条我自己的读数和 1 条转述：
+
+1. **MSYS 假零**（最贵的一条）：本机 Git Bash 会把**以 `/` 开头的参数**当绝对路径改写，于是 `git grep '/auth/login'` 恒 0。加 `MSYS_NO_PATHCONV=1` 后 auth 立刻命中 15 个文件。凡模式以 `/` 开头的测量必须带这个变量，且每批零读数必须配一个能命中的正对照，否则 0 不是证据。
+2. 我此前"前端从不写 `/api/v1/`"是同源假零：HEAD 上实有 8 个文件含 `/api/v1/`（`frontend/src/api/findings.ts`、`report.ts`、`dashboard-v2.ts`、`components/NPSSurvey.tsx`、`modules/dashboard/pages/Dashboard.tsx`、`types/index.ts`、`e2e/tests/audit-journey.spec.ts`、`Dashboard.test.tsx`）。可达面测量必须同时覆盖 `'/x'` 与 `'/api/v1/x'` 两种写法。
+
+   **读数单位必须写进句子，否则不可复现**：§1 表里那句"正对照命中"有两个不同单位的读数——宽前缀 `/auth` 匹配 **15 个文件**，而账本钉的正对照行 `positive-control-auth-login-files` 用 `-F "auth/login"` 得 **1 个文件**。两者都对，混用就会造出"数字对不上"的假漂移。
+3. `app/skills/` 的引用者数目：19 是含包内自引用的总数，包外为 **7**（已把单位钉进账本 label）。
+4. 子代理转述的"退出码 0–5 统一契约"不成立：`ledger.py` 无 rc=2，rc=5 只在 `render_docx.py`。
+5. 17 个脚本不能一次全搬：`.venv` 缺 `ezdxf`/`matplotlib`/`rapidocr_onnxruntime`（`cad-deps-presence-in-repo-venv` = `MISS`），drawing 侧 8 个且零测试，后置。
+
+## 10. 验收（做完的定义）
+
+1. `pytest tests/engine -q` ≥ 374 passed（技能测试全数入仓，条数不降）。
+2. `pytest tests -q` 条数不低于 M0 基线，且 `expected_selected` 与"改变收集数的那笔"**同提交**登记（本仓 2026-10-31 一晚欠过四次）。
+3. `claims-check.sh refactor.tsv` rc=0；DRIFT 只允许出现在 §4 里声明"钉它是因为它该变"的 5 行上。
+4. `engine dual-run --root $T --case real` rc=0；同一命令带三种 canary 各 rc=1 且点名到列/码。
+5. **端到端一个案子**：临时根上 `project new → 方案 → item 登记 → check 准备 → 取证/问题登记 → check 实施 → 报告 → check 报告 → 销号 → 归档 check`，**6 条有门禁分支的阶段**（准备/实施/报告/处理/整改/归档）rc 序列与旧路一致，`events verify` 无断链，**且 `audit_events` 第一次不再是 0 行**。
+6. 技能目录只剩 SKILL.md + references；仓内 `auditengine` 被跟踪。
+7. 端点数下降的差值逐批写入 `docs/KNOWN_GAPS.md`，并更正 `CLAUDE.md` 里"25 个域 185+ 端点"（实测 35 域 / 339 条）与 `.planning/STATE.md` 的"生产就绪"叙事——让 N1–N98 成为唯一状态口径。
+
+## 11. 两处最可能失败的地方
+
+1. **6 千行入仓撞 `ruff --fix --exit-non-zero-on-fix`** → 实施者第一反应 `--no-verify` → "引擎进了仓但门禁没了"，与本仓 N85 同形。对策：per-file-ignores 写**文件名清单**并配一条"清单只许缩短不许新增"的常驻用例；格式化单独一次提交；格式化后重跑 374。
+2. **双跑只对齐合成案** → 真案导出错而装置恒绿。对策：真案脱敏副本那一档缺失即视为装置未交付，M6 不许动。

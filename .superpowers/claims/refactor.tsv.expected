@@ -1,0 +1,34 @@
+venv-python	Python 3.12.15	2026-11-02T05:10:32Z
+endpoints-total-HEAD	339	2026-11-02T05:10:32Z
+api-py-files-at-HEAD	44	2026-11-02T05:10:33Z
+route-modules-listed-at-HEAD	35	2026-11-02T05:10:33Z
+mig-create-table-unique-at-HEAD	13	2026-11-02T05:10:33Z
+dev-db-md5	e3bc3f69e50025fdcd4ce927bd4cdc18	2026-11-02T05:10:33Z
+dev-db-rows-events-findings-artifacts-projects-knowledge	0 0 0 11 1641	2026-11-02T05:10:34Z
+dev-db-alembic-head	2026_10_20_audit_seq_allocation	2026-11-02T05:10:34Z
+zero-call-domain-audit-events-filehits	0	2026-11-02T05:10:34Z
+zero-call-domain-skills-filehits	0	2026-11-02T05:10:34Z
+zero-call-domain-ledger-penetration-filehits	0	2026-11-02T05:10:35Z
+positive-control-auth-login-files	1	2026-11-02T05:10:35Z
+frontend-full-prefix-files-count	8	2026-11-02T05:10:35Z
+app-skills-importers-outside-pkg	7	2026-11-02T05:10:35Z
+ledger-header-widths-cols-enums-stages-idprefix	18 8 38 16 17 8 5	2026-11-02T05:10:35Z
+gate-code-tokens-in-checkproject-distinct	55	2026-11-02T05:10:36Z
+gate-codes-excluding-level-token-distinct	54	2026-11-02T05:10:36Z
+standards-scripts-loc	5366	2026-11-02T05:10:36Z
+standards-tests-def-count	348	2026-11-02T05:10:36Z
+cad-deps-presence-in-repo-venv	MISS	2026-11-02T05:10:37Z
+tests-name-collision-repo-vs-skill	97 30 0	2026-11-02T05:10:37Z
+gitignore-db-rule-line	98:*.db	2026-11-02T05:10:37Z
+setuptools-include-line	include = ["app*"]	2026-11-02T05:10:37Z
+coverage-source-pkgs-line	source_pkgs = ["app"]	2026-11-02T05:10:37Z
+coverage-fail-under-line	fail_under = 80	2026-11-02T05:10:38Z
+precommit-ruff-files-line	files: ^(app|tests|scripts)/	2026-11-02T05:10:38Z
+rc5-return-sites-scripts	render_docx.py	2026-11-02T05:10:38Z
+ledger-main-return-codes	0 1 3 4	2026-11-02T05:10:38Z
+make-root-helper-anchor	def make_root(test):	2026-11-02T05:10:38Z
+documented-cmds-regex-anchor	CMD_RE = re.compile(r"python[^\n]*?scripts[\\/]+([a-z_]+\.py)[\"']?(.*)")	2026-11-02T05:10:39Z
+documented-cmds-skills-root-derived-from-self	SKILLS = HERE.parent.parent # C:\Users\admin\.qoder-cn\skills	2026-11-02T05:10:39Z
+skills-under-git	true	2026-11-02T05:10:39Z
+root-empty-files-at-repo-top	36	2026-11-02T05:10:39Z
+business-root-file-count	1343	2026-11-02T05:10:40Z
