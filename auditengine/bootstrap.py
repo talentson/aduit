@@ -104,14 +104,28 @@ def seed_official_templates(root) -> list[str]:
 
     不覆盖是硬要求：机关把自己修订过的模板放进来之后，那份才是出文依据，
     技能包里的官方件只起"保底有骨架"的作用。
+
+    源目录缺失或空 ⇒ **抛错**，不再返回空表（重构 M1 复核，`docs/KNOWN_GAPS.md` N99）。
+    原形状是 `if not ...is_dir(): return []`，那是本仓已命名过的一类假通过：rc 0、
+    无报错、官方骨架一份都没进去，随后 `render` 静默退回 `_系统\\内置兜底版式.md`，
+    出文照样"成功"而版式其实已经不是官方件。判据口径见
+    `audit-standards/references/workflow-gates.md` 对 `STAGE_NO_GATE` 的说明：
+    "此前静默返回空表，退出码 0 会被读成'可以通过'，属假通过；现改为显式报错"。
     """
     root = Path(root)
     dst_dir = root / "_系统" / "模板"
     dst_dir.mkdir(parents=True, exist_ok=True)
     seeded: list[str] = []
     if not OFFICIAL_TEMPLATE_DIR.is_dir():
-        return seeded
-    for src in sorted(OFFICIAL_TEMPLATE_DIR.glob("*.docx")):
+        raise RuntimeError(
+            f"官方表单模板源目录不存在：{OFFICIAL_TEMPLATE_DIR} —— 播种必须响亮失败；"
+            "返回空表会让出文静默退回内置兜底版式（KNOWN_GAPS N99）")
+    sources = sorted(OFFICIAL_TEMPLATE_DIR.glob("*.docx"))
+    if not sources:
+        raise RuntimeError(
+            f"官方表单模板源目录里没有任何 .docx：{OFFICIAL_TEMPLATE_DIR} —— "
+            "空目录不等于没有官方模板，同样必须响亮失败（KNOWN_GAPS N99）")
+    for src in sources:
         dst = dst_dir / src.name
         if dst.exists():
             continue
