@@ -125,3 +125,73 @@ CATEGORY_CODE_DOC = SKILL_STANDARDS_DIR / "references" / "data-requests" / "类�
 先把我的 include 改动写进工作树，再构造 `HEAD 内容 + 仅我的改动` 的 blob 用
 `git update-index --cacheinfo` 入索引，**不把别人的两行拖进我的提交**，也不碰工作树里他们的编辑。
 提交前后各跑一次 `git status --porcelain | wc -l` 记账。
+
+---
+
+## 复核与补完（2026-11-03，控制代理亲自做的部分）
+
+作者分割：W0/W1 与技能仓锚点由实施代理完成（`38b4c84`）；**W2/W3/W4 与下面三条复核发现由控制代理（我）做**，
+实施代理在 W1 之后异常结束（无完成通知），现场是「`auditengine/` 已提交、`tests/engine/` 30 个文件仅复制未提交」。
+
+### R1 推翻本报告 W0 的一处说法？没有——是它推翻了我
+
+本报告 W0 第 2 条（技能脚本 100% CRLF）**成立且经我复测**：
+`for f in audit_lib.py ledger.py check_project.py bootstrap.py; do grep -c $'\r' ; wc -l ; done`
+⇒ `432/432`、`284/284`、`1063/1063`、`272/272`。
+被推翻的是**设计文档 §9 我自己的那句**「技能脚本全是 LF」。造成假零的仪器是
+`grep -rlc $'\r' *.py | wc -l`（`-l` 与 `-c` 同时给）——它对 100% CRLF 的文件返回 0。
+`.gitattributes * -text` 的决定反而更要紧（`core.autocrlf=true` 会在暂存时折行尾），
+spec 已按实测改写理由。
+
+### R2 播种静默空表 ⇒ 改响亮失败（`44fe396`）
+
+`seed_official_templates` 原形状 `if not OFFICIAL_TEMPLATE_DIR.is_dir(): return []`：rc 0、
+28 份官方骨架一份没进去、随后 render 静默退回兜底版式。全仓 `grep OFFICIAL_TEMPLATE_DIR`
+只有定义 + 两处自用，**没有任何一处断言那 28 份存在**。新增 4 条用例：缺目录抛错、
+空目录抛错、真目录必须播满 28、机关自修订件绝不覆盖。
+
+### R3 ruff 逐字镜像豁免（实测引爆点数）
+
+`ruff check tests/engine` **160 条**（98 可自动修）、`auditengine` **47 条**；pre-commit 的
+ruff 钩子带 `--fix --exit-non-zero-on-fix` 且 `files` 匹配 `tests/` ⇒ 直接提交会当场改写近百处，
+「逐字」判据作废。豁免两目录各按实测码集（10 / 11 码），豁免后两目录 `All checks passed!`
+（47→0、160→0，两个方向都量）。shrink-only 用例两条（加码即红 / 整段删掉也红），
+变异验证：塞入假码 `RET99` ⇒ 恰好 `test_no_new_rule_codes_are_exempted` **1 failed**，恢复后 6 passed。
+我本次新增的两个文件净新增 lint 错误 **0**（bootstrap 回到 HEAD 原有的 3 条，新测试文件 0 条）。
+
+### R4 W2 与闸门同笔登记（`93ef2e1`）
+
+30 个测试文件入仓；`expected_selected` **2059→2439**。取数不算术：`git archive HEAD` 解到仓库外 +
+并入这 30 个文件，跑闸门自己的命令形状 ⇒ `2439 collected / 8 deselected`。
+算术 `2059+374+6` 与实测吻合。JSON 只改 2 个字节（不重序列化，避免无关巨额 diff）。
+`max_skipped=9`、`skip_locations` 9 条未动 —— 引擎测试实测 0 跳过。
+
+搬迁只改三类：删 `sys.path.insert(→技能 scripts)`（**留着它这 374 条测的就是旧副本，是假绿**）、
+包内 import 别名一字不动、`test_documented_commands.py` 的 `SKILLS` 由「自身位置反推」改钉绝对路径。
+
+### W3 双路等价（一次性装置，不进仓）
+
+同一模板根复制两份，A 跑技能侧旧脚本、B 跑 `python -m auditengine`，比较归一化后的
+stdout+stderr、rc，以及树内（文件名+内容，均已归一时钟与根路径；`.docx` 按原始字节比）。
+
+结果 **10/10 EQUIVALENT**（rc 一并打印）：`check --all` 2/2、`check --project --stage 准备` 2/2、
+`ledger query` 0/0、`ledger add` 0/0、`dict lookup` 2/2、`dict plan` 2/2、`basis` 4/4、
+`project 幂等` 0/0、`render` 0/0、`extract` 0/0。
+
+装置自己的两处缺陷（都被我加的反判据臂抓到并修好）：
+1. 归一化不足：门禁报告与 error 文件名带秒级时间戳、日志嵌时间戳与根路径 ⇒ 首轮 3 条假 DIFFER。
+   归一只准做三件事（文件名时间戳、内容日期时间、内容根路径），`.docx` 保持原始字节。
+2. 反判据臂写反：我最初给两边同一套参数 ⇒ 装置「正确地」报等价，我却显示成「失明」；
+   改成 A 侧 `--all` / B 侧 `--project`，`diffs` 里确实出现 `门禁_all_<TS>.md` vs `门禁_2026-001_<TS>.md`
+   ⇒ **比较器不是恒绿**；随后把这条臂的标签与 bad 计数纠正，装置 rc=0。
+
+诚实的限制：`dict lookup`/`dict plan`/`basis` 三条臂在空模板根上是 **rc≠0 的一致失败**
+（无字典数据 / 知识库未抓取），它们证明的是「两路同样失败」，不证明成功路径等价。
+成功路径覆盖到的是：`ledger query/add`、`project`、`render`、`extract`。M3 的双跑装置要把
+这三条补成有数据的成功臂。
+
+### 遗留：`024c213` 这笔的提交信息是错的
+
+内容正确（KNOWN_GAPS N99/N100 + spec 两处更正，index vs HEAD = +3/0 与 +2/-1），
+但**标题复用了上一笔的文案**（写成「M0 补…34 行断言账本基线」）。我没有 amend（未获授权改写历史），
+在此如实登记：`git show --stat 024c213` 是判据，标题不作为检索依据。

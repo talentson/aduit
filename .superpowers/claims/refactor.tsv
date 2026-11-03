@@ -53,3 +53,10 @@ documented-cmds-skills-root-derived-from-self	grep -m1 'SKILLS = HERE.parent.par
 skills-under-git	git -C 'C:/Users/admin/.qoder-cn/skills' rev-parse --is-inside-work-tree 2>/dev/null || echo NOGIT
 root-empty-files-at-repo-top	find 'D:/工作/audit' -maxdepth 1 -type f -empty | wc -l
 business-root-file-count	find 'D:/审计业务' -type f | wc -l
+expected-selected-after-M1	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import json;print(json.load(open(r'D:/工作/audit/scripts/fresh_checkout_known_reds.json',encoding='utf-8'))['expected_selected'])"
+engine-tests-collected-repo	"D:/工作/audit/.venv/Scripts/python.exe" -B -m pytest tests/engine -m "not slow" --collect-only -q -o addopts="" -p no:cacheprovider 2>&1 | grep -o -E "^[0-9]+ tests collected" | grep -o -E "^[0-9]+"
+templates-docx-count	ls 'C:/Users/admin/.qoder-cn/skills/audit-standards/templates/'*.docx | wc -l
+ruff-exempt-auditengine-codecount	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import tomllib;print(len(tomllib.load(open(r'D:/工作/audit/pyproject.toml','rb'))['tool']['ruff']['lint']['per-file-ignores']['auditengine/*']))"
+ruff-exempt-testsengine-codecount	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import tomllib;print(len(tomllib.load(open(r'D:/工作/audit/pyproject.toml','rb'))['tool']['ruff']['lint']['per-file-ignores']['tests/engine/*']))"
+item-complete-status-enum-values	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import sys,json;sys.path.insert(0,r'C:\Users\admin\.qoder-cn\skills\audit-standards\scripts');import audit_lib as a;print(len(a.ENUMS['完成状态']),all(v in ['未开展','进行中','已完成','已取消'] for v in a.ENUMS['完成状态']))"
+engine-tests-no-skips	"D:/工作/audit/.venv/Scripts/python.exe" -B -m pytest tests/engine -q -p no:cacheprovider 2>&1 | awk '/skipped/{c++} END{print c+0} '
