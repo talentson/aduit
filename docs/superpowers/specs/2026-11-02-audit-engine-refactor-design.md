@@ -94,6 +94,10 @@ auditengine/（现仓顶层包，受 git + pre-commit + CI 约束）   ← 执�
 
 顺带纠正一条我自己犯过的错：技能测试"无副作用"只对**临时根**成立。`check_project._write_report()` 会写 `<root>/_系统/日志/门禁_*.md`、`audit_lib.log()` 追加 `变更日志.md`；1343→1343 之所以成立是因为测试用 `make_root()`。任何"在真根上跑一次看看"都会写盘。
 
+**M1 已经常驻一台前置装置**：`tests/engine/test_dual_path_equivalence.py`（12 条用例，实测 10.2s）。它比的是**命令面**——同一棵模板树复制两份，A 跑技能侧旧脚本、B 跑 `python -m auditengine <sub>`，比较 rc、归一化后的 stdout+stderr、以及树内产物清单（`.docx` 按原始字节比，其余只归一时钟与根路径）。它的存在是 **M2 敢于打破"逐字 diff"判据的前提**：M2 第一件事就是收敛 `--root`/`AUDIT_ROOT`/`DEFAULT_ROOT`，那之后 `diff <(tr -d CR <技能侧) <仓内副本>` 不再为空，唯一还能证明"搬过来的东西行为没变"的就是这台装置。
+
+两条方向的牙都验过：反判据臂（A 侧 `--all` / B 侧 `--project`，必须报出差异，否则前面所有 EQUIVALENT 作废）；退役闸（把旧路径指向不存在处 ⇒ 恰好 `1 failed + 11 skipped`，rc=1，逼 M6 时删本文件而不是留一片 skip）。实测等价 10 条中，成功路径覆盖 `ledger query/add`、`project`、`render`、`extract`（rc=0/0）；`check`(2/2)、`dict lookup/plan`(2/2)、`basis`(4/4) 目前是**一致失败臂**，只证明两路同样失败——`完成状态` 必须取 `未开展`，写 `未开始` 会被值域拒成 rc=4 从而假等价。把这三条补成有数据的成功臂，是 M3 的验收项之一。
+
 ## 8. 删除与收缩（允许删，但每批要能复测）
 
 零调用域 `audit-events`/`skills`/`ledger-penetration` → "有 client 无 UI 消费者"的 13 域 → `app/skills/` 6,781 行 → 零引用 core 模块 → 仓根 36 个 0 字节碎片。每批"复测命令 → 删 → 仍绿判据"，一条删除批**独占一次提交**（本仓钩子会把未 stage 文件暂回 HEAD）。
