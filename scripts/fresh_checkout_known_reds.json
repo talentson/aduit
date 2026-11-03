@@ -41,7 +41,7 @@
     "expected_selected 2054 = 2049 + 5：`tests/test_logging_scrub_filter.py`（SensitiveDataFilter 的两条硬性质：既不许漏秘密也不许把记录弄丢）。直接后果是 `POST /auth/mfa/verify` 带假 token 从 500 变回 401，所以 `tests/test_auth_profile_and_mfa.py` 里那条按原用例自己写的『修好之后这条要连着改成 401 + 那句文案』重写了断言（不是删断言）。两口径同量：直接测量 = HEAD `e5b1ae3` 的仓外 worktree（`wt_collect11`）拷入改后的 `app/core/logging.py` 与新测试 = `2054 tests collected in 9.76s`；算术 = 2049 + 5。判别力：把 `app/core/logging.py` 换回 HEAD（同一份测试）⇒ `3 failed, 2 passed`，三条红的分别是「%s 被当敏感值吃掉导致整条记录消失」「Bearer 值经 args 原文进日志」「格式对不上的记录静默丢弃」；另外两条（普通 kv 脱敏、无害文本原样）在两个版本下都绿，是回归保护该有的样子。",
     "expected_selected 2059 = 2054 + 5：`tests/test_audit_type_classification.py`（审计类型识别第一次有用例；改之前 `git grep -l classify_audit_type HEAD -- tests` 是空的，而这个函数决定新建项目选哪套类型模板）。同一笔（`c9f6390`）里改掉 `Projects.tsx` 的「可信度 NN%」——`confidence` 实测是 `best_score / total` 的**关键词权重份额**（`project_setup.py:323`，权重 name/audit_object=3、description=2、extra=1），只命中 2 个词且无竞争者就等于 1.0，乘 100 印成「可信度 100%」是把「没有竞争者」说成「有把握」。两口径同量：直接测量 = HEAD `88b40c9` 的仓外 worktree（`wt_collect12`）拷入新测试与改后的 `app/services/project_setup.py` = `2059 tests collected in 9.87s`；算术 = 2054 + 5。判别力：把 `project_setup.py` 换回 HEAD ⇒ `1 failed, 4 passed`，红的正是 LLM 覆盖那一支（旧代码把规则给旧胜者的份额贴在 LLM 选的新类型上）。⚠️ 这一行的登记**又欠了一次**：`c9f6390` 只提交了 4 个文件（本应同一笔），原因是那段脚本里一句写错的断言先退了，我没看 rc 就把 git 命令接在后面跑了。这是本 session 第三次犯同一个流程错，记在这里不是为了遮丑，是为了让下一次跑批的人先看 rc 再往下走。"
   ],
-  "expected_selected": 2453,
+  "expected_selected": 2461,
   "max_skipped": 9,
   "skip_locations": {
     "tests/test_chain_concurrency.py:357": 1,

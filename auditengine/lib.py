@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """国家审计技能的唯一常量与 IO 层。值域只在此处定义。"""
 from __future__ import annotations
-import csv, hashlib, re
+import csv, hashlib, os, re
 from pathlib import Path
 
 DEFAULT_ROOT = r"D:\审计业务"
@@ -102,8 +102,22 @@ class HeaderError(Exception):
     """台账表头缺失、多列或顺序被改动。"""
 
 
+def default_root() -> Path:
+    """没给 `--root` 时业务根取哪：`AUDIT_ROOT` > `DEFAULT_ROOT`。只在此处定义。
+
+    重构 M2-① 的收敛点。技能侧原本两套口径并存——standards 这边用
+    `--root` + `DEFAULT_ROOT` 常量，`audit-drawing-review` 那三个脚本读
+    `os.environ.get("AUDIT_ROOT")`（`clause_index.py:9` / `std_ocr.py:15` /
+    `table_recover.py:9`），于是"同一台机器上两个脚本以为根在哪"可以给出不同答案，
+    而写错边的产物会静静落在另一个盘里。优先级固定成一条，环境变量退场留到 M6
+    把 drawing 侧接进包时一并做。
+    """
+    return Path(os.environ.get("AUDIT_ROOT") or DEFAULT_ROOT)
+
+
 def resolve_root(override: str | None = None) -> Path:
-    root = Path(override) if override else Path(DEFAULT_ROOT)
+    """命令行 > 环境变量 > 常量；根不存在一律 RootMissing（rc=3），不静默改往别处写。"""
+    root = Path(override) if override else default_root()
     if not root.is_dir():
         raise RootMissing(f"业务根目录不存在：{root}；请挂载业务盘")
     return root
@@ -192,7 +206,7 @@ def report_error(exc, cli_root: str | None = None) -> Path:
         # 以前 cli_root 存在但不可用时也会回退进 DEFAULT_ROOT，于是测试用临时根
         # 或不存在的盘跑一次，诊断就写进了使用者的涉密业务盘——既污染真机记录，
         # 也让人分不清哪条故障是项目上真发生的。
-        candidates.append(Path(DEFAULT_ROOT) / "_系统" / "日志")
+        candidates.append(default_root() / "_系统" / "日志")
     base = next((c for c in candidates if c.is_dir()), None)
     if base is None:
         import tempfile
