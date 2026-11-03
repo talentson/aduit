@@ -121,5 +121,58 @@ class RuffExemptionShrinkOnlyTest(unittest.TestCase):
             self.assertGreater(len(cur[pattern]), 0, f"{pattern} 变成了空清单却仍写着")
 
 
+class ReportErrorDefaultRootGuardTest(unittest.TestCase):
+    """涉密业务盘保护的**非恒绿**版本（M1 复核新增）。
+
+    镜像文件 `test_exit_codes.py:100` 那条用的是
+    `before = {…} if log.is_dir() else set()` —— 在没有 `D:\\审计业务` 的机器/CI 上
+    `before` 与 `after` 都是空集，断言恒真。那是本仓已经命名过的形状
+    （KNOWN_GAPS N85：结构上必定为空的输入 ⇒ 永远 "OK" 而什么都没判）。
+
+    本类不依赖真实业务盘：把 `lib.DEFAULT_ROOT` 挂到一个**可写**的伪根上，于是
+    - 负臂：给了不存在的 `--root` ⇒ 伪根里必须一个文件都不长；
+    - 正臂（可达性证明）：不给 root ⇒ 伪根**必须**长出文件。
+      没有正臂，负臂的"零"可能只是"这个目录谁都写不到"，等于没判。
+    两条合起来才是"回退只发生在调用方没指根时"这条规则的闸门。
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        base = Path(self._tmp.name)
+        self.pseudo_default = base / "pseudo_default"
+        self.pseudo_log = self.pseudo_default / "_系统" / "日志"
+        self.pseudo_log.mkdir(parents=True)
+        self.gone = base / "no-such-root"
+        self.assertFalse(self.gone.exists(), "前提：这条臂要模拟一个不存在的 cli_root")
+        from auditengine import lib
+        self.lib = lib
+        self._orig_default = lib.DEFAULT_ROOT
+        lib.DEFAULT_ROOT = str(self.pseudo_default)
+        self.addCleanup(setattr, lib, "DEFAULT_ROOT", self._orig_default)
+
+    def _names(self):
+        return sorted(p.name for p in self.pseudo_log.glob("error_*.txt"))
+
+    def test_nonexistent_cli_root_never_falls_back_to_default_root(self):
+        before = self._names()
+        path = self.lib.report_error(ValueError("双路无关的诊断内容甲"), str(self.gone))
+        after = self._names()
+        self.assertEqual(after, before,
+                         "给了不存在的 --root，诊断却落进了（伪）业务根：%s" % (
+                             "; ".join(sorted(set(after) - set(before)))))
+        # 见证：诊断确实产生了，只是落在临时兜底目录，不是被咽掉了
+        self.assertTrue(Path(path).exists(), "诊断文件本身都没写出来，上一条断言是空判")
+        self.assertNotIn(str(self.pseudo_default), str(path))
+
+    def test_default_root_is_reachable_when_no_root_is_given(self):
+        """正臂：不给 root ⇒ 必须写到 DEFAULT_ROOT 下，否则负臂的"零"没有意义。"""
+        before = self._names()
+        path = self.lib.report_error(ValueError("双路无关的诊断内容乙"), None)
+        after = self._names()
+        self.assertEqual(len(after), len(before) + 1,
+                         "不给 root 时诊断没有落进 DEFAULT_ROOT，本类的伪根不成立")
+        self.assertTrue(str(path).startswith(str(self.pseudo_default)), str(path))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
