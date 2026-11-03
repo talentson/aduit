@@ -138,7 +138,7 @@ def _query(root, code, filters, header, path_of):
     # 老项目读到就补列：列定义随实务口径增补，"一读就抛 HeaderError"会把门禁整个废掉
     # （真实盘 2026-101 加 字典条目 列后实测到）。迁移失败不静默：让调用方看见。
     if path.is_file():
-        bootstrap = sys.modules.get("bootstrap") or __import__("bootstrap")
+        from auditengine import bootstrap
         bootstrap.migrate_ledger_headers(Path(root), code)
     rows = lib.read_csv(path, header)
     return [r for r in rows

@@ -114,7 +114,6 @@ def _enum_copies(text: str) -> list[str]:
     业务口径定义（如经责责任三分的界定与证据要求）属于必须写清的内容，不该被删。
     """
     try:
-        sys.path.insert(0, str(STANDARDS / "scripts"))
         from auditengine import lib as lib
         enums = lib.ENUMS
     except Exception:
@@ -204,7 +203,6 @@ def check_form_templates() -> list[str]:
     文件名对得上、内容却不是官方件——只看文件名判定等于没判定。
     """
     problems: list[str] = []
-    sys.path.insert(0, str(SKILLS_DIR / "audit-standards" / "scripts"))
     try:
         from auditengine import render as rd
     except ImportError as exc:  # pragma: no cover
@@ -248,7 +246,6 @@ def check_dict_headers(skills_dir: Path = SKILLS_DIR) -> list[str]:
     if not script.is_file():
         return ["缺 scripts/dictionary.py，事项字典链路不存在"]
     try:
-        sys.path.insert(0, str(skills_dir / "audit-standards" / "scripts"))
         from auditengine import lib as lib
     except Exception as exc:  # noqa
         return [f"导入 audit_lib 失败，字典表头契约无法校验：{exc}"]
