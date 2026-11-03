@@ -106,7 +106,7 @@ auditengine/（现仓顶层包，受 git + pre-commit + CI 约束）   ← 执�
 - 技能层第一个提交 `7f0db94`（147 文件，工作树干净）。**未改动一个字符**是量出来的：提交前后 `cat audit-standards/scripts/*.py | md5sum` 同为 `037f7d103fbd0cd92ad64de0ece5212a`。因本机 `core.autocrlf=true` 而技能脚本全为 LF，快照仓加了 `.gitattributes` 声明 `* -text` 阻断行尾规范化。
 - 本文档。
 
-M0 期间推翻了 4 条我自己的读数、1 条子代理转述，并记下 1 次自己的仪器事故（编号即下表，§1 表与 §10 验收里引用的数字以本节为准）：
+M0/M1 复核期间推翻了 5 条我自己的读数、1 条子代理转述，并记下 1 次自己的仪器事故（编号即下表，§1 表与 §10 验收里引用的数字以本节为准）：
 
 1. **MSYS 假零**（最贵的一条）：本机 Git Bash 会把**以 `/` 开头的参数**当绝对路径改写，于是 `git grep '/auth/login'` 恒 0。加 `MSYS_NO_PATHCONV=1` 后 auth 立刻命中 15 个文件。凡模式以 `/` 开头的测量必须带这个变量，且每批零读数必须配一个能命中的正对照，否则 0 不是证据。
 2. 我此前"前端从不写 `/api/v1/`"是同源假零：HEAD 上实有 8 个文件含 `/api/v1/`（`frontend/src/api/findings.ts`、`report.ts`、`dashboard-v2.ts`、`components/NPSSurvey.tsx`、`modules/dashboard/pages/Dashboard.tsx`、`types/index.ts`、`e2e/tests/audit-journey.spec.ts`、`Dashboard.test.tsx`）。可达面测量必须同时覆盖 `'/x'` 与 `'/api/v1/x'` 两种写法。
@@ -116,6 +116,7 @@ M0 期间推翻了 4 条我自己的读数、1 条子代理转述，并记下 1 
 4. 子代理转述的"退出码 0–5 统一契约"不成立：`ledger.py` 无 rc=2，rc=5 只在 `render_docx.py`。
 5. 17 个脚本不能一次全搬：`.venv` 缺 `ezdxf`/`matplotlib`/`rapidocr_onnxruntime`（`cad-deps-presence-in-repo-venv` = `MISS`），drawing 侧 8 个且零测试，后置。
 6. **M0 过程中自己踩的 `&&` 短路**（仪器事故，不是产品缺陷，但会造出"我以为验过"的假象）：把"三个域复测 + 正对照"串成一条 `&&` 链后，循环最后一条 rc=1 正是预期的"无匹配"，于是**正对照整条没跑**，而我打印的 `rc=$?` 读的是短路的状。对策（后续所有 brief 照此写）：测量命令一律无条件执行，命中数用 `$(… | wc -l)` 单独取、被测命令自身的 rc 用再一次独立调用取，**不要用 `&&` 把前置条件串进主命令**。
+7. **"技能脚本全是 LF" 是我量错的，M1 复核推翻**（2026-11-03）：`audit-standards/scripts` 那 9 个文件**全部 100% CRLF**（实测 `audit_lib 432/432`、`ledger 284/284`、`check_project 1063/1063`、`bootstrap 272/272` 逐文件 `grep -c $'\r'` 对 `wc -l`）。造成假零的是我自己那条 **`grep -rlc $'\r' *.py | wc -l`**——`-l` 与 `-c` 同时给时读数不是"含 CR 的文件数"，它返回 0 而文件其实每行都有 CR。结论层面 `.gitattributes` 的 `* -text` 决定**仍然成立且更要紧**（CRLF + 本机 `core.autocrlf=true` 意味着 git 会在暂存时把 CRLF 折成 LF，快照就会改字节；"提交前后 md5 相同"这条已经把它证伪了），但**理由要换成实测的那条**。推论：M1 的"逐字搬迁"判据不能用 md5 直接比，必须 `diff <(tr -d '\r' < 技能侧) auditengine/<模块>`（W1 实际就是这么判的），而行为等价不受影响——Python 以 universal newlines 解析源码。
 
 批1 的复测命令已按"两种写法都覆盖"改写并原样跑过：正对照 `/api/v1/auth|/auth` 命中 **16 个文件**（rc=0），`audit-events`/`skills`/`ledger-penetration` 各 **0** 且 grep 自身 rc=1（"确无匹配"而非报错）。三域零调用的结论在更严仪器下成立；账本行 `zero-call-domain-*` 与新增的 `positive-control-auth-both-forms-files` 已换成这条仪器，复跑 `PASS=35 DRIFT=0 ERROR=0 EMPTY=0 ORPHAN=0 MALFORMED=0`。
 
