@@ -166,6 +166,32 @@ auditengine/（现仓顶层包，受 git + pre-commit + CI 约束）   ← 执�
 （整体重载后两者同序，本判据区分不了）。row_no 相对 rowid 的价值在 M5 之后才出现：
 `INSERT OR REPLACE` 会移动 rowid，不会移动我们自己维护的 row_no。
 
+## 5.2 审计链的引擎版（2026-11-04，`auditengine/chain.py`；spec §5 那条"共存"的落地）
+
+移植的是 `app/services/chain_audit.py` 的三条约定而不是它的壳：naive-UTC 规范化、
+`prev_hash` 指向 `seq-1` 那一行（不是"我写入时读到的最后一行"）、hash 先空后回填。
+摘要体沿用同一份契约：**11 个字段、同一顺序、JSON 紧凑数组** —— 不用 `|`.join，
+因为平台侧实测过 `username="a|b", resource="c"` 与 `username="a", resource="b|c"`
+拼出同一个串，那是"不改摘要地搬内容"。`None` 与 `""` 也不同形（同一来源的教训）。
+
+落地时新定的三条：
+
+- **密钥来源换成 `AUDIT_CHAIN_SECRET`，空值一律拒。** 平台侧那把是从母密钥按用途
+  `derive_purpose_key` 派生的（域分离：泄漏 JWT 签名密钥不该连带能重签审计链）。
+  引擎侧**没有第二个密钥消费者**（无 JWT、无 Fernet），所以直接用环境变量本身，
+  不假装还有一层派生；将来引擎若开始用别的秘密，这笔账要重新算。
+- **时间戳形状钉在写侧**，不在校验时偷偷规范：只收 `YYYY-MM-DDTHH:MM:SS`；
+  `datetime` 进来先折成 naive UTC 的固定形状（`strftime` 而不是 `isoformat()` ——
+  后者在秒恰为 0 时会省掉 `:SS`，同一时刻就有了两种可存形状），字符串带偏移量则**拒**。
+- **单行链不许被降级成"疑似换密钥"。** "每行摘要都不符而链接完好 ⇒ 更像换密钥"这条
+  归因规则，在只有一行时与"这一行被改写"无法区分；此时更该说的是篡改。CLI 判据实测到
+  我第一版把一次单行篡改报成了 `suspected_key_change`，于是加了 `行数 ≥ 2` 的前提。
+
+并发那条承诺（§5 的"双进程并发追加 100 事件后 `verify_chain` 无断链"）现在是常驻用例，
+并且它**先证明两段时间窗真的重叠**再去数链：不重叠的话判的只是顺序追加，而那是另一件事。
+`seq` 用 `INTEGER PRIMARY KEY AUTOINCREMENT` + `BEGIN IMMEDIATE`（§5.1 第 3 条改判的落地）。
+退出码 {0,1,2,3}：0 完好 / 1 断（点名 seq 与原因）/ 2 装置不可用（密钥空、库未迁移）/ 3 根缺失。
+
 ## 6. CLI 契约
 
 `bootstrap.py --project --unit --type` → `engine project new`（建根骨架另立 `engine init`）；`check_project.py --project/--all/--stage/--index` → `engine check …`；`ledger.py add|update|query --kind … --id … --set K=V` → `engine ledger …`（**参数名一字不改**，把 SKILL.md 改写面压到最小）；`dictionary.py …` → `engine dict …`；`find_basis.py` → `engine basis`；`render_docx.py` → `engine render`；`read_docx.py` → `engine extract`；`check_skill_docs.py` → `engine doc-contract`。新增 `engine migrate / import-csv / export / dual-run / events verify`。

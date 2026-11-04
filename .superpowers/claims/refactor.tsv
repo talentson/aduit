@@ -89,3 +89,4 @@ dual-run-test-defs	git show HEAD:tests/engine/test_dual_run.py | grep -c '^    d
 engine-enums-key-count	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import sys;sys.path.insert(0,r'D:\工作\audit');from auditengine import lib;print(len(lib.ENUMS))"
 engine-enums-keys-not-a-header-column	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import sys;sys.path.insert(0,r'D:\工作\audit');from auditengine import lib;h=set().union(*[set(x) for x in (lib.PROJECT_HEADER,lib.ITEM_HEADER,lib.ISSUE_HEADER,lib.EVIDENCE_HEADER,lib.ITEM_DICT_HEADER,lib.CATEGORY_HEADER,lib.AUX_HEADER,lib.DATA_CATEGORY_HEADER)]);print(len(set(lib.ENUMS)-h))"
 engine-risk-grade-is-not-an-enum	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import sys;sys.path.insert(0,r'D:\工作\audit');from auditengine import lib;print('风险等级' in lib.ENUMS)"
+chain-test-defs	git show HEAD:tests/engine/test_chain.py | grep -c '^    def test_'
