@@ -80,11 +80,39 @@ auditengine/（现仓顶层包，受 git + pre-commit + CI 约束）   ← 执�
 
 真相库**必须落在业务根**而不是仓内：`.gitignore:98` 有 `*.db`，放仓内会被静默不跟踪——一个"存在但不受版本控制"的库正是本次重构要消灭的病症。
 
-## 5. 数据模型（13 表）
+## 5. 数据模型（14 表）
 
-`project`(18 列, PK `code` TEXT `2026-001`)、`item`(8)、`issue`(38)、`evidence`(16)、`workpaper`(DG：路径 + sha256，文件仍是真身、库为索引)、`report_doc`(BG)、`issue_review`(append-only 镜像 流转状态/复核留痕)、`dict_item`(13, PK `DS-####`)、`dict_category`(8)、`dict_aux`(6)、`dict_data_category`(2)、`id_seq`(project_code + prefix + year 作用域)、`audit_events`。
+`project`(18 列)、`item`(9：project_code + 8 表头列)、`issue`(39)、`evidence`(17)、`workpaper`(DG：路径 + sha256，文件仍是真身、库为索引)、`report_doc`(BG)、`issue_review`(append-only 镜像 流转状态/复核留痕)、`dict_item`(13, PK `DS-####`)、`dict_category`(8)、`dict_aux`(6)、`dict_data_category`(2)、`id_seq`(project_code + kind → next)、`project_seq`(year → next)、`audit_events`。
 
-- 追溯链 FK：`item.code→project`；`issue.来源事项→item`、`issue.底稿编号→workpaper`、`issue.报告编号→report_doc`；`evidence.{问题编号,底稿编号}→issue/workpaper`；一律 `ON DELETE RESTRICT`。**每条连接都要显式 `PRAGMA foreign_keys=ON`**（SQLite 默认关，这是下一个"结构上不可能变红"的坑）。
+- **落地时的四处改判（2026-11-04，`0001_ledger.sql` 实测建出 14 张表，与本节原写法不一致的地方以这里为准并说明理由）**：
+  1. 表数 13→**14**：多出 `project_seq(year, next)`。`id_seq` 的作用域是"某项目下的某类编号"，
+     而**项目编号本身**要按年度发号（`2026-100`），它不能 REFERENCES project（自己就是被发的那个），
+     所以发号器必须两张：`id_seq` 管 SX/WT/DG/ZJ/BG，`project_seq` 管年。**不是冗余，是作用域不同。**
+  2. 列名就是中文表头名，不另起 `code` 这类英文别名：`project` 的 PK 是 `("项目编号")`、
+     `item` 是 `(project_code, "事项编号")`。理由是单源——导出按 `lib.*_HEADER` 逐字写 CSV，
+     库里再维护一套英文名等于给同一件事起两个名字，映射表本身就是会漂的那层。
+     唯一的英文列是结构列 `project_code`/`kind`/`path`/`seq` 这类 CSV 里根本不出现的。
+  3. `audit_events.seq` 用 `INTEGER PRIMARY KEY AUTOINCREMENT`，**不走 `id_seq`**（原文说"seq 由
+     id_seq 同事务取号"）。理由：AUTOINCREMENT 的取号发生在 INSERT 语句内部，本库单写者 +
+     `BEGIN IMMEDIATE` 已经把"取号→读 `prev_hash`(seq-1)→INSERT→回填 hash"整段序列化，
+     再套一层业务发号器只是多一个可能不同步的计数器。真正的判据不是说法而是那条
+     **双进程并发追加 100 事件后 `verify_chain` 无断链**的用例（M4 后续单元）。
+  4. `schema_version` 实到三列 `(version INTEGER PRIMARY KEY, applied_at TEXT, script TEXT)`——
+     比原文两列多一个 `script`，因为"库比包新"这类拒绝必须能报出是哪个脚本；
+     表名从私有 `_VERSION_TABLE` 升为公开的 `db.VERSION_TABLE`，让 schema 判据能认领它
+     （它是迁移器建的，不在任何 .sql 里，不写进期望集就等于承认"库里可以多出没人认领的表"）。
+
+- 追溯链 FK：**实到 3 条外键关系**（`item.project_code→project("项目编号")`、
+  `issue(project_code,来源事项)→item`、`evidence(project_code,问题编号)→issue`，各表另有一条
+  指向 `project` 的 `project_code` 外键；`PRAGMA foreign_key_list` 实测 `issue`/`evidence` 各 3 行），
+  一律 `ON DELETE RESTRICT`。**`底稿编号→workpaper`、`报告编号→report_doc` 两条原计划的外键
+  落地时删掉了，依据是对真实业务根的只读实测**（2026-11-04，读三案的 CSV 副本，未写真根）：
+  `2026-100` 的问题台账 1 行写着 `底稿编号=DG-001`、`报告编号=BG-001`，证据台账 2 行都引 `DG-001`，
+  而该案 `**/DG-*`、`**/BG-*` 文件实测 **0 个**——即"先挂号、后成文"是现有数据的常态。
+  加了这两条 FK，`import-csv` 会在真实数据上直接拒绝导入，把数据质量问题变成工具不可用。
+  正确处置是 M5 让 `check` 把它报成一条 finding（挂空编号），而不是建一条建不起来的约束。
+  反过来 `evidence.问题编号→issue` 是**可满足**的（三案实测悬空引用 0 条），所以保留为硬约束。
+  **每条连接都要显式 `PRAGMA foreign_keys=ON`**（SQLite 默认关，这是下一个"结构上不可能变红"的坑）。
 - `issue_review` 是**有意的第二份**（v1 同时在 `issue` 保留那两列，以保证 38 列导出保真）。必须登记进 `docs/KNOWN_GAPS.md` 一条新 N__ 并写明收口条件，否则就是在制造本次重构要消灭的那个病。
 - **主键必须是复合的（2026-11-04 实测改判，原写法会让库在建数据时就崩）**：业务编号是
   **项目内作用域**的——`SX-001` 在 `2026-100`、`2026-101`、`2027-001` 三个项目里各自存在，
