@@ -195,3 +195,44 @@ stdout+stderr、rc，以及树内（文件名+内容，均已归一时钟与根�
 内容正确（KNOWN_GAPS N99/N100 + spec 两处更正，index vs HEAD = +3/0 与 +2/-1），
 但**标题复用了上一笔的文案**（写成「M0 补…34 行断言账本基线」）。我没有 amend（未获授权改写历史），
 在此如实登记：`git show --stat 024c213` 是判据，标题不作为检索依据。
+
+---
+
+## R5 干净检出复跑（2026-11-04）：两条红，一条是我的判据坏了
+
+`prove_fresh_checkout_tests.py` 在 `91220a3` 上的读数：
+`{'failed': 1, 'passed': 2449, 'skipped': 9, 'deselected': 8} collected=2467 pytest rc=1`，
+名单外失败 1 条 = `test_render_md_to_docx`（`GATE rc=1`，不是 0 —— 我第一次把它接在管道后头，
+`tail` 的状一度冒充成"completed exit code 0"，又是一次透过管道取状态的自家事故）。
+
+排查过程与结论：
+
+1. 单跑那条臂 ⇒ 过。整套 `tests/engine` 在干净检出跑 ⇒ `test_render_md_to_docx` 与
+   `test_extract_docx_roundtrip` 两条同时红，406 passed。所以是**顺序/时序相关**，不是代码差异。
+2. 假设"docx 嵌时钟"⇒ 用两棵树各渲染一次逐 zip part 比对，**18 个 part 全等**，假设被否。
+   不否掉它就会去改错的地方。
+3. 断言原文才是真相：两边 rc 都是 0、两边都产出 docx，但整文件哈希不同（`e104a52f…` vs
+   `02805c46…`）。`.docx` 是 zip，每个 entry 带秒级 `date_time`，`docProps/core.xml` 里还有
+   dcterms 创建时刻 —— 单跑侥幸落在同一秒，整套被别的用例推后一秒就崩。
+   **我的判据在比容器时钟，不是在比行为。** 修法：比各 part 内容（part 名单 + 每 part sha256），
+   只对 xml/rels 归一日期。这不是"放宽 matcher 消解假红"：原判据本就不该过。
+4. 判别力不靠嘴说，由新增的 `DocxFingerprintTest` 三条常驻用例守：同内容不同时钟 ⇒ 相等；
+   正文不同 ⇒ 不等；少一个 part ⇒ 不等。第一条当场把我的 fixture 打回一次 —— 我把时钟写成
+   tuple 的 repr，而 python-docx 写的是 ISO8601，归一正则匹配不上 ⇒ 自检假失败。
+   例子不真实，判据就会骗人。
+5. 另修一处自己的插入事故：新类插到 `DualPathEquivalenceTest` 之前时，
+   `@unittest.skipUnless(SK_SCRIPTS…)` 被接到新类上、原类反而裸奔 ⇒ M6 退役设计失效。
+   `grep -n "skipUnless\|^class "` 核对后移回。
+
+验证：干净检出（`git archive HEAD` + 本文件）整套 `tests/engine` 连跑两遍
+**411 passed / rc=0**（63.52s、77.01s）。ruff 对本文件 All checks passed（UP012 是我新写的代码，
+直接修，没往豁免集里塞）。登记值 2467→2470 同笔（候选树实测 collected=2470，与 defs=15 吻合）。
+
+## R6 账本行更换（把贵判据换成便宜的等价覆盖）
+
+- `engine-tests-collected-repo`（跑 pytest，每次加用例必漂=警报不是信息）→ `engine-test-file-count`（稳定量纲）
+- `engine-tests-no-skips`（跑整套 45s）→ `engine-test-skip-sites`（静态数 skip 站点，基线 1 =
+  装置里那条故意的 `skipUnless`，旁边配退役闸）
+"把红改成跳过"这一类由两处守：静态盯站点新增（0 成本）+ 闸门 `max_skipped=9`/`skip_locations`
+逐身份盯实际跳过。理由：贵的判据最后都是被跳过的那个。
+复跑账本：45 行 PASS=45 DRIFT=0 ERROR=0 EMPTY=0 ORPHAN=0 MALFORMED=0。

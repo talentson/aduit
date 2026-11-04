@@ -1,0 +1,9 @@
+提交: 4cf6ee778aaed8780b8f2ddf85b30e26863baebf
+检出: C:\Users\admin\AppData\Local\Temp\audit_fresh_checkout_4cf6ee778aae_5696
+名单: 0 条已知红，跳过上限 9，应收集 2453 条，登记跳过点 9 处
+app 解析到: C:/Users/admin/AppData/Local/Temp/audit_fresh_checkout_4cf6ee778aae_5696/app/__init__.py
+⚠️ 工作树有 25 个 app/tests/scripts 下的文件**未提交** —— 本趟测的是 4cf6ee778aae，它们不在范围内；先提交再跑，否则读的是旧行为：app/api/analysis.py、app/api/audit.py、app/api/document.py、app/api/sync_tasks.py、app/api/workpapers.py、app/services/ocr/paddle_ocr.py…
+basetemp 落点: C:\Users\admin\AppData\Local\Temp\pytest_root_4cf6ee778aae
+读数: {'failed': 5, 'passed': 2431, 'skipped': 9, 'deselected': 8}  collected=2453  pytest rc=1
+跑完之后那棵树新增（逐文件快照，含 gitignore 的）: ['data/.secret_key', 'data/.startup_report']
+判据红：5 条名单外的失败/错误：tests/engine/test_acceptance.py::AcceptanceTest::test_01_full_lifecycle_walk、tests/engine/test_acceptance.py::AcceptanceTest::test_02_chain_break_injection、tests/engine/test_acceptance.py::AcceptanceTest::test_04_offline_gate、tests/engine/test_dual_path_equivalence.py::DualPathEquivalenceTest::test_extract_docx_roundtrip、tests/engine/test_dual_path_equivalence.py::DualPathEquivalenceTest::test_render_md_to_docx

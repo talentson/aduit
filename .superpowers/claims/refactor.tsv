@@ -10,12 +10,22 @@
 #      skills-under-git / app-skills-importers —— 这几行 DRIFT 是进度本身，不是报警。
 #   5) 单位写进 label，否则数字不可复现（`grep -c` 数的是每文件匹配行数，不是文件数）。
 #   6) 本账本不证明"测试全绿"：374 passed 是跑出来的（见 spec §验证），不是一行 grep。
+#   6b) `business-root-file-count` 于 2026-11-02 记 1343，2026-11-03 复测 1349，差的 6 个是并发会话#       在 `_知识库/计价依据/江西省/原文/住建/` 抓下来的官方 PDF（mtime 11-02 14:49–15:00，
+#       `_知识库` 下 11-03 之后 0 个文件 ⇒ 不是我这轮写的）。业务根是别人的写面，
+#       钉它只会产警报不产信息，故降为 `#` 只记录不判定（记忆里"别钉易变值"那条）。
 #   7) 本机 Git Bash 的 MSYS 会把"以 / 开头的参数"当绝对路径改写，于是 `git grep '/auth/login'`
 #      恒 0 命中——是仪器坏，不是没有。凡模式以 / 开头一律加 MSYS_NO_PATHCONV=1，且每批零读数
 #      必须配一个能命中的正对照（2026-11-02 实测：不加 → auth 也报 0；加了 → auth=15 文件、
 #      audit-events/skills/ledger-penetration 仍 0，此时 0 才是证据）。
 #      同源二次伤害：早前"`git grep -F '/api/v1/'` 得 0"被我用来说"前端不写全前缀"，
 #      实为假零——HEAD 上有 8 个文件含 /api/v1/，可达面测量必须同时覆盖 '/x' 与 '/api/v1/x' 两种写法。
+#   8) 2026-11-04 换掉两条昂贵且与闸门重复的行：`engine-tests-collected-repo`(跑 pytest 2s，每次加用例
+#      必漂=警报而非信息) → `engine-test-file-count`(稳定量纲，文件消失才响)；
+#      `engine-tests-no-skips`(跑整套 45s) → `engine-test-skip-sites`(静态数 skip 站点，基线 1 =
+#      test_dual_path_equivalence.py 那条故意的 skipUnless，旁边配退役闸)。
+#      "把红改成跳过"这一类由两处守：本行静态盯站点新增(0 成本)，闸门 `max_skipped=9` +
+#      `skip_locations` 逐身份盯实际跳过。用静态计数替代跑整套，是为了让复钉账本这件事
+#      便宜到每次提交都做得起——贵的判据最后都是被跳过的那个。
 #head-hash	git -C 'D:/工作/audit' log --oneline -n 1 | cut -c1-7
 #dirty	git -C 'D:/工作/audit' status --porcelain | wc -l
 venv-python	"D:/工作/audit/.venv/Scripts/python.exe" -V
@@ -52,11 +62,15 @@ documented-cmds-regex-anchor	grep -m1 'CMD_RE = re.compile' 'C:/Users/admin/.qod
 documented-cmds-skills-root-derived-from-self	grep -m1 'SKILLS = HERE.parent.parent' 'C:/Users/admin/.qoder-cn/skills/audit-standards/tests/test_documented_commands.py'
 skills-under-git	git -C 'C:/Users/admin/.qoder-cn/skills' rev-parse --is-inside-work-tree 2>/dev/null || echo NOGIT
 root-empty-files-at-repo-top	find 'D:/工作/audit' -maxdepth 1 -type f -empty | wc -l
-business-root-file-count	find 'D:/审计业务' -type f | wc -l
+#business-root-file-count	find 'D:/审计业务' -type f | wc -l
 expected-selected-after-M1	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import json;print(json.load(open(r'D:/工作/audit/scripts/fresh_checkout_known_reds.json',encoding='utf-8'))['expected_selected'])"
-engine-tests-collected-repo	"D:/工作/audit/.venv/Scripts/python.exe" -B -m pytest tests/engine -m "not slow" --collect-only -q -o addopts="" -p no:cacheprovider 2>&1 | grep -o -E "^[0-9]+ tests collected" | grep -o -E "^[0-9]+"
+engine-test-file-count	ls 'D:/工作/audit/tests/engine/'*.py | wc -l
 templates-docx-count	ls 'C:/Users/admin/.qoder-cn/skills/audit-standards/templates/'*.docx | wc -l
 ruff-exempt-auditengine-codecount	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import tomllib;print(len(tomllib.load(open(r'D:/工作/audit/pyproject.toml','rb'))['tool']['ruff']['lint']['per-file-ignores']['auditengine/*']))"
 ruff-exempt-testsengine-codecount	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import tomllib;print(len(tomllib.load(open(r'D:/工作/audit/pyproject.toml','rb'))['tool']['ruff']['lint']['per-file-ignores']['tests/engine/*']))"
 item-complete-status-enum-values	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import sys,json;sys.path.insert(0,r'C:\Users\admin\.qoder-cn\skills\audit-standards\scripts');import audit_lib as a;print(len(a.ENUMS['完成状态']),all(v in ['未开展','进行中','已完成','已取消'] for v in a.ENUMS['完成状态']))"
-engine-tests-no-skips	"D:/工作/audit/.venv/Scripts/python.exe" -B -m pytest tests/engine -q -p no:cacheprovider 2>&1 | awk '/skipped/{c++} END{print c+0} '
+engine-test-skip-sites	grep -r -o -E "pytest\.skip|unittest\.skip|unittest\.skipUnless" 'D:/工作/audit/tests/engine/'*.py | wc -l
+skills-repo-head	git -C 'C:/Users/admin/.qoder-cn/skills' log --oneline -n 1 | cut -c1-7
+documented-cmds-total	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import importlib.util as u;s=u.spec_from_file_location('tdc',r'D:/工作/audit/tests/engine/test_documented_commands.py');m=u.module_from_spec(s);s.loader.exec_module(m);print(len(m.documented_commands()))"
+documented-cmds-runnable	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import importlib.util as u;s=u.spec_from_file_location('tdc',r'D:/工作/audit/tests/engine/test_documented_commands.py');m=u.module_from_spec(s);s.loader.exec_module(m);c=m.documented_commands();print(sum(1 for _,_,a in c if not(('<' in a.strip()) or ('--xlsx' in a.strip()) or ('--csv' in a.strip()))))"
+documented-cmds-distinct-scripts	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import importlib.util as u;s=u.spec_from_file_location('tdc',r'D:/工作/audit/tests/engine/test_documented_commands.py');m=u.module_from_spec(s);s.loader.exec_module(m);print(len({x[1] for x in m.documented_commands()}))"
