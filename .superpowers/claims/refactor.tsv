@@ -26,6 +26,11 @@
 #      "把红改成跳过"这一类由两处守：本行静态盯站点新增(0 成本)，闸门 `max_skipped=9` +
 #      `skip_locations` 逐身份盯实际跳过。用静态计数替代跑整套，是为了让复钉账本这件事
 #      便宜到每次提交都做得起——贵的判据最后都是被跳过的那个。
+#   8) 2026-11-04 口径改窄：`engine-no-sqlalchemy-or-alembic` 原写 `grep -l -E "sqlalchemy|alembic"`，
+#      它数的是**文本出现**，于是 db.py 里那句"不用 SQLAlchemy/alembic"的说明自己把这条逼成 1
+#      （实测 HEAD:auditengine/db.py:5,:7）。现在只数 `^(import|from) (sqlalchemy|alembic)`，
+#      判的是依赖而不是提法；配套 `engine-imports-sqlalchemy-control` 在 app/ 上读 45 作正对照 ——
+#      没有它，"0" 可能只是模式失效（本仓已被同一类假零咬过两次，见上第 7 条）。
 #head-hash	git -C 'D:/工作/audit' log --oneline -n 1 | cut -c1-7
 #dirty	git -C 'D:/工作/audit' status --porcelain | wc -l
 venv-python	"D:/工作/audit/.venv/Scripts/python.exe" -V
@@ -74,4 +79,7 @@ skills-repo-head	git -C 'C:/Users/admin/.qoder-cn/skills' log --oneline -n 1 | c
 documented-cmds-total	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import importlib.util as u;s=u.spec_from_file_location('tdc',r'D:/工作/audit/tests/engine/test_documented_commands.py');m=u.module_from_spec(s);s.loader.exec_module(m);print(len(m.documented_commands()))"
 documented-cmds-runnable	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import importlib.util as u;s=u.spec_from_file_location('tdc',r'D:/工作/audit/tests/engine/test_documented_commands.py');m=u.module_from_spec(s);s.loader.exec_module(m);c=m.documented_commands();print(sum(1 for _,_,a in c if not(('<' in a.strip()) or ('--xlsx' in a.strip()) or ('--csv' in a.strip()))))"
 documented-cmds-distinct-scripts	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import importlib.util as u;s=u.spec_from_file_location('tdc',r'D:/工作/audit/tests/engine/test_documented_commands.py');m=u.module_from_spec(s);s.loader.exec_module(m);print(len({x[1] for x in m.documented_commands()}))"
-engine-no-sqlalchemy-or-alembic	git -C 'D:/工作/audit' grep -l -E "sqlalchemy|alembic" HEAD -- auditengine | wc -l
+engine-no-sqlalchemy-or-alembic	git -C 'D:/工作/audit' grep -l -E "^(import|from) (sqlalchemy|alembic)" HEAD -- auditengine | wc -l
+engine-imports-sqlalchemy-control	git -C 'D:/工作/audit' grep -l -E "^(import|from) (sqlalchemy|alembic)" HEAD -- app | wc -l
+ledger-schema-table-count	git show HEAD:auditengine/migrations/0001_ledger.sql | grep -c '^CREATE TABLE'
+ledger-schema-test-defs	git show HEAD:tests/engine/test_ledger_schema.py | grep -c '^    def test_'

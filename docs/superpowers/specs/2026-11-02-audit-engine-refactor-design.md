@@ -86,7 +86,16 @@ auditengine/（现仓顶层包，受 git + pre-commit + CI 约束）   ← 执�
 
 - 追溯链 FK：`item.code→project`；`issue.来源事项→item`、`issue.底稿编号→workpaper`、`issue.报告编号→report_doc`；`evidence.{问题编号,底稿编号}→issue/workpaper`；一律 `ON DELETE RESTRICT`。**每条连接都要显式 `PRAGMA foreign_keys=ON`**（SQLite 默认关，这是下一个"结构上不可能变红"的坑）。
 - `issue_review` 是**有意的第二份**（v1 同时在 `issue` 保留那两列，以保证 38 列导出保真）。必须登记进 `docs/KNOWN_GAPS.md` 一条新 N__ 并写明收口条件，否则就是在制造本次重构要消灭的那个病。
+- **主键必须是复合的（2026-11-04 实测改判，原写法会让库在建数据时就崩）**：业务编号是
+  **项目内作用域**的——`SX-001` 在 `2026-100`、`2026-101`、`2027-001` 三个项目里各自存在，
+  `WT-001` / `DG-001` 同理（读三张事项清单与问题台账的第一列实测）。所以
+  `item` / `issue` / `evidence` / `workpaper` / `report_doc` 的 PK 一律是
+  `(项目编号, 事项编号)` 这类复合键，追溯链的 FK 也按 `(项目编号, 编号)` 二元组指，
+  否则第二个项目登记第一条事项就撞主键。字典侧相反，`DS-####` **全局唯一**
+  （实测 1270 行去重后仍 1270），故 `dict_item` 用单列 PK 是对的。
 - 编号即主键，不建 UUID 主键；目录名不落库，由 `{code}_*` glob 派生（避免库与盘两套真相）。
+  台账行因此需要一个 CSV 里不存在的结构列 `project_code`：它**不参与导出**
+  （导出是按 `project_code` 过滤后只写表头那几列），所以不影响"逐字节相等"判据。
 - 平台旧 18 张表**一律不继承**（`projects` 全是 `status='draft'` 的 E2E 号；`knowledge_items` 是 RAG 语料不是事项；法规真身在 `_系统/法规库/*.txt`）。`data/audit.db` 连 `-wal/-shm` 转只读档案，md5 由 `tests/conftest.py` 哨兵继续盯（基线 `dev-db-md5` = `e3bc3f69…`）。
 - 哈希链：移植 `app/services/chain_audit.py` 的三条约定（naive-UTC 规范化、`prev_hash` 按 `seq-1` 定位、`hash` 先空后回填）到 `auditengine/chain.py`，`seq` 由 `id_seq` 同事务取号；表在新库重建。
 - 库层选型（**2026-11-04 由用户改判，推翻本文与"已拍板六条"第 2 条里的 alembic 建表**）：用

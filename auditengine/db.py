@@ -25,7 +25,7 @@ from pathlib import Path
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 DB_NAME = "_系统/台账.db"
-_VERSION_TABLE = "schema_version"
+VERSION_TABLE = "schema_version"   # 迁移器自己的记账表，不由任何 .sql 建 —— schema 判据要认得它
 _SCRIPT_RE = re.compile(r"^(\d{4})_[a-z0-9_]+\.sql$")
 
 
@@ -79,20 +79,20 @@ def read_scripts(migrations_dir: Path) -> list[tuple[int, Path]]:
 def current_version(conn: sqlite3.Connection) -> int:
     row = conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
-        (_VERSION_TABLE,)).fetchone()
+        (VERSION_TABLE,)).fetchone()
     if row is None:
         return 0
-    r = conn.execute(f"SELECT MAX(version) FROM {_VERSION_TABLE}").fetchone()
+    r = conn.execute(f"SELECT MAX(version) FROM {VERSION_TABLE}").fetchone()
     return int(r[0]) if r and r[0] is not None else 0
 
 
 def applied_versions(conn: sqlite3.Connection) -> list[int]:
     if current_version(conn) == 0 and not conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
-            (_VERSION_TABLE,)).fetchone():
+            (VERSION_TABLE,)).fetchone():
         return []
     return [int(r[0]) for r in conn.execute(
-        f"SELECT version FROM {_VERSION_TABLE} ORDER BY version")]
+        f"SELECT version FROM {VERSION_TABLE} ORDER BY version")]
 
 
 def _iter_statements(sql: str, name: str):
@@ -128,7 +128,7 @@ def _check_no_transaction_control(stmt: str, name: str) -> None:
 
 def _ensure_version_table(conn: sqlite3.Connection) -> None:
     conn.execute(
-        f"CREATE TABLE IF NOT EXISTS {_VERSION_TABLE} ("
+        f"CREATE TABLE IF NOT EXISTS {VERSION_TABLE} ("
         "  version INTEGER PRIMARY KEY,"
         "  applied_at TEXT NOT NULL,"
         "  script TEXT NOT NULL)")
@@ -161,7 +161,7 @@ def migrate(conn: sqlite3.Connection, migrations_dir: Path | None = None) -> lis
                 _check_no_transaction_control(stmt, path.name)
                 conn.execute(stmt)
             conn.execute(
-                f"INSERT INTO {_VERSION_TABLE}(version, applied_at, script) VALUES (?,?,?)",
+                f"INSERT INTO {VERSION_TABLE}(version, applied_at, script) VALUES (?,?,?)",
                 (num, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), path.name))
             conn.commit()
         except sqlite3.Error as exc:
