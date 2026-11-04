@@ -17,8 +17,8 @@ extract 沿用原脚本各自的 0/1/3/4，render 另有 5，doc-contract 另有
 """
 import sys
 
-from auditengine import (basis, bootstrap, csvstore, dictionary, doc_contract,
-                         extract, gates, ledger, render)
+from auditengine import (basis, bootstrap, csvstore, dualrun, dictionary,
+                         doc_contract, extract, gates, ledger, render)
 
 # 子命令名 -> (模块名, 转发目标, 是否接 argv, 来源脚本)
 SUBCOMMANDS = [
@@ -36,6 +36,7 @@ SUBCOMMANDS = [
     ("migrate", "csvstore", csvstore.main_migrate, True, "(new in M4)"),
     ("import-csv", "csvstore", csvstore.main_import, True, "(new in M4)"),
     ("export", "csvstore", csvstore.main_export, True, "(new in M4)"),
+    ("dual-run", "dualrun", dualrun.main, True, "(new in M3)"),
 ]
 
 _FORWARDS = {name: (fn, takes_argv) for name, _mod, fn, takes_argv, _o in SUBCOMMANDS}

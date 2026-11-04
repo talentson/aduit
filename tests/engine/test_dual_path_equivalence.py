@@ -34,6 +34,18 @@ CODE = "2026-001"
 TS_RE = re.compile(
     r"\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}:\d{2})?(?:\.\d+)?"
     r"|\d{8}_\d{6}|\d{8}T\d{6}(?:\.\d+)?")
+# 只给"机器自己盖的时间戳"那几类产物放宽到分钟。起因是实测：`lib.log()` 写的是
+# `- %Y-%m-%d %H:%M 动作`（2026-11-04 整套跑到后半段红的那条就是它）—— 上面那条要求秒，
+# 于是 `16:32` 这种"有分到秒没"的形状只被换掉日期，残留的分钟让两臂日志哈希不等。
+# A/B 两棵树是在不同分钟里建的，跨分钟就假红；单独跑又快，所以平时看不出来。
+#
+# 为什么不把 TS_RE 直接放宽到全局：那会顺手把 `行为时点="2025-06-30 14:00"` 这类
+# **数据列里的时间**也抹平，而那恰恰是两臂真正该比出差别的地方。放宽只落在
+# `_系统/日志/`、`门禁_*`、`error_*` 这三类由机器盖章的文件上，CSV 一行都不放过。
+LOG_TS_RE = re.compile(
+    r"\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?(?:\.\d+)?"
+    r"|\d{8}_\d{6}|\d{8}T\d{6}(?:\.\d+)?")
+STAMPED_RE = re.compile(r"_系统/日志/|(^|/)门禁_|(^|/)error_")
 
 PLAN_MD = ("---\n文书类型: 审计实施方案\n成文日期: 2026-10-20\n落款单位: 某某审计局\n---\n"
            "# 审计实施方案\n\n## 一、审计重点\n\n覆盖 SX-001。\n")
@@ -80,21 +92,28 @@ def _docx_fingerprint(path):
     return hashlib.sha256(b"|".join(blobs)).hexdigest().encode("utf-8")
 
 
+def _artifact_payload(f, root):
+    """把树里的一个产物归一成可比字节。见 `LOG_TS_RE` 上方那段：放宽只给机器盖章的文件。"""
+    import hashlib
+    data = f.read_bytes()
+    if f.suffix.lower() == ".docx":
+        return _docx_fingerprint(f)
+    text = data.decode("utf-8", "replace").replace(str(root), "<ROOT>")
+    text = text.replace(root.as_posix(), "<ROOT>")
+    rel = f.relative_to(root).as_posix()
+    pat = LOG_TS_RE if STAMPED_RE.search(rel) else TS_RE
+    return pat.sub("<TS>", text).encode("utf-8")
+
+
 def _snapshot(root):
     import hashlib
     rows = []
     for f in sorted(root.rglob("*")):
         if not f.is_file():
             continue
-        rel = TS_RE.sub("<TS>", f.relative_to(root).as_posix())
-        data = f.read_bytes()
-        if f.suffix.lower() == ".docx":
-            payload = _docx_fingerprint(f)
-        else:
-            text = data.decode("utf-8", "replace").replace(str(root), "<ROOT>")
-            text = text.replace(root.as_posix(), "<ROOT>")
-            payload = TS_RE.sub("<TS>", text).encode("utf-8")
-        rows.append(f"{rel} {hashlib.sha256(payload).hexdigest()}")
+        raw_rel = f.relative_to(root).as_posix()
+        rel = TS_RE.sub("<TS>", raw_rel)
+        rows.append(f"{rel} {hashlib.sha256(_artifact_payload(f, root)).hexdigest()}")
     return rows
 
 
@@ -164,6 +183,80 @@ class DocxFingerprintTest(unittest.TestCase):
                     dst.writestr(n, src.read(n))
         self.assertNotEqual(_docx_fingerprint(a), _docx_fingerprint(b),
                             "少一个 part 却判成等价 ⇒ 结构差异看不见")
+
+
+class StampNormalizationTest(unittest.TestCase):
+    """`LOG_TS_RE` 只在机器盖章的文件上放宽，而且必须仍然看得见内容差异。
+
+    这条判据的起因是实测：整套跑到 268s，A/B 两棵树跨了分钟，`_系统/日志/变更日志.md`
+    被 `lib.log()` 写成 `- %Y-%m-%d %H:%M …`（没有秒），而 `TS_RE` 要求有秒才整段替换，
+    于是只换掉日期、残留 ` 16:32` 使两臂哈希不等 —— `test_ledger_query_item` 红，
+    单独跑却绿。修法是放宽，但放宽本身最容易变成"把差异一起抹掉"，所以两头都要判。
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+
+    def payload(self, rel, text):
+        p = self.base / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+        return _artifact_payload(p, self.base)
+
+    def test_the_old_shape_really_did_leave_the_minute_behind(self):
+        """先证明诊断本身：旧口径下 `2026-11-04 16:32` 只被换掉日期。
+
+        不证这一条，"我修的是真因"就只是我的说法。
+        """
+        self.assertEqual(TS_RE.sub("<TS>", "- 2026-11-04 16:32 台账 新增 SX-001"),
+                         "- <TS> 16:32 台账 新增 SX-001")
+        self.assertEqual(LOG_TS_RE.sub("<TS>", "- 2026-11-04 16:32 台账 新增 SX-001"),
+                         "- <TS> 台账 新增 SX-001")
+
+    def test_same_action_in_different_minutes_is_equal(self):
+        """同一棵树、同一个相对路径，只差一分钟 → 整棵快照必须相等（这才是修好的那一半）。"""
+        rows = []
+        for minute, tag in (("16:32", "a"), ("16:33", "b")):
+            root = self.base / tag
+            (root / "_系统" / "日志").mkdir(parents=True)
+            (root / "_系统" / "日志" / "变更日志.md").write_text(
+                f"- 2026-11-04 {minute} 问题台账 2026-001 新增 WT-001\n", encoding="utf-8")
+            rows.append(_snapshot(root))
+        self.assertEqual(rows[0], rows[1],
+                         f"同一分钟之内才算等价 ⇒ 装置在比时钟：\n{rows[0]}\n{rows[1]}")
+
+    def test_different_action_in_the_log_still_differs(self):
+        a = self.payload("_系统/日志/x1.md", "- 2026-11-04 16:32 问题台账 新增 WT-001\n")
+        b = self.payload("_系统/日志/x2.md", "- 2026-11-04 16:32 问题台账 新增 WT-002\n")
+        self.assertNotEqual(a, b, "日志正文不同却被判等 ⇒ 放宽把行为也抹掉了")
+
+    def test_data_columns_are_never_loosened(self):
+        """CSV 里的 `行为时点` 带分钟也必须判出来 —— 放宽不许漏进数据列。"""
+        a = self.payload("案/问题台账1.csv", "a,2025-06-30 14:00\n")
+        b = self.payload("案/问题台账2.csv", "a,2025-06-30 14:01\n")
+        self.assertNotEqual(a, b, "数据列里的时间被归一掉了 ⇒ 放宽过头")
+
+    def test_gate_report_names_are_normalized_but_body_is_not(self):
+        """门禁报告的文件名带生成时刻（`门禁_all_20261104_163200.md`），必须被归一；
+        但报告正文里的条数不能被归一 —— 用整棵快照比，因为文件名只在 `_snapshot` 里参与。
+
+        （第一版我拿 `_artifact_payload` 比两个不同名的文件，那是恒等的：payload 只看
+        文件内容，不看名字。断言当时就通过了，却什么都没判 —— 自己写的判据也要先证
+        它不是空的。）
+        """
+        def tree(tag, stamp, body):
+            root = self.base / tag
+            root.mkdir(parents=True)
+            (root / f"门禁_all_{stamp}.md").write_text(body, encoding="utf-8")
+            return _snapshot(root)
+
+        a = tree("t1", "20261104_163200", "# 门禁\n\n结果 ERROR 2 条\n")
+        b = tree("t2", "20261104_163300", "# 门禁\n\n结果 ERROR 2 条\n")
+        self.assertEqual(a, b, "门禁报告只差生成时刻却被判不等")
+        c = tree("t3", "20261104_163200", "# 门禁\n\n结果 ERROR 3 条\n")
+        self.assertNotEqual(a, c, "门禁正文不同却被判等 ⇒ 第⑤层等价没了牙")
 
 
 @unittest.skipUnless(SK_SCRIPTS.is_dir(),

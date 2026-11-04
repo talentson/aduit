@@ -1,0 +1,8 @@
+提交: a70d84fe0dddb2a91df1c434959a5a04817d8aa5
+检出: C:\Users\admin\AppData\Local\Temp\audit_fresh_checkout_a70d84fe0ddd_12312
+名单: 0 条已知红，跳过上限 9，应收集 2497 条，登记跳过点 9 处
+app 解析到: C:/Users/admin/AppData/Local/Temp/audit_fresh_checkout_a70d84fe0ddd_12312/app/__init__.py
+⚠️ 工作树有 25 个 app/tests/scripts 下的文件**未提交** —— 本趟测的是 a70d84fe0ddd，它们不在范围内；先提交再跑，否则读的是旧行为：app/api/analysis.py、app/api/audit.py、app/api/document.py、app/api/sync_tasks.py、app/api/workpapers.py、app/services/ocr/paddle_ocr.py…
+basetemp 落点: C:\Users\admin\AppData\Local\Temp\pytest_root_a70d84fe0ddd
+BLOCKED：套件超过 3600s 没跑完
+GATE rc=2
