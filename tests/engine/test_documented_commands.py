@@ -38,9 +38,33 @@ CMD_RE = re.compile(r"python[^\n]*?scripts[\\/]+([a-z_]+\.py)[\"']?(.*)")
 # 否则把说明文字当参数传进去，报的是"文档格式"不是"命令跑不通"。
 ARG_CUT_RE = re.compile(r"[`]|\s#\s|\s#\$")
 
+# M2-③：新增形态 `python -m auditengine <子命令> …` 的捕获分支。
+# 是**新增一条**而不是改 CMD_RE —— CMD_RE 是"旧命令还能跑"这条契约本身，改它等于
+# 把旧契约悄悄替换掉；两条并存才能在同一次运行里同时守"旧脚本没坏"和"新 CLI 可用"。
+ENGINE_CMD_RE = re.compile(r"python[^\n]*?-m\s+auditengine\s+([a-z][a-z_-]*)(.*)")
+
+
+def _capture(line):
+    """一行里两种形态各取其一；旧形态优先。
+
+    优先顺序是有意的：某行可能同时出现两种写法（例如"从 `python scripts/x.py`
+    换成 `python -m auditengine check`"这类说明句），只按旧形态跑一次即可判
+    "文档里写的命令还能不能跑"，跑两遍只会把同一条缺陷数成两条。
+    """
+    for regex in (CMD_RE, ENGINE_CMD_RE):
+        m = regex.search(line)
+        if m:
+            return regex, m
+    return None, None
+
 
 def documented_commands():
-    """返回 [(来源文件, 脚本名, 参数串)]，已合并反斜杠续行并去掉行尾说明。"""
+    """返回 [(来源文件, 脚本名或子命令名, 参数串)]，已合并反斜杠续行并去掉行尾说明。
+
+    第二项在旧形态下是脚本文件名（`check_project.py`），在新形态下是子命令名
+    （`check`）——`_run_one` 按"是不是 .py 结尾"分流。两种形态的判据是同一条：
+    **文档里写出来的命令，照抄必须能跑**。
+    """
     out = []
     files = list(SKILLS.glob("audit-*/SKILL.md"))
     files += sorted((STD / "references").rglob("*.md"))
@@ -48,7 +72,7 @@ def documented_commands():
         text = p.read_text(encoding="utf-8", errors="replace")
         text = re.sub(r"\\\n\s*", " ", text)          # 续行合并
         for line in text.splitlines():
-            m = CMD_RE.search(line)
+            regex, m = _capture(line)
             if not m:
                 continue
             args = ARG_CUT_RE.split(m.group(2))[0].strip()
@@ -97,7 +121,12 @@ class DocumentedCommandsRunTest(unittest.TestCase):
         sub = self._substitute(args)
         if "<" in sub or "--xlsx" in sub or "--csv" in sub:
             return "SKIP"
-        argv = [sys.executable, "-B", str(SCRIPTS / script)]
+        if script.endswith(".py"):
+            argv = [sys.executable, "-B", str(SCRIPTS / script)]
+        else:
+            # 新形态：`python -m auditengine <子命令> …`，子命令名原样透传。
+            # 退出码不设新值 —— 旧脚本发什么，包就发什么（见 spec §6）。
+            argv = [sys.executable, "-B", "-m", "auditengine", script]
         if "--root" not in sub:
             argv += ["--root", str(self.root)]
         # 文档里的 `--set 问题标题="超标准接待，无国内公务函"` 带引号与空格，
@@ -155,6 +184,41 @@ class DocumentedCommandsRunTest(unittest.TestCase):
                                     "--project 2026-001 --not-a-real-flag") or "")
         self.assertEqual("SKIP", self._run_one("dictionary.py",
                                                "import --xlsx <你的表> --sheet S"))
+
+    def test_engine_form_dispatch_is_not_dead(self):
+        """新分支必须真的在执行包，而不是"正则匹配上了"。
+
+        喂一条只有 argparse 才会报的错误参数：抓不到「参数用错」就说明
+        `-m auditengine <子命令>` 那一支根本没被执行（cwd 不对、包名写错、
+        子命令名没透传都可能造成这种静默失效），那么两条 pattern 并存就只是装饰。
+        """
+        verdict = self._run_one("check", "--project 2026-001 --not-a-real-flag")
+        self.assertIn("参数用错", verdict or "",
+                      "引擎形态那一支没真的执行 argparse ⇒ 分发是死代码：" + str(verdict))
+        # 合法参数下必须判「没问题」：rc=2 在门禁语境里是正确答案，不是失败
+        self.assertIsNone(self._run_one("check", "--all"),
+                          "合法的新形态命令被判成缺陷")
+
+    def test_the_two_capture_patterns_do_not_overlap(self):
+        """各抓各的，且同一行只数一条。
+
+        重复计数会让 31 条虚报成 62 条，`captured>=25` 这道下限当场就失去意义。
+        """
+        r_old, m_old = _capture(r'python "C:\x\scripts\check_project.py" --all')
+        self.assertIs(r_old, CMD_RE, "旧形态没被 CMD_RE 抓到")
+        self.assertEqual(m_old.group(1), "check_project.py")
+
+        r_new, m_new = _capture(r'python -m auditengine check --all')
+        self.assertIs(r_new, ENGINE_CMD_RE, "新形态没被 ENGINE_CMD_RE 抓到")
+        self.assertEqual(m_new.group(1), "check", "子命令名没进第二个捕获组")
+
+        r_both, m_both = _capture(
+            r'从 python scripts/check_project.py 换成 python -m auditengine check')
+        self.assertIs(r_both, CMD_RE, "两种写法同行时旧形态必须优先，否则同一行数两遍")
+        self.assertEqual(m_both.group(1), "check_project.py")
+
+        self.assertEqual(_capture(r'这行没有命令，只提了 auditengine 这个词')[0], None,
+                         "不含 `python` 的散文行也被抓 ⇒ 契约会被凭空灌数")
 
 
 if __name__ == "__main__":
