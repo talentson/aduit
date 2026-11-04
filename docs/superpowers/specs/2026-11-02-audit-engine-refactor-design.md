@@ -89,7 +89,20 @@ auditengine/（现仓顶层包，受 git + pre-commit + CI 约束）   ← 执�
 - 编号即主键，不建 UUID 主键；目录名不落库，由 `{code}_*` glob 派生（避免库与盘两套真相）。
 - 平台旧 18 张表**一律不继承**（`projects` 全是 `status='draft'` 的 E2E 号；`knowledge_items` 是 RAG 语料不是事项；法规真身在 `_系统/法规库/*.txt`）。`data/audit.db` 连 `-wal/-shm` 转只读档案，md5 由 `tests/conftest.py` 哨兵继续盯（基线 `dev-db-md5` = `e3bc3f69…`）。
 - 哈希链：移植 `app/services/chain_audit.py` 的三条约定（naive-UTC 规范化、`prev_hash` 按 `seq-1` 定位、`hash` 先空后回填）到 `auditengine/chain.py`，`seq` 由 `id_seq` 同事务取号；表在新库重建。
-- alembic 走**独立一条链**（`auditengine/migrations/`，自有 `script_location` 与 `alembic_version`，head 从 `0001_ledger` 起），不与 `alembic/versions/` 那 8 条混头；PG-only 物件一条不带（`env.py:81,94` advisory lock、`r171:63-64` pg_trgm/unaccent、`:82-83` gin、`:168-179` tsvector、`:183-198` query_stats、`audit_seq_allocation:149-157` 序列）。
+- 库层选型（**2026-11-04 由用户改判，推翻本文与"已拍板六条"第 2 条里的 alembic 建表**）：用
+  **stdlib `sqlite3` + 自带小迁移器**——`auditengine/migrations/` 下放有序 `NNNN_名.sql`，
+  一张 `schema_version(版本 INTEGER PRIMARY KEY, 应用时间 TEXT)` 表记录已应用步骤，
+  升级按序执行未应用过的脚本，全部跑在单个 `BEGIN IMMEDIATE` 事务里。
+  改判依据是本轮实测：`ast` 统计引擎包 19 个顶层 import 里**第三方只有 3 个**
+  （`docx` / `openpyxl` / `yaml`），其余全是标准库；引入 alembic 会把 `SQLAlchemy + alembic`
+  拖进一个纯 CLI，依赖 3→5，并为"单文件、单写者、无 ORM"的库背上 autogenerate 那套机制。
+  平台侧那 8 条 alembic 迁移（含 PG-only 物件：`env.py:81,94` advisory lock、
+  `r171:63-64` pg_trgm/unaccent、`:82-83` gin、`:168-179` tsvector、`:183-198` query_stats、
+  `audit_seq_allocation:149-157` 序列）**一律不被引擎引用、也不与引擎共用版本表**——两套库互不相干。
+  失去 alembic `check` 那道漂移闸的补偿：自建一道 schema 漂移判据（比对
+  `PRAGMA table_info` 与期望列集），并配一条"故意少建一列必须红"的变异用例；
+  没有变异证据的漂移闸在本仓历史里等同恒绿（N85 那一族）。
+  若将来需要 PG，再单独立项评估——不提前为它付依赖成本。
 - SQLite 跨进程无锁的对策：`journal_mode=WAL` + `busy_timeout=5000` + 把"取号→读前驱→INSERT→回填 hash"整段包进 `BEGIN IMMEDIATE`；并配一条**双进程并发追加 100 事件后 `verify_chain` 无断链**的用例。
 
 ## 6. CLI 契约
