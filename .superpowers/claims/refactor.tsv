@@ -83,3 +83,5 @@ engine-no-sqlalchemy-or-alembic	git -C 'D:/工作/audit' grep -l -E "^(import|fr
 engine-imports-sqlalchemy-control	git -C 'D:/工作/audit' grep -l -E "^(import|from) (sqlalchemy|alembic)" HEAD -- app | wc -l
 ledger-schema-table-count	git show HEAD:auditengine/migrations/0001_ledger.sql | grep -c '^CREATE TABLE'
 ledger-schema-test-defs	git show HEAD:tests/engine/test_ledger_schema.py | grep -c '^    def test_'
+csvstore-roundtrip-test-defs	git show HEAD:tests/engine/test_csvstore_roundtrip.py | grep -c '^    def test_'
+engine-subcommand-count	git show HEAD:auditengine/__main__.py | grep -c '^    ("'

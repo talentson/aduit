@@ -8,7 +8,16 @@
 -- WT-001、DG-001 同理），所以除字典外一律 (project_code, 编号) 复合主键；
 -- 字典侧 DS-#### 实测全局唯一（1270 行去重后仍 1270），用单列主键。
 --
--- project_code 是 CSV 里不存在的结构列，导出时被剔除，因此不影响"逐字节相等"判据。
+-- project_code / row_no / src_file 是 CSV 里不存在的结构列，导出时被剔除，因此不影响
+-- "逐字节相等"判据。三者都不是装饰：
+--   project_code —— 业务编号是项目内作用域的，复合主键与外键都要它；
+--   row_no —— 每张 CSV 里这一行的**原始行序**。导出按 `ORDER BY row_no` 写回，逐字节相等
+--     才是结构性质而不是"这批数据恰好按编号升序"的巧合（2026-11-04 只读实测：真实三案的
+--     项目台账/事项清单/问题台账/证据台账与 1270 行事项字典**确实都按编号升序**，但那是对
+--     当前数据的观察，不是工具承诺；手工改过一行顺序就会让双跑报出一个并非行为差的 diff）。
+--     所以它 NOT NULL 且**不给默认值**：忘了填必须撞墙，不能默默变成 0 而把顺序揉乱。
+--   src_file —— 事项字典按 `事项字典_*.csv` 通配合并加载（lib.load_item_dict 会给每行挂
+--     `_文件`），导出要能还原"哪条在哪份文件里"，否则多版本文件会被压成一份。
 -- 所有可空取值一律用空串而不是 NULL（CSV 层本无 NULL/空串之分，见 test_csv_layer_fidelity）。
 
 CREATE TABLE project (
@@ -30,6 +39,7 @@ CREATE TABLE project (
   "整改到期日" TEXT,
   "项目目录" TEXT,
   "状态" TEXT,
+  row_no INTEGER NOT NULL,
   PRIMARY KEY ("项目编号")
 );
 
@@ -43,6 +53,7 @@ CREATE TABLE item (
   "责任人" TEXT,
   "完成状态" TEXT,
   "字典条目" TEXT,
+  row_no INTEGER NOT NULL,
   PRIMARY KEY (project_code, "事项编号")
 );
 
@@ -86,6 +97,7 @@ CREATE TABLE issue (
   "流转状态" TEXT,
   "复核留痕路径" TEXT,
   "字典条目" TEXT,
+  row_no INTEGER NOT NULL,
   FOREIGN KEY (project_code, "来源事项") REFERENCES item (project_code, "事项编号") ON DELETE RESTRICT,
   PRIMARY KEY (project_code, "问题编号")
 );
@@ -108,6 +120,7 @@ CREATE TABLE evidence (
   "完整性" TEXT,
   "针对性" TEXT,
   "取得时间" TEXT,
+  row_no INTEGER NOT NULL,
   FOREIGN KEY (project_code, "问题编号") REFERENCES issue (project_code, "问题编号") ON DELETE RESTRICT,
   PRIMARY KEY (project_code, "证据编号")
 );
@@ -160,6 +173,8 @@ CREATE TABLE dict_item (
   "接收时间" TEXT,
   "扩展说明" TEXT,
   "备注" TEXT,
+  src_file TEXT NOT NULL,
+  row_no INTEGER NOT NULL,
   PRIMARY KEY ("条目号")
 );
 
@@ -172,6 +187,7 @@ CREATE TABLE dict_category (
   "来源文件" TEXT,
   "源文件SHA256" TEXT,
   "说明" TEXT,
+  row_no INTEGER NOT NULL,
   PRIMARY KEY ("类别号")
 );
 
@@ -182,13 +198,16 @@ CREATE TABLE dict_aux (
   "核验状态" TEXT,
   "来源文件" TEXT,
   "源文件SHA256" TEXT,
-  UNIQUE ("词表", "取值"),
+  row_no INTEGER NOT NULL,
+  -- 原来这里还写了一条 UNIQUE ("词表","取值")，与下面的同名 PRIMARY KEY 重复：
+  -- SQLite 的表级 PRIMARY KEY 自己就会建唯一索引，留两条只会让人以为它们能各管一件事。
   PRIMARY KEY ("词表", "取值")
 );
 
 CREATE TABLE dict_data_category (
   "编码" TEXT,
   "资料类别" TEXT,
+  row_no INTEGER NOT NULL,
   PRIMARY KEY ("编码")
 );
 

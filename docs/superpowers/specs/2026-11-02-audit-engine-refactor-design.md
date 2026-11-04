@@ -142,11 +142,42 @@ auditengine/（现仓顶层包，受 git + pre-commit + CI 约束）   ← 执�
   若将来需要 PG，再单独立项评估——不提前为它付依赖成本。
 - SQLite 跨进程无锁的对策：`journal_mode=WAL` + `busy_timeout=5000` + 把"取号→读前驱→INSERT→回填 hash"整段包进 `BEGIN IMMEDIATE`；并配一条**双进程并发追加 100 事件后 `verify_chain` 无断链**的用例。
 
+## 5.1 CSV ↔ 库这一层落地时的四条口径（2026-11-04，M4-② `auditengine/csvstore.py`）
+
+- **导入是整体重载，不是增量同步。** 库里 `project` 非空而没给 `--replace` 就拒绝；
+  给了 `--replace` 但 `workpaper/report_doc/issue_review` 非空也拒绝——那三张由盘上扫描与
+  事后追记维护，删项目行会把它们变成指向空号的孤儿，而 SQLite 那时只报一句
+  `FOREIGN KEY constraint failed`，看不出是谁在挡。
+- **失败不留半棵树。** 实测机制要说准：真正兜住的是 sqlite3 隐式事务 + 从不提交 + `close()`；
+  把 `except` 里的 `conn.rollback()` 删掉，判据仍绿（变异 A），而在项目行插入后插一句
+  `conn.commit()` 则判据红（变异 A2）。所以那句 rollback 是**冗余但有意**的一层，
+  这条绿不记在它头上。
+- **链接列空串存 NULL**（`issue.来源事项`、`evidence.问题编号`）。存空串的话 SQLite 会去
+  父表找 `(项目, '')`，真实台账一行都导不进去；存 NULL 则"还没挂上"与"挂到不存在的编号"
+  分得开——后者仍被外键拒（变异 C 把它逼红过）。导出时 NULL → 空串，往返逐字节。
+- **导出把盘上文件收敛到库的内容**：库里 0 行的版本文件写成"只剩表头"（与旧路
+  `save_entries(path, [], header)` 同形），**不删**用户的文件。这条是判据跑出来的真缺陷——
+  第一版只按 `SELECT DISTINCT src_file` 写文件，清空字典后导出什么都不写，盘上那份旧字典
+  原封不动留着。
+
+`row_no` 为什么值得一个列：真实三案的 CSV 实测**都按业务编号升序**，所以今天按编号排序也能
+逐字节相等；但那是数据的巧合不是工具的承诺。变异实测同时给出了本判据的上限——把
+`ORDER BY row_no` 换成 `ORDER BY 1` 判据红（抓到了），换成 `ORDER BY rowid` 判据**绿**
+（整体重载后两者同序，本判据区分不了）。row_no 相对 rowid 的价值在 M5 之后才出现：
+`INSERT OR REPLACE` 会移动 rowid，不会移动我们自己维护的 row_no。
+
 ## 6. CLI 契约
 
 `bootstrap.py --project --unit --type` → `engine project new`（建根骨架另立 `engine init`）；`check_project.py --project/--all/--stage/--index` → `engine check …`；`ledger.py add|update|query --kind … --id … --set K=V` → `engine ledger …`（**参数名一字不改**，把 SKILL.md 改写面压到最小）；`dictionary.py …` → `engine dict …`；`find_basis.py` → `engine basis`；`render_docx.py` → `engine render`；`read_docx.py` → `engine extract`；`check_skill_docs.py` → `engine doc-contract`。新增 `engine migrate / import-csv / export / dual-run / events verify`。
 
 退出码沿用**每脚本实测集**，不新增码、不假装存在统一 0–5 契约。实测口径（账本 `rc5-return-sites-scripts`、`ledger-main-return-codes`）：rc=5 只出现在 `render_docx.py`；`ledger.py` 的 main 只发 `0 1 3 4`，**没有 rc=2**。新增码会让文档与代码再次分家，正是本仓的老病。
+
+`migrate / import-csv / export` 三条已落地（2026-11-04，M4-②；子命令总数由 8 变 11，账本
+`engine-subcommand-count` 钉住）。它们**没有旧脚本对应**，因此不受"沿用旧码"约束，取引擎
+已有的同码同义：`0` 成功、`3` 业务根不存在、`4` 被拒绝（缺源文件 / 库里已有别的写者 /
+表头不符 / 外键拒收），参数错误由 argparse 发 `2`（与旧脚本 `--badflag` 同码，不算新增）。
+端到端实测七步：migrate 0、import-csv 0、再 import-csv 无 `--replace` 4、带 `--replace` 0、
+export 0、migrate 指向不存在的根 3、`--bogus` 2；且成功路径 stdout 全 ASCII（GBK 控制台）。
 
 `--root` 单点解析（`--root` > `AUDIT_ROOT` > 常量）。现状是**两套口径并存**：standards 侧用 `--root` + `DEFAULT_ROOT = r"D:\审计业务"`（`audit_lib.py:7` 硬编码），drawing 侧三个脚本读 `os.environ.get("AUDIT_ROOT")`。统一到 `config.resolve_root()`。
 

@@ -17,8 +17,8 @@ extract 沿用原脚本各自的 0/1/3/4，render 另有 5，doc-contract 另有
 """
 import sys
 
-from auditengine import (basis, bootstrap, dictionary, doc_contract, extract,
-                         gates, ledger, render)
+from auditengine import (basis, bootstrap, csvstore, dictionary, doc_contract,
+                         extract, gates, ledger, render)
 
 # 子命令名 -> (模块名, 转发目标, 是否接 argv, 来源脚本)
 SUBCOMMANDS = [
@@ -30,6 +30,12 @@ SUBCOMMANDS = [
     ("extract", "extract", extract.main, True, "read_docx.py"),
     ("project", "bootstrap", bootstrap.main, True, "bootstrap.py"),
     ("doc-contract", "doc_contract", doc_contract.main, False, "check_skill_docs.py"),
+    # 后三条没有"来源脚本"：它们是 M4 新增的能力（库的生命周期与 CSV 往返），
+    # 旧路没有对应命令，因此不存在"沿用旧退出码"的约束——这里用引擎自己的 {0,3,4}，
+    # 与 check/ledger 实测集同码同义（0 成功、3 业务根缺失、4 被拒绝）。
+    ("migrate", "csvstore", csvstore.main_migrate, True, "(new in M4)"),
+    ("import-csv", "csvstore", csvstore.main_import, True, "(new in M4)"),
+    ("export", "csvstore", csvstore.main_export, True, "(new in M4)"),
 ]
 
 _FORWARDS = {name: (fn, takes_argv) for name, _mod, fn, takes_argv, _o in SUBCOMMANDS}
@@ -41,7 +47,8 @@ def _usage(stream) -> None:
     write("subcommands (argv passed through untouched; exit code is the "
           "forwarded module's own):\n")
     for name, mod, _fn, _takes, origin in SUBCOMMANDS:
-        write("  %-13s auditengine.%s   (was scripts/%s)\n" % (name, mod, origin))
+        src = origin if origin.startswith("(") else "was scripts/" + origin
+        write("  %-13s auditengine.%s   (%s)\n" % (name, mod, src))
     write("\n`python -m auditengine check --root R --project P` runs the same main()\n"
           "as `python scripts/check_project.py --root R --project P`.\n")
 
