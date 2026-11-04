@@ -51,6 +51,35 @@ def _norm(text, root):
     return TS_RE.sub("<TS>", text)
 
 
+def _docx_fingerprint(path):
+    """把 .docx 归一成"各 zip part 的内容"，不含容器时间戳。
+
+    为什么不能按原始字节比（实测踩到的）：.docx 是 zip，每个 entry 带秒级
+    `date_time`，`docProps/core.xml` 里还有 dcterms 创建/修改时刻。A、B 两侧
+    分别渲染时只要跨了秒，字节就不同——单独跑过、整套跑就红，就是这个原因。
+    比容器时间戳等于在比时钟，不是比行为。
+
+    仍然抓得住真实漂移：part 名单（少一个 part、多一个 part）、任一 part 的
+    字节内容（正文、样式、图片）都进指纹；只有时间戳被归一掉。
+    """
+    import hashlib
+    import zipfile
+    try:
+        with zipfile.ZipFile(path) as z:
+            parts = sorted(z.namelist())
+            blobs = []
+            for name in parts:
+                raw = z.read(name)
+                if name.endswith(".xml") or name.endswith(".rels"):
+                    txt = raw.decode("utf-8", "replace")
+                    txt = TS_RE.sub("<TS>", txt)
+                    raw = txt.encode("utf-8")
+                blobs.append(name.encode("utf-8") + b"\0" + hashlib.sha256(raw).digest())
+    except (zipfile.BadZipFile, OSError) as exc:
+        return f"NOT-A-DOCX:{exc}".encode()
+    return hashlib.sha256(b"|".join(blobs)).hexdigest().encode("utf-8")
+
+
 def _snapshot(root):
     import hashlib
     rows = []
@@ -60,7 +89,7 @@ def _snapshot(root):
         rel = TS_RE.sub("<TS>", f.relative_to(root).as_posix())
         data = f.read_bytes()
         if f.suffix.lower() == ".docx":
-            payload = data
+            payload = _docx_fingerprint(f)
         else:
             text = data.decode("utf-8", "replace").replace(str(root), "<ROOT>")
             text = text.replace(root.as_posix(), "<ROOT>")
@@ -78,6 +107,63 @@ def _project_dir(root):
     cands = [d for d in root.glob(CODE + "_*") if d.is_dir()]
     assert len(cands) == 1, f"项目目录不唯一/不存在：{[str(c) for c in cands]}"
     return cands[0]
+
+
+class DocxFingerprintTest(unittest.TestCase):
+    """`_docx_fingerprint` 的判别力自检：忽略时钟，但必须看得见内容。
+
+    只加"忽略时间戳"而不验判别力，等于把判据从"比行为"退化成"比个大概"。
+    """
+
+    @staticmethod
+    def _make_docx(path, body_xml, stamp):
+        """stamp 是 ZipInfo 的 date_time；core.xml 里写**真实 ISO8601** 时刻。
+
+        python-docx 落的就是 `2026-11-03T10:00:07Z` 这种形状。fixture 若写成
+        tuple 的 repr，归一正则匹配不上，自检就会给出假失败——例子必须真实。
+        """
+        import zipfile
+        iso = "%04d-%02d-%02dT%02d:%02d:%02dZ" % stamp
+        with zipfile.ZipFile(path, "w") as z:
+            zi = zipfile.ZipInfo("word/document.xml", date_time=stamp)
+            z.writestr(zi, f"<doc>{body_xml}</doc>")
+            zi2 = zipfile.ZipInfo("docProps/core.xml", date_time=stamp)
+            z.writestr(zi2, '<cp:coreProperties xmlns:cp="x" '
+                           'xmlns:dcterms="y"><dcterms:created>' + iso +
+                           '</dcterms:created></cp:coreProperties>')
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+
+    def test_same_content_different_clock_fingerprints_equal(self):
+        a = self.base / "a.docx"
+        b = self.base / "b.docx"
+        self._make_docx(a, "正文", (2026, 11, 3, 10, 0, 0))
+        self._make_docx(b, "正文", (2026, 11, 3, 10, 0, 7))
+        self.assertEqual(_docx_fingerprint(a), _docx_fingerprint(b),
+                         "只差容器/dcterms 时钟就被判成不等价 ⇒ 装置仍在比时钟")
+
+    def test_different_content_fingerprints_differ(self):
+        a = self.base / "a.docx"
+        b = self.base / "b.docx"
+        self._make_docx(a, "正文A", (2026, 11, 3, 10, 0, 0))
+        self._make_docx(b, "正文B", (2026, 11, 3, 10, 0, 0))
+        self.assertNotEqual(_docx_fingerprint(a), _docx_fingerprint(b),
+                            "正文变了却判成等价 ⇒ 放宽比较层把判据放空了")
+
+    def test_missing_part_fingerprints_differ(self):
+        import zipfile
+        a = self.base / "a.docx"
+        b = self.base / "b.docx"
+        self._make_docx(a, "正文", (2026, 11, 3, 10, 0, 0))
+        with zipfile.ZipFile(a) as src, zipfile.ZipFile(b, "w") as dst:
+            for n in src.namelist():
+                if n != "docProps/core.xml":
+                    dst.writestr(n, src.read(n))
+        self.assertNotEqual(_docx_fingerprint(a), _docx_fingerprint(b),
+                            "少一个 part 却判成等价 ⇒ 结构差异看不见")
 
 
 @unittest.skipUnless(SK_SCRIPTS.is_dir(),
