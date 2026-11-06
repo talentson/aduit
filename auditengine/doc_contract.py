@@ -2,6 +2,7 @@
 """契约校验：八份 audit-*/SKILL.md 的 frontmatter、引用路径、触发词互斥。
 纯读侧工具，只依赖标准库与已安装的 PyYAML。"""
 from __future__ import annotations
+import os
 import re
 import sys
 import zipfile
@@ -12,7 +13,15 @@ try:
 except ImportError:  # pragma: no cover
     yaml = None
 
-SKILLS_DIR = Path(r"C:\Users\admin\.qoder-cn\skills")
+# 技能文档（SKILL.md / references）是**判断层**，按设计就住在仓库外的技能目录里，
+# 所以这一行是"包内不许有仓库外绝对路径"这条判据的**点名例外之一**（另一个是
+# `lib.DEFAULT_ROOT`：业务盘默认根）。豁免是集合，不是自觉 —— 判据断言
+# "命中文件集合 == ABS_PATH_EXEMPT"，多一项少一项都红。
+# 环境变量优先、缺省才回落到技能目录：没有那个目录的机器上设 AUDIT_SKILLS_DIR 即可，
+# 判断层文档本身仍不入包（M6-B1/B2 才处理它的退场）。
+SKILLS_DIR = Path(os.environ.get("AUDIT_SKILLS_DIR")
+                  or r"C:\Users\admin\.qoder-cn\skills")
+from auditengine import RESOURCES_DIR  # M6-A1：包内资源根——官方模板骨架的现在出处
 ALL_SKILLS = ["audit-standards", "audit-projects", "audit-prepare", "audit-fieldwork",
               "audit-report", "audit-remediation", "audit-archive", "audit-experts"]
 WORKFLOW_SKILLS = ALL_SKILLS[1:]
@@ -207,7 +216,7 @@ def check_form_templates() -> list[str]:
         from auditengine import render as rd
     except ImportError as exc:  # pragma: no cover
         return [f"导入 render_docx 失败，表单模板契约无法校验：{exc}"]
-    tpl_dir = SKILLS_DIR / "audit-standards" / "templates"
+    tpl_dir = RESOURCES_DIR / "templates"        # M6-A1 原为 SKILLS_DIR / "audit-standards" / "templates"
     if not tpl_dir.is_dir():
         return [f"缺 templates/ 目录，表单类文书 {list(rd.all_form_docs())} 无骨架可用"]
     for family, kind in ((rd.FORM_DOCS, "table"), (rd.PARAGRAPH_FORM_DOCS, "labels")):

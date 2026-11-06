@@ -14,11 +14,14 @@
 三条判据 + 三条自检：每条"零命中"都必须先证明扫描器认得出正例，否则零只是瞎。
 """
 import ast
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+from auditengine import bootstrap as bs
 
 PKG = Path(__file__).resolve().parents[2] / "auditengine"
 VENV_PY = Path(r"D:/工作/audit/.venv/Scripts/python.exe")
@@ -83,6 +86,10 @@ def _bare_dynamic_imports(tree, sibling_names):
 
 
 class PackageSelfContainmentTest(unittest.TestCase):
+    OUTSIDE_RE = re.compile(r"['\"][A-Za-z]:(?:\\\\|\\/|\\|/)(?:Users|工作|审计业务)")
+    # 点名豁免，一项一处：豁免写的是"哪个文件的哪个变量"，不是"哪一类正则"。
+    ABS_PATH_EXEMPT = ("auditengine/doc_contract.py", "auditengine/lib.py")
+
     def test_query_issue_runs_in_a_fresh_interpreter(self):
         """没有 pytest、没有别的用例先动过 sys.path —— 这是"包自己能跑"的定义。"""
         script = WITNESS % {"repo": str(PKG.parent)}
@@ -109,6 +116,70 @@ class PackageSelfContainmentTest(unittest.TestCase):
         self.assertEqual(found, {},
                          f"包里有用裸兄弟名做的动态导入：{found} —— 包内必须用 "
                          "`from auditengine import x` 或 `import_module('auditengine.x')`")
+
+    def test_no_absolute_path_outside_the_repo_in_engine_sources(self):
+        """M6 的收口性质：引擎包不许知道任何仓库外的绝对路径。
+
+        M1 埋的那三行（`bootstrap.py:97-99` 的 SKILL_STANDARDS_DIR、`doc_contract.py:15`
+        的 SKILLS_DIR）当时是为了"逐字镜像不破"，退场点本来就写在注释里。留着它们，
+        fresh clone 到没有技能目录的机器上，`engine project` 与依赖播种的用例必炸
+        （KNOWN_GAPS N99 记的就是这个）。
+        """
+        bad = []
+        for py in sorted(PKG.rglob("*.py")):
+            rel = py.relative_to(PKG.parent).as_posix()
+            if rel in self.ABS_PATH_EXEMPT:
+                continue                      # 两项豁免按定义在仓库外：判断层靶子与业务盘默认根
+            for n, line in enumerate(py.read_text(encoding="utf-8").splitlines(), 1):
+                if self.OUTSIDE_RE.search(line):
+                    bad.append(f"{rel}:{n}: {line.strip()[:90]}")
+        self.assertEqual(bad, [], "引擎包里还有仓库外绝对路径：\n" + "\n".join(bad))
+
+    def test_the_abs_path_hit_set_is_exactly_the_exemption(self):
+        """豁免本身要被判据管：例外只允许 `ABS_PATH_EXEMPT` 点名的那几份文件，多一个都不许。
+
+        没有这一条，`ABS_PATH_EXEMPT` 就会慢慢长出第二项、第三项 —— 而豁免名单一旦
+        可以被悄悄扩大，上面那条"零命中"就什么都不是了。这里用"数命中文件"的方式钉住：
+        整包里含包外绝对路径的文件必须**恰好等于**豁免集合（现两项：doc_contract.py 的
+        SKILLS_DIR/审计业务根、lib.py 的 DEFAULT_ROOT），集合相等而不是"行数变少了"——
+        多一项 = 又长出新依赖，少一项 = 过期豁免还挂在名单上，两种都得红。
+        """
+        hits = sorted(py.relative_to(PKG.parent).as_posix() for py in PKG.rglob("*.py")
+                      if any(self.OUTSIDE_RE.search(ln)
+                             for ln in py.read_text(encoding="utf-8").splitlines()))
+        self.assertEqual(hits, list(self.ABS_PATH_EXEMPT), f"包外绝对路径的分布变了：{hits}")
+
+    def test_the_scanner_itself_sees_a_violation(self):
+        """判据的判据：先在合成行上证明正则认得出违例，再信那个"零命中"。
+
+        本文件已经有一族 `ScannerSelfWitnessTest` 干同样的事，理由一样：
+        扫描器瞎了的时候，输出与"真的干净"完全相同。
+        """
+        self.assertTrue(self.OUTSIDE_RE.search(chr(39) + "C:\\Users\\admin\\x" + chr(39)))
+        self.assertTrue(self.OUTSIDE_RE.search(chr(34) + "D:\\\\工作\\\\audit" + chr(34)))
+        # 仓库里的真实写法是双反斜杠的 raw 串（ledger R2），三种分隔符都要认。
+        self.assertTrue(self.OUTSIDE_RE.search(r"r'C:\\Users\x'"))
+        self.assertTrue(self.OUTSIDE_RE.search(r"r'D:\审计业务'"))
+        self.assertTrue(self.OUTSIDE_RE.search('"D:/工作/audit"'))
+        self.assertFalse(self.OUTSIDE_RE.search("Path(__file__).resolve().parent"))
+
+    def test_official_templates_are_seeded_from_inside_the_package(self):
+        src = sorted(bs.OFFICIAL_TEMPLATE_DIR.glob("*.docx"))
+        self.assertEqual(len(src), 28, f"包内官方模板应是 28 份，实得 {len(src)}")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            seeded = bs.seed_official_templates(root)
+            self.assertEqual(len(seeded), 28, seeded[:3])
+            for n in seeded:
+                self.assertTrue((root / "_系统" / "模板" / n).is_file(), n)
+            # 反向也要证：源目录不见了**必须抛**，不许静默返回空表（N99 的原病）
+            real = bs.OFFICIAL_TEMPLATE_DIR
+            bs.OFFICIAL_TEMPLATE_DIR = root / "并不存在"
+            try:
+                with self.assertRaises(Exception):
+                    bs.seed_official_templates(Path(tempfile.mkdtemp()))
+            finally:
+                bs.OFFICIAL_TEMPLATE_DIR = real
 
 
 class ScannerSelfWitnessTest(unittest.TestCase):

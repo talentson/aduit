@@ -88,15 +88,13 @@ def _write_if_absent(path: Path, text: str) -> None:
         path.write_text(text, encoding="utf-8")
 
 
-# （M1 搬迁的第三类改动；理由与退场条件见 .superpowers/refactor/M1_report.md W1 节）
-# 技能侧原式 `Path(__file__).resolve().parent.parent / "templates"` 指的是技能包根下的
-# templates/ 与 references/。这两个资源目录本次不入包（设计文档把"模板入包"排在 M6），
-# 原式留在包内会解析到仓库根（那里没有 templates/），播种将静默返回空表——静默空表正是
-# 本仓 STAGE_NO_GATE 那条先例要治的形状。写死技能根与 doc_contract.py:15 的 SKILLS_DIR
-# 同形、同批退场：M6 资源入包后这三行改回 `Path(__file__).parent / ...` 并删掉本段。
-SKILL_STANDARDS_DIR = Path(r"C:\Users\admin\.qoder-cn\skills\audit-standards")
-OFFICIAL_TEMPLATE_DIR = SKILL_STANDARDS_DIR / "templates"
-CATEGORY_CODE_DOC = SKILL_STANDARDS_DIR / "references" / "data-requests" / "类别编码.md"
+# （M6-A1：M1 那段"写死技能根"的注释与三行常量已退场 —— 资源进包，取值改从包根来。
+#  三个名字的定义在 `auditengine/__init__.py`，那里不 import 任何兄弟模块，所以不会成环；
+#  `from auditengine import ...` 让 bootstrap 自动获得同名模块属性，既有 `bs.OFFICIAL_TEMPLATE_DIR`
+#  引用点（含测试里的 monkeypatch）照旧可用。来源与 sha256 见 `resources/MANIFEST.md`，N99 结案。）
+from auditengine import CATEGORY_CODE_DOC, OFFICIAL_TEMPLATE_DIR   # noqa: F401  既有引用点照旧可用
+# 播种失败仍然**响亮抛错**、不返回空表：静默空表会被 render 悄悄退回内置兜底版式，
+# 出文"成功"而版式已经不是官方件 —— 这正是 N99 记过的那个形状，本次不动它的立场。
 
 
 def seed_official_templates(root) -> list[str]:
