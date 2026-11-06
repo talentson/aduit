@@ -1,0 +1,950 @@
+# M6 退场批（资源入包 + 调用目标翻转 + 真案脱敏副本 + project 切库）Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** 让 `auditengine` 成为引擎代码与资源的唯一处，把技能侧旧脚本退役成只读原件，把"真案那一臂"从操作者手工脚本升级成常驻判据，并把 `project` 的写切进库、把 `00_项目信息.md` 归回人工文书。
+
+**Architecture:** 三段承重的东西同时收尾。① 资源入包：`auditengine/resources/` 装 28 份官方表单模板与类别编码表，包内代码不许再出现任何仓库外绝对路径。② 调用目标翻转：技能文档里的 24 处命令改成 `python -m auditengine <sub>`，技能侧 10 个脚本原地封存，双路等价装置随之兑现退役闸。③ 库成为真相的最后一块：`project` 表进 `store.SWITCHED`，而卡片文档退回"人写的、引擎只创建不改写、不一致时报 WARN"的位置。
+
+**Tech Stack:** Python 3.12（仓库 venv）、stdlib `sqlite3`、stdlib `unittest`（`tests/engine`）+ `pytest`（`tests/`）、docx/openpyxl/PyYAML 三个第三方依赖、`sha256` 台账与自研迁移器。
+
+**Spec:** `docs/superpowers/specs/2026-11-02-audit-engine-refactor-design.md`（§4 架构、§7.1–§7.5 落地实况、§11.2 那条"M6 不许动"的前置就写在这里）
+
+## Global Constraints
+
+每个任务的隐含要求都包含下面这些；数值是本仓当前实测值，改它们要单独说明。
+
+- 引擎第三方依赖**恰好 3 个**：`python-docx`、`openpyxl`、`PyYAML`。不许引入 SQLAlchemy / alembic / requests。常驻闸：`.superpowers/claims/refactor.tsv` 的 `engine-no-sqlalchemy-or-alembic` 必须为 `0`，`engine-imports-sqlalchemy-control` 必须为 `45`。
+- 退出码集合固定 `{0, 2, 3, 4}`（0 成功、2 argparse 用法错、3 业务根不存在、4 被拒绝）。不新增码。
+- 成功路径的 stdout **只打 ASCII**（本机控制台是 GBK 代码页，中文会抛 `UnicodeEncodeError`）。中文明细只进仓外文件或 `details` 键。
+- 涉密材料不进库：案卷正文、真实单位名、真实地名一律不许进仓库；模板与脱敏副本只留**形状**（列名、编号、值域）。
+- 台账写只走 `engine ledger …` / `engine dict …`，禁止手改 CSV；`store` 层的半径是 `enabled()` 上下文，不许做成模块常量。
+- 登记值纪律：任何改变收集数的提交，必须同笔把 `scripts/fresh_checkout_known_reds.json` 的 `expected_selected` 改掉，并且**两口径同量**（候选树 `pytest tests/ -m "not slow" --collect-only` 的读数 + 加法算术）。当前值：**2619**（2026-11-06，`6f903d3` 时点）。
+- 账本纪律：`.superpowers/claims/refactor.tsv` 每批新行都要逐条先手跑命令再入账本；`--update` 后必须复跑校验到 `DRIFT=0 NEW=0 ERROR=0 EMPTY=0`。当前 **69 行**。
+- 提交纪律：**禁止 `--no-verify`**；改写型钩子（`ruff --fix`、`end-of-file-fixer`、`trailing-whitespace`）失败时会中止提交，此时**重新 stage 再新建一次提交**，不改写历史。写文本文件一律显式 `newline=""`（Windows 会把 LF 改成 CRLF，钩子就会改写并中止提交）。
+- 判据在跑的时候**什么都别跑**：`scripts/prove_fresh_checkout_tests.py` 的 `TIMEOUT_S=3600`，与它并发跑套件会把它挤到 `BLOCKED rc=2`（本仓已经踩过三次）。
+- 本机环境：所有 Python 命令走 `.venv/Scripts/python.exe -B`；Git Bash 里 `/`-开头的参数会被重写，必要时 `MSYS_NO_PATHCONV=1`；不要用 `env -u VAR cmd`（它会让 pytest 静默 0 字节 rc=0）。代理豁免已由 `sanitized_no_proxy()` 处理（N109），不要在别处再关 `trust_env`。
+- 并发会话共用同一棵工作树：改任何文件前 `git status --short <路径>` 确认它不在别人手里（`scripts/ci_local.py`、`tests/test_e2e_*.py`、`app/api/*.py` 目前是并发会话的未提交改动）。改完就提交。
+
+---
+
+## Group A — 资源入包（退场 N99）
+
+### Task A1：`auditengine/resources/` 落地，包内不许再有仓库外绝对路径
+
+**Files:**
+- Create: `auditengine/resources/templates/`（28 份 `.docx`，逐字节复制）
+- Create: `auditengine/resources/references/类别编码.md`
+- Create: `auditengine/resources/MANIFEST.md`（来源路径 + 每文件 sha256 + 大小）
+- Modify: `auditengine/bootstrap.py:92-99`（删掉那段"写死技能根"的注释与三行常量）
+- Modify: `auditengine/doc_contract.py:15`、`:77`、`:210`
+- Test: `tests/engine/test_package_self_containment.py`（已存在，扩两条）
+
+**Interfaces:**
+- Consumes: `bootstrap.seed_official_templates(root) -> list[str]`（`auditengine/bootstrap.py:102`，签名不变）、`bootstrap.CATEGORY_CODE_DOC`（现指向包内）
+- Produces: `auditengine.RESOURCES_DIR = Path(__file__).resolve().parent / "resources"`；`auditengine.OFFICIAL_TEMPLATE_DIR`；`auditengine.CATEGORY_CODE_DOC` —— 三者都从包内算，后续任务只准引用这三个名字。
+
+- [ ] **Step 1：先写失败的判据（"包里没有外面"）**
+
+`tests/engine/test_package_self_containment.py` 是 **unittest** 模块（类名
+`PackageSelfContainmentTest`，文件里已有 `PKG = Path(__file__).resolve().parents[2] / "auditengine"`，
+`import re` 需要新加），所以新增方法挂在类下面、异常用 `self.assertRaises`，
+**不要在 unittest 里混 `pytest.raises`**：
+
+```python
+    OUTSIDE_RE = re.compile(r"['\"][A-Za-z]:[\\\\/](?:Users|工作|审计业务)")
+    # 点名豁免，一项一处：豁免写的是"哪个文件的哪个变量"，不是"哪一类正则"。
+    ABS_PATH_EXEMPT = ("auditengine/doc_contract.py",)
+
+    def test_no_absolute_path_outside_the_repo_in_engine_sources(self):
+        """M6 的收口性质：引擎包不许知道任何仓库外的绝对路径。
+
+        M1 埋的那三行（`bootstrap.py:97-99` 的 SKILL_STANDARDS_DIR、`doc_contract.py:15`
+        的 SKILLS_DIR）当时是为了"逐字镜像不破"，退场点本来就写在注释里。留着它们，
+        fresh clone 到没有技能目录的机器上，`engine project` 与依赖播种的用例必炸
+        （KNOWN_GAPS N99 记的就是这个）。
+        """
+        bad = []
+        for py in sorted(PKG.rglob("*.py")):
+            rel = py.relative_to(PKG.parent).as_posix()
+            if rel in self.ABS_PATH_EXEMPT:
+                continue                      # 唯一的例外：文档契约的靶子按定义在仓库外
+            for n, line in enumerate(py.read_text(encoding="utf-8").splitlines(), 1):
+                if self.OUTSIDE_RE.search(line):
+                    bad.append(f"{rel}:{n}: {line.strip()[:90]}")
+        self.assertEqual(bad, [], "引擎包里还有仓库外绝对路径：\n" + "\n".join(bad))
+
+    def test_the_abs_path_exemption_is_exactly_one_line(self):
+        """豁免本身要被判据管：例外只允许 `doc_contract.py` 那一行，多一个都不许。
+
+        没有这一条，`ABS_PATH_EXEMPT` 就会慢慢长出第二项、第三项 —— 而豁免名单一旦
+        可以被悄悄扩大，上面那条"零命中"就什么都不是了。这里用"数命中文件"的方式钉住：
+        整包里含包外绝对路径的文件必须恰好是 1 个，且就是 doc_contract.py。
+        """
+        hits = sorted(py.relative_to(PKG.parent).as_posix() for py in PKG.rglob("*.py")
+                      if any(self.OUTSIDE_RE.search(ln)
+                             for ln in py.read_text(encoding="utf-8").splitlines()))
+        self.assertEqual(hits, list(self.ABS_PATH_EXEMPT), f"包外绝对路径的分布变了：{hits}")
+
+    def test_the_scanner_itself_sees_a_violation(self):
+        """判据的判据：先在合成行上证明正则认得出违例，再信那个"零命中"。
+
+        本文件已经有一族 `ScannerSelfWitnessTest` 干同样的事，理由一样：
+        扫描器瞎了的时候，输出与"真的干净"完全相同。
+        """
+        self.assertTrue(self.OUTSIDE_RE.search(chr(39) + "C:\\Users\\admin\\x" + chr(39)))
+        self.assertTrue(self.OUTSIDE_RE.search(chr(34) + "D:\\\\工作\\\\audit" + chr(34)))
+        self.assertFalse(self.OUTSIDE_RE.search("Path(__file__).resolve().parent"))
+
+    def test_official_templates_are_seeded_from_inside_the_package(self):
+        src = sorted(bs.OFFICIAL_TEMPLATE_DIR.glob("*.docx"))
+        self.assertEqual(len(src), 28, f"包内官方模板应是 28 份，实得 {len(src)}")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            seeded = bs.seed_official_templates(root)
+            self.assertEqual(len(seeded), 28, seeded[:3])
+            for n in seeded:
+                self.assertTrue((root / "_系统" / "模板" / n).is_file(), n)
+            # 反向也要证：源目录不见了**必须抛**，不许静默返回空表（N99 的原病）
+            real = bs.OFFICIAL_TEMPLATE_DIR
+            bs.OFFICIAL_TEMPLATE_DIR = root / "并不存在"
+            try:
+                with self.assertRaises(Exception):
+                    bs.seed_official_templates(Path(tempfile.mkdtemp()))
+            finally:
+                bs.OFFICIAL_TEMPLATE_DIR = real
+```
+
+- [ ] **Step 2：跑到它红**
+
+Run: `MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe -B -m unittest tests.engine.test_package_self_containment -v`
+Expected: `FAIL: test_no_absolute_path_outside_the_repo_in_engine_sources`，坏点正好点名 `auditengine/bootstrap.py:97` 与 `auditengine/doc_contract.py:15`（逐条打印文件:行号）；`test_the_abs_path_exemption_is_exactly_one_line` 同批红（现在命中 2 个文件，豁免只允许 1 个）——这两条一起红才说明判据在数同一件事。
+
+- [ ] **Step 3：把资源复制进包，并逐字节核验**
+
+```bash
+mkdir -p auditengine/resources/templates auditengine/resources/references
+cp "C:/Users/admin/.qoder-cn/skills/audit-standards/templates/"*.docx auditengine/resources/templates/
+cp "C:/Users/admin/.qoder-cn/skills/audit-standards/references/data-requests/类别编码.md" auditengine/resources/references/
+ls -1 auditengine/resources/templates | grep -c '\.docx$'      # 期望 28
+cd auditengine/resources && sha256sum templates/*.docx references/*.md | sed 's|  |	|'
+```
+
+Expected: 计数 `28`；把那份 sha256 清单（28+1 行）逐行贴进 `auditengine/resources/MANIFEST.md`，
+表头写清"来源 = `C:\Users\admin\.qoder-cn\skills\audit-standards\{templates,references/data-requests}`，
+复制日期 2026-11-06，用途：M6 资源入包（N99），原件封存不删"。
+**逐字节相等不许靠眼看**：
+
+```bash
+for f in auditengine/resources/templates/*.docx; do
+  b=$(basename "$f"); cmp -s "$f" "C:/Users/admin/.qoder-cn/skills/audit-standards/templates/$b" || echo "DIFF $b"
+done    # 期望：无任何输出
+```
+
+- [ ] **Step 4：改包内路径（三个名字一处定义）**
+
+`auditengine/bootstrap.py` 把第 92-99 那整段（含注释）替换成：
+
+```python
+# 资源在包内（M6 收口 KNOWN_GAPS N99：M1 那三行绝对路径是为"逐字镜像不破"埋的，
+# 退场点当时就写在注释里）。播种失败仍然**响亮抛错**，不返回空表 —— 静默空表会被
+# render 悄悄退回内置兜底版式，出文"成功"而版式已经不是官方件。
+RESOURCES_DIR = Path(__file__).resolve().parent / "resources"
+OFFICIAL_TEMPLATE_DIR = RESOURCES_DIR / "templates"
+CATEGORY_CODE_DOC = RESOURCES_DIR / "references" / "类别编码.md"
+```
+
+`auditengine/doc_contract.py`：
+
+只改三处，其余行**一字不动**（`:16-76` 的其它常量与函数都不在本任务范围内）：
+
+```python
+# :15 之后
+from auditengine import RESOURCES_DIR        # 只从这里取包内资源，别处不再自己拼
+# :77 保持不变（靶子按定义在仓库外）
+STANDARDS = SKILLS_DIR / "audit-standards"
+# :210 这一行是唯一的取值改动
+    tpl_dir = RESOURCES_DIR / "templates"     # 原为 SKILLS_DIR / "audit-standards" / "templates"
+```
+
+`SKILLS_DIR` 这一份**保留**，但 `doc_contract.py:15` 的值改为从环境变量取、缺省时指向技能目录并加一句注释说明"文档契约的靶子按定义就在仓库外，故不受 `test_no_absolute_path_outside_the_package_in_engine_sources` 约束；该判据豁免 `doc_contract.py` 的 SKILLS_DIR 一行"：
+
+```python
+# 技能文档（SKILL.md / references）是**判断层**，按设计就住在仓库外的技能目录里，
+# 所以这一行是"包外绝对路径"唯一被允许的例外。豁免是点名给的，不是通配：
+# 判据里把 `doc_contract.py` 的 SKILLS_DIR 这一行写进白名单，其余一律不许。
+SKILLS_DIR = Path(os.environ.get("AUDIT_SKILLS_DIR")
+                  or r"C:\Users\admin\.qoder-cn\skills")
+```
+
+（Step 1 判据里的豁免名单同步：允许 `doc_contract.py` 里那一行，其余文件命中即红。）
+
+- [ ] **Step 5：跑到绿，并把整套引擎判据过一遍**
+
+Run:
+`MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe -B -m unittest tests.engine.test_package_self_containment tests.engine.test_official_forms tests.engine.test_bootstrap -v`
+Expected: 全 `ok`。特别看 `test_official_forms`：它原本靠技能目录拿模板，现在必须从包里拿到同样的 28 份。
+
+- [ ] **Step 6：提交（本任务不加测试数，登记值不动）**
+
+```bash
+git add auditengine/resources auditengine/bootstrap.py auditengine/doc_contract.py tests/engine/test_package_self_containment.py docs/KNOWN_GAPS.md
+git commit -m "feat(重构 M6-A1): 官方模板与类别编码入包，引擎包里只留一个点名的包外路径例外（N99 结案）"
+```
+
+Expected: 钩子全 Passed。若 `trailing-whitespace` / `end-of-file-fixer` 改写了 `MANIFEST.md`，重新 `git add` 再新建一次提交。
+
+### Task A2：资源完整性判据 + `git ls-files` 口径的包体积上限
+
+**Files:**
+- Modify: `tests/engine/test_package_self_containment.py`
+- Create: `scripts/prove_resource_manifest.py`（操作者核验脚本，读 `MANIFEST.md` 与磁盘比对）
+
+**Interfaces:**
+- Consumes: `auditengine.RESOURCES_DIR`、`auditengine/resources/MANIFEST.md`
+- Produces: `prove_resource_manifest.main(argv) -> int`（0 一致 / 4 不一致；stdout 只 ASCII）
+
+- [ ] **Step 1：写失败的判据**
+
+```python
+def test_manifest_covers_every_file_in_resources_and_hashes_match():
+    """包内资源必须被清单逐文件描述 —— "搬进来了"不等于"搬对了"。
+
+    复制过程是 cp，源是技能目录；没有清单的话，谁也不知道哪天少一份或改过一份。
+    本条判的是集合与摘要，两件事各一半：集合漏了会被 `missing` 抓到，字节漂了会被
+    `sha256` 抓到。
+    """
+    import hashlib
+    res = PKG / "resources"
+    listed = {}
+    for ln in (res / "MANIFEST.md").read_text(encoding="utf-8").splitlines():
+        parts = ln.split()
+        if len(parts) == 2 and len(parts[0]) == 64:
+            listed[parts[1].replace("\\", "/")] = parts[0]
+    on_disk = {str(p.relative_to(res)).replace("\\", "/") for p in res.rglob("*")
+               if p.is_file() and p.name != "MANIFEST.md"}
+    assert on_disk == set(listed), (
+        f"清单与磁盘不符：只在清单 {sorted(set(listed) - on_disk)}，"
+        f"只在磁盘 {sorted(on_disk - set(listed))}")
+    bad = [k for k in on_disk
+           if hashlib.sha256((res / k).read_bytes()).hexdigest() != listed[k]]
+    assert bad == [], f"清单里的 sha256 与磁盘字节不一致：{bad}"
+
+
+def test_engine_package_has_no_files_outside_the_allowed_dirs():
+    """包体积的口径：`git ls-files auditengine` 只允许 *.py / *.sql / resources/。"""
+    import subprocess
+    out = subprocess.run(["git", "ls-files", "auditengine"], cwd=str(PKG.parent),
+                         capture_output=True, text=True, encoding="utf-8",
+                         errors="replace", timeout=60).stdout.splitlines()
+    bad = [f for f in out if not (f.endswith((".py", ".sql"))
+                                  or f.startswith("auditengine/resources/"))]
+    assert bad == [], f"包里出现了没登记过的文件类型/目录：{bad}"
+```
+
+- [ ] **Step 2：跑到它红**（清单里若有 sha256 与文件路径分隔符写法不一致就会红；修 `MANIFEST.md` 而不是修判据）
+
+Run: `MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe -B -m unittest tests.engine.test_package_self_containment -v`
+
+- [ ] **Step 3：写操作者核验脚本**
+
+`scripts/prove_resource_manifest.py`：读 `MANIFEST.md` 每行，对包内文件算 sha256 比对；再对技能目录原件（存在时才做）比"两边字节是否仍相同"，打印三行 ASCII 计数：
+
+```python
+def main(argv=None) -> int:
+    args = _parse(argv)
+    rows = _read_manifest()                       # [(rel, sha)]
+    pkg_mismatch = [r for r in rows if _sha(RES / r[0]) != r[1]]
+    src_mismatch = []
+    if args.src.is_dir():                         # 技能目录不在就只报包内侧，不许当成"没有差异"
+        for rel, _sha_ in rows:
+            twin = args.src / Path(rel).name
+            if twin.is_file() and twin.read_bytes() != (RES / rel).read_bytes():
+                src_mismatch.append(rel)
+    print(f"manifest rows={len(rows)} pkg_mismatch={len(pkg_mismatch)} "
+          f"src_checked={'yes' if args.src.is_dir() else 'no'} src_mismatch={len(src_mismatch)}")
+    return 0 if not pkg_mismatch else 4
+```
+
+Expected 一次实跑读数（写进提交信息）：`manifest rows=29 pkg_mismatch=0 src_checked=yes src_mismatch=0`。
+
+- [ ] **Step 4：跑判据 + 实跑脚本**
+
+Run: `MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe -B -X utf8 scripts/prove_resource_manifest.py`；再跑 Step 1 那两条 unittest。
+
+- [ ] **Step 5：提交**
+
+```bash
+git add tests/engine/test_package_self_containment.py scripts/prove_resource_manifest.py
+git commit -m "feat(重构 M6-A2): 资源清单逐文件核验（包内 sha256 + 与原件仍相同）"
+```
+
+### Task A3：引擎套件进 CI 阻断位（先确认文件没人占）
+
+**Files:**
+- Modify: `scripts/ci_local.py`（`STEPS` 里加一个 `engine-suite` 步骤）
+- Test: `tests/engine/test_ci_wiring.py`（新建）
+
+**Interfaces:**
+- Consumes: `python -B -m pytest tests/engine -m "not slow" -q`（`tests/engine` 无 `__init__.py`，`pytest` 能收；`unittest discover` 不能 —— 本任务因此选 pytest 形态并写明理由）
+- Produces: `STEPS["engine-suite"]`
+
+- [ ] **Step 1：先确认没人占**
+
+Run: `git status --short scripts/ci_local.py`
+Expected: **空输出**。若非空（目前是并发会话在改依赖面），本任务整块顺延到该批提交之后 —— 不要在他们上面改。
+
+- [ ] **Step 2：写失败的判据**
+
+```python
+import subprocess, sys, unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+SRC = (REPO / "scripts" / "ci_local.py").read_text(encoding="utf-8")
+
+
+class EngineSuiteWiringTest(unittest.TestCase):
+    def test_ci_runs_the_engine_suite_as_a_blocking_step(self):
+        """N99/N100 之前引擎测试"不入阻断位"的理由是包不自洽；M6 之后理由没了。
+
+        判的是命令面而不是"看起来加了一行"：命令必须是 `-m pytest tests/engine`
+        且带 `-m "not slow"`，否则 CI 会把慢臂一起收进来。
+        """
+        self.assertIn("tests/engine", SRC)
+        self.assertIn('"not slow"', SRC)
+
+    def test_the_engine_suite_actually_collects_under_pytest(self):
+        p = subprocess.run([sys.executable, "-B", "-X", "utf8", "-m", "pytest",
+                            "tests/engine", "-m", "not slow", "--collect-only", "-q",
+                            "--no-header"], cwd=str(REPO), capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=900)
+        self.assertEqual(p.returncode, 0, p.stdout[-400:] + p.stderr[-400:])
+        self.assertRegex(p.stdout, r"\d+ tests? collected", p.stdout[-300:])
+```
+
+- [ ] **Step 3：跑到红，再把步骤加进 `STEPS`**（加在与 `code-quality` 同级的位置，注释写明"引擎套件 = 技能层的替代实现，非慢臂"）
+
+- [ ] **Step 4：跑到绿 + 实跑 ci_local 的那一步**
+
+Run: `MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe -B -X utf8 -m unittest tests.engine.test_ci_wiring -v`
+Expected: 2 tests ok。
+
+- [ ] **Step 5：提交**（登记值不变：新增 2 条 pytest 收集数 **+2** ⇒ 本笔要把 `expected_selected` 从 2619 改 2621，并按候选树口径实测一次）
+
+---
+
+## Group B — 调用目标翻转与旧脚本退役（退场 N100）
+
+### Task B1：24 处文档命令翻转 + 旧形态分支改成退役闸
+
+**Files:**
+- Modify: `C:\Users\admin\.qoder-cn\skills\audit-standards\SKILL.md` 与其 `references/**/*.md`（13 处）
+- Modify: `…\audit-drawing-review\SKILL.md`（7 处）、`…\audit-prepare\SKILL.md`（3 处）、`…\audit-experts\SKILL.md`（1 处）
+- Modify: `tests/engine/test_documented_commands.py:27-31`（常量）、`:110-130`（旧形态那支）
+- Test: 同文件（判据本身）
+
+**Interfaces:**
+- Consumes: `engine dual-run/check/ledger/dict/basis/render/extract/project/migrate/import-csv/export/events` 全部子命令
+- Produces: `CMD_RE`（旧形态）仍在文件里，但**只允许命中"退役说明"那一段**；`ENGINE_CMD_RE` 成为唯一的命令捕获来源
+
+替换表（逐字给，不许自己拼）：
+
+| 旧 | 新 |
+|---|---|
+| `python scripts/check_project.py` | `python -m auditengine check` |
+| `python scripts/ledger.py` | `python -m auditengine ledger` |
+| `python scripts/dictionary.py` | `python -m auditengine dict` |
+| `python scripts/find_basis.py` | `python -m auditengine basis` |
+| `python scripts/render_docx.py` | `python -m auditengine render` |
+| `python scripts/read_docx.py` | `python -m auditengine extract` |
+| `python scripts/bootstrap.py` | `python -m auditengine project` |
+| `python scripts/audit_lib.py` | （删除该行：它是内部库，不该出现在命令面） |
+| `python scripts/check_skill_docs.py` | `python -m auditengine doc-contract` |
+
+- [ ] **Step 1：先量起点，把数写进账本行**
+
+```bash
+grep -rho "scripts/[a-z_]*\.py" "C:/Users/admin/.qoder-cn/skills/"audit-* | wc -l     # 期望 24
+for d in "C:/Users/admin/.qoder-cn/skills/"audit-*; do
+  printf "%s %s\n" "$(basename $d)" "$(grep -rho 'scripts/[a-z_]*\.py' "$d" | wc -l)"; done
+```
+Expected: `audit-standards 13`、`audit-drawing-review 7`、`audit-prepare 3`、`audit-experts 1`，其余 0。
+
+- [ ] **Step 2：写失败的判据（翻转的完整性）**
+
+在 `tests/engine/test_documented_commands.py` 加：
+
+```python
+FORBIDDEN_OLD_FORM_EXEMPT = "退役"
+
+
+def test_no_live_old_form_command_left_in_skill_docs():
+    """技能文档不许再有能跑的 `python scripts/x.py` 命令面（M6 翻转的完整性）。
+
+    允许出现的只有两类：说明"旧路已退役"的叙述行，以及本仓为对照留下的
+    `docs/KNOWN_GAPS.md` 里的历史读数 —— 那些不在技能目录里，所以本判据天然不看。
+    """
+    live = []
+    for md in list(SKILLS.glob("audit-*/SKILL.md")) + sorted((STD / "references").rglob("*.md")):
+        for n, ln in enumerate(md.read_text(encoding="utf-8").splitlines(), 1):
+            m = CMD_RE.search(ln)
+            if m and FORBIDDEN_OLD_FORM_EXEMPT not in ln:
+                live.append(f"{md.name}:{n}: {ln.strip()[:80]}")
+    assert live == [], "还有旧形态命令在文档里活着：\n" + "\n".join(live)
+```
+
+- [ ] **Step 3：跑到它红**（列出 24 行；这就是 Step 1 的第二口径）
+
+- [ ] **Step 4：逐文件按替换表改文档**，每改完一个文件就跑一次 `-k test_no_live_old_form_command_left_in_skill_docs`；全部改完再跑：
+
+Run: `MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe -B -X utf8 -m pytest tests/engine/test_documented_commands.py -q`
+Expected: 全绿，且 `documented_commands()` 的捕获数 `captured>=25` 仍成立（新形态分支接得住）。
+
+- [ ] **Step 5：把 N100 改判 + 提交（登记值不变，文档在仓库外）**
+
+提交信息必须带上：起点 24 → 终点 0（同一命令两次读数）、`captured` 前后读数、`ran>=15` 那条下限的实跑得数。
+
+### Task B2：封存技能侧脚本，兑现退役闸
+
+**Files:**
+- Create: `C:\Users\admin\.qoder-cn\skills\audit-standards\scripts\README.retired.md`
+- Delete: `tests/engine/test_dual_path_equivalence.py`（仓库内唯一一次删除）
+- Modify: `docs/KNOWN_GAPS.md`（N100、N104、N105 的纪律句）、`docs/superpowers/specs/…-design.md`（§7.6）
+
+**Interfaces:**
+- Consumes: `DualPathDeviceRetirementTest` 的触发条件（`SK_SCRIPTS.is_dir()` 变 False 时它必须红）
+- Produces: 双跑等价证明的唯一去处 = `engine dual-run`（M3 装置）
+
+- [ ] **Step 1：先证明退役闸真的会红**（不许直接删了再说）
+
+把技能脚本目录临时改名，跑退役闸：
+
+```bash
+mv "C:/Users/admin/.qoder-cn/skills/audit-standards/scripts" "C:/Users/admin/.qoder-cn/skills/audit-standards/_scripts_retiring"
+MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe -B -X utf8 -m pytest tests/engine/test_dual_path_equivalence.py -q
+```
+Expected: `1 failed, <N> skipped`，失败项就是 `test_old_path_still_exists_or_this_file_must_be_retired`，报错文案点名"请删除本文件"。**这一步是本计划唯一允许改技能目录又立刻还原的地方**（下一步还原）。
+
+- [ ] **Step 2：还原目录名并确认判据复绿**
+
+```bash
+mv "C:/Users/admin/.qoder-cn/skills/audit-standards/_scripts_retiring" "C:/Users/admin/.qoder-cn/skills/audit-standards/scripts"
+MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe -B -X utf8 -m pytest tests/engine/test_dual_path_equivalence.py -q
+```
+Expected: `24 passed`（2026-11-06 实测该文件 `grep -c '^    def test_'` = 24）。两个读数都对不上时先重新量一次条数，别改期望值去迁就。
+
+- [ ] **Step 3：写封存说明，把旧脚本变成"只读原件"**
+
+`README.retired.md` 内容要点（逐条写全，不许 TBD）：以下 **9** 个脚本（`audit_lib.py`、`bootstrap.py`、`check_project.py`、`check_skill_docs.py`、`dictionary.py`、`find_basis.py`、`ledger.py`、`read_docx.py`、`render_docx.py`；`ls -1 … | grep -c '\.py$'` 实测 = 9，`__pycache__` 不算脚本）自本日起不再是任何命令面的入口；保留原件只为历史对照；唯一实现是 `auditengine/`。`engine events` 没有旧脚本对应物（M4 新增，`__main__.py` 的 SUBCOMMANDS 表里那列写的就是 `(new in M4)`），所以它**不进**退役清单。
+
+- [ ] **Step 4：删除双路等价装置，并把"为什么可以删"写进提交**
+
+```bash
+git rm tests/engine/test_dual_path_equivalence.py
+```
+提交信息必须包含：① Step 1 的退役闸读数（`1 failed + N skipped`，这是"该删而不是该 skip"的证据）；② 该文件当初存在的理由（M2 打破逐字 diff 之后的唯一行为证明）已经由 M3 的 CSV↔库双跑装置接管；③ `ENGINE_LOG_PREFIXES` 那份文案副本随文件一起消失，因此**同步检查** `store.LOAD_LINE` / `store.RENDER_PENDING_LINE` 的其余引用点仍成对：
+
+```bash
+grep -rn "LOAD_LINE\|RENDER_PENDING_LINE" --include=*.py auditengine tests
+```
+Expected: 只剩 `auditengine/store.py` 的定义处与 `tests/engine/test_load_state_sync.py` 的两处引用；`test_cutover_ledger.py` 里那条 `assertIn("已重新装载", …)` 不受影响。
+
+- [ ] **Step 5：改 N105/N107 的纪律句**（旧脚本不再是写者之后，"同一案子同一时刻只准用一种入口"从纪律降级为"仅剩人工编辑器"，N107① 的措辞同步；改完把两段的"在此之前"读一遍，不许留下已经失效的条件）
+
+- [ ] **Step 6：提交 + 登记值同笔**（删一个测试文件 = 收集数减少，必须本笔改 `expected_selected` 并两口径同量；候选树测量与算术都要写）
+
+---
+
+## Group C — 真案脱敏副本（退场 N104，兑现 spec §11.2）
+
+### Task C1：`scripts/make_desensitized_fixture.py`（确定性脱敏 + 清单）
+
+**Files:**
+- Create: `scripts/make_desensitized_fixture.py`
+- Create: `tests/engine/fixtures/case_desensitized/…`（生成物，进仓）
+- Test: `tests/engine/test_desensitized_fixture.py`（Task C2）
+
+**Interfaces:**
+- Consumes: 真实业务根（只读）`D:\审计业务`：`_系统/项目台账.csv`、三案目录的 `事项清单.csv / 问题台账.csv / 证据台账.csv`、`_系统/数据字典/事项字典_本局口径.csv`、`类别登记.csv`、`辅助词表.csv`、`资料类别编码.csv`
+- Produces: `make_desensitized_fixture.main(argv) -> int`（0 成功 / 3 源根不存在 / 4 形状不符），stdout 只 ASCII 计数行；输出目录 `tests/engine/fixtures/case_desensitized/`
+
+脱敏规则（**逐列点名**，实现就按这张表写；没点名的列一律原样保留，因为它们是形状而不是身份）：
+
+| 列 | 规则 |
+|---|---|
+| `项目台账.项目名称` | `【脱敏】<审计类型>样案<序号:02d>` |
+| `项目台账.被审计单位`、`问题台账.责任单位`、`问题台账.实施机构` | `脱敏单位<两位序号>` |
+| `问题台账.项目名称` | 与所属项目的替换后名称一致 |
+| `问题台账.所属区域` | `脱敏区域<两位序号>` |
+| `问题台账.问题标题` | `脱敏问题<WT 编号>` |
+| `问题台账.事实描述`、`事实描述（初稿）` | 保留**长度与标点形状**：正文换成等长 `×` 串（`len()` 相同） |
+| `事项清单.事项名称`、`字典.审计事项`、`字典.事项说明` | 保留长度与括号/顿号形状：字母数字原样，其余汉字一律换成 `字` |
+| `证据台账.证据名称`、`证明事项`、`文件路径` | `脱敏证据<ZJ 编号>`；路径列一律 `03_实施/证据/<两位>.pdf` |
+| 所有 `*.csv` 表头 | **一字不改**（列名与顺序就是契约本身） |
+| 编号列（`项目编号/事项编号/问题编号/证据编号/条目号/类别号/编码`） | **一字不改**（跨项目重号 SX-001/WT-001/ZJ-001 正是要留的性质） |
+| 值域列（`lib.ENUMS` 里那些） | **一字不改**（值域分布就是要测的东西） |
+
+- [ ] **Step 1：写失败的判据（放在 C2 文件里先落一半）**
+
+```python
+REAL_TOKENS = ("景德镇", "雨污分流", "PPP")     # 真根里出现过、且绝不该出现在仓内的串
+
+
+def test_fixture_contains_no_real_place_or_unit_names():
+    root = FIXTURE
+    hits = []
+    for f in sorted(root.rglob("*.csv")):
+        text = f.read_text(encoding="utf-8-sig")
+        for tok in REAL_TOKENS:
+            if tok in text:
+                hits.append(f"{f.relative_to(root)}: {tok}")
+    assert hits == [], "脱敏副本里还留着真案身份信息：" + "；".join(hits)
+```
+
+- [ ] **Step 2：跑到红** —— 此时还没有 fixture，判据应当以"目录不存在"红；先让 Step 3 造出来。
+
+- [ ] **Step 3：写生成脚本**，要点（实现必须逐条覆盖，不许省略）：
+
+```python
+def desensitize_project_row(row: dict, idx: int) -> dict:
+    """一行项目台账的脱敏：只动身份列，编号/审计类型/日期/值域一律原样。
+
+    编号原样是硬要求 —— `2026-100` 这类键连着目录名与外键，改了它们就等于改了
+    "跨项目重号"这条要测的性质（副本的全部意义就在形状是真的）。
+    """
+    out = dict(row)
+    out["项目名称"] = f"【脱敏】{row.get('审计类型', '其他')}样案{idx + 1:02d}"
+    out["被审计单位"] = f"脱敏单位{idx + 1:02d}"
+    return out
+
+
+def desensitize_issue_row(row: dict, proj: dict, seq_of: dict, area_of: dict) -> dict:
+    """问题台账一行。`seq_of` = 问题编号→该案内的序号（按台账行序，确定性的，不用随机数）；
+    `area_of` = 原区域→脱敏区域（按去重后排序分配，保证同一原区域在全库映射一致）。
+
+    为什么全部要确定性：副本是"生成一次进仓"的东西，跑两遍必须逐字节相同
+    （Task C1 Step 4 的 `--check` 就是判这个）。用 `random`/`time` 会让第二次跑就漂。
+    """
+    out = dict(row)
+    out["项目名称"] = proj["项目名称"]
+    out["责任单位"] = proj["被审计单位"]
+    out["实施机构"] = f"脱敏机构{seq_of[row.get('问题编号', '')]:02d}"
+    out["所属区域"] = area_of.get(row.get("所属区域", ""), "脱敏区域00")
+    out["问题标题"] = f"脱敏问题{row.get('问题编号', '')}"
+    out["事实描述"] = "×" * len(row.get("事实描述", ""))
+    out["事实描述（初稿）"] = "×" * len(row.get("事实描述（初稿）", ""))
+    return out
+def mask_text(text: str) -> str:
+    """保留长度与标点/数字形状：汉字一律换成 `字`，其他字符原样。
+
+    为什么不是删掉：双跑装置要判的是"两边形状是否相同"，长度塌掉会让门禁的字数类
+    判据在副本上永远不响 —— 那正是本档要避免的"空差异"。
+    """
+    return "".join("字" if "\u4e00" <= ch <= "\u9fff" else ch for ch in text)
+
+
+def main(argv=None) -> int:
+    args = _parse(argv)                       # --src（默认 lib.DEFAULT_ROOT） --out（固定 fixtures 目录） --check
+    src = Path(args.src)
+    if not src.is_dir():
+        print("error: business root missing", file=sys.stderr)
+        return 3
+    if args.check:                            # 已有 fixture 时：重跑一遍必须逐字节相同（幂等性）
+        return _check_idempotent(src, args.out)
+    n = _build(src, args.out)
+    print(f"desensitized files={n} cases={len(_roster(src))} rows={_row_total(args.out)}")
+    return 0
+```
+
+`_build()` 逐案目录写文件，表头一律来自 `lib.*_HEADER`（不许自己拼列序）。
+`_check_idempotent()` 对每个文件重算脱敏结果并比对磁盘，任何差异 ⇒ 4。
+
+- [ ] **Step 4：实跑一次生成，再跑一次 `--check`**
+
+```bash
+MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe -B -X utf8 scripts/make_desensitized_fixture.py
+MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe -B -X utf8 scripts/make_desensitized_fixture.py --check; echo rc=$?
+```
+Expected: 第一次打印 `desensitized files=… cases=3 rows=…`（把真实读数记进提交信息）；第二次 `rc=0`。
+
+- [ ] **Step 5：跑到 Step 1 的判据绿**（真名一个都不剩）
+
+- [ ] **Step 6：提交**（fixture 是数据文件，`check-added-large-files` 钩子会看体积；先跑 `du -sk tests/engine/fixtures` 并把体积写进提交信息）
+
+### Task C2：脱敏副本升成常驻判据（真案臂不再只靠手工）
+
+**Files:**
+- Test: `tests/engine/test_desensitized_fixture.py`
+- Modify: `docs/KNOWN_GAPS.md`（N104 → ✅）
+
+**Interfaces:**
+- Consumes: `auditengine.dualrun.prepare(src_root, work, *, only_case=None)`、`dualrun.main(["--root", …])`
+- Produces: `engine dual-run` 在 CI 里跑真案形状的臂
+
+- [ ] **Step 1：写判据**（四件事各自一条，都成对）
+
+```python
+def test_fixture_shape_matches_the_contract():
+    """表头/列序与 `lib.*_HEADER` 必须严丝合缝，编号必须仍是项目内作用域。"""
+def test_fixture_keeps_the_three_hard_shapes():
+    """跨项目重号 SX-001/WT-001/ZJ-001、空链接列（`来源事项`/`问题编号` 为 NULL 的那类）、
+    金额写成文本（`2.3万`）—— M3 合成案造的四件事，副本里必须至少存在三件，
+    否则副本就没在测真案形状（读数从 fixture 里数，不许写死）。"""
+def test_dual_run_over_the_fixture_is_clean():
+    """`engine dual-run --root <fixture>` 必须 rc=0 且五层全 0 项。
+
+    这是 N104 的收口动作本身：真案形状的对齐证明从此每次提交都跑，
+    不再只在"某人某晚记得手工跑一次脚本"时才有。"""
+def test_fixture_is_idempotent_against_the_generator():
+    """生成器 `--check` 必须 rc=0（副本不会悄悄漂于规则）。"""
+```
+
+`test_dual_run_over_the_fixture_is_clean` 的实现要点：把 fixture 复制进 `tempfile` 目录再跑
+（判据不许写进 `tests/engine/fixtures/` —— 那会让下一次收集看见脏文件），断言
+`rc == 0` 并从 stdout 解析 `layer1=0 … layer5=0 bom=0`；再加一条正控制：
+断言 fixture 里确实有跨项目重号（否则"rc=0"可能是空数据白跑）。
+
+- [ ] **Step 2：跑到红**（先让它缺东西：断言 fixture 里没有第 3 件形状时必须红，说明判据不是恒绿）
+
+- [ ] **Step 3：如果缺形状，改生成器规则（补一件），不改判据阈值**
+
+- [ ] **Step 4：跑到绿 + 全套引擎套件过一遍**
+
+Run: `MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe -B -X utf8 -m unittest tests.engine.test_desensitized_fixture tests.engine.test_dual_run -v`
+
+- [ ] **Step 5：N104 改判 + 登记值同笔（新增 4 条判据 = +4；若测试文件在 `tests/engine/`，pytest 收集同样 +4）**
+
+- [ ] **Step 6：提交**
+
+---
+
+## Group D — project 切库与卡片回归人工文书（N108，用户裁定"人工文书"）
+
+### Task D1：引擎不再改写卡片；阶段不一致报 WARN；门禁 stage 取值改台账优先
+
+**Files:**
+- Modify: `auditengine/ledger.py:269-277`（删掉写 `00_项目信息.md` 那 9 行）
+- Modify: `auditengine/gates.py:851-859`（`stage` 取值改成台账优先）
+- Modify: `auditengine/gates.py`（新增一条 WARN finding，位置放在 `run_stage_gates` 尾部或 `run_all` 内）
+- Test: `tests/engine/test_project_card_is_human.py`（新建）
+
+**Interfaces:**
+- Consumes: `gates._parse_card(root, code) -> dict[str, str]`、`gates._ledger_row(root, code) -> dict`、`gates.Finding(level, code, message, ref, fix, project=...)`
+- Produces: 新 finding 码 `PROJECT_CARD_STAGE_STALE`（WARN）；`update_project` 不再动卡片；`run_all` 的 `stage` 来源唯一
+
+- [ ] **Step 1：写失败的判据**
+
+```python
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from auditengine import bootstrap as bs, gates, ledger, lib  # noqa: E402
+
+CODE = "2026-001"
+UNIT = "某某局"
+ATYPE = "预算执行审计"
+
+
+def _fresh_root(tmp_path):
+    """每判一条自己造一棵根：`ensure_project` 会写 00_项目信息.md，复用目录会串味。"""
+    root = Path(tmp_path)
+    (root / "_系统").mkdir(parents=True, exist_ok=True)
+    bs.bootstrap_root(root)
+    bs.ensure_project(root, CODE, UNIT, ATYPE)
+    return root
+
+
+def _card(root):
+    return lib.project_dir(root, CODE) / "00_项目信息.md"
+
+
+def _set_card_stage(root, stage):
+    card = _card(root)
+    text = card.read_text(encoding="utf-8")
+    card.write_text(text.replace("- 当前阶段：准备", f"- 当前阶段：{stage}"), encoding="utf-8")
+
+
+def test_update_project_never_touches_the_card(tmp_path):
+    """卡片 = 人工文书（2026-11-06 用户裁定）。引擎写台账，但**不许**替人改文书。
+
+    旧形状是：`update_project` 改完 CSV，还要在卡片里把 `- 当前阶段：` 那一行替换掉。
+    那等于同一件事有两个人写、两份真相 —— 正是本次重构要消灭的那一类。
+    现在只许有一条：台账是机器真相，卡片是人写的，两份不一致由门禁报出来。
+    """
+    root = _fresh_root(tmp_path)                        # bootstrap_root + ensure_project
+    card = _card(root)
+    mine = card.read_text(encoding="utf-8") + "- 备注：这是我手工写的一句\n"
+    card.write_text(mine, encoding="utf-8")
+    ledger.update_project(root, CODE, {"阶段": "实施"})
+    assert card.read_text(encoding="utf-8") == mine, "引擎改写了人工文书"
+    assert ledger.query_project(root, CODE)[0]["阶段"] == "实施"
+
+
+def test_gate_reports_the_stage_mismatch_as_warn(tmp_path):
+    root = _fresh_root(tmp_path)
+    ledger.update_project(root, CODE, {"阶段": "实施"})
+    card = _card(root)
+    card.write_text(card.read_text(encoding="utf-8").replace(
+        "- 当前阶段：准备", "- 当前阶段：归档"), encoding="utf-8")
+    codes = {f.code: f.level for f in gates.run_all(root, CODE)}
+    assert "PROJECT_CARD_STAGE_STALE" in codes, codes
+    assert codes["PROJECT_CARD_STAGE_STALE"] == "WARN", codes
+
+
+def test_gate_stage_resolution_follows_the_ledger_not_the_card(tmp_path):
+    """`run_all` 以前是"卡片优先"：卡片写着归档，门禁就按归档查 —— 人工文书在决定机器判定。
+
+    反证要做实：台账=实施、卡片=归档 时，必须仍按 **实施** 那批门禁跑（用一个只在
+    实施阶段响的码当探针，比如 `DG_MISSING`/`ZJ_MISSING`）。
+    """
+    root = _fresh_root(tmp_path)
+    ledger.update_project(root, CODE, {"阶段": "实施"})
+    _set_card_stage(root, "归档")
+    with_card = {f.code for f in gates.run_all(root, CODE)}
+    ledger.update_project(root, CODE, {"阶段": "报告"})
+    other = {f.code for f in gates.run_all(root, CODE)}
+    assert with_card != other, (
+        "两种阶段结论相同 ⇒ 这条判据测不到 stage 取值来源，"
+        "先确认有一个码只在某一个阶段响，再回来改判据")
+
+
+def test_missing_card_does_not_fire_the_new_warn(tmp_path):
+    """卡片不存在时不许报：那是"还没写"，不是"写歪了"，误阻断是门禁最坏的一类红。"""
+    root = _fresh_root(tmp_path)
+    _card(root).unlink()
+    codes = {f.code for f in gates.run_all(root, CODE)}
+    assert "PROJECT_CARD_STAGE_STALE" not in codes, codes
+```
+
+- [ ] **Step 2：跑到红**（`test_update_project_never_touches_the_card` 必须红，红在"引擎改写了人工文书"；后两条可能同批红）
+
+- [ ] **Step 3：改实现**（删 `ledger.py:269-277` 那段卡片写入，原地留一行注释说明"卡片是人工文书，M6 起引擎不写；不一致由 `PROJECT_CARD_STAGE_STALE` 报"。**同笔必须改写 `update_project` 的文档字符串**：它现在明写"同时把项目卡一起改掉，避免卡片与台账出现两个真相"（`ledger.py:252`），那是与本任务裁定**相反**的旧决定 —— 留着它，下一个读者会以为写卡片是设计意图，照着把它加回来。新口径一句话：台账是机器真相，卡片是人工文书，两份不一致由门禁报 WARN，引擎永远不代写。；`gates.py:853-854` 改成 `stage = _ledger_row(root, code).get("阶段") or "准备"`；在 `run_all` 里加：
+
+```python
+    card_stage = _parse_card(root, code).get("当前阶段", "")
+    if card_stage and ledger_stage and card_stage != ledger_stage:
+        findings.append(Finding(
+            "WARN", "PROJECT_CARD_STAGE_STALE",
+            f"卡片里「当前阶段：{card_stage}」与项目台账里「阶段：{ledger_stage}」不一致",
+            "00_项目信息.md",
+            "卡片是人工文书，请由人改写它（引擎不代写）；阶段以项目台账为准",
+            project=code))
+```
+
+- [ ] **Step 4：跑到绿 + 双跑装置过一遍**（这条改了门禁结论，必须证明两路同结论）
+
+Run: `MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe -B -X utf8 -m unittest tests.engine.test_project_card_is_human tests.engine.test_check_project tests.engine.test_prepare_gates tests.engine.test_dual_run -v`
+Expected: 全 `ok`。若 `test_check_project` 里有一条依赖"卡片优先"的老断言，**那是行为改变而不是回归**，改判据并把理由写进提交信息（不许默默放宽）。
+
+- [ ] **Step 5：N108 改判 + 提交**（+4 条 ⇒ 登记值同笔，两口径同量）
+
+### Task D2：`project` 进 `store.SWITCHED`
+
+**Files:**
+- Modify: `auditengine/store.py:42-43`（`SWITCHED` 加 `"project"`）
+- Modify: `auditengine/ledger.py`（`main()` 的 `tables = [args.kind] …` 那行天然覆盖 project；确认无需再改）
+- Test: `tests/engine/test_cutover_project.py`（新建）
+
+**Interfaces:**
+- Consumes: `store.upsert_row(root, code, table, row, *, row_no)`（`project` 走 `conflict_cols=[id_col]` 那条分支已存在）、`store.replace_rows`（**不适用**：project 有子表外键，必须走 upsert）
+- Produces: `SWITCHED` = 7 张表
+
+- [ ] **Step 1：写失败的判据**（五件事，形状照 `test_cutover_ledger.py`，一条不许省）
+
+形状照 `tests/engine/test_cutover_ledger.py`，靶子换成 `project`。**注意写入口只有一个**：
+命令面与签名已在 2026-11-06 逐条实跑核过（未切库状态下）：`ledger.main(["--root", R, "update", "--kind", "project", "--project", "2026-001", "--set", "阶段=实施", "--set", "主审=张三"])` ⇒ `rc=0`、打印 `update ok 2026-001`、盘上那一行变成 `('实施','张三')`；`ledger.update_project(root, code, row_id, fields)` 的四位置参数形状也跑过。当前 `store.SWITCHED` 实测 6 张 `{dict_item, item, issue, evidence, dict_aux, dict_category}`，本任务之后是 7 张。`ledger.add_project` 是故意抛的（"项目行由 bootstrap.py 创建"），所以本任务切的是
+`update_project`（`engine ledger update --kind project`），**建行仍然由 bootstrap 写 CSV** ——
+那条路靠 0002 的对账吸收，Step 5 专门判它。
+
+```python
+import io
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from auditengine import bootstrap as bs, db, gates, ledger, lib, store  # noqa: E402
+
+CODE = "2026-001"
+PFILE = "_系统/项目台账.csv"
+
+
+def _root():
+    tmp = tempfile.TemporaryDirectory()
+    root = Path(tmp.name)
+    (root / "_系统").mkdir(parents=True)
+    bs.bootstrap_root(root)
+    bs.ensure_project(root, CODE, "某某局", "预算执行审计")
+    return root, tmp
+
+
+def _cli(root, *argv):
+    bo, be = io.StringIO(), io.StringIO()
+    with redirect_stdout(bo), redirect_stderr(be):
+        rc = ledger.main(["--root", str(root), *argv])
+    return rc, bo.getvalue() + be.getvalue()
+
+
+def _csv_bytes(root):
+    return {str(p.relative_to(root)).replace("\\", "/"): p.read_bytes()
+            for p in sorted(Path(root).rglob("*.csv"))}
+
+
+def _update(root, **fields):
+    pairs = []
+    for k, v in fields.items():
+        pairs += ["--set", f"{k}={v}"]
+    return _cli(root, "update", "--kind", "project", "--project", CODE, *pairs)
+
+
+class ProjectCutoverTest(unittest.TestCase):
+    def setUp(self):
+        self.root, self.tmp = _root()
+        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(store.switch_off)
+        self.ppath = self.root / PFILE
+
+    def test_project_write_lands_in_db_and_renders_the_ledger(self):
+        rc, out = _update(self.root, 阶段="实施", 主审="张三")
+        self.assertEqual(rc, 0, out)
+        conn = db.connect(self.root)
+        db.migrate(conn)
+        got = conn.execute('SELECT "阶段", "主审" FROM project WHERE "项目编号"=?',
+                           (CODE,)).fetchall()
+        conn.close()
+        self.assertEqual(got, [("实施", "张三")], got)
+        rows = lib.read_csv(self.ppath, lib.PROJECT_HEADER)
+        self.assertEqual((rows[0]["阶段"], rows[0]["主审"]), ("实施", "张三"),
+                         "库里写了但盘上没渲染出来 ⇒ 门禁与技能读到的还是旧阶段")
+
+    def test_switched_and_unswitched_project_writes_are_byte_identical(self):
+        rc, out = _update(self.root, 阶段="报告", 报告日="2026-11-06")
+        self.assertEqual(rc, 0, out)
+        rb, tb = _root()
+        self.addCleanup(tb.cleanup)
+        ledger.update_project(rb, CODE, CODE, {"阶段": "报告", "报告日": "2026-11-06"})
+        a, b = _csv_bytes(self.root), _csv_bytes(rb)
+        self.assertEqual(sorted(a), sorted(b), f"文件集合不同：{set(a) ^ set(b)}")
+        diff = [k for k in a if a[k] != b[k]]
+        self.assertEqual(diff, [], f"同一次写在两路产出不同字节：{diff}")
+
+    def test_project_update_keeps_row_no(self):
+        for i in range(3):
+            bs.ensure_project(self.root, f"2026-10{i+1}", f"局{i}", "预算执行审计")
+        rc, out = _update(self.root, 阶段="实施")
+        self.assertEqual(rc, 0, out)
+        conn = db.connect(self.root)
+        db.migrate(conn)
+        rows = conn.execute('SELECT "项目编号", row_no FROM project ORDER BY row_no').fetchall()
+        conn.close()
+        self.assertEqual([r[1] for r in rows], list(range(len(rows))), rows)
+        self.assertEqual(rows[0][0], CODE, f"更新把行号挪了/把行挪到表尾：{rows}")
+
+    def test_out_of_band_project_ledger_edit_survives_a_switched_write(self):
+        """M5-③ 那条性质在 project 上也要有：带外改值（行数不变）之后一次切库写不许把它渲染没。"""
+        rc, out = _update(self.root, 阶段="实施")
+        self.assertEqual(rc, 0, out)
+        rows = lib.read_csv(self.ppath, lib.PROJECT_HEADER)
+        rows[0]["审计组长"] = "带外写的组长"
+        lib.write_csv(self.ppath, rows, lib.PROJECT_HEADER)
+        rc, out = _update(self.root, 进点日="2026-11-10")
+        self.assertEqual(rc, 0, out)
+        after = lib.read_csv(self.ppath, lib.PROJECT_HEADER)
+        self.assertEqual(after[0]["审计组长"], "带外写的组长",
+                         "project 没接住 0002 的对账 ⇒ 切这张表就是重新打开覆盖的口子")
+
+    def test_bootstrap_created_row_is_absorbed_not_lost(self):
+        """建行仍然由 bootstrap 写 CSV：这条路必须被内容对账吸收（N108 留在 bootstrap 的后果）。"""
+        rc, out = _update(self.root, 阶段="实施")
+        self.assertEqual(rc, 0, out)
+        bs.ensure_project(self.root, "2026-002", "第二局", "经济责任审计")
+        rc, out = _cli(self.root, "update", "--kind", "project", "--project", "2026-002",
+                       "--set", "阶段=准备")
+        self.assertEqual(rc, 0, out)
+        conn = db.connect(self.root)
+        db.migrate(conn)
+        codes = sorted(r[0] for r in conn.execute("SELECT "项目编号" FROM project"))
+        conn.close()
+        self.assertEqual(codes, [CODE, "2026-002"], codes)
+
+    def test_gate_conclusions_identical_both_ways_after_project_writes(self):
+        rc, out = _update(self.root, 阶段="实施")
+        self.assertEqual(rc, 0, out)
+        switched = sorted(f"{f.code}/{f.level}" for f in gates.run_all(self.root, CODE))
+        rb, tb = _root()
+        self.addCleanup(tb.cleanup)
+        ledger.update_project(rb, CODE, CODE, {"阶段": "实施"})
+        control = sorted(f"{f.code}/{f.level}" for f in gates.run_all(rb, CODE))
+        self.assertTrue(switched, "门禁一条都不报 ⇒ 两路相等是空相等")
+        self.assertEqual(switched, control,
+                         f"project 切库改变了门禁结论：只新有 {set(switched) - set(control)}，"
+                         f"只旧有 {set(control) - set(switched)}")
+```
+
+- [ ] **Step 2：跑到红**（第一条红在"库里没有那一行"）
+
+- [ ] **Step 3：把 `"project"` 加进 `SWITCHED`**，同时确认 `store._scoped_tables()` 不含 project（`_cols_for_write` 因此不加 `project_code` 列）与 `ID_BY_TABLE["project"]="项目编号"` 仍在名册里（它是 `upsert_row` 的准入名单）。
+
+- [ ] **Step 4：跑到绿 + 全套**
+
+Run: `MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe -B -X utf8 -m unittest tests.engine.test_cutover_project tests.engine.test_cutover_ledger tests.engine.test_cutover_dict tests.engine.test_load_state_sync tests.engine.test_csvstore_roundtrip -v`
+Expected: 全 `ok`（`test_load_state_sync` 里 `sync_scopes` 的 project 作用域本就已覆盖）。
+
+- [ ] **Step 5：真根双跑臂实跑一次**（只在业务盘挂载时）
+
+```bash
+MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe -B -X utf8 scripts/prove_dual_run_on_real_root.py
+```
+Expected: `verdict rc=0`、五层 + bom 全 0、`source_write=0`、`compared=14`、`cases=3`、`injected=0`。读数逐字进提交信息。
+
+- [ ] **Step 6：N108 结案 + 登记值同笔 + 账本行 `cutover-switched-tables` 复钉（三张 → 七张）**
+
+### Task D3：spec 与账本的收尾（把 M6 的实况写回设计文档）
+
+**Files:**
+- Modify: `docs/superpowers/specs/2026-11-02-audit-engine-refactor-design.md`（新增 §7.6 M6 实况；§7.1 那条"12 条用例"的更正注随退役文件一并改为"本文件已删"）
+- Modify: `.superpowers/claims/refactor.tsv` + `.expected`
+
+- [ ] **Step 1：账本复钉**（含新行：`resources-docx-count`=28、`resources-manifest-rows`=29、`engine-abs-path-exemptions`=1、`project-cutover-test-defs`、`fixture-dual-run-test-defs`；每行先手跑再入账本）
+
+```bash
+bash "C:/Users/admin/.qoder-cn/skills/evidence-grade-report/scripts/claims-check.sh" --update "D:/工作/audit/.superpowers/claims/refactor.tsv"
+bash "C:/Users/admin/.qoder-cn/skills/evidence-grade-report/scripts/claims-check.sh" "D:/工作/audit/.superpowers/claims/refactor.tsv"
+```
+Expected: `DRIFT=0 NEW=0 ERROR=0 EMPTY=0 ORPHAN=0 MALFORMED=0 STALE=0`（`tests-name-collision-repo-vs-skill` 第一个数会随仓库文件数变化，那是它的用途之一；第三个数必须仍是 `0`）。
+
+- [ ] **Step 2：spec §7.6 写全四件事的"决定 + 读数"**：资源入包后包里唯一允许的一条包外路径及其豁免理由；文档命令翻转的 24→0 与 `captured/ran` 读数；退役闸兑现（`1 failed + N skipped` → 删文件）；脱敏副本的四条判据；`project` 切库 + 卡片=人工文书的后果（`PROJECT_CARD_STAGE_STALE` 与 stage 取值来源改变）。
+
+- [ ] **Step 3：跑一次干净检出判据**（此时**不跑任何其他东西**）
+
+```bash
+MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe -B -X utf8 scripts/prove_fresh_checkout_tests.py
+```
+Expected: `绿：collected <登记值> = 登记值，红 0 条全在名单内，跳过 … 逐点一致，副作用全在名单内，造库陷阱已武装且全程未触发`，`rc=0`。若非 0，按判据的输出处理，不许把它读成"环境又漂了"而不查。
+
+- [ ] **Step 4：evidence 提交**（原始读数存 `.superpowers/refactor/gate_run_<sha>.txt` 并随笔提交；提交信息里"绿"必须与同批非绿读数一起写，本仓规矩）
+
+---
+
+## Self-Review（写完后我自己跑的三张清单）
+
+**1. Spec coverage（spec 里每条要求都能指到任务吗）**
+
+- §4 / 决策 5"资源入包" → A1、A2 ✅（N99 结案）
+- §7.1 与 N100"SKILL.md / references 命令翻转 + `test_documented_commands` 改仓内口径" → B1 ✅（新形态分支 M2-③ 已存在，旧形态分支在 B1 转成退役闸，B2 删对照文件）
+- N104 / §11.2"真案脱敏副本缺失即 M6 不许动" → C1、C2 ✅（升成常驻判据，操作者脚本仍保留）
+- N108"project 切库 + `00_项目信息.md` 口径" → D1、D2 ✅（用户裁定：人工文书 ⇒ 引擎不写卡片 + WARN 码 + stage 取值唯一化）
+- 未覆盖而**有意**不覆盖：N106 的"字典读也进库"与 N107② 的"门禁改读库" ⇒ 那是 M7（`spec §7.5` 已写明第 2 条判据到那天要反转）；N109 的 `app/` 出站面 ⇒ 归机器配置，仓库不代决定。
+
+**2. Placeholder scan**：第一稿里有四处不合格的省略，复核时全部填实了 —— A1 Step 1 的代码摘略行（改成"只改这三处，其余一字不动"的点名）、C1 的 `desensitize_project_row(...) -> dict: ...`（补成可跑实现，含"编号为什么原样保留"的理由）、D2 的五条 `...` 判据 stub（补成完整 unittest，另加一条 `bootstrap 建行仍靠对账吸收`，因为 `ledger.add_project` 是故意抛的、project 只有 `update_project` 一个写入口）、以及 D1 里 Finding 的引号嵌套（改成「」，原写法是不可运行的 Python）。全文现在没有 TBD/TODO/"适当处理"；每条判据都可跑；每个读数都写明取法命令。
+
+**3. Type consistency**：`Finding(level, code, message, ref, fix, project=)` 顺序与 `auditengine/gates.py:25-36` 一致；`store.upsert_row(root, code, table, row, *, row_no)` 与 `store.py:213` 一致；`dualrun.prepare(src_root, work, *, only_case=None)` 与 `dualrun.py:89` 一致；`ledger.update_project(root, code, fields)` 与 `ledger.py` 现签名一致；新增的 `auditengine.RESOURCES_DIR` 在 A1 定义、A2/C/D 只引用不再定义。
+
+## Plan 分组可拆性（scope check 的答复）
+
+四组各自能独立交付、独立验收：A 完就自洽（fresh clone 不再依赖技能目录）；B 完就退役（旧脚本封存、文档单一命令面）；C 完就多一条常驻真案臂；D 完就七张表全切。依赖只有两条硬边：B2 删文件前必须完成 B1（否则退役闸没有替代品）；D2 之前必须完成 D1（否则 `project` 切库会把"引擎写卡片"这个第二真相带进库里）。若执行时想拆，按 A→B→C→D 拆成四份计划，顺序不变。
