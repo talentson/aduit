@@ -248,7 +248,24 @@ export 0、migrate 指向不存在的根 3、`--bogus` 2；且成功路径 stdou
 
 顺带纠正一条我自己犯过的错：技能测试"无副作用"只对**临时根**成立。`check_project._write_report()` 会写 `<root>/_系统/日志/门禁_*.md`、`audit_lib.log()` 追加 `变更日志.md`；1343→1343 之所以成立是因为测试用 `make_root()`。任何"在真根上跑一次看看"都会写盘。
 
-**M1 已经常驻一台前置装置**：`tests/engine/test_dual_path_equivalence.py`（12 条用例，实测 10.2s）。它比的是**命令面**——同一棵模板树复制两份，A 跑技能侧旧脚本、B 跑 `python -m auditengine <sub>`，比较 rc、归一化后的 stdout+stderr、以及树内产物清单（`.docx` 按原始字节比，其余只归一时钟与根路径）。它的存在是 **M2 敢于打破"逐字 diff"判据的前提**：M2 第一件事就是收敛 `--root`/`AUDIT_ROOT`/`DEFAULT_ROOT`，那之后 `diff <(tr -d CR <技能侧) <仓内副本>` 不再为空，唯一还能证明"搬过来的东西行为没变"的就是这台装置。
+**M1 已经常驻一台前置装置**：`tests/engine/test_dual_path_equivalence.py`（M1 时 12 条用例，
+实测 10.2s）。它比的是**命令面**——同一棵模板树复制两份，A 跑技能侧旧脚本、B 跑 `python -m auditengine <sub>`，比较 rc、归一化后的 stdout+stderr、以及树内产物清单（`.docx` 按原始字节比，其余只归一时钟与根路径）。它的存在是 **M2 敢于打破"逐字 diff"判据的前提**：M2 第一件事就是收敛 `--root`/`AUDIT_ROOT`/`DEFAULT_ROOT`，那之后 `diff <(tr -d CR <技能侧) <仓内副本>` 不再为空，唯一还能证明"搬过来的东西行为没变"的就是这台装置。
+
+> **本行括号里的用例数是 M1 的读数，已经过期**（2026-11-06 复核实测 24 条：M3 加了
+> `StampNormalizationTest` 一类，M5 又把 `_compare` 的 `db_backed` 那一支改成"先断言库文件
+> 确实只在新臂里、再滤除"，今天有 2 个 `db_backed=True` 的调用点）。读数留在原文里是因为它记的是当时那次实测；引用本文件时用
+> `grep -c '^    def test_' tests/engine/test_dual_path_equivalence.py` 重取，别抄这里。
+>
+> 同一次复核还核了两条：① 下面"三条一致失败臂"那段（`check` / `dict lookup·plan` / `basis`）
+> 的 rc 状态**本批没有量成** —— 第一版我手写 argv，把 dict 两条臂的 `--root` 放错了位置
+> （`--root` 是顶层选项，必须写在子命令**之前**），量出来的 rc=2 测的是我的调用习惯而不是
+> 引擎。要拿权威读数就别自己拼命令行：把装置模块的 `_run` 包一层记录 rc，再按名字跑
+> `DualPathEquivalenceTest` 的那几条用例本体（`test_check_all` / `test_check_project_stage` /
+> `test_dict_lookup` / `test_dict_plan` / `test_basis`），让装置自己决定怎么调用 —— M6 开工时
+> 照这个口径重测一次再更新下面那段。
+> ② `docs/KNOWN_GAPS.md` N105 引用的判据名 `test_mixed_writer_does_not_answer_from_a_stale_db`
+> **核过是真的**（`tests/engine/test_cutover_ledger.py` 里它与 `test_value_only_edit_…`
+> 两条并存，前者管 add/删行、后者管原地改值），不是又一条悬空引用。
 
 两条方向的牙都验过：反判据臂（A 侧 `--all` / B 侧 `--project`，必须报出差异，否则前面所有 EQUIVALENT 作废）；退役闸（把旧路径指向不存在处 ⇒ 恰好 `1 failed + 11 skipped`，rc=1，逼 M6 时删本文件而不是留一片 skip）。实测等价 10 条中，成功路径覆盖 `ledger query/add`、`project`、`render`、`extract`（rc=0/0）；`check`(2/2)、`dict lookup/plan`(2/2)、`basis`(4/4) 目前是**一致失败臂**，只证明两路同样失败——`完成状态` 必须取 `未开展`，写 `未开始` 会被值域拒成 rc=4 从而假等价。把这三条补成有数据的成功臂，是 M3 的验收项之一。
 
