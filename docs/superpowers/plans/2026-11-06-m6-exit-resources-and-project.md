@@ -42,7 +42,14 @@
 
 **Interfaces:**
 - Consumes: `bootstrap.seed_official_templates(root) -> list[str]`（`auditengine/bootstrap.py:102`，签名不变）、`bootstrap.CATEGORY_CODE_DOC`（现指向包内）
-- Produces: `auditengine.RESOURCES_DIR = Path(__file__).resolve().parent / "resources"`；`auditengine.OFFICIAL_TEMPLATE_DIR`；`auditengine.CATEGORY_CODE_DOC` —— 三者都从包内算，后续任务只准引用这三个名字。
+- Produces: 三个名字全部定义在 **`auditengine/__init__.py`**（那里现在只有 docstring，不 import 任何兄弟模块 ⇒ 不会成环）：
+  `RESOURCES_DIR = Path(__file__).resolve().parent / "resources"`、
+  `OFFICIAL_TEMPLATE_DIR = RESOURCES_DIR / "templates"`、
+  `CATEGORY_CODE_DOC = RESOURCES_DIR / "references" / "类别编码.md"`。
+  `bootstrap.py` 与 `doc_contract.py` 都从包根取；`from auditengine import OFFICIAL_TEMPLATE_DIR`
+  会让 bootstrap 自动获得同名模块属性，因此现有测试里 `bs.OFFICIAL_TEMPLATE_DIR` 的引用点不用改
+  （选包根而不是选 bootstrap 的理由见 ledger R1：两个消费方都在包内，且不会引入
+  `bootstrap ↔ doc_contract` 的环）。
 
 - [ ] **Step 1：先写失败的判据（"包里没有外面"）**
 
@@ -118,7 +125,20 @@
 - [ ] **Step 2：跑到它红**
 
 Run: `MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe -B -m unittest tests.engine.test_package_self_containment -v`
-Expected: `FAIL: test_no_absolute_path_outside_the_repo_in_engine_sources`，坏点正好点名 `auditengine/bootstrap.py:97` 与 `auditengine/doc_contract.py:15`（逐条打印文件:行号）；`test_the_abs_path_exemption_is_exactly_one_line` 同批红（现在命中 2 个文件，豁免只允许 1 个）——这两条一起红才说明判据在数同一件事。
+Expected: `FAIL: test_no_absolute_path_outside_the_repo_in_engine_sources`。
+**基线读数（2026-11-06 实测，判据必须与它一致）**：原稿那个正则只数到 4 行
+（`bootstrap.py:97`、`doc_contract.py:15`、`:77`、`lib.py:7`）；换成容忍三种分隔符的版本后是
+**5 行 / 4 个文件**（多出 `__init__.py` docstring 一行）。差的那一行正是
+`r"C:\\Users\\…"` 这种双反斜杠写法 —— 也就是本判据要抓的真实形态。
+**第一稿那条正则是瞎的**：我在 pre-flight 用四条正控制样本量出来它不匹配 `C:\\Users`，
+而仓库里全部两条技能根常量都是这个写法（ledger R2）。判据若不带正控制，"零命中"与
+"扫描器瞎了"读起来一模一样。
+
+A1 之后代码侧的命中必须**恰好等于**豁免集合 `{auditengine/lib.py, auditengine/doc_contract.py}`：
+`lib.DEFAULT_ROOT` 是业务盘默认根（按设计在仓库外，不是 N99 的债）；
+`doc_contract.SKILLS_DIR` 是判断层文档的靶子（同上）。`__init__.py` 那行是 M1 的历史叙述散文，
+A1 同笔改写它，改完自然退出命中。断言写成集合相等而不是"行数变少了"：
+多一项 = 又长出新依赖，少一项 = 过期豁免还在名单上，两种都得红。
 
 - [ ] **Step 3：把资源复制进包，并逐字节核验**
 
@@ -143,41 +163,44 @@ done    # 期望：无任何输出
 
 - [ ] **Step 4：改包内路径（三个名字一处定义）**
 
-`auditengine/bootstrap.py` 把第 92-99 那整段（含注释）替换成：
+`Step 4` 改三个文件。取值全部来自**包根**（ledger R1：两个消费方都在包内，且 `__init__.py`
+不 import 任何兄弟模块 ⇒ 不会成环；`from auditengine import OFFICIAL_TEMPLATE_DIR` 会让
+`bootstrap` 自动获得同名模块属性，既有 `bs.OFFICIAL_TEMPLATE_DIR` 引用点因此不用改）：
 
 ```python
-# 资源在包内（M6 收口 KNOWN_GAPS N99：M1 那三行绝对路径是为"逐字镜像不破"埋的，
-# 退场点当时就写在注释里）。播种失败仍然**响亮抛错**，不返回空表 —— 静默空表会被
-# render 悄悄退回内置兜底版式，出文"成功"而版式已经不是官方件。
+# ── auditengine/__init__.py：docstring 之后追加三行 ──
 RESOURCES_DIR = Path(__file__).resolve().parent / "resources"
 OFFICIAL_TEMPLATE_DIR = RESOURCES_DIR / "templates"
 CATEGORY_CODE_DOC = RESOURCES_DIR / "references" / "类别编码.md"
+
+# ── auditengine/bootstrap.py：原 :92-99 整段（含注释）删掉，换成 ──
+from auditengine import CATEGORY_CODE_DOC, OFFICIAL_TEMPLATE_DIR   # noqa: F401  既有引用点照旧可用
+# 播种失败仍然**响亮抛错**、不返回空表：静默空表会被 render 悄悄退回内置兜底版式，
+# 出文"成功"而版式已经不是官方件 —— 这正是 N99 记过的那个形状，本次不动它的立场。
+
+# ── auditengine/doc_contract.py：只点名三行，其余一字不动 ──
+from auditengine import RESOURCES_DIR            # :15 之后新增
+STANDARDS = SKILLS_DIR / "audit-standards"       # :77 保持不变：文档契约的靶子按定义在仓库外
+    tpl_dir = RESOURCES_DIR / "templates"        # :210 原为 SKILLS_DIR / "audit-standards" / "templates"
 ```
 
-`auditengine/doc_contract.py`：
-
-只改三处，其余行**一字不动**（`:16-76` 的其它常量与函数都不在本任务范围内）：
-
-```python
-# :15 之后
-from auditengine import RESOURCES_DIR        # 只从这里取包内资源，别处不再自己拼
-# :77 保持不变（靶子按定义在仓库外）
-STANDARDS = SKILLS_DIR / "audit-standards"
-# :210 这一行是唯一的取值改动
-    tpl_dir = RESOURCES_DIR / "templates"     # 原为 SKILLS_DIR / "audit-standards" / "templates"
-```
-
-`SKILLS_DIR` 这一份**保留**，但 `doc_contract.py:15` 的值改为从环境变量取、缺省时指向技能目录并加一句注释说明"文档契约的靶子按定义就在仓库外，故不受 `test_no_absolute_path_outside_the_package_in_engine_sources` 约束；该判据豁免 `doc_contract.py` 的 SKILLS_DIR 一行"：
+`SKILLS_DIR` 那一行**保留**，但把值改成"环境变量优先、缺省才回落到技能目录"，并写明它是
+**代证范围**（判断层文档住在仓库外，不是资源的家）：
 
 ```python
 # 技能文档（SKILL.md / references）是**判断层**，按设计就住在仓库外的技能目录里，
-# 所以这一行是"包外绝对路径"唯一被允许的例外。豁免是点名给的，不是通配：
-# 判据里把 `doc_contract.py` 的 SKILLS_DIR 这一行写进白名单，其余一律不许。
+# 所以这一行是"包内不许有仓库外绝对路径"这条判据的**点名例外之一**（另一个是
+# `lib.DEFAULT_ROOT`：业务盘默认根）。豁免是集合，不是自觉 —— 判据断言
+# "命中文件集合 == ABS_PATH_EXEMPT"，多一项少一项都红。
 SKILLS_DIR = Path(os.environ.get("AUDIT_SKILLS_DIR")
                   or r"C:\Users\admin\.qoder-cn\skills")
 ```
 
-（Step 1 判据里的豁免名单同步：允许 `doc_contract.py` 里那一行，其余文件命中即红。）
+（Step 1 的 `OUTSIDE_RE` 必须是 `['\"][A-Za-z]:(?:\\\\|\\/|\\|/)(?:Users|工作|审计业务)`
+这一版 —— 分隔符三种都要认，因为仓库里的真实写法是 `r"C:\\Users\\…"`（双反斜杠）。
+四条正控制样本：`r"C:\Users\x"`、`r"C:\\Users\x"`、`r"D:\审计业务"`、`"D:/工作/audit"`
+必须全部命中，`Path(__file__).resolve().parent` 必须不命中。
+**没有正控制的零命中等于没判**：第一稿那个正则就是这么"绿"的（ledger R2 量出来的）。）
 
 - [ ] **Step 5：跑到绿，并把整套引擎判据过一遍**
 
@@ -189,7 +212,7 @@ Expected: 全 `ok`。特别看 `test_official_forms`：它原本靠技能目录�
 
 ```bash
 git add auditengine/resources auditengine/bootstrap.py auditengine/doc_contract.py tests/engine/test_package_self_containment.py docs/KNOWN_GAPS.md
-git commit -m "feat(重构 M6-A1): 官方模板与类别编码入包，引擎包里只留一个点名的包外路径例外（N99 结案）"
+git commit -m "feat(重构 M6-A1): 官方模板与类别编码入包；包外绝对路径只剩两个点名例外（lib.DEFAULT_ROOT 业务盘、doc_contract.SKILLS_DIR 判断层），豁免集合本身被集合相等断言钉住（N99 结案）"
 ```
 
 Expected: 钩子全 Passed。若 `trailing-whitespace` / `end-of-file-fixer` 改写了 `MANIFEST.md`，重新 `git add` 再新建一次提交。
@@ -400,6 +423,34 @@ def test_no_live_old_form_command_left_in_skill_docs():
 
 Run: `MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe -B -X utf8 -m pytest tests/engine/test_documented_commands.py -q`
 Expected: 全绿，且 `documented_commands()` 的捕获数 `captured>=25` 仍成立（新形态分支接得住）。
+
+- [ ] **Step 4b：把"翻转完整性"拆成仓内常驻 + 机器补充两条（ledger R5）**
+
+仓内那条才配当门禁（fresh clone 也成立）：
+
+```python
+    def test_every_retired_script_name_has_an_engine_subcommand(self):
+        """旧命令面每个脚本名都必须有引擎入口 —— 这条只读仓库，CI 里能跑。
+
+        为什么不是去读技能目录的文档：那会把"仓库外目录存在"变成 CI 前提，
+        而 N99 刚刚才把这条依赖拆掉。文档面的直接证据由下一条在人跑的范围内代证。
+        """
+        from auditengine import __main__ as entry, doc_contract as dc
+        subs = {name for name, _m, _f, _t, _o in entry.SUBCOMMANDS}
+        missing = [s[:-3] for s in dc.SCRIPTS
+                   if s.endswith(".py")
+                   and not any(s[:-3].replace("_", "-") in x or s[:-3] in x for x in subs)]
+        self.assertEqual(missing, [], f"这些旧脚本名没有引擎入口：{missing}")
+```
+
+机器补充那条：把 Step 1 的 `test_no_live_old_form_command_left_in_skill_docs` 改成
+"目录不存在 ⇒ **响亮失败并把原因写进消息**"，消息必须包含
+"这台机器没有技能目录：这条只能由维护者在有目录的机器上跑（CI 由仓内那条代证）"。
+**不许改成 skip** —— 把红改成 skip 正是本仓反复治的那类假绿入口（HUSH 三条的前例写在 N102）。
+同时在 `docs/KNOWN_GAPS.md` 新增一行，明写"文档翻转的完整性在 CI 里是代证，直接证据依赖机器"，
+这条代价不许被暗吞。
+
+- [ ] **Step 4c：两条都跑到绿**
 
 - [ ] **Step 5：把 N100 改判 + 提交（登记值不变，文档在仓库外）**
 
