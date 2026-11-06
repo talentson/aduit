@@ -338,8 +338,10 @@ class ResourceIntegrityTest(unittest.TestCase):
 
         四条臂都在这里走一遍（0 一致 / 2 用法错 / 3 要读的东西不在 / 4 不一致），
         且 4 那条是在**临时副本**上改一个 hex 打出来的 —— 真清单一个字节都不动。
-        最后钉 stdout 必须纯 ASCII：本机控制台是 GBK 代码页，成功路径打中文文件名会直接
+        ASCII 也钉在这里：本机控制台是 GBK 代码页，成功路径打中文文件名会直接
         UnicodeEncodeError，判据就变成 traceback。
+        行数只钉在**构造上机器无关**的那条臂（`--src` 指向不存在的目录）上；默认臂只钉
+        摘要行的形状，理由写在下面默认臂的注释里。
         """
         mod = _load_prove_script()
 
@@ -349,11 +351,29 @@ class ResourceIntegrityTest(unittest.TestCase):
                 rc = mod.main(argv)
             return rc, buf.getvalue()
 
+        def summary_of(out):
+            """摘出行：stdout 的第一行（脚本恒先打摘要，之后才是逐条明细）。"""
+            lines = out.splitlines()
+            return lines[0] if lines else ""
+
         rc, out = run([])                          # 默认口径：真包 + 真清单
         self.assertEqual(rc, 0, out)
-        self.assertEqual(out.count("\n"), 1, "成功路径就该只有一行 ASCII 计数：%r" % out)
-        self.assertIn("manifest rows=%d pkg_mismatch=0 src_checked=" % MANIFEST_ROW_COUNT, out)
-        self.assertTrue(out.isascii(), "成功路径的 stdout 混进了非 ASCII：%r" % out)
+        # 默认臂**不判总行数**。脚本按问题逐条多打一行
+        # （scripts/prove_resource_manifest.py:188-191），而"原件侧有几个问题"取决于本机
+        # 技能目录里那份原件的字节与布局 —— 那是仓库外的东西：M6-B1 要改技能侧文档、
+        # M6-B2 要封存技能侧 9 个脚本。把行数钉死成 1，就是让一条仓内判据为一次仓外改动
+        # 而红，还伪装成"资源坏了"；这与 Task 1 否掉过的那类机器相关断言同族
+        # （a741aa3 把 test_official_forms.py 的取源改指包内，治的就是这个）。
+        # 实测两种机器状态：默认臂 1 行、`--src` 指到一个真实但没原件的目录（模拟布局漂移）
+        # 30 行，两趟 rc 都是 0 且摘要行同形 —— 所以稳定量是那一行的**形状**，不是行数。
+        # 逐字符的严格单行检查只留在下面 `--src <不存在>` 那条臂上。
+        self.assertRegex(
+            summary_of(out),
+            (r"^manifest rows=%d pkg_mismatch=0 src_checked=(?:yes|no) src_mismatch=\d+$"
+             % MANIFEST_ROW_COUNT),
+            "默认臂的第一行必须是那条稳定形状的摘要计数（行首/行尾锚定：摘要缺位或换形都会红）")
+        self.assertTrue(summary_of(out).isascii(),
+                        "成功路径的摘要行混进了非 ASCII：%r" % summary_of(out))
 
         with tempfile.TemporaryDirectory() as td:
             copy = Path(td) / "resources"
@@ -361,7 +381,16 @@ class ResourceIntegrityTest(unittest.TestCase):
             gone = Path(td) / "no-such-src"
             rc, out = run(["--res-dir", str(copy), "--src", str(gone)])
             self.assertEqual(rc, 0, out)
-            self.assertIn("src_checked=no", out, "原件目录不在时必须说 no，不能读成'没有差异'")
+            # 这条臂才是"只有一行"的合法落点：src 目录不存在 ⇒ 原件侧问题恒空
+            # （脚本 :184 那个 `... if src_exists else []`），res-dir 是仓内资源的忠实副本，
+            # 所以单行与整行读数都由构造保证，与本机技能目录无关。
+            self.assertEqual(out.count("\n"), 1,
+                             "src 目录不存在时按构造只该有一条摘要行：%r" % out)
+            self.assertEqual(
+                out.strip(),
+                ("manifest rows=%d pkg_mismatch=0 src_checked=no src_mismatch=0"
+                 % MANIFEST_ROW_COUNT),
+                "原件目录不在时必须说 src_checked=no（'没法比'），不能读成'没有差异'")
             manifest = copy / MANIFEST_NAME
             text = manifest.read_text(encoding="utf-8")
             rows = _manifest_rows(text)
