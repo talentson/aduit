@@ -244,7 +244,7 @@ Expected: 钩子全 Passed。若 `trailing-whitespace` / `end-of-file-fixer` 改
 - Consumes: `auditengine.RESOURCES_DIR`、`auditengine/resources/MANIFEST.md`
 - Produces: `prove_resource_manifest.main(argv) -> int`（0 一致 / 4 不一致；stdout 只 ASCII）
 
-Task 1 落档后上报的两件事归本任务收口，不许留给"以后再说"：
+**下面两件事已由 Task 1 的 fix round 1 落地（`a741aa3`），本任务不再重做，只做确认与补齐**：`.gitignore` 的 `!auditengine/resources/templates/*.docx` 反向豁免、`test_the_bundled_templates_are_tracked_in_git`（28 份，用 `-c core.quotepath=off`）、以及 `test_official_forms.py` 取源改指包内。本任务的活剩下：`MANIFEST` 逐文件核验脚本、包内文件类型口径判据、以及对上面两条各写一条**确认性断言**（不是重做）：确认反向豁免真的生效（`git check-ignore` 两个方向）、确认索引数恰好 28。
 
 - **`.gitignore:313` 有一条 `*.docx`**，所以 Task 1 是用 `git add -f` 才把 28 份模板放进去的。
   忽略规则与"资源在包里"这对矛盾必须显式化：给 `.gitignore` 加
