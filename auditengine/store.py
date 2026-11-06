@@ -71,6 +71,10 @@ _LOCAL = threading.local()
 # `test_dual_path_equivalence.py` 都要认出这一行。让判据去 grep 一个字面量，
 # 等于允许写侧随时改文案而判据照样绿 —— 所以字面量只能有一份，且在写侧。
 LOAD_LINE = "cutover 首次装载"
+# 渲染没跑完时那一条日志的前缀。它和 LOAD_LINE 一样是**导出的字面量**：双跑装置按前缀
+# 滤掉库层独有的行（`test_dual_path_equivalence.ENGINE_LOG_PREFIXES`），判据也按它认账，
+# 所以文案只能有一份、改它必须两处同步 —— 把判据去 grep 一个字面量的坏处正在于此。
+RENDER_PENDING_LINE = "cutover 渲染未完成"
 
 class StoreError(Exception):
     """切库这一层的拒绝（缺源文件、库里已有别的写者、非法文件名……）。
@@ -222,7 +226,9 @@ def upsert_row(root, code, table, row, *, row_no: int) -> None:
     渲染之后（`export_csv` 里）。把对账挪到渲染之后再写，`record_sync` 会把刚被整批覆盖过的
     盘上当成"同步结果"记下来 —— 别人的编辑就此被记成自己的成果，覆盖被合法化，而
     `test_a_value_only_edit_survives_a_later_switched_write` 仍然全绿（它判的是第二次写）。
-    所以改这段代码的人必须自己守住这个不对称，它是注释级的，不是判据级的。
+    所以这一半不对称靠注释与代码位置守；另一半有判据 ——
+    `test_a_partial_export_does_not_relabel_unwritten_files_as_synced` 判的就是"渲染之后才记账"
+    这一侧：记账范围写成整本而渲染只写了一案时，它会红。
     """
     if table not in ID_BY_TABLE:
         # 字典那张表没有 project_code、主键也不在这个名册里，拿 upsert 的写法去拼 SQL
@@ -256,10 +262,31 @@ def upsert_row(root, code, table, row, *, row_no: int) -> None:
         conn.commit()
     finally:
         conn.close()
+    _render_after_write(root)
+
+
+def _render_after_write(root) -> None:
+    """写完必须刷新产物；刷不动时把话说清楚，别让它变成一个没人知道的窗口。
+
+    "库里已落、盘上还旧"这段窗口是**量出来的**，不是设想：2026-11-06 探针里字典多了
+    DS-0003 而版本文件没有，门禁的 `DICT_ENTRY_UNKNOWN` 当场就响了 —— 它读的是上一版产物，
+    却不会声明自己在读旧东西。所以这里既记一条日志（给补救动作），也照旧把异常抛上去
+    （调用方的退出码仍是 4，"这次写没完成"这句不许含糊）。收口在 M6：门禁改读库以后
+    这个窗口整体消失，见 KNOWN_GAPS N107。
+    """
     try:
         csvstore.export_csv(root)
-    except csvstore.StoreError as exc:            # 同上：渲染失败也是一种"被拒绝"
-        raise StoreError(str(exc)) from exc
+    except Exception as exc:
+        # 捕宽是为了**记这条日志**，异常原样再抛出去。只认 `csvstore.StoreError` 的那种写法
+        # 今天被自己的判据抓到了：真实故障多半长成 `OSError`（CSV 被 Excel 锁住、盘满）或
+        # `HeaderError`，它们从 `export_csv` 里直接冒出来时不经过任何转抛 —— 结果 rc=4 报了，
+        # 日志却一句没有，用户看不到"库里已经写了、产物还没刷"这个中间状态。
+        lib.log(root, f"{RENDER_PENDING_LINE}：库已写入而 CSV 产物未刷新，"
+                      f"下一次成功的写会整批补齐（或立刻跑 engine export-csv）；"
+                      f"原因：{exc}")
+        if isinstance(exc, csvstore.StoreError):
+            raise StoreError(str(exc)) from exc
+        raise
 
 
 def replace_rows(root, table, rows, src_file=None) -> None:
@@ -300,10 +327,7 @@ def replace_rows(root, table, rows, src_file=None) -> None:
         raise StoreError(f"字典写库被拒（{table}）：{exc}") from exc
     finally:
         conn.close()
-    try:
-        csvstore.export_csv(root)
-    except csvstore.StoreError as exc:
-        raise StoreError(str(exc)) from exc
+    _render_after_write(root)
 
 
 def _q(cols):

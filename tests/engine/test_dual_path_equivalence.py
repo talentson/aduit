@@ -265,6 +265,9 @@ DB_FILES = frozenset({"_系统/台账.db", "_系统/台账.db-wal", "_系统/台
 # 本文件全程用子进程跑两路，所以不 import 引擎模块；这几条文案因此在这里有一份副本。
 # 副本会漂 —— 漂移由 `CutoverVocabularyTest` 当场对质抓，不靠"改的时候记得改两处"。
 LOAD_LINE = "cutover 首次装载"
+# M5-③b 加的那条：库里已落、CSV 产物没刷出来时写侧留的一行。它同样只出现在新臂，
+# 所以必须进滤除名单 —— 否则一次"渲染未完成"就会把整条双跑臂变成假红。
+RENDER_PENDING_LINE = "cutover 渲染未完成"
 # 库层独有的四类日志：装载时、整体导入时（`import-csv 表数=…`）、重渲染时（`export 文件数=…`），
 # 以及装载顺手做的表头补齐（`bootstrap 迁移表头：…`）。
 #
@@ -278,7 +281,8 @@ LOAD_LINE = "cutover 首次装载"
 # **必须锚在时间戳之后的行首**：`dictionary.py import …`、`find_basis.py --kw …` 这些旧路
 # 自己的行里也有 "import"，按子串滤会把真实行为差异一起洗掉 —— 那正是
 # "放宽 matcher 治假红、却造出假绿"的老路，`test_the_filter_drops_only_engine_lines` 判这个。
-ENGINE_LOG_PREFIXES = ("import-csv", "export", LOAD_LINE, "bootstrap 迁移表头")
+ENGINE_LOG_PREFIXES = ("import-csv", "export", LOAD_LINE, RENDER_PENDING_LINE,
+                       "bootstrap 迁移表头")
 LOG_LINE_RE = re.compile(r"^- \d{4}-\d{2}-\d{2} \d{2}:\d{2} ("
                          + "|".join(re.escape(p) for p in ENGINE_LOG_PREFIXES) + ")")
 
@@ -331,6 +335,10 @@ class CutoverVocabularyTest(unittest.TestCase):
         from auditengine import store
         self.assertEqual(LOAD_LINE, store.LOAD_LINE,
                          f"装载日志的文案漂了：本文件 {LOAD_LINE!r} / 写侧 {store.LOAD_LINE!r}")
+        self.assertEqual(RENDER_PENDING_LINE, store.RENDER_PENDING_LINE,
+                         f"渲染未完成那行的文案漂了：本文件 {RENDER_PENDING_LINE!r} / "
+                         f"写侧 {store.RENDER_PENDING_LINE!r} —— 漂了就是在掩耳盗铃：滤除名单"
+                         "看着像覆盖了，实际一行都滤不掉")
         self.assertTrue({"import-csv", "export"} <= set(ENGINE_LOG_PREFIXES),
                         ENGINE_LOG_PREFIXES)
         want = {"_系统/台账.db", str(store.db.DB_NAME)}
@@ -361,11 +369,12 @@ class CutoverVocabularyTest(unittest.TestCase):
             # 会因为一条日志而假红。加进 drop 是把它纳入同一只眼。
             "- 2026-11-04 17:32 cutover 首次装载：盘上 CSV 比库新（2 处：item:2026-001,"
             "dict_item:事项字典_本局口径.csv），已重新装载",
+            "- 2026-11-04 17:32 cutover 渲染未完成：库已写入而 CSV 产物未刷新，原因：disk full",
             "- 2026-11-04 17:32 bootstrap 迁移表头：C:/x/事项清单.csv",
         ]
         self.assertEqual([ln for ln in keep if LOG_LINE_RE.match(ln)], [],
                          "旧路的行为行被滤掉了 ⇒ 两臂差异会被洗白")
-        self.assertEqual(len([ln for ln in drop if LOG_LINE_RE.match(ln)]), 5,
+        self.assertEqual(len([ln for ln in drop if LOG_LINE_RE.match(ln)]), 6,
                          "库层的行没被滤掉 ⇒ 切库会把每条臂都变成假红")
 
     def test_the_log_filter_replaces_the_root_before_hashing(self):

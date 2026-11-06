@@ -28,7 +28,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from auditengine import bootstrap as bs, csvstore, db, dictionary as dk, ledger, lib, store
+from auditengine import bootstrap as bs, csvstore, db, dictionary as dk, gates, ledger, lib, store
 
 CODE = "2026-001"
 OTHER = "2026-002"
@@ -318,6 +318,100 @@ class BookKeepsItsWordTest(unittest.TestCase):
             conn.close()
         self.assertIn(f"item:{OTHER}", got,
                       f"局部渲染把没写过的案号也记成已同步：{got} ⇒ 下一次整批渲染会吃掉它")
+
+
+class RenderPendingWindowTest(unittest.TestCase):
+    """M5-③b：渲染没跑完的那段窗口 —— 代价量出来、说得出口、并且会自己关上。
+
+    这一段是 2026-11-06 做 M5 剩余刀之前的取舍题：`gates` 全部直接读 CSV（读命令不许建库，
+    理由与 M5-② 的读侧同源），而 CSV 是产物。于是"库里已落、盘上未刷"这段时间里，
+    门禁读的是上一版产物。实测这个差异**不是理论**：字典那条 `DICT_ENTRY_UNKNOWN` 会在
+    窗口里响，响的是工具自己的半套状态。这一节因此判三件事：窗口可达、窗口可辨认
+    （日志里那条说得清补救动作）、窗口会随下一次成功的写关上。
+    收口在 M6（门禁改读库以后窗口整体消失），届时第 2 条要反转 —— 它现在钉的是代价。
+    """
+
+    def setUp(self):
+        self.root, self.tmp = fresh_root()
+        self.addCleanup(self.tmp.cleanup)
+        self.dpath = self.root / lib.DICT_DIR / "事项字典_本局口径.csv"
+        lib.write_csv(self.dpath, [{"条目号": "DS-0001", "专业审计": "企业",
+                                    "专业审计细分": "", "业务分类": "财务",
+                                    "审计事项": "财务收支", "事项说明": "s1",
+                                    "核验状态": "本局口径", "来源文号": "",
+                                    "来源文件": "本局口径表", "源文件SHA256": "a" * 64,
+                                    "接收时间": "2026-10-28", "扩展说明": "", "备注": ""}],
+                      lib.ITEM_DICT_HEADER)
+
+    def dict_add(self, item, note):
+        return cli(["--root", str(self.root), "add", "--专业审计", "投资",
+                    "--业务分类", "基建", "--事项", item, "--说明", note,
+                    "--新增分类", "--分类说明", "基建类"], dk.main)
+
+    def _break_dict_render(self, argv_call):
+        real = csvstore.lib.write_csv
+        armed = {"on": True}
+
+        def flaky(path, rows, header):
+            if armed["on"] and Path(path).name.startswith("事项字典_"):
+                raise ValueError("故意让字典那份渲染失败（判据用的假故障）")
+            return real(path, rows, header)
+
+        csvstore.lib.write_csv = flaky
+        try:
+            out = argv_call()
+        finally:
+            armed["on"] = False
+            csvstore.lib.write_csv = real
+        return out
+
+    def test_a_failed_render_leaves_db_ahead_and_says_so(self):
+        self.assertEqual(self.dict_add("竣工决（结）算", "s2")[0], 0)
+        rc, out = self._break_dict_render(lambda: self.dict_add("第三个事项", "s3"))
+        self.assertEqual(rc, 4, f"渲染失败必须报失败：rc={rc} {out}")
+        db_ids = [g[0] for g in query_db(self.root, 'SELECT "条目号" FROM dict_item')]
+        disk_ids = [r["条目号"] for r in lib.read_csv(self.dpath, lib.ITEM_DICT_HEADER)]
+        self.assertEqual(db_ids, ["DS-0001", "DS-0002", "DS-0003"], db_ids)
+        self.assertEqual(disk_ids, ["DS-0001", "DS-0002"], disk_ids)
+        text = (self.root / "_系统" / "日志" / "变更日志.md").read_text(encoding="utf-8")
+        hits = [ln for ln in text.splitlines() if store.RENDER_PENDING_LINE in ln]
+        self.assertEqual(len(hits), 1, hits)
+        self.assertIn("export", hits[0],
+                      f"这条日志必须给出补救动作，而不只是报错：{hits[0]}")
+
+    def test_inside_the_window_gates_report_from_the_previous_product(self):
+        """代价本体：窗口里门禁会为一条**库里已经存在**的引用报 ERROR。"""
+        self.assertEqual(self.dict_add("竣工决（结）算", "s2")[0], 0)
+        self._break_dict_render(lambda: self.dict_add("第三个事项", "s3"))
+        # 用不切库的那条路登记问题（直接写 CSV）：任何一次切库写都会整批重渲染，
+        # 窗口当场就关上了，那样测的就不是窗口。
+        ipath = next(Path(self.root).rglob("问题台账.csv"))
+        lib.write_csv(ipath, [{"问题编号": "WT-001", "问题标题": "超标准接待",
+                               "字典条目": "DS-0003", "涉及金额": "2.3万"}],
+                      lib.ISSUE_HEADER)
+        codes = sorted(f.code for f in gates.run_dict_gates(self.root, CODE))
+        self.assertIn("DICT_ENTRY_UNKNOWN", codes,
+                      f"库里已有 DS-0003 而盘上没有，门禁却没报 ⇒ 窗口不可观察，"
+                      f"本节的叙述与 M6 的必要性都要重判：{codes}")
+
+    def test_the_next_switched_write_of_any_table_closes_the_window(self):
+        """关上窗口的是**任意一次**成功的切库写，不只是同一张表的写。
+
+        这与 §7.4 开头那条覆盖是同一种"整批"性质，方向反过来用：正因为 export 是整批的，
+        半套状态留不住 —— 但只在有人再写一次的时候留不住。所以这条既判收敛，
+        也顺便钉住"没有下一次写就一直旧着"这个前提（上一句判的正是那一段）。
+        """
+        self.assertEqual(self.dict_add("竣工决（结）算", "s2")[0], 0)
+        self._break_dict_render(lambda: self.dict_add("第三个事项", "s3"))
+        disk_before = [r["条目号"] for r in lib.read_csv(self.dpath, lib.ITEM_DICT_HEADER)]
+        self.assertEqual(disk_before, ["DS-0001", "DS-0002"], disk_before)
+        rc, out = add_item(self.root, "动的是另一张表")
+        self.assertEqual(rc, 0, out)
+        disk_after = [r["条目号"] for r in lib.read_csv(self.dpath, lib.ITEM_DICT_HEADER)]
+        self.assertEqual(disk_after, ["DS-0001", "DS-0002", "DS-0003"], disk_after)
+        codes = sorted(f.code for f in gates.run_dict_gates(self.root, CODE))
+        self.assertNotIn("DICT_ENTRY_UNKNOWN", codes,
+                         f"整批渲染已经补齐了字典，门禁还报旧产物：{codes}")
 
 
 class LogShapeTest(unittest.TestCase):
