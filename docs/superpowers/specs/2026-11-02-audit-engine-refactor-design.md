@@ -252,6 +252,56 @@ export 0、migrate 指向不存在的根 3、`--bogus` 2；且成功路径 stdou
 
 两条方向的牙都验过：反判据臂（A 侧 `--all` / B 侧 `--project`，必须报出差异，否则前面所有 EQUIVALENT 作废）；退役闸（把旧路径指向不存在处 ⇒ 恰好 `1 failed + 11 skipped`，rc=1，逼 M6 时删本文件而不是留一片 skip）。实测等价 10 条中，成功路径覆盖 `ledger query/add`、`project`、`render`、`extract`（rc=0/0）；`check`(2/2)、`dict lookup/plan`(2/2)、`basis`(4/4) 目前是**一致失败臂**，只证明两路同样失败——`完成状态` 必须取 `未开展`，写 `未开始` 会被值域拒成 rc=4 从而假等价。把这三条补成有数据的成功臂，是 M3 的验收项之一。
 
+## 7.2 M5-①：`ledger` 的写路径已切库，开关的**半径**是这一刀真正的内容
+
+切了什么：`store.SWITCHED = {item, issue, evidence}`（`project` 与 `dict` 仍在 CSV，
+`update_project` 同时改 `00_项目信息.md`，那一半要单独一刀）。语义按决策 6：
+**切过的能力以库为唯一真相，CSV 是 `export` 渲染出来的产物**；没有双写。
+
+三条不在原计划里、是落地时撞出来的：
+
+1. **开关做成上下文，不做成模块常量。** 日常写路径只有 CLI 一条。如果把开关写成
+   `store.SWITCHED` 直接生效，那么几百条**直接调 `ledger.add_item()`** 的用例、bootstrap、
+   门禁会一起开始"建库 + 整体装载 + 重渲染"，日志里多出装载行、临时根里多出库文件，
+   一片与切库无关的断言被牵连。所以只有 `ledger.main()` 进去时 `with store.enabled(...)`，
+   外面一律 CSV。判据 `test_library_call_outside_cli_is_not_switched` 钉的就是这个圈。
+2. **循环导入被模块级属性访问引爆。** 第一版在 `store.py` 里写
+   `StoreError = csvstore.StoreError` 想复用同一个异常类；`ledger → store → csvstore → ledger`
+   成环，那行读到的是半成品模块，整包 `AttributeError: partially initialized module`，
+   实测把 11 条设备臂全打成 rc=1（红得很间接）。改成本层自己的 `StoreError` + 在边界处
+   转抛，退出码仍然两侧同为 4。新增常驻判据 `PackageImportTest`：**八个模块每一个都要能
+   作为第一个被 import**，再倒序整包 import 一遍——这条性质以前没人守。
+3. **老表头案卷差一点被切库弄成查不了。** 旧路的 `ledger query` 会顺手
+   `bootstrap.migrate_ledger_headers`，我的新路直接走库 ⇒ `import_csv` 撞 `HeaderError` ⇒ rc 从
+   0 变 4。真实数据里 `2026-101` 就有过加列（`字典条目`）的先例，这不是假想敌。现在装载前先补表头。
+
+比较器因此需要一处**有边界的**放宽：切过库的臂会多写四类日志（`import-csv …`、
+`export 文件数=…`、`cutover 首次装载…`、`bootstrap 迁移表头：…`）。放宽按四类文案的
+**行首锚点**做，不按子串（`dictionary.py import …` 里也有 "import"，按子串会把真实行为差异
+一起洗掉），并且配套三条自证：`test_the_filter_drops_only_engine_lines`（旧路行为行一行都不许滤）、
+`test_the_log_filter_replaces_the_root_before_hashing`（滤除必须照快照那侧的口径先换根路径，
+少了这一步就永远不等——我第一版就是这么假红了两条臂）、
+`_compare(db_backed=True)` 必须**先**断言新臂里库文件确实存在、旧臂里确实不存在，
+再滤掉它们——否则"滤除"会把"什么都没写"洗成等价。
+`bootstrap 迁移表头` 这一类之所以可以滤，是因为旧路的 `add` 用当前表头 `write_csv`
+**同样**补了表头、只是不说；产物的表头一致性由快照逐字节判，不受这条影响。
+
+4. **过渡期有两种写者，所以"库是真相"这句话必须带条件。** SKILL.md 还没翻（N100），日常写
+   路径仍是技能侧脚本 ⇒ 只动 CSV 不动库。引擎读之前做**行数比对**（`store._is_stale`）：
+   盘上行数与库里不一致就从 CSV 整体重载，并记一条 `cutover 首次装载：盘上 CSV 比库新，
+   已重新装载`。判据 `test_mixed_writer_does_not_answer_from_a_stale_db` 实测：旧路 add 之后
+   引擎 query 从 `rows=1` 变 `rows=2`，其后引擎再 add 也不会丢掉旧路那条。
+   **残差**：`update` 改值不改行数，比对看不见 ⇒ 这条也钉成判据
+   （`test_value_only_edit_by_another_writer_is_not_picked_up`：盘上写着"被手改过的假真相"，
+   引擎仍答库里的值，同时不切的对照组答的是盘上值）。登记 **N105**，收口条件 = M6 翻掉
+   调用目标；更早收口就要把比对升级为内容指纹（需 `0002_*.sql` 一张装载状态表）。
+   这一条的口径本身改过一次：第一版写成"CSV 被改坏也不影响读"，加了重载之后那句话就不成立了
+   —— 两个说法不能同时为真，于是拆成上面两条各判一种，而不是留一条含混的"库是真相"。
+
+`id_seq` 这一刀故意没用：编号仍按旧路的 `lib.next_id` 从已有行算最大值。现在就改用发号器
+会让两路对同一个案子发出不同的号——而那正是双跑要报的差。播种照做，它是 M6 之后
+"不再渲染 CSV"时的基线。
+
 ## 8. 删除与收缩（允许删，但每批要能复测）
 
 零调用域 `audit-events`/`skills`/`ledger-penetration` → "有 client 无 UI 消费者"的 13 域 → `app/skills/` 6,781 行 → 零引用 core 模块 → 仓根 36 个 0 字节碎片。每批"复测命令 → 删 → 仍绿判据"，一条删除批**独占一次提交**（本仓钩子会把未 stage 文件暂回 HEAD）。

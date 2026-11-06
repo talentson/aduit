@@ -18,9 +18,11 @@
     M6 删掉技能侧 scripts 之后这条必须变红，逼人来删本文件；
     否则留下的是一堆指向不存在对象的 skip。
 """
+import hashlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -259,6 +261,147 @@ class StampNormalizationTest(unittest.TestCase):
         self.assertNotEqual(a, c, "门禁正文不同却被判等 ⇒ 第⑤层等价没了牙")
 
 
+DB_FILES = frozenset({"_系统/台账.db", "_系统/台账.db-wal", "_系统/台账.db-shm"})
+# 本文件全程用子进程跑两路，所以不 import 引擎模块；这几条文案因此在这里有一份副本。
+# 副本会漂 —— 漂移由 `CutoverVocabularyTest` 当场对质抓，不靠"改的时候记得改两处"。
+LOAD_LINE = "cutover 首次装载"
+# 库层独有的四类日志：装载时、整体导入时（`import-csv 表数=…`）、重渲染时（`export 文件数=…`），
+# 以及装载顺手做的表头补齐（`bootstrap 迁移表头：…`）。
+#
+# 前三类旧路根本不写。第四类要说清楚为什么也可以滤：旧路的 `add` 走
+# `lib.write_csv(path, rows, header)`，用的是**当前**表头常量，所以它同样把老表头补上了，
+# 只是不记一行日志；新路是在装载时显式调 `migrate_ledger_headers`，于是多记了三行。
+# 也就是说两侧的**产物**本来就要一致（CSV 表头一致由下面的快照逐字节判），差的只是"有没有说"。
+# 这不是我的一句推理 —— 实测：查询臂两侧都有这三行（相等，滤不滤都过），
+# 新增臂只有新路有（不滤就假红），差异全部来自"谁在什么时候补表头"，不来自结果。
+#
+# **必须锚在时间戳之后的行首**：`dictionary.py import …`、`find_basis.py --kw …` 这些旧路
+# 自己的行里也有 "import"，按子串滤会把真实行为差异一起洗掉 —— 那正是
+# "放宽 matcher 治假红、却造出假绿"的老路，`test_the_filter_drops_only_engine_lines` 判这个。
+ENGINE_LOG_PREFIXES = ("import-csv", "export", LOAD_LINE, "bootstrap 迁移表头")
+LOG_LINE_RE = re.compile(r"^- \d{4}-\d{2}-\d{2} \d{2}:\d{2} ("
+                         + "|".join(re.escape(p) for p in ENGINE_LOG_PREFIXES) + ")")
+
+
+def _drop_engine_log_lines(rows, root):
+    """变更日志里剔掉库层独有的三类行，其余必须一字不差。
+
+    剔完要**照 `_artifact_payload` 的口径重算哈希**（先做 LOG_TS_RE 归一再哈希）。
+    第一版我直接对原文哈希，而快照那侧是归一过的 —— 两边量纲不同，两臂永远不等。
+    """
+    log_rel = "_系统/日志/变更日志.md"
+    out = []
+    for row in rows:
+        rel, digest = row.split(" ", 1)
+        if rel == log_rel:
+            path = Path(root) / "_系统" / "日志" / "变更日志.md"
+            if not path.is_file():
+                continue
+            text = path.read_text(encoding="utf-8")
+            # 与 `_artifact_payload` 同一套归一：先换根路径、再换时间戳。
+            # 少了换根路径这一步，两臂的日志行会各自带着 dirA / dirB 的绝对路径，
+            # 滤除就永远滤不干净 —— 我第一版正是只做了时间戳那一半。
+            text = text.replace(str(root), "<ROOT>").replace(root.as_posix(), "<ROOT>")
+            kept = [ln for ln in text.splitlines() if not LOG_LINE_RE.match(ln)]
+            payload = LOG_TS_RE.sub("<TS>", "\n".join(kept)).encode("utf-8")
+            digest = hashlib.sha256(payload).hexdigest()
+        out.append(f"{rel} {digest}")
+    return out
+
+
+def _filter_for_db_backed(sa, sb):
+    """切过库的能力：两臂快照之间**只允许**有两类差异 —— 库文件本身，和那条装载日志。
+
+    这不是把比较放宽了事，而是把"新路径确实开始用库了"变成必须发生的证据：调用方
+    还要断言 dirB 里库文件**确实存在**、dirA 里**确实不存在**（见 `_compare`）。
+    """
+    def keep(row):
+        return row.split(" ", 1)[0] not in DB_FILES
+    return [r for r in sa if keep(r)], [r for r in sb if keep(r)]
+
+
+class CutoverVocabularyTest(unittest.TestCase):
+    """本文件不 import 引擎（它全程起子进程），所以"切库"那几个文案在这里有一份副本。
+
+    副本会漂 —— 所以当场对质。更要紧的是第二条：这份滤除**只能**滤掉库层自己写的行。
+    """
+
+    def test_literals_match_the_writer(self):
+        sys.path.insert(0, str(REPO))
+        from auditengine import store
+        self.assertEqual(LOAD_LINE, store.LOAD_LINE,
+                         f"装载日志的文案漂了：本文件 {LOAD_LINE!r} / 写侧 {store.LOAD_LINE!r}")
+        self.assertTrue({"import-csv", "export"} <= set(ENGINE_LOG_PREFIXES),
+                        ENGINE_LOG_PREFIXES)
+        want = {"_系统/台账.db", str(store.db.DB_NAME)}
+        self.assertTrue(want <= set(DB_FILES),
+                        f"库文件名清单漂了：db.DB_NAME={store.db.DB_NAME!r} vs {sorted(DB_FILES)}")
+        # 库层确实还在写这几类行；哪天它不写了，这里的滤除就是在掩耳盗铃
+        src = (REPO / "auditengine" / "csvstore.py").read_text(encoding="utf-8")
+        self.assertIn('lib.log(root, f"import-csv', src, "写侧不再这样记日志，副本该跟着改")
+        self.assertIn('lib.log(root, f"export', src, "写侧不再这样记日志，副本该跟着改")
+        bsrc = (REPO / "auditengine" / "bootstrap.py").read_text(encoding="utf-8")
+        self.assertIn('lib.log(root, f"bootstrap 迁移表头：', bsrc,
+                      "装载时补表头这件事不再记日志，副本里的第四条就该删掉")
+
+    def test_the_filter_drops_only_engine_lines(self):
+        """旧路的行为行（含 `dictionary.py import …`、含 "export" 字样的叙述）一行都不许滤。"""
+        keep = [
+            "- 2026-11-04 17:32 dictionary.py import 署字典.xlsx -> 事项字典_本局口径.csv 命中=1",
+            "- 2026-11-04 17:32 问题台账 2026-001 新增 WT-001",
+            "- 2026-11-04 17:32 read_docx 抽取 报告.docx 共 12 项",
+            "- 2026-11-04 17:32 check_project 完成 target=2026-001 红=0",
+            "- 2026-11-04 17:32 bootstrap 建项目骨架 2026-001_某某局_预算执行",
+        ]
+        drop = [
+            "- 2026-11-04 17:32 import-csv 表数=9 项目数=1 replace=1",
+            "- 2026-11-04 17:32 export 文件数=8 字典条目=1",
+            "- 2026-11-04 17:32 cutover 首次装载：从 CSV 整体导入台账库",
+            "- 2026-11-04 17:32 bootstrap 迁移表头：C:/x/事项清单.csv",
+        ]
+        self.assertEqual([ln for ln in keep if LOG_LINE_RE.match(ln)], [],
+                         "旧路的行为行被滤掉了 ⇒ 两臂差异会被洗白")
+        self.assertEqual(len([ln for ln in drop if LOG_LINE_RE.match(ln)]), 4,
+                         "库层的行没被滤掉 ⇒ 切库会把每条臂都变成假红")
+
+    def test_the_log_filter_replaces_the_root_before_hashing(self):
+        """滤除必须照 `_artifact_payload` 的口径归一：先换根路径、再换时间戳。
+
+        第一版只做了时间戳那一半，于是两臂各自的绝对路径留在日志行里，滤完永远不等 ——
+        假红换了个来源而已，并没有被修掉。这条就是把那次踩坑钉住。
+        """
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        rows = ["_系统/日志/变更日志.md 00000000"]   # 摘要给假值：要判的是"重算之后是否一致"
+        for tag in ("A", "B"):
+            log = base / tag / "_系统" / "日志"
+            log.mkdir(parents=True)
+            (log / "变更日志.md").write_text(
+                f"- 2026-11-04 17:32 bootstrap 迁移表头：{base / tag}/x/事项清单.csv\n",
+                encoding="utf-8")
+        a = _drop_engine_log_lines(rows, base / "A")
+        b = _drop_engine_log_lines(rows, base / "B")
+        self.assertNotEqual(a[0].split()[1], "00000000",
+                            "摘要没被重算 ⇒ 滤除根本没跑，下面那条相等是白给的")
+        self.assertEqual(a, b, f"只有绝对路径不同却没判等：{a} vs {b}")
+        # 反向对照：内容真的不同时，仍然必须不等
+        (base / "B" / "_系统" / "日志" / "变更日志.md").write_text(
+            "- 2026-11-04 17:32 问题台账 2026-001 新增 WT-002\n", encoding="utf-8")
+        self.assertNotEqual(a, _drop_engine_log_lines(rows, base / "B"),
+                            "内容不同也被归一成相等 ⇒ 滤除过头了")
+
+    def test_the_filter_still_sees_a_real_difference(self):
+        """滤除只准拿掉库文件与那三类日志，别的差异一律还得报出来。"""
+        rows_a = ["_系统/项目台账.csv deadbeef", "_系统/日志/变更日志.md aaaa"]
+        rows_b = ["_系统/台账.db 1111", "_系统/日志/变更日志.md aaaa",
+                  "2026-001_x/事项清单.csv bbbb"]
+        fa, fb = _filter_for_db_backed(rows_a, rows_b)
+        self.assertEqual(fa, ["_系统/项目台账.csv deadbeef", "_系统/日志/变更日志.md aaaa"], fa)
+        self.assertEqual(fb, ["_系统/日志/变更日志.md aaaa", "2026-001_x/事项清单.csv bbbb"], fb)
+        self.assertNotEqual(fa, fb, "滤完之后两侧判等 ⇒ 滤除把真实差异一起吃掉了")
+
+
 @unittest.skipUnless(SK_SCRIPTS.is_dir(),
                      f"技能侧旧路径不存在（{SK_SCRIPTS}）——M6 之后本类应被删除，"
                      "退役闸会先变红")
@@ -277,7 +420,8 @@ class DualPathEquivalenceTest(unittest.TestCase):
         assert rc == 0, f"共同起点造不出来 rc={rc}：{out[:200]}"
         cls.tpl = tpl
 
-    def _compare(self, sub, script, args_of, expect_diff=False, extra_setup=None):
+    def _compare(self, sub, script, args_of, expect_diff=False, extra_setup=None,
+                 db_backed=False):
         dirA = self.base / f"A_{self.id().split('.')[-1]}"
         dirB = self.base / f"B_{self.id().split('.')[-1]}"
         for d in (dirA, dirB):
@@ -297,6 +441,17 @@ class DualPathEquivalenceTest(unittest.TestCase):
         if na != nb:
             problems.append("stdout+stderr 不同")
         sa, sb = _snapshot(dirA), _snapshot(dirB)
+        if db_backed:
+            # 切过库的能力，新臂会多出 `_系统/台账.db*`，日志里会多一条"首次装载"。
+            # 这两类差异是**新行为的证据**，不是噪声，所以下面两行把它正面断言掉再滤。
+            made = [n for n in DB_FILES if (dirB / n).exists()]
+            self.assertTrue(made, "db_backed=True 但新臂里没有任何库文件 ⇒ 切库没生效，"
+                                  "下面的滤除会把『什么都没写』洗成等价")
+            self.assertFalse([n for n in DB_FILES if (dirA / n).exists()],
+                             "旧臂（技能侧脚本）里出现了台账库 —— 旧路不该被牵连")
+            sa = _drop_engine_log_lines(sa, dirA)
+            sb = _drop_engine_log_lines(sb, dirB)
+            sa, sb = _filter_for_db_backed(sa, sb)
         if sa != sb:
             only_a = [x for x in sa if x not in sb]
             only_b = [x for x in sb if x not in sa]
@@ -325,11 +480,17 @@ class DualPathEquivalenceTest(unittest.TestCase):
                       lambda r: ["--root", str(r), "--project", CODE, "--stage", "准备"])
 
     def test_ledger_query_item(self):
+        """item 已切库（M5-①）：查询臂现在是"库为真相、CSV 是渲染产物"这条路。
+
+        注意读也会**建库**：`store.open_conn` 在没有库时从 CSV 整体装载 —— 这是刻意的
+        （日常办案不能因为"这台机器还没建过库"就停手），所以连查询臂也要按 db_backed 比。
+        """
         self._compare("ledger", "ledger.py",
-                      lambda r: ["query", "--root", str(r), "--project", CODE, "--kind", "item"])
+                      lambda r: ["query", "--root", str(r), "--project", CODE, "--kind", "item"],
+                      db_backed=True)
 
     def test_ledger_add_item_success_path(self):
-        """成功臂：编号顺延 + CSV 写入 + 日志追加都要一致。
+        """成功臂：编号顺延 + CSV 渲染 + 日志追加都要与旧路一致。
 
         `完成状态` 必须取 ENUMS 里的 `未开展`；写 `未开始` 会被值域拒绝成 rc=4，
         那样两条臂只是在比较同一种失败。
@@ -338,7 +499,7 @@ class DualPathEquivalenceTest(unittest.TestCase):
             "add", "--root", str(r), "--project", CODE, "--kind", "item",
             "--set", "事项名称=双路等价验证", "--set", "对应实施方案条目=一、审计重点",
             "--set", "审计目标=证明两路等价", "--set", "拟用审计方法=检查",
-            "--set", "责任人=张三", "--set", "完成状态=未开展"])
+            "--set", "责任人=张三", "--set", "完成状态=未开展"], db_backed=True)
 
     def test_dict_lookup(self):
         self._compare("dict", "dictionary.py",
