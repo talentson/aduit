@@ -422,7 +422,9 @@ Expected: 2 tests ok。
   新判据共用它，**不许复制第二份路径清单**）
 - Test: 同文件新增一个 `DocumentedCommandSurfaceTest` 类（四条判据，见 Step 2）
 - Modify: `docs/KNOWN_GAPS.md`（N100 改判 + 一行代证代价，编号续 N110）、
-  `.superpowers/claims/refactor.tsv`（+1 行：`doc-old-form-commands-before-flip`）
+  `.superpowers/claims/refactor.tsv`（+1 行：`doc-engine-form-commands`，钉**终点态** 31。
+  账本行的复钉命令必须能重跑，所以"起点 31 处旧形态"只进提交信息，不进账本 —— 翻转后它必然变 0，
+  钉进去就是一行永久 DRIFT；"旧形态归 0"由判据自己的下限断言守，不交给账本）
 - **不动**：`auditengine/__main__.py`（分发器不在本刀范围内）、`scripts/ci_local.py`（并发会话占着，
   `git status --short` 实测 ` M` ⇒ 属 Task 3 的顺延条件）
 
@@ -586,7 +588,12 @@ class DocumentedCommandSurfaceTest(unittest.TestCase):
   判据 3、4 现在就该绿（它们测引擎侧，不测文档）；如果不绿，先修它们再说文档。
 
 - [ ] **Step 4：逐文件按替换表改 12 份文档**，每改完一个文件跑一次
-  `-k Surface -o old_form`；12 份文件各加那句基准（逐字）。
+  `-k "no_live_old_form"`；12 份文件各加那句基准（逐字）。
+  **换行符混杂，逐文件保持原状**（实测：`audit-dictionary.md` 135 CRLF/0 LF、
+  `audit-prepare/SKILL.md` 137/0、`workflow-gates.md` 235/0，而 `audit-fieldwork/SKILL.md` 0/190、
+  `audit-projects/SKILL.md` 0/80）⇒ 读写一律 `open(..., newline="")` 或用
+  `Path.read_bytes()`+按行替换，别把一棵 CRLF 文件整体重排成 LF（技能仓的 diff 会变成整文件重写，
+  审阅面就废了）。只用精确替换，不许顺手改排版、标点、空行。
   然后改 `_run_one:119-141` 的引擎形态那支（cwd 仓库外 + `PYTHONPATH=<仓库根>` +
   `--root` 插在子命令名之后），并让它对 `.py` 那支保持原样 —— 旧形态那支在本任务之后
   只剩 `test_the_detector_itself_is_not_blind`（:177）和 `setUpClass:95` 两处直接调用在用，
@@ -624,8 +631,18 @@ Expected: `569 passed`（当前实测 565，+4 条）。
 
 提交信息必须带上：起点 31 → 终点 0（`_split_forms()` 的两个读数）、`captured` 前后读数、
 `ran`/`skipped` 实跑得数、以及"哪 2 条 SKIP、为什么"。
-**评审可见性提醒**（写进提交信息最后一行）：12 份文档在仓库外，`git diff` 看不见它们 ——
-复审者必须重跑 Step 1 那条命令与 `-k Surface`，不能只读 diff 就判"翻转完整性"。
+**评审可见性提醒**（写进提交信息最后一行）：12 份文档在仓库外，`git diff` 看不见它们。
+技能目录自己是一个 git 工作树（实测 `git -C C:/Users/admin/.qoder-cn/skills rev-parse
+--is-inside-work-tree` = true），所以把文档侧改动导出成判据外的第二个产物交审：
+
+```bash
+git -C "C:/Users/admin/.qoder-cn/skills" diff -- audit-standards audit-prepare audit-fieldwork \
+  audit-projects audit-archive audit-remediation audit-report > \
+  .superpowers/sdd/2026-11-06-m6-exit-resources-and-project/task-4-docs.diff
+```
+
+**不在技能仓提交**（不是本次授权范围，那里只当备份与审阅面）。复审者读 `task-4-docs.diff` +
+重跑 Step 1 那条命令与 `-k Surface`，不能只读仓库 diff 就判"翻转完整性"。
 
 登记值：新增 4 条用例 ⇒ `expected_selected` 2632 → 2636，两口径同量（候选树 `--collect-only` 读数
 + 加法算术），与改变收集数的这笔记同一笔提交。
