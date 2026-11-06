@@ -69,19 +69,45 @@ def run(argv: list[str], cwd: Path | None = None, env: dict[str, str] | None = N
     return subprocess.run(argv, cwd=str(cwd) if cwd else None, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S)
 
 
-def git_env() -> dict[str, str]:
-    """给被 spawn 的 git 注入 safe.directory —— 仓库在非 ASCII 盘、属另一个 SID。
+IPV6_NO_PROXY_FORMS = ("[::1]", "::1")
 
-    这台机器上 `git -C D:/工作/audit` 不带这个参数会死在 "dubious ownership"；
+
+def sanitized_no_proxy(value: str | None) -> str:
+    """只删掉 httpx 解析不了的 IPv6 写法，其余豁免条目照原样带走。
+
+    实测（N109）：`NO_PROXY` 含 `[::1]` 或裸 `::1` 时，httpx 0.28 在**任何**真发 HTTP 的请求上
+    抛 `InvalidURL: Invalid port: ':1]'` —— 那串 `:1]` 是 `[::1]` 的子串，跟被请求的 URL 无关，
+    所以拿报错文字去找 URL 拼接一定找错文件。判据跑的那棵树里，HUSH 生命周期一族就是真发 HTTP。
+
+    为什么不整串替换成 `localhost,127.0.0.1`：那是替使用者重设网络策略。这里只摘掉两种
+    httpx 读不动的形态，域名与网段豁免一律保留；摘了什么都印出来，不静默改。
+    """
+    if not value:
+        return "localhost,127.0.0.1"
+    kept = [p.strip() for p in value.split(",") if p.strip() and p.strip() not in IPV6_NO_PROXY_FORMS]
+    for must in ("localhost", "127.0.0.1"):     # 回环必须豁免：判据与用例全打在 127.0.0.1 上
+        if must not in kept:
+            kept.append(must)
+    return ",".join(kept)
+
+
+def git_env() -> dict[str, str]:
+    """给被 spawn 的 git/pytest 注入 safe.directory 与可复现的代理豁免。
+
+    这台机器上 `git -C D:/工作/audit` 不带 safe.directory 会死在 "dubious ownership"；
     全局配置不许动，所以只给子进程注入（见 AGENTS/CLAUDE 里那条硬规则）。
+    `NO_PROXY` 的处理见 `sanitized_no_proxy` —— 不归一，这趟"绿"就只在代理形状恰好对的机器上成立。
     """
     env = dict(os.environ)
+    noproxy = sanitized_no_proxy(env.get("NO_PROXY") or env.get("no_proxy"))
     env.update(
         {
             "GIT_CONFIG_COUNT": "1",
             "GIT_CONFIG_KEY_0": "safe.directory",
             "GIT_CONFIG_VALUE_0": REPO.as_posix(),
             "PYTHONIOENCODING": "utf-8",
+            "NO_PROXY": noproxy,
+            "no_proxy": noproxy,
         }
     )
     return env
@@ -414,6 +440,11 @@ def main() -> int:
 
         env = git_env()
         env.pop("DATABASE_URL", None)  # 干净机器上不该有；有就该让 conftest 去钉
+        raw_noproxy = os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or ""
+        if raw_noproxy != env["NO_PROXY"]:
+            # 改了什么必须印出来：判据绿的时候用的是哪一串豁免，别人要能复算得出来。
+            print(f"代理豁免已归一：NO_PROXY {raw_noproxy!r} → {env['NO_PROXY']!r}"
+                  f"（IPv6 那两种写法 httpx 读不动，见 KNOWN_GAPS N109）")
         temproot = pytest_temproot_for(dest, sha)
         try:
             temproot.mkdir(parents=True, exist_ok=True)

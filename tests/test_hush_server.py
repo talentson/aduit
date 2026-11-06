@@ -22,6 +22,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -683,7 +684,7 @@ def test_server_session_leaves_no_listening_port_and_no_scratch_dir(
             source=real_dev_db,
         ) as h:
             handle = h
-            resp = httpx.get(f"{handle.base_url}{hush.READY_PATH}", timeout=5.0)
+            resp = hush.probe(f"{handle.base_url}{hush.READY_PATH}", timeout=5.0)
             assert resp.status_code == 200, f"with 体内 {handle.base_url} 已经不在服务了：{resp.status_code}"
             raise _CallerCrash("调用方在 with 体里崩了")
     assert "调用方在 with 体里崩了" in str(raised.value), (
@@ -756,7 +757,7 @@ def test_readyz_proves_the_database_is_connected_and_it_is_the_scratch_copy(
     try:
         hush.wait_ready(handle, timeout_s=90.0)
         copy_live = hush.db_family_fingerprint(db)
-        resp = httpx.get(f"{handle.base_url}{hush.DEPENDENCIES_PATH}", timeout=15.0)
+        resp = hush.probe(f"{handle.base_url}{hush.DEPENDENCIES_PATH}", timeout=15.0)
         assert resp.status_code == 200, f"/readyz 回了 {resp.status_code}：{resp.text[:200]}"
         database = resp.json()["dependencies"]["database"]
         assert database["status"] == "ok", f"/readyz 的 database 不是 ok：{database}"
@@ -1037,6 +1038,60 @@ def test_shutdown_refuses_to_claim_clean_when_the_port_cannot_be_measured(
     with pytest.raises(hush.ServerLifecycleError) as excinfo:
         hush.shutdown(_listener_handle(tmp_path, child, 65001), grace_s=5.0)
     assert "量不到" in str(excinfo.value), str(excinfo.value)
+
+
+def test_probe_survives_the_proxy_env_shape_that_breaks_httpx(monkeypatch) -> None:
+    """N109：`NO_PROXY` 里带 IPv6 那两种写法时，探针必须照样能连上自己问的端口。
+
+    两头都有牙，缺一头这条就是摆设：
+
+    * **反证先走**：同一个 URL 用 `httpx.get(..., trust_env=True)` 必须抛 `InvalidURL`。
+      这台机器上它是红的，但**不能靠机器** —— 陷阱字符串在这里显式注进环境，
+      所以它只取决于 httpx 自己的解析行为。哪天 httpx 修好了、这一句不再抛，本条要红给你看：
+      那不是"更保险"，是这条判据的前提没了，得重判"还要不要 trust_env=False"。
+    * **正证**：`hush.probe` 拿同一个 URL 必须真收到 200 —— 判的是行为，
+      不是"源码里写了 trust_env=False"那个字面量。
+
+    为什么可以在用例里改 `NO_PROXY` 而不出事：`monkeypatch` 用完即还原，而且这一步只影响
+    本进程向 127.0.0.1 上自己开的临时端口发的一次请求。
+
+    **这里不要再加一句 `monkeypatch.delenv("no_proxy")`** —— 我第一版加了，整条判据当场变成
+    "DID NOT RAISE" 的假绿：Windows 的环境变量名大小写不敏感，`os.environ` 把 `no_proxy` 与
+    `NO_PROXY` 当同一个键，delenv 小写那份就是把大写那份删掉了。写这条的人（也就是我）
+    是在两次"手工能复现、进 pytest 不复现"的对质里量出来的，不是推出来的。
+    """
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class _Ok(BaseHTTPRequestHandler):
+        def do_GET(self):                                    # noqa: N802 - http.server 的命名
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"ok": true}')
+
+        def log_message(self, *_a):                          # 别把用例输出刷满屏
+            return
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _Ok)
+    port = srv.server_address[1]
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{port}{hush.READY_PATH}"
+        trap = "localhost,.localhost,127.0.0.1,127.0.0.0/8,[::1],::1"
+        monkeypatch.setenv("NO_PROXY", trap)
+        # 前提自己也要证一次：这台机器上的 httpx 确实还吃这个陷阱。
+        with pytest.raises(httpx.InvalidURL) as raised:
+            httpx.get(url, timeout=3.0, trust_env=True)
+        assert "Invalid port" in str(raised.value), str(raised.value)
+
+        resp = hush.probe(url, timeout=3.0)
+        assert resp.status_code == 200, resp.status_code
+        assert resp.json() == {"ok": True}, resp.text
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        thread.join(timeout=10)
+        assert not thread.is_alive(), "临时服务线程没收干净，下一族的端口观察会被它污染"
 
 
 def test_descendant_pids_reports_none_when_the_process_table_is_unavailable(monkeypatch) -> None:

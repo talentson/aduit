@@ -442,6 +442,24 @@ def server_session(
             raise ServerLifecycleError("拆场没拆干净 —— " + " ; ".join(leftovers))
 
 
+def probe(url: str, *, timeout: float):
+    """HUSH 自己发 HTTP 的**唯一出口**：`trust_env=False`，理由不是风格而是实测。
+
+    这台机器的 `NO_PROXY` 是 `localhost,.localhost,127.0.0.1,127.0.0.0/8,[::1],::1`，
+    而 httpx 0.28 解析这串代理豁免时会把 IPv6 那两段的 `[::1]` / `::1` 当端口去读，
+    于是**请求还没出门**就抛 `InvalidURL: Invalid port: ':1]'`（2026-11-06 登记 N109；
+    同一解释器只改这一个变量：含 `[::1]` ⇒ InvalidURL，换成 `localhost,127.0.0.1` ⇒
+    ConnectTimeout；而 `httpx.URL(...)` 一直解析得对，所以那句报错会把人领到 URL 拼接上去找 bug）。
+
+    为什么这里可以、也应该关掉环境：探针问的是**本模块自己 spawn 的那个回环端口**，
+    走不走系统代理、有没有 .netrc 与它要证明的事（进程活着 / 库连没连）毫无关系。
+    留着 trust_env 的后果不是"少一条测试"，是**一整族生命周期用例随机器代理设置变形** ——
+    症状正是"2593 passed / 2 failed"这种看着像产品坏了的样子。
+    新发 HTTP 的地方一律走这里，别再直接 `httpx.get`。
+    """
+    return httpx.get(url, timeout=timeout, trust_env=False)
+
+
 def wait_ready(handle: ServerHandle, timeout_s: float = READY_TIMEOUT_DEFAULT_S) -> None:
     """等 `/api/_health_ping` 答 200。注意 M-1：那根探针明写"不依赖任何外部服务"
     （`app/main.py:388`），所以它只证明**进程活着**；库连没连上要靠 `/readyz`
@@ -458,7 +476,7 @@ def wait_ready(handle: ServerHandle, timeout_s: float = READY_TIMEOUT_DEFAULT_S)
                 f"服务进程提前退出（rc={handle.proc.returncode}）。日志尾部：\n{_tail(handle.log_path)}"
             )
         try:
-            resp = httpx.get(f"{handle.base_url}{READY_PATH}", timeout=2.0)
+            resp = probe(f"{handle.base_url}{READY_PATH}", timeout=2.0)
             if resp.status_code == 200:
                 return
             last = f"HTTP {resp.status_code}"
