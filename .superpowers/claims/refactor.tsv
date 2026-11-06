@@ -99,3 +99,7 @@ loadstate-column-shape	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c 
 sync-scope-count-on-real-root	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import sys;sys.path.insert(0,r'D:\工作\audit');from pathlib import Path;from auditengine import csvstore,lib;r=Path(lib.DEFAULT_ROOT);print(len(csvstore.sync_scopes(r)) if r.is_dir() else 'NO-ROOT')"
 dict-version-files-on-real-root	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import sys;sys.path.insert(0,r'D:\工作\audit');from pathlib import Path;from auditengine import lib;r=Path(lib.DEFAULT_ROOT);print(len(list(lib.item_dict_files(r))) if r.is_dir() else 'NO-ROOT')"
 noproxy-shape-on-this-box	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import os;print(os.environ.get('NO_PROXY','<unset>'))"
+hush-probe-is-the-only-httpx-site	grep -c 'httpx.get(' 'D:/工作/audit/scripts/hush_server.py'
+sanitized-no-proxy-on-this-box	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import sys;sys.path.insert(0,r'D:\工作\audit');import importlib.util as u,os;s=u.spec_from_file_location('g',r'D:\工作\audit\scripts\prove_fresh_checkout_tests.py');m=u.module_from_spec(s);s.loader.exec_module(m);print(m.sanitized_no_proxy(os.environ.get('NO_PROXY')))"
+hush-lifecycle-test-defs	git show HEAD:tests/test_hush_server.py | grep -c '^def test_'
+fresh-checkout-env-test-defs	git show HEAD:tests/test_fresh_checkout_env.py | grep -c '^def test_'

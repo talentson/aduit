@@ -1,68 +1,72 @@
 business-root-file-count	1349	2026-11-03T03:04:47Z
 engine-tests-collected-repo	402	2026-11-03T03:04:49Z
 engine-tests-no-skips	0	2026-11-03T03:05:43Z
-venv-python	Python 3.12.15	2026-11-06T09:52:45Z
-endpoints-total-HEAD	339	2026-11-06T09:52:46Z
-api-py-files-at-HEAD	44	2026-11-06T09:52:47Z
-route-modules-listed-at-HEAD	35	2026-11-06T09:52:49Z
-mig-create-table-unique-at-HEAD	13	2026-11-06T09:52:50Z
-dev-db-md5	e3bc3f69e50025fdcd4ce927bd4cdc18	2026-11-06T09:52:52Z
-dev-db-rows-events-findings-artifacts-projects-knowledge	0 0 0 11 1641	2026-11-06T09:52:54Z
-dev-db-alembic-head	2026_10_20_audit_seq_allocation	2026-11-06T09:52:55Z
-zero-call-domain-audit-events-filehits	0	2026-11-06T09:52:57Z
-zero-call-domain-skills-filehits	0	2026-11-06T09:52:58Z
-zero-call-domain-ledger-penetration-filehits	0	2026-11-06T09:52:59Z
-positive-control-auth-both-forms-files	16	2026-11-06T09:53:01Z
-positive-control-auth-login-files	1	2026-11-06T09:53:02Z
-frontend-full-prefix-files-count	8	2026-11-06T09:53:04Z
-app-skills-importers-outside-pkg	7	2026-11-06T09:53:05Z
-ledger-header-widths-cols-enums-stages-idprefix	18 8 38 16 17 8 5	2026-11-06T09:53:07Z
-gate-code-tokens-in-checkproject-distinct	55	2026-11-06T09:53:08Z
-gate-codes-excluding-level-token-distinct	54	2026-11-06T09:53:10Z
-standards-scripts-loc	5366	2026-11-06T09:53:11Z
-standards-tests-def-count	348	2026-11-06T09:53:12Z
-cad-deps-presence-in-repo-venv	MISS	2026-11-06T09:53:14Z
-tests-name-collision-repo-vs-skill	97 30 0	2026-11-06T09:53:16Z
-gitignore-db-rule-line	98:*.db	2026-11-06T09:53:17Z
-setuptools-include-line	include = ["app*", "auditengine*"]	2026-11-06T09:53:18Z
-coverage-source-pkgs-line	# 它刻意在 app* 之外——coverage 的 source_pkgs=["app"] + fail_under=80 会被稀释（设计文档 §4）。	2026-11-06T09:53:19Z
-coverage-fail-under-line	# 它刻意在 app* 之外——coverage 的 source_pkgs=["app"] + fail_under=80 会被稀释（设计文档 §4）。	2026-11-06T09:53:20Z
-precommit-ruff-files-line	files: ^(app|tests|scripts)/	2026-11-06T09:53:20Z
-rc5-return-sites-scripts	render_docx.py	2026-11-06T09:53:21Z
-ledger-main-return-codes	0 1 3 4	2026-11-06T09:53:21Z
-make-root-helper-anchor	def make_root(test):	2026-11-06T09:53:22Z
-documented-cmds-regex-anchor	CMD_RE = re.compile(r"python[^\n]*?scripts[\\/]+([a-z_]+\.py)[\"']?(.*)")	2026-11-06T09:53:22Z
-documented-cmds-skills-root-derived-from-self	SKILLS = HERE.parent.parent # C:\Users\admin\.qoder-cn\skills	2026-11-06T09:53:23Z
-skills-under-git	true	2026-11-06T09:53:23Z
-root-empty-files-at-repo-top	36	2026-11-06T09:53:24Z
-expected-selected-after-M1	2612	2026-11-06T09:53:24Z
-engine-test-file-count	43	2026-11-06T09:53:25Z
-templates-docx-count	28	2026-11-06T09:53:25Z
-ruff-exempt-auditengine-codecount	10	2026-11-06T09:53:26Z
-ruff-exempt-testsengine-codecount	11	2026-11-06T09:53:27Z
-item-complete-status-enum-values	4 True	2026-11-06T09:53:27Z
-engine-test-skip-sites	1	2026-11-06T09:53:28Z
-skills-repo-head	7f0db94	2026-11-06T09:53:28Z
-documented-cmds-total	31	2026-11-06T09:53:31Z
-documented-cmds-runnable	16	2026-11-06T09:53:34Z
-documented-cmds-distinct-scripts	7	2026-11-06T09:53:37Z
-engine-no-sqlalchemy-or-alembic	0	2026-11-06T09:53:38Z
-engine-imports-sqlalchemy-control	45	2026-11-06T09:53:40Z
-ledger-schema-table-count	14	2026-11-06T09:53:41Z
-ledger-schema-test-defs	10	2026-11-06T09:53:43Z
-csvstore-roundtrip-test-defs	25	2026-11-06T09:53:44Z
-engine-subcommand-count	13	2026-11-06T09:53:45Z
-dual-run-test-defs	16	2026-11-06T09:53:47Z
-engine-enums-key-count	17	2026-11-06T09:53:49Z
-engine-enums-keys-not-a-header-column	1	2026-11-06T09:53:51Z
-engine-risk-grade-is-not-an-enum	False	2026-11-06T09:53:52Z
-chain-test-defs	16	2026-11-06T09:53:54Z
-cutover-switched-tables	dict_aux,dict_category,dict_item,evidence,issue,item	2026-11-06T09:53:56Z
-cutover-test-defs	15	2026-11-06T09:53:57Z
-dict-cutover-test-defs	10	2026-11-06T09:53:59Z
-loadstate-test-defs	14	2026-11-06T09:54:00Z
-loadstate-migrations-applied	[1, 2]	2026-11-06T09:54:02Z
-loadstate-column-shape	['scope', 'file', 'fingerprint', 'synced_at']	2026-11-06T09:54:03Z
-sync-scope-count-on-real-root	14	2026-11-06T09:54:05Z
-dict-version-files-on-real-root	1	2026-11-06T09:54:07Z
-noproxy-shape-on-this-box	localhost,.localhost,127.0.0.1,127.0.0.0/8,[::1],::1	2026-11-06T09:54:08Z
+venv-python	Python 3.12.15	2026-11-06T13:20:11Z
+endpoints-total-HEAD	339	2026-11-06T13:20:11Z
+api-py-files-at-HEAD	44	2026-11-06T13:20:11Z
+route-modules-listed-at-HEAD	35	2026-11-06T13:20:12Z
+mig-create-table-unique-at-HEAD	13	2026-11-06T13:20:12Z
+dev-db-md5	e3bc3f69e50025fdcd4ce927bd4cdc18	2026-11-06T13:20:13Z
+dev-db-rows-events-findings-artifacts-projects-knowledge	0 0 0 11 1641	2026-11-06T13:20:13Z
+dev-db-alembic-head	2026_10_20_audit_seq_allocation	2026-11-06T13:20:13Z
+zero-call-domain-audit-events-filehits	0	2026-11-06T13:20:14Z
+zero-call-domain-skills-filehits	0	2026-11-06T13:20:14Z
+zero-call-domain-ledger-penetration-filehits	0	2026-11-06T13:20:15Z
+positive-control-auth-both-forms-files	16	2026-11-06T13:20:15Z
+positive-control-auth-login-files	1	2026-11-06T13:20:15Z
+frontend-full-prefix-files-count	8	2026-11-06T13:20:16Z
+app-skills-importers-outside-pkg	7	2026-11-06T13:20:16Z
+ledger-header-widths-cols-enums-stages-idprefix	18 8 38 16 17 8 5	2026-11-06T13:20:16Z
+gate-code-tokens-in-checkproject-distinct	55	2026-11-06T13:20:17Z
+gate-codes-excluding-level-token-distinct	54	2026-11-06T13:20:17Z
+standards-scripts-loc	5366	2026-11-06T13:20:18Z
+standards-tests-def-count	348	2026-11-06T13:20:18Z
+cad-deps-presence-in-repo-venv	MISS	2026-11-06T13:20:18Z
+tests-name-collision-repo-vs-skill	98 30 0	2026-11-06T13:20:19Z
+gitignore-db-rule-line	98:*.db	2026-11-06T13:20:19Z
+setuptools-include-line	include = ["app*", "auditengine*"]	2026-11-06T13:20:19Z
+coverage-source-pkgs-line	# 它刻意在 app* 之外——coverage 的 source_pkgs=["app"] + fail_under=80 会被稀释（设计文档 §4）。	2026-11-06T13:20:20Z
+coverage-fail-under-line	# 它刻意在 app* 之外——coverage 的 source_pkgs=["app"] + fail_under=80 会被稀释（设计文档 §4）。	2026-11-06T13:20:20Z
+precommit-ruff-files-line	files: ^(app|tests|scripts)/	2026-11-06T13:20:20Z
+rc5-return-sites-scripts	render_docx.py	2026-11-06T13:20:21Z
+ledger-main-return-codes	0 1 3 4	2026-11-06T13:20:21Z
+make-root-helper-anchor	def make_root(test):	2026-11-06T13:20:21Z
+documented-cmds-regex-anchor	CMD_RE = re.compile(r"python[^\n]*?scripts[\\/]+([a-z_]+\.py)[\"']?(.*)")	2026-11-06T13:20:22Z
+documented-cmds-skills-root-derived-from-self	SKILLS = HERE.parent.parent # C:\Users\admin\.qoder-cn\skills	2026-11-06T13:20:22Z
+skills-under-git	true	2026-11-06T13:20:22Z
+root-empty-files-at-repo-top	36	2026-11-06T13:20:23Z
+expected-selected-after-M1	2619	2026-11-06T13:20:23Z
+engine-test-file-count	43	2026-11-06T13:20:23Z
+templates-docx-count	28	2026-11-06T13:20:24Z
+ruff-exempt-auditengine-codecount	10	2026-11-06T13:20:24Z
+ruff-exempt-testsengine-codecount	11	2026-11-06T13:20:25Z
+item-complete-status-enum-values	4 True	2026-11-06T13:20:25Z
+engine-test-skip-sites	1	2026-11-06T13:20:25Z
+skills-repo-head	7f0db94	2026-11-06T13:20:26Z
+documented-cmds-total	31	2026-11-06T13:20:26Z
+documented-cmds-runnable	16	2026-11-06T13:20:27Z
+documented-cmds-distinct-scripts	7	2026-11-06T13:20:27Z
+engine-no-sqlalchemy-or-alembic	0	2026-11-06T13:20:28Z
+engine-imports-sqlalchemy-control	45	2026-11-06T13:20:28Z
+ledger-schema-table-count	14	2026-11-06T13:20:28Z
+ledger-schema-test-defs	10	2026-11-06T13:20:29Z
+csvstore-roundtrip-test-defs	25	2026-11-06T13:20:29Z
+engine-subcommand-count	13	2026-11-06T13:20:29Z
+dual-run-test-defs	16	2026-11-06T13:20:30Z
+engine-enums-key-count	17	2026-11-06T13:20:30Z
+engine-enums-keys-not-a-header-column	1	2026-11-06T13:20:31Z
+engine-risk-grade-is-not-an-enum	False	2026-11-06T13:20:31Z
+chain-test-defs	16	2026-11-06T13:20:31Z
+cutover-switched-tables	dict_aux,dict_category,dict_item,evidence,issue,item	2026-11-06T13:20:32Z
+cutover-test-defs	15	2026-11-06T13:20:32Z
+dict-cutover-test-defs	10	2026-11-06T13:20:33Z
+loadstate-test-defs	14	2026-11-06T13:20:33Z
+loadstate-migrations-applied	[1, 2]	2026-11-06T13:20:33Z
+loadstate-column-shape	['scope', 'file', 'fingerprint', 'synced_at']	2026-11-06T13:20:34Z
+sync-scope-count-on-real-root	14	2026-11-06T13:20:34Z
+dict-version-files-on-real-root	1	2026-11-06T13:20:35Z
+noproxy-shape-on-this-box	localhost,.localhost,127.0.0.1,127.0.0.0/8,[::1],::1	2026-11-06T13:20:35Z
+hush-probe-is-the-only-httpx-site	1	2026-11-06T13:20:35Z
+sanitized-no-proxy-on-this-box	localhost,.localhost,127.0.0.1,127.0.0.0/8	2026-11-06T13:20:36Z
+hush-lifecycle-test-defs	39	2026-11-06T13:20:36Z
+fresh-checkout-env-test-defs	6	2026-11-06T13:20:36Z
