@@ -75,8 +75,10 @@
 
 ```python
     OUTSIDE_RE = re.compile(r"['\"][A-Za-z]:[\\\\/](?:Users|工作|审计业务)")
-    # 点名豁免，一项一处：豁免写的是"哪个文件的哪个变量"，不是"哪一类正则"。
-    ABS_PATH_EXEMPT = ("auditengine/doc_contract.py",)
+    # 点名豁免 = 集合，两项（R3）：doc_contract.SKILLS_DIR（判断层文档在仓库外）、
+    # lib.DEFAULT_ROOT（业务盘默认根）。断言的是"命中文件集合 == 这个集合"，
+    # 多一项 = 新依赖，少一项 = 豁免过期还挂在名单上，两种都红。
+    ABS_PATH_EXEMPT = ("auditengine/doc_contract.py", "auditengine/lib.py")  # == R3 的两项
 
     def test_no_absolute_path_outside_the_repo_in_engine_sources(self):
         """M6 的收口性质：引擎包不许知道任何仓库外的绝对路径。
@@ -241,6 +243,18 @@ Expected: 钩子全 Passed。若 `trailing-whitespace` / `end-of-file-fixer` 改
 **Interfaces:**
 - Consumes: `auditengine.RESOURCES_DIR`、`auditengine/resources/MANIFEST.md`
 - Produces: `prove_resource_manifest.main(argv) -> int`（0 一致 / 4 不一致；stdout 只 ASCII）
+
+Task 1 落档后上报的两件事归本任务收口，不许留给"以后再说"：
+
+- **`.gitignore:313` 有一条 `*.docx`**，所以 Task 1 是用 `git add -f` 才把 28 份模板放进去的。
+  忽略规则与"资源在包里"这对矛盾必须显式化：给 `.gitignore` 加
+  `!auditengine/resources/templates/*.docx`（紧跟在 `*.docx` 之后，注释写明为什么必须反向豁免），
+  并新增一条常驻判据：**`git ls-files` 里包内模板必须恰好 28 份**
+  （命令要带 `-c core.quotepath=off` —— 中文文件名默认会被转义成 `"…docx"`，
+  Task 1 的控制器就是因为漏了这个开关，把 28 数成 0，差点把一次好提交判成丢文件）。
+- **`tests/engine/test_official_forms.py:55,61` 仍然从技能目录取模板**：那是"机器上有技能目录才成立"的
+  断言，与 A1 的立场相反。把这两处改成读 `auditengine.OFFICIAL_TEMPLATE_DIR`，
+  并让它断言"取到的份数 == 28"，这样资源一旦被搬走，这条会红而不是静默换源。
 
 - [ ] **Step 1：写失败的判据**
 
