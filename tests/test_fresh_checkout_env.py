@@ -104,8 +104,30 @@ def test_git_env_still_injects_the_safe_directory_that_this_repo_needs():
     env = mod.git_env()
     assert env["GIT_CONFIG_COUNT"] == "1"
     assert env["GIT_CONFIG_KEY_0"] == "safe.directory"
-    assert Path(env["GIT_CONFIG_VALUE_0"]).name == "audit", env["GIT_CONFIG_VALUE_0"]
+    assert Path(env["GIT_CONFIG_VALUE_0"]).as_posix() == mod.REPO.as_posix(), env
     assert env["PYTHONIOENCODING"] == "utf-8"
+
+
+def test_git_env_is_machine_independent(tmp_path):
+    """上一版这里断言的是"目录名必须叫 audit"，干净检出判据当场把它判红。
+
+    判据自己建的检出树在 `%TEMP%` 下，目录名是 `audit_fresh_checkout_<sha>_<pid>` ——
+    于是这条在**我机器上永远绿、在判据那棵树里永远红**。这不是判据坏，是我把
+    "我这棵树叫什么"当成了契约。正确的契约只有一句：safe.directory 指向
+    **当前这棵树**，树叫什么不管。所以这里换一棵名字完全不同的假树再验一次。
+    """
+    fake = tmp_path / "audit_fresh_checkout_deadbeefcafe0123456789_1234"
+    fake.mkdir()
+    real = mod.REPO
+    try:
+        mod.REPO = fake
+        env = mod.git_env()
+        assert env["GIT_CONFIG_KEY_0"] == "safe.directory"
+        assert Path(env["GIT_CONFIG_VALUE_0"]).as_posix() == fake.as_posix(), env
+    finally:
+        mod.REPO = real
+    # 还原也证一次，否则后面所有读 mod.REPO 的用例都会跟着假的那棵树跑
+    assert mod.REPO is real
 
 
 def test_importing_the_gate_module_does_not_start_a_run():
