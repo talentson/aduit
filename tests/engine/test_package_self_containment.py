@@ -11,10 +11,19 @@
 `__import__("bootstrap")` 从技能目录取到了同名模块。也就是说——包在测试时悄悄用了
 旧目录的代码，"仓内 374 绿"里有相当一部分不是仓内代码的绿。那 3 处 insert 已随本笔删除。
 
-三条判据 + 三条自检：每条"零命中"都必须先证明扫描器认得出正例，否则零只是瞎。
+判据与自检成对：每条"零命中"都必须先证明扫描器认得出正例，否则零只是瞎。
+
+M6-A2 又加了一族**资源清单**判据（`ResourceIntegrityTest`）：清单逐文件的 sha256 与磁盘比对、
+包体积的 `git ls-files` 口径、以及对 Task 1 已落地那两条性质的**确认性**断言（`.gitignore` 的
+反向豁免真的生效、索引里恰好 28 份）。新加的每一条仍配对一条自检，口径不变。
 """
 import ast
+import contextlib
+import hashlib
+import importlib.util
+import io
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -83,6 +92,295 @@ def _bare_dynamic_imports(tree, sibling_names):
                     s + "." for s in sibling_names)):
                 hits.append((node.lineno, name))
     return hits
+
+
+# ── 资源清单（M6-A2）的两个纯函数：判据与自检共用同一份实现 ─────────────────
+MANIFEST_NAME = "MANIFEST.md"
+TEMPLATE_COUNT = 28            # 包内官方骨架（Task 1 的口径，本文件已在两处钉过）
+MANIFEST_ROW_COUNT = 29        # 28 份 .docx + references/类别编码.md
+ALLOWED_PKG_SUFFIXES = (".py", ".sql")
+ALLOWED_PKG_PREFIX = "auditengine/resources/"
+DOCX_GUARD = "*.docx"                             # .gitignore:313 —— 案件文书挡在库外那条
+TEMPLATES_EXEMPT = "!auditengine/resources/templates/*.docx"   # .gitignore:321 —— 紧跟其后的反向豁免
+
+
+def _manifest_rows(text):
+    """`MANIFEST.md` 的表体 → {相对路径: (sha256 小写, 清单行号)}。
+
+    文件的**真实形状**是 4 列管道表 `| 相对路径 | sha256 | 包内字节 | 来源字节 |`（Task 1 现算
+    写成的账），不是简报里假设的 `<sha256> TAB <路径>`。按简报那种空白分列 + "第 0 列是摘要"
+    去读这份文件会得到**空表**：`listed` 为空 ⇒ 判据红在"磁盘上 29 份没人登记"，读起来和
+    "资源真被搬走"一模一样；而如果我顺手把断言也放宽，它就变成一条谁都不判的空判据。
+    按文件写解析器，不改文件迁就解析器 —— 清单是证据本身。
+    """
+    rows = {}
+    for n, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line.startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if len(cells) != 4:
+            continue
+        rel, sha = cells[0], cells[1]
+        if len(sha) != 64 or any(c not in "0123456789abcdefABCDEF" for c in sha):
+            continue          # 表头行 `| 文件 | sha256 | … |` 与分隔行 `| --- | … |` 从这里过
+        if not rel:
+            continue
+        rows[rel.replace("\\", "/")] = (sha.lower(), n)
+    return rows
+
+
+def _manifest_vs_disk(text, res):
+    """清单文本 vs 磁盘：返回问题文案列表（空 = 集合与摘要两半都相符）。"""
+    listed = _manifest_rows(text)
+    on_disk = {str(p.relative_to(res)).replace("\\", "/") for p in res.rglob("*")
+               if p.is_file() and p.name != MANIFEST_NAME}
+    problems = []
+    if set(listed) - on_disk:
+        problems.append("only_in_manifest=%s" % sorted(set(listed) - on_disk))
+    if on_disk - set(listed):
+        problems.append("only_on_disk=%s" % sorted(on_disk - set(listed)))
+    bad = [k for k in sorted(on_disk & set(listed))
+           if hashlib.sha256((res / k).read_bytes()).hexdigest() != listed[k][0]]
+    if bad:
+        problems.append("sha_mismatch=%s" % bad)
+    return problems
+
+
+def _disallowed_in_package(files):
+    """包体积口径：`git ls-files auditengine` 里只许 *.py / *.sql / auditengine/resources/。"""
+    return [f for f in files
+            if not (f.endswith(ALLOWED_PKG_SUFFIXES) or f.startswith(ALLOWED_PKG_PREFIX))]
+
+
+def _git_ls_files(pathspec):
+    proc = subprocess.run(["git", "-c", "core.quotepath=off", "ls-files", "--", pathspec],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          cwd=str(PKG.parent))
+    assert proc.returncode == 0, "git ls-files 本身失败，判据没判：" + proc.stderr[-300:]
+    return sorted(ln for ln in proc.stdout.splitlines() if ln.strip())
+
+
+def _ignore_rule(path):
+    """`git check-ignore -v --no-index` 的解析 → (命中规则, 出处)；没命中任何规则返回 None。
+
+    `--no-index` 是**必须的**，不是可选的：那 28 份模板此刻在索引里，而 check-ignore 默认认为
+    "已跟踪 = 没被忽略"，对它们永远回 `rc=1 + 空输出` —— 与"反向豁免生效所以没被忽略"的读数
+    完全相同。少了这个开关，这条确认性断言判的是索引状态而不是忽略规则，恒绿且什么都没确认。
+    `-v` 的输出列是 `<出处>:<行号>:<规则> TAB <路径>`；`rc` 在这里也当不了判据，因为**被反向
+    豁免命中同样回 0**（那是 git 的既有口径），所以必须读规则本身。带 `core.quotepath=off`
+    的理由与 `test_the_bundled_templates_are_tracked_in_git` 同源。
+    """
+    proc = subprocess.run(["git", "-c", "core.quotepath=off", "check-ignore", "--no-index",
+                           "-v", "--", path],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          cwd=str(PKG.parent))
+    line = proc.stdout.splitlines()[0] if proc.stdout.strip() else ""
+    if not line:
+        return None
+    head = line.split("\t")[0]
+    m = re.match(r"^(.*?):(\d+):(.*)$", head)
+    return (m.group(3), "%s:%s" % (m.group(1), m.group(2))) if m else (head, "")
+
+
+def _load_prove_script():
+    """按文件路径加载 `scripts/prove_resource_manifest.py`（它不在 import 级判据的在册清单里）。"""
+    path = PKG.parent / "scripts" / "prove_resource_manifest.py"
+    spec = importlib.util.spec_from_file_location("_prove_resource_manifest_a2", path)
+    assert spec is not None and spec.loader is not None, "加载不出 %s" % path
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class ResourceIntegrityTest(unittest.TestCase):
+    """资源"搬进来了"之后：搬**对**了没有，以及包体积的口径是什么（重构 M6-A2）。
+
+    简报的 Step 1 给了两条判据的骨架，两处按现实改过（都写在对应 docstring 里）：
+      * 清单解析按 `MANIFEST.md` 的真实表体形状写，不按简报的 TAB 假设写；
+      * 原件路径映射按清单抬头的 `{templates, references/data-requests}` 写。
+    每一份"零命中/恰好 N"都在这里配了正例可达性证明。
+    """
+
+    maxDiff = None
+
+    def test_manifest_covers_every_file_in_resources_and_hashes_match(self):
+        """包内资源必须被清单逐文件描述 —— "搬进来了"不等于"搬对了"。
+
+        复制过程是 cp，源是技能目录；没有清单的话，谁也不知道哪天少一份或改过一份。
+        本条判的是集合与摘要，两件事各一半：集合漏了会被 `only_in_manifest` / `only_on_disk`
+        抓到，字节漂了会被 `sha_mismatch` 抓到。两个方向都在 `_manifest_vs_disk` 的自检里证过。
+        """
+        res = PKG / "resources"
+        text = (res / MANIFEST_NAME).read_text(encoding="utf-8")
+        self.assertEqual(_manifest_vs_disk(text, res), [],
+                         "清单与磁盘不符（集合或 sha256 任一半漂了）")
+
+    def test_the_manifest_comparator_itself_sees_a_broken_table(self):
+        """判据的判据：合成一份小表 + 一个临时目录，四种坏形状必须各自被抓，忠实表必须为空。
+
+        没有这条，`_manifest_vs_disk` 坏成"永远返回 []"时上面那条就是恒绿的安慰剂。
+        """
+        good = hashlib.sha256(b"PAYLOAD").hexdigest()
+        other = hashlib.sha256(b"XYZ").hexdigest()
+        with tempfile.TemporaryDirectory() as td:
+            res = Path(td)
+            (res / "templates").mkdir()
+            (res / "references").mkdir()
+            (res / "templates/甲.docx").write_bytes(b"PAYLOAD")
+            (res / "references/乙.md").write_bytes(b"XYZ")
+            table = ("| 文件 | sha256 | 包内字节 | 来源字节 |\n"
+                     "| --- | --- | --- | --- |\n"
+                     "| templates/甲.docx | %s | 7 | 7 |\n"
+                     "| references/乙.md | %s | 3 | 3 |\n" % (good, other))
+            # 正例：忠实表 0 个问题（且表头/分隔行没被当成数据行 —— 那会把 2 读成 4）
+            self.assertEqual(_manifest_rows(table), {"templates/甲.docx": (good, 3),
+                                                     "references/乙.md": (other, 4)})
+            self.assertEqual(_manifest_vs_disk(table, res), [])
+            # 摘要漂一个字符 ⇒ 必须抓到（"改过一份"那半）
+            drift = table.replace(good, good[:-1] + ("0" if good[-1] != "0" else "1"))
+            self.assertEqual([p for p in _manifest_vs_disk(drift, res) if p.startswith("sha_mismatch")],
+                             ["sha_mismatch=['templates/甲.docx']"])
+            # 摘要长度差一位 / 混入非 hex ⇒ 整行作废 ⇒ 集合抓"漏登记"，不许算登记过
+            short = table.replace(good, good[:-1])
+            self.assertEqual(_manifest_rows(short), {"references/乙.md": (other, 4)})
+            self.assertTrue(any(p.startswith("only_on_disk") for p in _manifest_vs_disk(short, res)))
+            self.assertEqual(_manifest_rows(table.replace(good, "z" * 64)),
+                             {"references/乙.md": (other, 4)})
+            # 清单里多写一份磁盘上没有的 ⇒ only_in_manifest
+            ghost = table + "| templates/丙.docx | %s | 1 | 1 |\n" % ("a" * 64)
+            self.assertTrue(any(p.startswith("only_in_manifest") for p in _manifest_vs_disk(ghost, res)))
+            # 磁盘上多出一份没登记 ⇒ only_on_disk
+            (res / "templates/丁.docx").write_bytes(b"UNLISTED")
+            self.assertTrue(any(p.startswith("only_on_disk") for p in _manifest_vs_disk(table, res)))
+
+    def test_engine_package_has_no_files_outside_the_allowed_dirs(self):
+        """包体积的口径：`git ls-files auditengine` 只允许 *.py / *.sql / resources/。"""
+        tracked = _git_ls_files("auditengine")
+        self.assertGreater(len(tracked), 40,
+                           "git ls-files 只读到 %d 项，扫描范围本身可疑（空输入的零命中不算零命中）"
+                           % len(tracked))
+        self.assertEqual(_disallowed_in_package(tracked), [],
+                         "包里出现了没登记过的文件类型/目录")
+
+    def test_the_allowed_dir_filter_itself_sees_a_violation(self):
+        """上一条的正例可达性：口径本身认得出"资源外的二进制"与"资源内的错类型"。
+
+        特别地要证 `resources/` 这个前缀**不是**万能通行证：`.docx` 只有在 resources/ 下才算
+        登记过，包根上冒出一份 `auditengine/审计报告.docx`（案件文书被塞进包里那种形状）必须红。
+        """
+        ok = ["auditengine/__init__.py", "auditengine/lib.py",
+              "auditengine/migrations/0001_ledger.sql",
+              "auditengine/resources/MANIFEST.md",
+              "auditengine/resources/templates/审计报告.docx",
+              "auditengine/resources/references/类别编码.md"]
+        self.assertEqual(_disallowed_in_package(ok), [])
+        bad = ["auditengine/notes.txt", "auditengine/审计报告.docx", "auditengine/data.bin"]
+        self.assertEqual(_disallowed_in_package(ok + bad), bad,
+                         "过滤器对合成违例放了行 —— 那条'零命中'不作数")
+
+    def test_the_ignore_negation_is_live_in_both_directions(self):
+        """确认性断言（不重做 Task 1）：`!…templates/*.docx` 真的生效，且 `*.docx` 那闸真的还在。
+
+        三个方向 + 一个对照，全部走 `_ignore_rule`（`--no-index`，理由见那个函数）：
+          1. 包内模板命中**反向豁免**本身（规则以 `!` 开头）⇒ 没被忽略；
+          2. `templates/` 里再套一层目录的 .docx 命中 `*.docx` ⇒ 被忽略 —— 豁免是**逐文件名**的
+             那条规则，不跨目录蔓延（gitignore 的 `*` 不跨越 `/`）；
+          3. 工作树里生成的案件文书命中 `*.docx` ⇒ 仍被忽略 —— 豁免没把原来的闸拆掉；
+          4. 一个与两条规则都无关的路径**不命中任何规则**（对照：证明仪器不是"永远报命中"）。
+        最后一条判 `.gitignore` 里 `*.docx` 在**前**、豁免在**后**：git 是 last-match-wins，
+        谁把豁免挪到 `*.docx` 之前，模板就又会被静默忽略一次 —— 而 Task 1 的注释明确要求紧跟其后。
+        """
+        def matched(path):
+            hit = _ignore_rule(path)
+            self.assertIsNotNone(hit, "%s 一条规则都没命中 —— 仪器读不到规则，下面的断言都不作数" % path)
+            self.assertTrue(hit[1].startswith(".gitignore:"), "命中的规则不是本仓 .gitignore：%r" % (hit,))
+            return hit[0]
+
+        self.assertEqual(matched("auditengine/resources/templates/审计报告.docx"), TEMPLATES_EXEMPT,
+                         "包内模板没被反向豁免放行 —— `git add` 会静默暂存 0 份模板（00fbb6d 的病根）")
+        self.assertEqual(matched("auditengine/resources/templates/inner/案件.docx"), DOCX_GUARD,
+                         "豁免跨目录蔓延到了 templates/**（本该只管逐文件名那一层）")
+        self.assertEqual(matched("某项目/2026-077/04_报告/审计报告.docx"), DOCX_GUARD,
+                         "案件文书不再被 *.docx 挡住 = 豁免写宽了")
+        self.assertIsNone(_ignore_rule("auditengine/package_self_containment_note.txt"),
+                          "check-ignore 对无关路径也报命中 ⇒ 这台仪器是坏的，上面三条都不作数")
+        lines = [ln.strip() for ln in (PKG.parent / ".gitignore").read_text(
+            encoding="utf-8").splitlines()]
+        self.assertEqual(lines.count(DOCX_GUARD), 1, ".gitignore 里 `*.docx` 不止一条，口径漂移了")
+        self.assertEqual(lines.count(TEMPLATES_EXEMPT), 1, "反向豁免不见了或被写了多遍")
+        self.assertLess(lines.index(DOCX_GUARD), lines.index(TEMPLATES_EXEMPT),
+                        "反向豁免写在 `*.docx` **之前** —— last-match-wins 会让它当场失效")
+
+    def test_the_manifest_and_the_git_index_describe_the_same_28_templates(self):
+        """确认性断言（不重做 Task 1）：清单、索引、以及 28/1 的份数分配三者说的是同一批文件。
+
+        Task 1 那条 `test_the_bundled_templates_are_tracked_in_git` 判的是**磁盘 vs 索引**；
+        这里补上没被任何一方管住的第三角：**清单 vs 索引**。三份账只要有两份一致就能绿，
+        而"清单登记 28 份 / 索引里 27 份"那种少一份的形状，前一条判据看不见
+        （磁盘与索引仍然相等，只是清单登记的那一份从来没被 add 过）。
+        """
+        rows = _manifest_rows((PKG / "resources" / MANIFEST_NAME).read_text(encoding="utf-8"))
+        self.assertEqual(len(rows), MANIFEST_ROW_COUNT,
+                         "清单登记的行数应是 %d" % MANIFEST_ROW_COUNT)
+        self.assertEqual(len([k for k in rows if k.startswith("templates/")]), TEMPLATE_COUNT,
+                         "清单里的 templates/ 应是 28 份")
+        self.assertEqual(sorted(k for k in rows if k.startswith("references/")),
+                         ["references/类别编码.md"], "清单里的 references/ 应是 1 份（类别编码.md）")
+        tracked = sorted(f for f in _git_ls_files("auditengine/resources")
+                         if Path(f).name != MANIFEST_NAME)   # 清单是账本自己，不算被登记的资源
+        self.assertEqual(tracked, sorted("auditengine/resources/" + k for k in rows),
+                         "git 索引里的包内资源与清单登记的不是同一批")
+
+    def test_the_prove_script_judges_the_real_tree_and_both_exit_arms(self):
+        """`scripts/prove_resource_manifest.py` 不许是一段没跑过的代码：真树 0，坏输入 4。
+
+        四条臂都在这里走一遍（0 一致 / 2 用法错 / 3 要读的东西不在 / 4 不一致），
+        且 4 那条是在**临时副本**上改一个 hex 打出来的 —— 真清单一个字节都不动。
+        最后钉 stdout 必须纯 ASCII：本机控制台是 GBK 代码页，成功路径打中文文件名会直接
+        UnicodeEncodeError，判据就变成 traceback。
+        """
+        mod = _load_prove_script()
+
+        def run(argv):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = mod.main(argv)
+            return rc, buf.getvalue()
+
+        rc, out = run([])                          # 默认口径：真包 + 真清单
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out.count("\n"), 1, "成功路径就该只有一行 ASCII 计数：%r" % out)
+        self.assertIn("manifest rows=%d pkg_mismatch=0 src_checked=" % MANIFEST_ROW_COUNT, out)
+        self.assertTrue(out.isascii(), "成功路径的 stdout 混进了非 ASCII：%r" % out)
+
+        with tempfile.TemporaryDirectory() as td:
+            copy = Path(td) / "resources"
+            shutil.copytree(PKG / "resources", copy)
+            gone = Path(td) / "no-such-src"
+            rc, out = run(["--res-dir", str(copy), "--src", str(gone)])
+            self.assertEqual(rc, 0, out)
+            self.assertIn("src_checked=no", out, "原件目录不在时必须说 no，不能读成'没有差异'")
+            manifest = copy / MANIFEST_NAME
+            text = manifest.read_text(encoding="utf-8")
+            rows = _manifest_rows(text)
+            sha = rows[sorted(rows)[0]][0]
+            broken = text.replace(sha, sha[:-1] + ("0" if sha[-1] != "0" else "1"), 1)
+            self.assertEqual(len(broken), len(text),
+                             "改动换了长度 ⇒ 打的是集合那半，不是摘要那半")
+            self.assertNotEqual(broken, text, "没能把副本里的一行摘要改坏，本条判据没判")
+            manifest.write_text(broken, encoding="utf-8", newline="")
+            rc, out = run(["--res-dir", str(copy), "--src", str(gone)])
+            self.assertEqual(rc, 4, out)
+            self.assertIn("pkg_mismatch=1", out)
+            self.assertIn("sha_mismatch", out)
+            self.assertTrue(out.isascii(), "失败路径也必须 ASCII（文件名要用转义，不许打中文）")
+            rc, out = run(["--res-dir", str(Path(td) / "no-such-res-dir")])
+            self.assertEqual(rc, 3, "资源根不在 ⇒ 3（没东西可判），不许回 0 当绿灯：%r" % out)
+        with self.assertRaises(SystemExit) as cm, contextlib.redirect_stderr(io.StringIO()):
+            mod.main(["--no-such-flag"])   # argparse 自己给 2（用法错与"没一致"必须分得开）
+        self.assertEqual(cm.exception.code, 2)
 
 
 class PackageSelfContainmentTest(unittest.TestCase):
