@@ -92,3 +92,9 @@ engine-risk-grade-is-not-an-enum	"D:/工作/audit/.venv/Scripts/python.exe" -B -
 chain-test-defs	git show HEAD:tests/engine/test_chain.py | grep -c '^    def test_'
 cutover-switched-tables	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import sys;sys.path.insert(0,r'D:\工作\audit');from auditengine import store;print(','.join(sorted(store.SWITCHED)))"
 cutover-test-defs	git show HEAD:tests/engine/test_cutover_ledger.py | grep -c '^    def test_'
+dict-cutover-test-defs	git show HEAD:tests/engine/test_cutover_dict.py | grep -c '^    def test_'
+loadstate-test-defs	git show HEAD:tests/engine/test_load_state_sync.py | grep -c '^    def test_'
+loadstate-migrations-applied	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import sys;sys.path.insert(0,r'D:\工作\audit');import tempfile;from pathlib import Path;from auditengine import db;c=db.connect(Path(tempfile.mkdtemp()));db.migrate(c);print(db.applied_versions(c))"
+loadstate-column-shape	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import sys;sys.path.insert(0,r'D:\工作\audit');import tempfile;from pathlib import Path;from auditengine import db;c=db.connect(Path(tempfile.mkdtemp()));db.migrate(c);print([r[1] for r in c.execute('PRAGMA table_info(load_state)')])"
+sync-scope-count-on-real-root	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import sys;sys.path.insert(0,r'D:\工作\audit');from pathlib import Path;from auditengine import csvstore,lib;r=Path(lib.DEFAULT_ROOT);print(len(csvstore.sync_scopes(r)) if r.is_dir() else 'NO-ROOT')"
+dict-version-files-on-real-root	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import sys;sys.path.insert(0,r'D:\工作\audit');from pathlib import Path;from auditengine import lib;r=Path(lib.DEFAULT_ROOT);print(len(list(lib.item_dict_files(r))) if r.is_dir() else 'NO-ROOT')"

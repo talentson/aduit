@@ -18,7 +18,13 @@ from pathlib import Path
 
 from auditengine import db, lib
 
-MIGRATION = Path(db.__file__).resolve().parent / "migrations" / "0001_ledger.sql"
+MIGRATIONS_DIR = Path(db.__file__).resolve().parent / "migrations"
+MIGRATION = MIGRATIONS_DIR / "0001_ledger.sql"
+# 漂移闸要比的是**整个迁移包**拼起来的 SQL，不是只看第一支：0002 之后新表如果只按
+# 单文件文本去认，"库里多了一张表"就永远查不出来（`built` 是全库的，期望值却只覆盖
+# 0001 —— 那是一条必然红的错，或必然漏的错，取决于把它加进哪一边）。
+ALL_SQL = "".join(p.read_text(encoding="utf-8")
+                  for _n, p in db.read_scripts(MIGRATIONS_DIR))
 
 # 表 → 期望列（结构列由 LED/TAIL/DICT_TAIL 单独声明，不混进表头抄写）
 LED = ["project_code"]          # CSV 里没有的结构列：项目作用域
@@ -40,10 +46,13 @@ ALL_HEADERS = [lib.PROJECT_HEADER, lib.ITEM_HEADER, lib.ISSUE_HEADER,
                lib.EVIDENCE_HEADER, lib.ITEM_DICT_HEADER, lib.CATEGORY_HEADER,
                lib.AUX_HEADER, lib.DATA_CATEGORY_HEADER]
 EXTRA_TABLES = {"workpaper", "report_doc", "issue_review", "id_seq", "project_seq",
-                "audit_events", db.VERSION_TABLE}
-# 前六个是迁移 SQL 建的支撑表；最后一个是迁移器自己的记账表，由 db.migrate() 建、
-# 不在 0001_ledger.sql 里。把它写进期望集而不是从查询里 LIKE 掉 —— "库里少了一张表"
-# 和"多了一张没人认领的表"都必须让这条闸变红。
+                "audit_events", "load_state", db.VERSION_TABLE}
+# 前六个是迁移 SQL 建的支撑表；`load_state` 是 0002 建的引擎内部账本（盘上永远没有对应
+# CSV，所以它的列**不归本闸管** —— 本闸只管"列必须等于某份 lib 表头"的那些表；
+# 它自己的列由 test_load_state_sync.py 按"record_sync 写的列 == 建表建的列"判）；
+# 最后一个是迁移器自己的记账表，由 db.migrate() 建、不在任何 .sql 里。
+# 把它们写进期望集而不是从查询里 LIKE 掉 —— "库里少了一张表"和"多了一张没人认领的表"
+# 都必须让这条闸变红。
 
 
 def columns_of(sql_text, table):
@@ -91,14 +100,19 @@ class LedgerSchemaTest(unittest.TestCase):
         db.migrate(conn)
         return conn
 
-    def test_migrations_dir_is_the_package_one_and_applies(self):
-        self.assertTrue(MIGRATION.is_file(), f"迁移文件缺失：{MIGRATION}")
+    def test_migrations_apply_in_order_up_to_the_package_head(self):
+        """迁移包里的每一支都必须被应用过，且顺序就是编号顺序。
+
+        期望值从迁移目录算，不写死 `[1]`：写死的数字在加 0002 的当口会变成"要么红要么漏"，
+        而这条判据要守的是"库的版本 == 迁移包的头部"这一件事实。
+        """
+        want = [n for n, _p in db.read_scripts(MIGRATIONS_DIR)]
         conn = self.conn()
-        self.assertEqual(db.applied_versions(conn), [1])
-        self.assertEqual(db.current_version(conn), 1)
+        self.assertEqual(db.applied_versions(conn), want)
+        self.assertEqual(db.current_version(conn), max(want))
 
     def test_column_order_matches_headers(self):
-        problems = drift(self.sql)
+        problems = drift(ALL_SQL)
         self.assertEqual(problems, {},
                          "schema 与表头漂开：\n" + "\n".join(
                              "  %s 期望 %s 实得 %s" % (t, w, g)

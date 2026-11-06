@@ -297,12 +297,114 @@ export 0、migrate 指向不存在的根 3、`--bogus` 2；且成功路径 stdou
    调用目标；更早收口就要把比对升级为内容指纹（需 `0002_*.sql` 一张装载状态表）。
    这一条的口径本身改过一次：第一版写成"CSV 被改坏也不影响读"，加了重载之后那句话就不成立了
    —— 两个说法不能同时为真，于是拆成上面两条各判一种，而不是留一条含混的"库是真相"。
+   **⚠️ 本条已被 §7.4 整段取代**：行数比对不只"看不见原地改值"，它在写侧还会**盖掉**别人的
+   编辑。上面那句"残差"把后果说小了，那条判据的名字也已经反转；保留原文是为了让"当时以为
+   只是答错、量出来是丢数据"这件事本身可查。
 
 `id_seq` 这一刀故意没用：编号仍按旧路的 `lib.next_id` 从已有行算最大值。现在就改用发号器
 会让两路对同一个案子发出不同的号——而那正是双跑要报的差。播种照做，它是 M6 之后
 "不再渲染 CSV"时的基线。
 
-## 8. 删除与收缩（允许删，但每批要能复测）
+## 7.3 M5-②：字典只切**写**，读侧那条"会记账不抛"的契约不许换掉
+
+`store.SWITCHED` 加上 `dict_item / dict_category / dict_aux`，`dictionary.main` 只对
+**写**子命令（`add/import/aux`）开上下文，`lookup/plan/coverage/synonyms` 是读，
+读命令不许建库（`test_read_subcommands_do_not_create_a_database`）。
+
+不对称是这一刀的核心判断，不是省事：
+
+- 写切库：`save_entries` / `ensure_category` / `cmd_aux` 落库，再由 `export` 渲染回版本文件。
+- 读不动：`lib.load_item_dict` 的契约是"把坏条目号、跨文件重号**收集成 problems** 交给门禁"，
+  它不抛。库里 `条目号` 是主键，同一件事在 INSERT 那一刻就抛。把会记账的读法换成会抛的读法，
+  等于换掉门禁的眼睛 —— 字典坏掉时本来应该说"先去修字典"，换完用户看到的是 traceback。
+  这条被 `test_broken_dictionary_still_reports_problems_instead_of_crashing` 钉住。
+
+一处**两路不等价**是实测出来的，不是推论（登记 N106）：旧路 `cmd_add` 是
+"读全量合并 → 整份写进目标版本文件"，两份版本文件时它会把另一份里的 `DS-8001` 也塞进目标，
+于是盘上两份出现同批条目号 —— 也就是旧路在这里**默默产出一个坏字典**
+（`dict import` 那侧早就防着这件事：`不能新建第二个字典文件`）。新路拒绝（rc=4，
+`UNIQUE constraint failed: dict_item.条目号`）。判据
+`test_two_version_files_diverge_and_both_sides_are_measured` 同时测三件事：新路确实拒、
+拒完不动另一份文件、旧路确实产出 `重复` problems。谁更对不由本条判据说，
+但差异必须可见 —— 双跑口径在这里要写明"单一版本文件"这个前提，不然它会被当成假绿。
+
+另外两处踩坑记录（都补了判据）：`except` 元组里引用未导入的 `sqlite3` 会把**任何**异常
+变成 `NameError`，真错被完全盖掉 —— 这类错 ruff 能查（F821），我漏掉它是因为
+"改完一批再 lint"，而正确做法是**每次改动后立刻 lint**；`store.header_of` 的
+`HEADER_BY_TABLE` 只登记了四张台账表，字典表进来后 `KeyError`，现在改成
+带表名清单的 `StoreError`（不认识就报名单，不让人对着裸 KeyError 猜）。
+
+实测：`tests/engine/test_cutover_dict.py` 10 条全过；同一笔 `dict add` 走库与不走库，
+盘上 CSV **逐字节相同**；门禁 (code,level) 两路相同且非空（`assertTrue(switched)` 防的是
+"两边都空所以相等"那种空相等）。
+
+## 7.4 M5-③：切库层的承重缺陷 —— **export 会盖掉别人的编辑**，0002 用内容指纹收口
+
+这一刀不在原计划里，是 M5-② 做完之后回头量出来的。§7.2 第 4 条把"行数比对看不见原地改值"
+叫作"残差"，说得太轻：真正的后果不是答旧值，是**写侧把盘上刚改的值渲染没了**。
+
+两条复现（同日探针原话，业务根之外的临时根）：
+
+```
+A 同表：新路 add → 旧路原地改 责任人（行数没变）→ 新路 add
+        OLD EDIT SURVIVES: False      detail: [('甲事项',''), ('乙事项','')]
+B 跨表：改的是 事项清单.csv，动手的是一次 `dict add`
+        CROSS_TABLE_EDIT_SURVIVES: False
+```
+
+B 那条是这一节存在的理由：`export_csv` 是**整批**渲染，所以危险面不是"我切的这张表"，
+而是"export 摸得到的每一份文件"。任何一句"这张表还没切、不关它的事"都挡不住覆盖。
+
+机制（`0002_load_state.sql` + `csvstore` 的同步状态一节）：
+
+- `load_state(scope, file, fingerprint, synced_at)`，一行 = 一份 CSV 在"库与盘一致"那一刻
+  的 sha256。`scope` 是逻辑键（`project` / `item:2026-001` / `dict_item:事项字典_本局口径.csv`
+  / `dict_aux`…），主键是它而不是路径 —— 用路径当键，同一份文件被两条路各算一次就成了两行。
+- `sync_scopes(root, codes)` 是 **import 与 export 共用的唯一枚举**。分开写两份的话，
+  "export 认为自己还写了某份文件而记账侧不知道"就是永远查不出漂移的那道缝。
+- `drift_scopes` 两个方向都比：记了而摘要变了（原地改值/删行/被删）、枚举到而根本没记
+  （新增案卷、新增版本文件、账被人为删过）。
+- `store.open_conn` 在把库交给任何读写**之前**先对账，不一致就整体重载（并照旧记
+  `cutover 首次装载：…已重新装载`，形状与首次那条同构 —— 双跑装置按前缀滤库层噪声，
+  换文案就等于给 M3 那套臂制造假红，所以 `test_dual_path_equivalence` 的 drop 名单
+  同步加了这一行，判据侧也有一条 `LogShapeTest` 钉形状）。
+- 顺序的讲究判据看不见：对账在**写之前**、记账在**渲染之后**。把对账挪到渲染之后，
+  `record_sync` 会把刚被覆盖过的盘上内容当成"同步结果"记下来，覆盖就此被合法化，
+  而"编辑存活"那条正判据**仍然全绿**（它判的是第二次写）。这件事只能靠注释与代码顺序守，
+  所以写在这里，也写在 `upsert_row` 的文档字符串里。
+
+判据 `tests/engine/test_load_state_sync.py` 11 条，两条是"证明仪器本身"的：
+
+1. `test_a_blind_drift_check_loses_the_edit` —— 运行时把 `drift_scopes` 换成永远返回空，
+   断言数据**必须**丢。不丢就说明 A/B 两条正判据判的不是对账。
+2. `test_a_partial_export_does_not_relabel_unwritten_files_as_synced` —— 局部渲染
+   （`engine export-csv --project`）只该重记它写过的那几格。变异验证：注入"忽略 codes、
+   永远整本重写"的 `record_sync`，本条红在 `'item:2026-002' not found in []`。
+
+三条只有回头量才看得见的东西：
+
+- `_is_stale` 当年"只比被读那张表的行数"，而 `export` 从来是整批重写 —— **检查范围小于
+  覆盖范围**，这就是 B 类跨表覆盖的根因。现在两边是同一个函数算出来的同一份枚举，
+  范围不可能再不一致。
+- `test_value_only_edit_by_another_writer_is_not_picked_up` 这条判据把"看不见原地改值"
+  当成**已知残差**钉住了，写得很好，但结论的方向错了：它没测写侧，而写侧的后果是丢数据
+  不是答旧值。判据的名字随保证加强反转成 `..._is_picked_up`，反转的代价是 0002 而不是改测试。
+- 加 0002 让三处写死的期望值变红（`migrate` 的 `head=1`、`applied_versions==[1]`、
+  路径 spy 的调用次数 `[code, code]`）。前两处改成从迁移包算（`max(n for n,_ in
+  db.read_scripts(...))`），第三处实测是 2→4：**记账那份枚举确实也走 `ledger._item_path`**，
+  这正是"import/export/记账共用一份枚举"的可观察证据，所以它不该被当成噪声修回去。
+  spy 那条只把"等于两次"放宽成"没有别的案号 + 不少于三个调用点"，
+  强度靠上一句那两条断言合起来保，不是靠放宽。
+
+代价实测（真业务根**只读**，未写 `D:/审计业务`）：同步范围 14 份文件、合计 532,204 字节、
+3 个案号；枚举 7.7 ms；逐文件摘要热缓存 3.0–5.6 ms，冷缓存首趟 377.3 ms；
+一次 `ledger add` 开库 6 次 ⇒ 热缓存下一条写命令多花约 20–40 ms。没有收窄成"只对本次动的
+案号对账"：收窄意味着同时要把 export 与记账一起收窄，`--project` 那两条路今天还没接完，
+接完再收（先收会重新打开"一个记窄一个记宽"那道缝）。
+
+残余登记 **N107**：对账与渲染之间没有文件锁，两个写者同一时刻仍会互相看不见（窗口毫秒级，
+需要真的并发）。纪律仍然是"同一案子同一时刻只准用一种入口"，M6 之前不许撤。
+
 
 零调用域 `audit-events`/`skills`/`ledger-penetration` → "有 client 无 UI 消费者"的 13 域 → `app/skills/` 6,781 行 → 零引用 core 模块 → 仓根 36 个 0 字节碎片。每批"复测命令 → 删 → 仍绿判据"，一条删除批**独占一次提交**（本仓钩子会把未 stage 文件暂回 HEAD）。
 

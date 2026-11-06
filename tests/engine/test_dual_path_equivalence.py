@@ -357,11 +357,15 @@ class CutoverVocabularyTest(unittest.TestCase):
             "- 2026-11-04 17:32 import-csv 表数=9 项目数=1 replace=1",
             "- 2026-11-04 17:32 export 文件数=8 字典条目=1",
             "- 2026-11-04 17:32 cutover 首次装载：从 CSV 整体导入台账库",
+            # M5-③ 新增的那条重载文案：它同样必须以 LOAD_LINE 开头，否则双跑的新臂
+            # 会因为一条日志而假红。加进 drop 是把它纳入同一只眼。
+            "- 2026-11-04 17:32 cutover 首次装载：盘上 CSV 比库新（2 处：item:2026-001,"
+            "dict_item:事项字典_本局口径.csv），已重新装载",
             "- 2026-11-04 17:32 bootstrap 迁移表头：C:/x/事项清单.csv",
         ]
         self.assertEqual([ln for ln in keep if LOG_LINE_RE.match(ln)], [],
                          "旧路的行为行被滤掉了 ⇒ 两臂差异会被洗白")
-        self.assertEqual(len([ln for ln in drop if LOG_LINE_RE.match(ln)]), 4,
+        self.assertEqual(len([ln for ln in drop if LOG_LINE_RE.match(ln)]), 5,
                          "库层的行没被滤掉 ⇒ 切库会把每条臂都变成假红")
 
     def test_the_log_filter_replaces_the_root_before_hashing(self):

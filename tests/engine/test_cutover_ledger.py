@@ -214,14 +214,14 @@ class ParityTest(unittest.TestCase):
                          f"  只旧有 {sorted(set(ms_a) - set(ms_b))}\n"
                          f"  只新有 {sorted(set(ms_b) - set(ms_a))}")
 
-    def test_value_only_edit_by_another_writer_is_not_picked_up(self):
-        """N105 的残差要**钉成判据**，不是只写在文档里：改值不改行数，引擎看不见。
+    def test_value_only_edit_by_another_writer_is_picked_up(self):
+        """M5-① 时这条判据的标题是 `..._is_not_picked_up`；0002 之后它被**反向**了。
 
-        过渡期里技能侧旧脚本仍是合法写者，`store._is_stale` 只做**行数**比对 ——
-        它能抓住 add/删行（上一条用例已抓），抓不住原地改值。这一条就把"抓不住"这件事
-        本身测出来：盘上写着 `被手改过的假真相`，引擎仍答库里的 `真相未变`。
-        两件事同时为真才叫诚实：既证明库仍是答的那一侧，也证明这个保证有边界。
-        M6 翻掉 SKILL.md 之后旧脚本不再是写者，这条应当被改成"CSV 只是产物"的样子删掉。
+        反转的依据不是"想把保证说大一点"，是量出来的：第一版只在读之前比**行数**，
+        原地改值看不见 —— 更坏的是写侧，`export_csv` 会按旧库整批重渲染，把那次编辑
+        抹掉（实测两种，见 `test_load_state_sync.py` 的 A/B 两条）。现在逐文件对 sha256，
+        所以同一笔带外改值必须既被读到、也不被覆盖。这里留的是"过渡期两种写者并存"这个
+        场景在 ledger 侧的最小形状；强度都在 test_load_state_sync.py 那边。
         """
         rc, _o, err = cli(["add", "--root", str(self.rootB), "--project", CODE,
                            "--kind", "item", "--set", "事项名称=真相未变"])
@@ -235,18 +235,26 @@ class ParityTest(unittest.TestCase):
         stored = [r[0] for r in conn.execute(
             'SELECT "事项名称" FROM item WHERE project_code=? ORDER BY row_no', (CODE,))]
         conn.close()
-        self.assertEqual(stored, ["真相未变"], stored)
+        self.assertEqual(stored, ["真相未变"],
+                         "带外编辑刚落地就改了库 ⇒ 本用例还没测到任何东西，两路已经同侧")
         rc2, out2, err2 = cli(["query", "--root", str(self.rootB), "--project", CODE,
                                "--kind", "item"])
         self.assertEqual(rc2, 0, err2)
         self.assertIn("rows=1", out2)
-        # 对照组：没切的读侧直接吃盘上内容 —— 两边确实是被改坏的那一侧说了算
+        conn = db.connect(self.rootB)
+        db.migrate(conn)
+        after = [r[0] for r in conn.execute(
+            'SELECT "事项名称" FROM item WHERE project_code=? ORDER BY row_no', (CODE,))]
+        conn.close()
+        self.assertEqual(after, ["被手改过的假真相"],
+                         "引擎读过一次之后库里仍是旧值 ⇒ 0002 的内容对账没起作用")
         control = [r["事项名称"] for r in ledger.query_item(self.rootB, CODE,
                                                             **{"事项编号": "SX-001"})]
-        self.assertEqual(control, ["被手改过的假真相"], control)
+        self.assertEqual(control, ["被手改过的假真相"],
+                         "没切库的读侧本来就直接吃盘上那份；它也变了说明改动漏到了半径外")
         log = (self.rootB / "_系统" / "日志" / "变更日志.md").read_text(encoding="utf-8")
-        self.assertNotIn("已重新装载", log,
-                         "行数没变却重载了 ⇒ `_is_stale` 已经在看内容了，与 N105 的说法不符")
+        self.assertIn("已重新装载", log,
+                      "内容比库新却重载了都没留痕 ⇒ 这件事必须可见，不能静默发生")
 
     def test_legacy_header_still_migrates_after_cutover(self):
         """老案卷（CSV 表头缺 `字典条目`）切库后仍要能查 —— 这是回归测试，不是新功能。

@@ -5,18 +5,22 @@ r"""M5 的写路径切库层：某些台账能力的**真相改成 SQLite**，CS
     切过的能力：DB 是唯一写目标；CSV 由 `csvstore.export_csv` 从库里渲染出来。
     没切的能力：CSV 仍是写目标，本层一概不碰。
     任何时候都不存在"两边都写"——那正是决策 6 里被明令禁止的双写。
+    而"渲染"有个必须先成立的前提：**打开库的那一刻，库里就是盘上的内容**。
+    这条不是显然的，M5-③ 之前它根本不成立，见下面第 4 条。
 
-所以本模块的 `insert_row/update_row` 只做两件事：**写那一行进库**，然后**把该案的
-CSV 重渲染一遍**。重渲染不是双写，因为盘上那份不再是真相来源，它和 docx 一样是产物；
-区别只在于它是被逐字节比对的那个产物，所以"渲染出来的字节 == 旧路写出来的字节"
+所以本模块的 `upsert_row` / `replace_rows` 各只做两件事：**把那一批行落进库**，然后
+**把业务根的 CSV 重渲染一遍**。重渲染不是双写，因为盘上那份不再是真相来源，它和 docx 一样
+是产物；区别只在于它是被逐字节比对的那个产物，所以"渲染出来的字节 == 旧路写出来的字节"
 这条性质必须由 M3/M4 的双跑与往返判据守住，而不是靠我希望它相等。
 
-三条实现取向，都是被现有代码的语义逼出来的，不是风格选择：
+四条实现取向，都是被现有代码的语义逼出来的，不是风格选择：
 
 1. **逐行 upsert，不做整表替换。** `_add/_update` 旧写法是"读全表—改—写全表"，
    照搬到库里就变成 `DELETE FROM issue WHERE project_code=?` 再插回 —— 而 `evidence`
    有外键指向 `issue`，`ON DELETE RESTRICT` 会当场拒掉这次删除。逐行 upsert 既不删
    别的行，也就不触发那层保护，FK 语义与 CSV 时代一致。
+   字典三张反过来走 `replace_rows`（整批换）：它们没有任何表引用，删了重插是安全的，
+   而旧路对它们本来就是整份重写。两张函数各拒绝对面那类表，半径写在代码里不在注释里。
 2. **编号仍按旧路的算法算**（`lib.next_id` 数已有编号取最大值）。库里的 `id_seq`
    这一趟**不用**：那是 M6 之后"不再渲染 CSV、纯库内写"才需要的东西。现在就切到
    `id_seq` 会让新旧两路对同一个案子发出不同的号 —— 而那正是双跑要报的差。
@@ -24,6 +28,12 @@ CSV 重渲染一遍**。重渲染不是双写，因为盘上那份不再是真�
    不是现在这条路径的依据。
 3. **链接列空串存 NULL**（`issue.来源事项`、`evidence.问题编号`），与导入侧同一个口径：
    空是"还没挂上"，不是"挂到一个空字符串上"。渲染回 CSV 时 NULL 再变回空串。
+4. **开库先对齐盘**（M5-③，`0002_load_state.sql`）。过渡期里旧脚本与人工编辑仍是合法写者
+   （SKILL.md 还没翻，见 N100），而 export 是整批渲染：库里旧一分，被它摸到的那一份文件
+   就被写回旧内容。第一刀对此只做了**行数**比对，实测漏两类静默覆盖（同表原地改值、
+   以及一次字典写抹掉 事项清单.csv 的带外编辑），所以现在逐文件对 sha256。
+   代价说清楚：每次开库都要读一遍这批 CSV 的摘要；换来的是"引擎不会吃掉别人的编辑"，
+   以及 N105 那条残差就此结案。
 
 `AUDIT_ROOT` / `--root` 的解析与退出码全部沿用 `lib.resolve_root` 与各调用方的既有口径；
 本层不引入新的退出码，也不新增第三方依赖。
@@ -39,9 +49,21 @@ from auditengine import csvstore, db, lib
 
 # 已切库的能力表。**空 = 谁都没切**；真正的开关在 `enabled()` 这个上下文里，
 # 因为只有 CLI 入口（`engine ledger …`）才是日常写路径。理由见 `enabled()` 的说明。
-SWITCHED: frozenset[str] = frozenset({"item", "issue", "evidence"})
-TABLE_BY_KIND = {"问题": "issue", "事项": "item", "证据": "evidence", "project": "project"}
+SWITCHED: frozenset[str] = frozenset(
+    {"item", "issue", "evidence", "dict_item", "dict_category", "dict_aux"})
+# 逐行 upsert 只适用于"有项目作用域"的那几张表；字典三张走 `replace_rows`（整批换），
+# 因为它们没有子表外键，且旧路对它们本来就是整份重写。名单在**调用时**才算，不写成
+# 模块级常量：`store → csvstore → ledger → store` 是个真环，"csvstore 先被 import"那个
+# 顺序下模块级读 `csvstore.PER_PROJECT` 会读到半个模块（同类事故已发生过一次，
+# 见下面 `StoreError` 的说明与 `test_cutover_ledger.py` 的 PackageImportTest）。
+def _scoped_tables() -> frozenset:
+    return frozenset(t for t, _h, _w in csvstore.PER_PROJECT)
+
+
 HEADER_BY_TABLE = {}          # 运行时从 lib 取，避免这里再抄一份列名
+# 只登记**真被读到**的表：这张表同时是 `upsert_row` 的准入名单（见那里的拒绝）与
+# `current_row_no` 的主键来源，不是"库里所有表的名册"。字典侧的键在 0001 的
+# PRIMARY KEY 里，由 schema 漂移闸管，这里不另抄一份。
 ID_BY_TABLE = {"project": "项目编号", "item": "事项编号", "issue": "问题编号",
                "evidence": "证据编号"}
 _LOCAL = threading.local()
@@ -95,56 +117,74 @@ def header_of(table: str) -> list[str]:
         HEADER_BY_TABLE.update({
             "project": lib.PROJECT_HEADER, "item": lib.ITEM_HEADER,
             "issue": lib.ISSUE_HEADER, "evidence": lib.EVIDENCE_HEADER,
+            "dict_item": lib.ITEM_DICT_HEADER, "dict_category": lib.CATEGORY_HEADER,
+            "dict_aux": lib.AUX_HEADER,
+            "dict_data_category": lib.DATA_CATEGORY_HEADER,
         })
+    if table not in HEADER_BY_TABLE:
+        raise StoreError(f"store 不认识表 {table!r}；已登记的有 "
+                        f"{sorted(HEADER_BY_TABLE)}")
     return HEADER_BY_TABLE[table]
 
 
 def open_conn(root) -> sqlite3.Connection:
-    """开库并确保有内容：第一次接触这个业务根时，从 CSV 整体装载。
+    """开库，并保证**打开的那一刻库就代表盘**。
 
-    这一步必须是自动的，否则"切了库但这台机器还没建过库"会让 `engine ledger add`
-    直接拒绝写入 —— 而日常办案不能因为库不存在就停手。装载动作用 `lib.log` 记进
-    变更日志：它是"这块盘从此以库为真相"的时刻，不该只在报错里出现。
+    两件事让这一步不能只是"文件不在就建库"：
+
+    1. 第一次接触这个业务根时要从 CSV 整体装载，否则"切了库但这台机器还没建过库"会让
+       `engine ledger add` 直接拒绝写入 —— 而日常办案不能因为库不存在就停手。装载动作用
+       `lib.log` 记进变更日志：它是"这块盘从此以库为真相"的时刻，不该只在报错里出现。
+    2. M5-③ 加的那条：**盘上有文件比库里的内容新，就先重载再答**。`export_csv` 是整批渲染，
+       库里旧一分，被它摸到的那一份就被写回旧内容 —— 实测两种（同表原地改值、以及一次字典
+       写抹掉 事项清单.csv 的带外编辑）。所以"库代表盘"不能靠推测（"最近一次写是我做的"），
+       必须逐文件对摘要；`csvstore.drift_scopes` 就是那本账。
+
+    装载之前先做旧路读操作一直顺手做的那件事：**补 CSV 表头**。少了这一步，切库就把一条
+    真实能力弄丢了 —— 实测：旧路 `ledger query` 会对老表头的 事项清单/问题台账/证据台账
+    各记一条 `bootstrap 迁移表头：…` 然后正常返回；切库后我第一版直接走库，`import_csv`
+    撞上 HeaderError 变成 rc=4，于是一个老案卷从"能查"变成"查不了"。这是回归，不是新路的洁癖。
     """
     root = Path(root)
     fresh = not db.db_path(root).is_file()
     conn = db.connect(root)
     db.migrate(conn)
-    if fresh or conn.execute("SELECT COUNT(*) FROM project").fetchone()[0] == 0:
+    empty = conn.execute("SELECT COUNT(*) FROM project").fetchone()[0] == 0
+    drift = [] if (fresh or empty) else csvstore.drift_scopes(conn, root)
+    if fresh or empty or drift:
         conn.close()
-        # 装载之前先做旧路读操作一直顺手做的那件事：**补 CSV 表头**。
-        # 少了这一步，切库就把一条真实能力弄丢了 —— 实测：旧路 `ledger query` 会对
-        # 老表头的 事项清单/问题台账/证据台账 各记一条 `bootstrap 迁移表头：…` 然后正常返回；
-        # 切库后我第一版直接走库，`import_csv` 撞上 HeaderError 变成 rc=4，
-        # 于是一个老案卷从"能查"变成"查不了"。这是回归，不是新路的洁癖。
-        from auditengine import bootstrap          # 延迟 import：避开 ledger↔store↔csvstore 的环
-        for row in lib.read_csv(root / csvstore.PROJECT_FILE, lib.PROJECT_HEADER):
-            bootstrap.migrate_ledger_headers(root, row["项目编号"])
-        try:
-            csvstore.import_csv(root, replace=True)
-        except csvstore.StoreError as exc:       # 转抛：调用方只需要认一种"被拒绝"
-            raise StoreError(str(exc)) from exc
-        lib.log(root, f"{LOAD_LINE}：从 CSV 整体导入台账库，此后库为该能力的真相")
+        _load_from_disk(root, first=(fresh or empty), drift=drift)
         conn = db.connect(root)
     return conn
+
+
+def _load_from_disk(root, *, first: bool, drift=()) -> None:
+    """从 CSV 整体重载并记账；不发"半新半旧"的状态，也不留"半覆盖"的盘。"""
+    from auditengine import bootstrap          # 延迟 import：避开 ledger↔store↔csvstore 的环
+    for row in lib.read_csv(root / csvstore.PROJECT_FILE, lib.PROJECT_HEADER):
+        bootstrap.migrate_ledger_headers(root, row["项目编号"])
+    try:
+        csvstore.import_csv(root, replace=True)
+    except csvstore.StoreError as exc:       # 转抛：调用方只需要认一种"被拒绝"
+        raise StoreError(str(exc)) from exc
+    if first:
+        lib.log(root, f"{LOAD_LINE}：从 CSV 整体导入台账库，此后库为该能力的真相")
+    else:
+        lib.log(root, f"{LOAD_LINE}：盘上 CSV 比库新（{len(drift)} 处：{','.join(drift[:4])}"
+                      f"{'…' if len(drift) > 4 else ''}），已重新装载")
 
 
 def load_rows(root, code, table) -> list[dict]:
     """按 row_no 顺序读回某案的行（CSV 的形状：全部是字符串，缺值给空串）。
 
-    读之前先做一次**陈旧检查**：M5 期间技能侧旧脚本仍在写 CSV（SKILL.md 还没翻，见 N100），
-    所以"库是真相"只对走 CLI 的写有效。盘上行数与库里行数不一致，说明中间有别人写过 ——
-    这时必须从 CSV 重载再答，不能拿旧库答：拿旧库答是**静默错答**，正是本次重构要消灭的类。
-    检查只看行数（抓得到 add / 删行），抓不到"行数不变的原地改值"；那半条残差登记在
-    KNOWN_GAPS N105，收口条件是改成内容指纹比对。
+    "库是不是代表盘"不在这里判 —— `open_conn` 已经把这件事做在**每一次**开库上：
+    M5 期间技能侧旧脚本仍是合法写者（SKILL.md 还没翻，见 N100），拿旧库答是静默错答，
+    拿旧库写更是静默覆盖。把对齐放在打开的那一刻，读与写就共用同一条保证，
+    也就不用在这里再数一遍行数（第一版只比行数，比不出"行数不变的原地改值"，
+    那半条残差已由 0002 的内容指纹账收掉，见 KNOWN_GAPS N105 的结案段）。
     """
-    root = Path(root)
     conn = open_conn(root)
     try:
-        if _is_stale(conn, root, code, table):
-            conn.close()
-            _reload(root)
-            conn = open_conn(root)
         header = header_of(table)
         return csvstore._fetch(conn, table, header,
                                where="project_code", value=code) \
@@ -153,42 +193,11 @@ def load_rows(root, code, table) -> list[dict]:
         conn.close()
 
 
-def _is_stale(conn, root, code, table) -> bool:
-    """该表的 CSV 行数与库内行数不一致 = 库已经不代表盘上内容。"""
-    path_of = {t: w for t, h, w in csvstore.PER_PROJECT}.get(table)
-    if path_of is None:
-        if table != "project":
-            return False
-        path = root / csvstore.PROJECT_FILE
-    else:
-        try:
-            path = csvstore._ledger_path(path_of, root, code)
-        except ValueError:                      # 案目录不在：让 import 侧去报
-            return False
-    if not path.is_file():
-        return False
-    return len(lib.read_csv(path, header_of(table))) != _count(conn, table, code)
-
-
-def _reload(root) -> None:
-    """从 CSV 整体重载（不发"半新半旧"的状态）。"""
-    conn = db.connect(root)
-    try:
-        db.migrate(conn)
-        try:
-            csvstore.import_csv(root, replace=True)
-        except csvstore.StoreError as exc:
-            raise StoreError(str(exc)) from exc
-        lib.log(root, f"{LOAD_LINE}：盘上 CSV 比库新，已重新装载")
-    finally:
-        conn.close()
-
-
-def _count(conn, table, code):
-    if table == "project":
-        return conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-    return conn.execute(f"SELECT COUNT(*) FROM {table} WHERE project_code=?",
-                        (code,)).fetchone()[0]
+# M5-③ 之前这里放着读侧唯一的陈旧检查 `_is_stale`：只比**行数**。
+# 它被 `open_conn` 里的 `csvstore.drift_scopes`（逐文件内容指纹）整段取代 —— 行数一样的
+# 原地改值它查不出来，而那恰恰是覆盖发生的那一类（实测见 test_load_state_sync.py）。
+# 保留一份"没人调用"的旧检查只会让它悄悄烂掉并误导下一个读代码的人，所以删干净：
+# 对齐口径只有一处，在 `open_conn`；账本只有一张，是 `load_state`。
 
 
 def _row_payload(table, row) -> list:
@@ -208,19 +217,38 @@ def upsert_row(root, code, table, row, *, row_no: int) -> None:
     行号是"渲染出来的 CSV 与旧路逐字节相同"的支点。
     用 `ON CONFLICT … DO UPDATE`（SQLite 3.24+）而不是"先 DELETE 再 INSERT"：后者会在删除
     那一刻触发 `evidence → issue` 的 `ON DELETE RESTRICT`，把一次普通更新变成 FK 报错。
+
+    顺序有讲究，而且**判据看不见这个讲究**：对账发生在写之前（`open_conn`），记账发生在
+    渲染之后（`export_csv` 里）。把对账挪到渲染之后再写，`record_sync` 会把刚被整批覆盖过的
+    盘上当成"同步结果"记下来 —— 别人的编辑就此被记成自己的成果，覆盖被合法化，而
+    `test_a_value_only_edit_survives_a_later_switched_write` 仍然全绿（它判的是第二次写）。
+    所以改这段代码的人必须自己守住这个不对称，它是注释级的，不是判据级的。
     """
+    if table not in ID_BY_TABLE:
+        # 字典那张表没有 project_code、主键也不在这个名册里，拿 upsert 的写法去拼 SQL
+        # 会生成一条 SQLite 说"没有匹配该 ON CONFLICT 的唯一索引"的语句 —— 离真正的错
+        # 很远。更别让它悄悄走到 `ID_BY_TABLE[table]`（dict_aux 的主键是复合的，名册里
+        # 根本没有它）。所以这里明说：这张表走 `replace_rows`。
+        raise StoreError(f"{table} 不走逐行 upsert（可 upsert 的只有 "
+                         f"{sorted(ID_BY_TABLE)}）；字典与词表类请用 replace_rows")
     header = header_of(table)
     id_col = ID_BY_TABLE[table]
-    cols = (["project_code"] if table != "project" else []) + list(header)
-    vals = ([code] if table != "project" else []) + _row_payload(table, row)
+    cols = _cols_for_write(table, header)          # 列序与列集只有一份实现，见那里
+    vals = ([code] if table in _scoped_tables() else []) + _row_payload(table, row)
     if table == "project":
         conflict_cols = [id_col]
     else:
         # 复合主键的列序必须与 0001_ledger.sql 里 `PRIMARY KEY (project_code, "编号")`
         # 完全一致，否则 SQLite 说"没有匹配该 ON CONFLICT 的唯一索引"，直接报错。
         conflict_cols = ["project_code", id_col]
-    setter = ", ".join(f'"{c}"=excluded."{c}"' for c in cols if c != id_col)
-    sql = (f'INSERT INTO {table} ({_q(cols + ["row_no"])}) VALUES ({_ph(len(cols) + 1)}) '
+    # `cols` 已经含 row_no（列序只有一份实现，见 `_cols_for_write`），所以 INSERT 的列与
+    # 占位符都用它本身，不再手拼 `cols + ["row_no"]` —— 那样会变成 11 列对 10 个值，
+    # 报一句 ProgrammingError 而已，但那正是"两份列序实现各数一遍"的代价。
+    # setter 里则**不含** row_no：更新不许把被改那行的原始行号挪位，行号是
+    # "渲染出来的 CSV 与旧路逐字节相同"的支点（判据见 test_cutover_ledger 的行号那条）。
+    setter = ", ".join(f'"{c}"=excluded."{c}"' for c in cols
+                       if c not in (id_col, "row_no"))
+    sql = (f'INSERT INTO {table} ({_q(cols)}) VALUES ({_ph(len(cols))}) '
            f'ON CONFLICT ({_q(conflict_cols)}) DO UPDATE SET {setter}')
     conn = open_conn(root)
     try:
@@ -234,8 +262,64 @@ def upsert_row(root, code, table, row, *, row_no: int) -> None:
         raise StoreError(str(exc)) from exc
 
 
+def replace_rows(root, table, rows, src_file=None) -> None:
+    """整批替换一张表的行（旧路"读全表—改—写全表"在库里的对应物）。
+
+    为什么字典可以整批换，而 item/issue/evidence 必须逐行 upsert：后者有子表外键
+    （`evidence → issue`），`DELETE` 那一刻就撞 `ON DELETE RESTRICT`；字典三张没有任何表
+    引用它们，删了重插是安全的。`src_file` 只给 `dict_item` 用 —— 版本文件各算一份行号，
+    不然第二份文件的行号会接着第一份往下编，渲染出来的字节就变了。
+    """
+    root = Path(root)
+    if table in _scoped_tables():
+        # 与 `upsert_row` 的拒绝是一对：那边不许字典走 upsert，这边不许有子表的表走整批换。
+        # 两句话都只写在注释里的话，下一刀就会有一边悄悄松开。
+        raise StoreError(f"{table} 有子表外键，整批 DELETE 会当场撞 ON DELETE RESTRICT；"
+                         f"请用 upsert_row")
+    if table == "dict_item" and src_file is None:
+        raise StoreError("dict_item 的整批替换必须指明 src_file："
+                         "版本文件各算一份行号，不指明就会把所有版本文件压成一份")
+    header = header_of(table)
+    conn = open_conn(root)
+    try:
+        if table == "dict_item":
+            conn.execute('DELETE FROM dict_item WHERE src_file=?', (src_file,))
+        else:
+            conn.execute(f"DELETE FROM {table}")
+        cols = _cols_for_write(table, header, with_src=src_file is not None)
+        ph = ", ".join("?" for _ in cols)
+        for i, row in enumerate(rows):
+            vals = _row_payload(table, row)
+            if src_file is not None:
+                vals = vals + [src_file]
+            vals = vals + [i]
+            conn.execute(f'INSERT INTO {table} ({_q(cols)}) VALUES ({ph})', tuple(vals))
+        conn.commit()
+    except sqlite3.IntegrityError as exc:
+        conn.rollback()
+        raise StoreError(f"字典写库被拒（{table}）：{exc}") from exc
+    finally:
+        conn.close()
+    try:
+        csvstore.export_csv(root)
+    except csvstore.StoreError as exc:
+        raise StoreError(str(exc)) from exc
+
+
 def _q(cols):
+    """列名一律双引号包起来：表头是中文，SQLite 裸写会当成标识符报错。"""
     return ", ".join('"%s"' % c for c in cols)
+
+
+def _cols_for_write(table, header, with_src=False):
+    """列序只有一份实现：`csvstore._cols_for`。
+
+    这里原来是手抄的第二份（`if table in ("item","issue","evidence")`）。两份"哪张表带
+    project_code"迟早会漂，而漂了不会报错 —— 只会让写进去的列与建表的列错位。
+    案号作用域那几张表直接从 csvstore 的登记表算出来，不在这儿再列一遍名字。
+    """
+    return csvstore._cols_for(header, project_code=table in _scoped_tables(),
+                              src_file=with_src)
 
 
 def _ph(n):

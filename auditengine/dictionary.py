@@ -12,11 +12,14 @@ from __future__ import annotations
 
 import argparse
 import re
+import sqlite3
 import sys
 from datetime import datetime
 from pathlib import Path
 
 from auditengine import lib as lib  # noqa: E402
+# M5-②：写路径可切库，读路径不动（理由见 save_entries 与 KNOWN_GAPS N106）
+from auditengine import store  # noqa: E402
 
 STATUS_ENUM = "核验状态"
 NAME_KEY = "审计事项"
@@ -57,7 +60,18 @@ def load_entries(root: Path) -> list[dict]:
 
 
 def save_entries(root: Path, rows: list[dict], target: str) -> None:
-    path = Path(root) / lib.DICT_DIR / target
+    """把一批条目落到某份版本文件上。
+
+    M5-②：切库之后**写**走库（整批替换该 `src_file` 的行），落完由 `export` 把版本文件
+    渲染回 CSV。读侧这趟**不动**，仍走 `lib.load_item_dict`：字典的读契约是
+    "把坏号、跨文件重号收集成 problems 交给门禁"，而库那侧一旦撞上主键冲突是直接抛的
+    —— 拿一条会抛的读法替掉一条会记账的读法，是把门禁的眼睛换掉。残差登记 N106。
+    """
+    root = Path(root)
+    if store.is_switched("dict_item"):
+        store.replace_rows(root, "dict_item", rows, src_file=target)
+        return
+    path = root / lib.DICT_DIR / target
     lib.write_csv(path, rows, lib.ITEM_DICT_HEADER)
 
 
@@ -77,7 +91,10 @@ def ensure_category(root: Path, name: str, level: str, parent: str,
         "核验状态": status, "来源文件": source_file,
         "源文件SHA256": digest, "说明": note,
     })
-    lib.write_csv(cat_path, rows, lib.CATEGORY_HEADER)
+    if store.is_switched("dict_category"):
+        store.replace_rows(root, "dict_category", rows)
+    else:
+        lib.write_csv(cat_path, rows, lib.CATEGORY_HEADER)
     return True
 
 
@@ -589,7 +606,10 @@ def cmd_aux(root: Path, args) -> int:
                      "来源文件": Path(args.xlsx or args.csv).name, "源文件SHA256": digest})
         seen.add((args.词表, value))
         added += 1
-    lib.write_csv(path, rows, lib.AUX_HEADER)
+    if store.is_switched("dict_aux"):
+        store.replace_rows(root, "dict_aux", rows)
+    else:
+        lib.write_csv(path, rows, lib.AUX_HEADER)
     lib.log(root, f"dictionary.py aux 词表={args.词表} 新增={added} 合计={len(rows)}")
     print(f"aux ok added={added} total={len(rows)}")
     return 0
@@ -663,14 +683,20 @@ def main(argv=None) -> int:
     handler = {"import": cmd_import, "add": cmd_add, "lookup": cmd_lookup,
                "plan": cmd_plan, "coverage": cmd_coverage, "aux": cmd_aux,
                "synonyms": cmd_synonyms}[args.cmd]
+    # M5-②：只有**写**子命令开切库上下文。`lookup/plan/coverage/synonyms` 是读，
+    # 让它们顺手建库、装载、再渲染一遍，等于把一条读命令变成一次写 ——
+    # 半径必须和 M5-① 一样是画出来的（理由见 store.enabled 的文档）。
+    write_tables = (["dict_item", "dict_category"] if args.cmd in ("import", "add")
+                    else ["dict_aux"] if args.cmd == "aux" else [])
     try:
-        return handler(root, args)
+        with store.enabled(write_tables):
+            return handler(root, args)
     except DictInputError as exc:
         print("error input", file=sys.stderr)
         print(_ascii(exc), file=sys.stderr)
         lib.log(root, f"dictionary.py {args.cmd} 输入有误：{exc}")
         return 4
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, store.StoreError, sqlite3.Error) as exc:
         print("error dict", file=sys.stderr)
         print(_ascii(exc), file=sys.stderr)
         lib.log(root, f"dictionary.py {args.cmd} 失败：{exc}")

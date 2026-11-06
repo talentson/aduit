@@ -334,8 +334,14 @@ class RoundTripTest(unittest.TestCase):
             csvstore.export_csv(self.root)
         finally:
             ledger._item_path = real
-        self.assertEqual(seen, [self.code, self.code],
-                         "item 路径不是每次都由 ledger 提供：两路会在项目目录上分家")
+        self.assertEqual(set(seen), {self.code},
+                         "出现了别的案号 ⇒ 路径不是每次都由 ledger 提供，两路会在项目目录上分家")
+        # 计数只判"不少于今天这几个调用点"，不写死等于几：import、export，以及 M5-③ 之后
+        # 记账那两处（record_sync 走同一份枚举）都经过这里。写死 2 会把"多了一个诚实的
+        # 调用点"变成红，而这条判据真正要守的是**每一次**都由 ledger 给路径 ——
+        # 那由上一句（没有别的案号）与本句（至少三个调用点都发生过）合起来才成立。
+        self.assertGreaterEqual(len(seen), 3,
+                                f"import/export/记账 至少各调一次路径函数，实得 {seen}")
 
     # ---------------------------------------------------------------- 发号器种子
 
@@ -427,11 +433,17 @@ class RoundTripTest(unittest.TestCase):
         out1, out2 = io.StringIO(), io.StringIO()
         with redirect_stdout(out1):
             self.assertEqual(csvstore.main_migrate(["--root", str(self.root)]), 0)
-        self.assertIn("head=1", out1.getvalue(), out1.getvalue())
+        # head 从迁移包算出来，不写死数字：写死的那一份每次加迁移都要有人记得改，
+        # 而"记得改"不是判据 —— 加 0002 的当口它就是这么红的（红得对，但不该靠人记）。
+        head = max(n for n, _ in db.read_scripts(db.MIGRATIONS_DIR))
+        self.assertIn(f"head={head}", out1.getvalue(), out1.getvalue())
         with redirect_stdout(out2):
             self.assertEqual(csvstore.main_migrate(["--root", str(self.root)]), 0)
         self.assertIn("applied=-", out2.getvalue(),
                       "第二次 migrate 不该再应用任何脚本：" + out2.getvalue())
+        # 第二次也要判 head：这一次"本轮应用了什么"是空的，若打印的是"最后应用的那支"
+        # 而不是"库现在的版本"，上一句判不出 —— 差别恰恰在空应用那一趟才暴露。
+        self.assertIn(f"head={head}", out2.getvalue(), out2.getvalue())
 
 
 class NoStrayWriteTest(unittest.TestCase):

@@ -28,6 +28,7 @@ GBK 代码页，`tests/engine/test_ascii_streams.py` 会因一句中文 print �
 from __future__ import annotations
 
 import argparse
+import hashlib
 import sqlite3
 import sys
 from pathlib import Path
@@ -135,6 +136,115 @@ def _safe_src_name(name, where):
     return raw
 
 
+# ------------------------------------------------------------------ 同步状态（M5-③）
+#
+# 这一节存在的唯一理由：**export 是整批渲染**。它写到的每一份文件，只要库里的内容比盘上旧，
+# 就会被写回旧内容 —— 2026-11-06 实测到两种，都不是设想：
+#   同表：新路写一行 → 旧路原地改另一行的值（行数没变）→ 新路再写一行时把那次的改动抹掉。
+#   跨表：改的是 事项清单.csv，动手的却是一次 `dict add`。
+# 所以"库现在代表盘吗"必须是**查得出来**的事实，而不是"最近一次是我写的"这种推测。
+# 推测挡不住原地改值（行数比对挡不住，内容指纹才挡得住），这正是 N105 收不了口的原因。
+
+def _fingerprint(path: Path) -> str:
+    """盘上现状的摘要；文件不在就是空串 —— "不在"也是一种要参与比对的状态。"""
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else ""
+
+
+def sync_scopes(root, codes=None) -> dict:
+    """`{逻辑键: 路径}` —— import 会读、export 会写的那批 CSV，**两边共用这一份枚举**。
+
+    为什么必须共用：漂移检查的强度等于"两边口径重合的那部分"。若 export 认为自己还写了
+    某份文件而记账侧不知道它，那份文件就永远查不出漂移 —— 覆盖恰恰就发生在这种缝隙里。
+    所以新增一类文件时只准改这里一次。
+
+    案号那三个文件**不管盘上有没有都占一个键**：required 文件被删是漂移（下一次写先重载，
+    重载当场被导入侧拒掉），不能因为"算不出来"就从比对里消失。字典版本文件按通配合并，
+    它的键只能来自盘上现有的文件名 —— 这与 `lib.load_item_dict` / export 的并集口径一致。
+
+    `codes` 只收窄"哪几个案号"，`project` 与字典那些永远在里面：`import_csv` / `export_csv`
+    带 `--project` 时动的正是这一组，`record_sync` 用同一个参数记账 —— 一个记窄一个记宽
+    的话，窄的那侧会把没写过的文件说成已同步，下一次整批渲染就成了覆盖。
+    """
+    root = Path(root)
+    out = {}
+    pfile = root / PROJECT_FILE
+    out["project"] = pfile
+    if pfile.is_file():
+        try:
+            rows = lib.read_csv(pfile, lib.PROJECT_HEADER)
+        except lib.HeaderError:
+            rows = []          # 表头还没迁：让重载那侧去报，不在这里替它猜案号
+    else:
+        rows = []
+    roster = [r["项目编号"] for r in rows]
+    if codes is not None:
+        roster = [c for c in roster if c in set(codes)]
+    for code in roster:
+        for table, _header, which in PER_PROJECT:
+            try:
+                path = _ledger_path(which, root, code)
+            except ValueError:
+                continue                      # 案目录都不在：重载那侧会报"缺骨架"
+            out[f"{table}:{code}"] = path
+    for path in lib.item_dict_files(root):
+        out[f"dict_item:{path.name}"] = path
+    for table, _header, rel in DICT_SINGLE:
+        out[table] = root.joinpath(*rel)
+    return out
+
+
+def recorded_state(conn) -> dict:
+    return {r[0]: r[1] for r in conn.execute(
+        "SELECT scope, fingerprint FROM load_state")}
+
+
+def _rel_to(path: Path, root: Path) -> str:
+    """记账用的相对路径（正斜杠）。用例会把 `_ledger_path` 换成别的实现，
+    拿回来的路径未必在 root 底下 —— 那种情况下记绝对路径，不假装它不在。
+    """
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def drift_scopes(conn, root, codes=None) -> list:
+    """盘上现状与库里记账不一致的键，排序返回；空 = 库确实代表盘。
+
+    两个方向都算：键在枚举里而账上没有（新增案卷、新增字典版本文件、或账被人为删过）、
+    账上有而摘要对不上（原地改值、整行被改、被删）。只判"账上有的"会漏掉前者。
+    """
+    want = sync_scopes(root, codes)
+    have = recorded_state(conn)
+    return sorted(k for k, path in want.items()
+                  if have.get(k, _ABSENT) != _fingerprint(path))
+
+
+_ABSENT = object()     # "账上根本没这个键"必须与"记了但盘上文件不存在"（摘要空串）区分开
+
+
+def record_sync(conn, root, codes=None) -> None:
+    """把盘上现状写成"库与盘一致"的那份账；与调用方的数据写在**同一个事务**里。
+
+    同事务不是讲究：写库失败回滚而账却记成了"已同步"，下一次写就会跳过重载 ——
+    那等于用一个假账本把覆盖的门重新打开。
+    """
+    from auditengine import chain          # 延迟 import：时间戳形状只准有一份实现
+
+    root = Path(root)
+    want = sync_scopes(root, codes)
+    stamp = chain._stamp()
+    if codes is None:
+        conn.execute("DELETE FROM load_state")      # 整本重写：连消失的案号那几行也不留
+    elif want:
+        conn.execute("DELETE FROM load_state WHERE scope IN (%s)"
+                     % ",".join("?" * len(want)), tuple(want))
+    for scope, path in sorted(want.items()):
+        conn.execute("INSERT INTO load_state (scope, file, fingerprint, synced_at) "
+                     "VALUES (?,?,?,?)",
+                     (scope, _rel_to(path, root), _fingerprint(path), stamp))
+
+
 # --------------------------------------------------------------------------- 导入
 
 def import_csv(root, *, replace=False, only_project=None):
@@ -157,6 +267,7 @@ def import_csv(root, *, replace=False, only_project=None):
         report.update(_import_ledgers(conn, root, codes))
         report.update(_import_dict(conn, root))
         seed_sequences(conn, codes if only_project else None)
+        record_sync(conn, root, codes=(codes if only_project else None))
         conn.commit()
         lib.log(root, f"import-csv 表数={len(report)} 项目数={report['project']} "
                       f"replace={int(replace)}")
@@ -322,6 +433,10 @@ def export_csv(root, *, only_project=None):
             lib.write_csv(root / lib.DICT_DIR / safe, sub, lib.ITEM_DICT_HEADER)
             files.append("%s/%s" % (lib.DICT_DIR, safe))
             out["dict_item"] += len(sub)
+        # 渲染完 == 盘上就是库里这份，所以账要在这里记（`conn.commit()` 之前，与数据同事务）。
+        # 少记这一步，"库代表盘"就退回到只能靠推测；多记到 commit 之后，一次失败的回滚
+        # 会把回滚掉的状态说成已同步 —— 那条正是覆盖的门重新打开的方式。
+        record_sync(conn, root, codes=([only_project] if only_project else None))
         conn.commit()
         lib.log(root, f"export 文件数={len(files)} 字典条目={out['dict_item']}")
         out["files"] = len(files)
