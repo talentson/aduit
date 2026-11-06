@@ -4,7 +4,7 @@
 
 **Goal:** 让 `auditengine` 成为引擎代码与资源的唯一处，把技能侧旧脚本退役成只读原件，把"真案那一臂"从操作者手工脚本升级成常驻判据，并把 `project` 的写切进库、把 `00_项目信息.md` 归回人工文书。
 
-**Architecture:** 三段承重的东西同时收尾。① 资源入包：`auditengine/resources/` 装 28 份官方表单模板与类别编码表，包内代码不许再出现任何仓库外绝对路径。② 调用目标翻转：技能文档里的 24 处命令改成 `python -m auditengine <sub>`，技能侧 10 个脚本原地封存，双路等价装置随之兑现退役闸。③ 库成为真相的最后一块：`project` 表进 `store.SWITCHED`，而卡片文档退回"人写的、引擎只创建不改写、不一致时报 WARN"的位置。
+**Architecture:** 三段承重的东西同时收尾。① 资源入包：`auditengine/resources/` 装 28 份官方表单模板与类别编码表，包内代码不许再出现任何仓库外绝对路径。② 调用目标翻转：技能文档里的 31 处命令改成 `python -m auditengine <sub>`（原写"24 处"是 grep 口径错，更正见 Task 4 抬头），技能侧 9 个脚本原地封存，双路等价装置随之兑现退役闸。③ 库成为真相的最后一块：`project` 表进 `store.SWITCHED`，而卡片文档退回"人写的、引擎只创建不改写、不一致时报 WARN"的位置。
 
 **Tech Stack:** Python 3.12（仓库 venv）、stdlib `sqlite3`、stdlib `unittest`（`tests/engine`）+ `pytest`（`tests/`）、docx/openpyxl/PyYAML 三个第三方依赖、`sha256` 台账与自研迁移器。
 
@@ -17,7 +17,7 @@
 | 1 | A1 | A 资源入包 | 模板与类别编码进包，包内绝对路径判据 |
 | 2 | A2 | A | 资源清单逐文件核验 + 体积口径 |
 | 3 | A3 | A | 引擎套件进 CI 阻断位（有占用守卫） |
-| 4 | B1 | B 命令面翻转与退役 | 文档 24 处翻转 + 仓内代证判据 |
+| 4 | B1 | B 命令面翻转与退役 | 文档 31 处翻转 + 命令基准（R8）+ 仓内代证判据 |
 | 5 | B2 | B | 退役闸实测后删双路装置、封存 9 脚本 |
 | 6 | C1 | C 真案脱敏副本 | 确定性脱敏生成器 + `--check` 幂等 |
 | 7 | C2 | C | 副本升成常驻判据（`engine dual-run` over fixture） |
@@ -388,102 +388,247 @@ Expected: 2 tests ok。
 
 ## Group B — 调用目标翻转与旧脚本退役（退场 N100）
 
-### Task 4（B1）：24 处文档命令翻转 + 旧形态分支改成退役闸
+### Task 4（B1）：31 处文档命令翻转 + 命令基准写进文档 + 旧形态分支改成退役闸
+
+> **起点数字更正（2026-11-06 实测，推翻原写的"24 处 / 13-7-3-1"）**
+> 原 Step 1 用 `grep -rho "scripts/[a-z_]*\.py" <技能目录>/audit-*` 数起点，那个口径两头都错：
+> 它把 `audit-drawing-review` 自己的 7 个 CAD 脚本名、以及脚本源文件 docstring 里自带的
+> `python scripts/x.py` 用法行都数进来（虚增），又把文档里的反斜杠形态 `scripts\x.py`
+> 与绝对路径形态 `python "C:\…\scripts\x.py"` 数漏（少算）。
+> **翻转集必须按判据自己的口径数** —— `documented_commands()` 里 `CMD_RE` 命中的行：
+> **31 条命令，分布在 12 份文档**，且脚本名全部落在 `doc_contract.SCRIPTS` 的 9 个之内
+> （CAD 那 7 个一条都不命中，因为它们只是反引号里提名字，不是命令形态）。
+> 31 条按脚本分布：`dictionary.py 9`、`ledger.py 7`、`find_basis.py 6`、`check_project.py 5`、
+> `render_docx.py 2`、`read_docx.py 1`、`bootstrap.py 1`；`audit_lib.py` 与 `check_skill_docs.py`
+> 在文档里**没有**命令形态的出现（0 条），所以替换表里那两行是备查，不是待办。
+> 31 条按形态分布：**绝对路径形态 20 条**（`python "C:\Users\admin\.qoder-cn\skills\audit-standards\scripts\x.py"`，
+> 其中 `audit-projects/SKILL.md:42` 是被缩成 `"...\audit-standards\scripts\check_project.py"` 的那种）、
+> **相对形态 11 条**（`python scripts/x.py`）。
 
 **Files:**
-- Modify: `C:\Users\admin\.qoder-cn\skills\audit-standards\SKILL.md` 与其 `references/**/*.md`（13 处）
-- Modify: `…\audit-drawing-review\SKILL.md`（7 处）、`…\audit-prepare\SKILL.md`（3 处）、`…\audit-experts\SKILL.md`（1 处）
-- Modify: `tests/engine/test_documented_commands.py:27-31`（常量）、`:110-130`（旧形态那支）
-- Test: 同文件（判据本身）
+- Modify（12 份文档 = 仓库外，逐文件条数是实测值；技能根 `C:\Users\admin\.qoder-cn\skills`）：
+  `audit-standards\references\audit-dictionary.md`（8）、`audit-prepare\SKILL.md`（5）、
+  `audit-fieldwork\SKILL.md`（4）、`audit-projects\SKILL.md`（4）、
+  `audit-standards\references\common-issues-sources.md`（3）、
+  `audit-archive\SKILL.md`（1）、`audit-remediation\SKILL.md`（1）、`audit-report\SKILL.md`（1）、
+  `audit-standards\references\audit-types\国企.md`（1）、
+  `audit-standards\references\audit-types\经责.md`（1）、
+  `audit-standards\references\document-format.md`（1）、
+  `audit-standards\references\workflow-gates.md`（1）
+  （`audit-standards\SKILL.md` 本身 0 条命令，但 :11 那句"规范、值域、脚本都在这里"要随翻转改口径，见 Step 4c）
+- Modify: `tests/engine/test_documented_commands.py:119-141`（`_run_one` 的引擎形态那支：
+  cwd 换到仓库外的临时目录、`env` 里 `PYTHONPATH=<仓库根>`、`--root` 插在子命令名**之后**）
+- Modify: 同文件 `:61-75`（把 `documented_commands()` 里那三行文件枚举抽成模块级 `_doc_files()`，
+  新判据共用它，**不许复制第二份路径清单**）
+- Test: 同文件新增一个 `DocumentedCommandSurfaceTest` 类（四条判据，见 Step 2）
+- Modify: `docs/KNOWN_GAPS.md`（N100 改判 + 一行代证代价，编号续 N110）、
+  `.superpowers/claims/refactor.tsv`（+1 行：`doc-old-form-commands-before-flip`）
+- **不动**：`auditengine/__main__.py`（分发器不在本刀范围内）、`scripts/ci_local.py`（并发会话占着，
+  `git status --short` 实测 ` M` ⇒ 属 Task 3 的顺延条件）
 
 **Interfaces:**
-- Consumes: `engine dual-run/check/ledger/dict/basis/render/extract/project/migrate/import-csv/export/events` 全部子命令
-- Produces: `CMD_RE`（旧形态）仍在文件里，但**只允许命中"退役说明"那一段**；`ENGINE_CMD_RE` 成为唯一的命令捕获来源
+- Consumes: `python -m auditengine <sub>` 的分发契约（实测读自 `auditengine/__main__.py:26-46`，
+  共 13 条子命令，每项是五元组 `(名字, 模块, 转发目标, 是否接 argv, 来源脚本名)`，
+  `argv` 在子命令名之后**原样透传**，退出码就是被转发模块自己的）。本任务只动文档与 harness。
+  于是 `--root` 的位置由被转发模块的解析器决定：`dict`（`auditengine/dictionary.py` 的
+  "顶层 `--root` + 子动作"形状，见 `tests/engine/test_cutover_dict.py` 开头那段 CLI 形状说明）
+  必须把 `--root` 排在子动作**之前**；`check/basis/render/extract/project` 是平铺解析器，位置无关。
+  文档里本来就是这个位置（`audit-dictionary.md:104`、`:130` 两行的 `--root` 就写在 `import`/`aux` 之前，
+  翻成引擎形态后不动）。harness 按同一规则插参数，两边口径才不会分叉。
+- Produces: `ENGINE_CMD_RE` 成为唯一的命令捕获来源；`CMD_RE` 仍在文件里，但**只允许命中
+  退役说明那一段**（Step 4 之后技能文档里 0 命中）；新增模块级常量
+  `ENGINE_HOME_BASE_LINE`（基准句里**必须逐字存在**的那段）与模块级函数
+  `_doc_files()`、`_split_forms()`。
 
-替换表（逐字给，不许自己拼）：
+替换表（逐字给，不许自己拼；**两种分隔形态都要换**，绝对路径形态连 `python` 到右引号整段换成新形态）：
 
 | 旧 | 新 |
 |---|---|
-| `python scripts/check_project.py` | `python -m auditengine check` |
-| `python scripts/ledger.py` | `python -m auditengine ledger` |
-| `python scripts/dictionary.py` | `python -m auditengine dict` |
-| `python scripts/find_basis.py` | `python -m auditengine basis` |
-| `python scripts/render_docx.py` | `python -m auditengine render` |
-| `python scripts/read_docx.py` | `python -m auditengine extract` |
-| `python scripts/bootstrap.py` | `python -m auditengine project` |
-| `python scripts/audit_lib.py` | （删除该行：它是内部库，不该出现在命令面） |
-| `python scripts/check_skill_docs.py` | `python -m auditengine doc-contract` |
+| `python scripts/check_project.py` / `python "…\scripts\check_project.py"` | `python -m auditengine check` |
+| `python scripts/ledger.py` / 绝对形态 | `python -m auditengine ledger` |
+| `python scripts/dictionary.py` / 绝对形态 | `python -m auditengine dict` |
+| `python scripts/find_basis.py` / 绝对形态 | `python -m auditengine basis` |
+| `python scripts/render_docx.py` / 绝对形态 | `python -m auditengine render` |
+| `python scripts/read_docx.py` / 绝对形态 | `python -m auditengine extract` |
+| `python scripts/bootstrap.py` / 绝对形态 | `python -m auditengine project` |
+| `python scripts/audit_lib.py` | （文档里 0 条，无需动手；它是内部库，不进命令面） |
+| `python scripts/check_skill_docs.py` | （文档里 0 条，无需动手）`python -m auditengine doc-contract` |
 
-- [ ] **Step 1：先量起点，把数写进账本行**
+**R8 —— 为什么必须多写一句"命令基准"（这才是这一刀真正的内容，不是附带说明）**
+
+旧形态的 20 条绝对路径命令**在哪都能跑**（代表实测：在 `C:\Users\admin` 下
+`python "C:\Users\admin\.qoder-cn\skills\audit-standards\scripts\check_project.py" --root <临时根> --all`
+⇒ 正常打出 `gates ERROR=4 WARN=0 scope=1 stage=ALL`；20 条共用"绝对脚本路径"这一个机制），
+所以翻成 `python -m auditengine …` 而不补一条运行位置说明，就等于把一个已经可照抄的东西
+换成一个只在仓库根可照抄的东西。实测（2026-11-06，本机）：
+
+- 在 `C:\Users\admin` 下 `.venv/Scripts/python.exe -m auditengine --help` ⇒ `No module named auditengine`；
+  同一目录下带 `PYTHONPATH=D:/工作/audit` ⇒ rc=0 正常打用法。
+- 机制量清楚了，**不是"没装"**：`audit-system 7.1.0` 在本机 venv 里确实是 editable
+  （`.venv/Lib/site-packages/__editable__.audit_system-7.1.0.pth` 与 finder 模块都在），但那个 finder 的
+  `MAPPING` 实测只有 `{'app': 'D:\\工作\\audit\\app'}`，`auditengine` 不在里面，
+  `audit_system-7.1.0.dist-info/RECORD` 里含 `auditengine` 的行数实测 0 —— 它装在 M1 把
+  `auditengine*` 加进 `pyproject.toml:128-133` 的 `packages.find` **之前**。
+  重跑一次 `pip install -e .` 就能让裸形态在哪都能跑，但那是**环境变更**、不是文档翻转的一部分：
+  判据必须在没做这一步的机器上也成立（干净检出就没做），所以基准句照写，而且它两种情况下都真。
+  可选加强那一半记进 Step 5 的 KNOWN_GAPS 行。
+
+所以 12 份含引擎命令的文档各加一句（逐字，放在该文件第一条引擎命令之前；跨行折行允许，
+判据只查 `ENGINE_HOME_BASE_LINE` 那段子串）：
+
+```
+> 引擎命令基准：`python -m auditengine …` 在引擎仓库根下运行；不在该目录时先给解释器设
+> `PYTHONPATH=<引擎仓库根>`（本机 `D:\工作\audit`）。
+```
+
+`ENGINE_HOME_BASE_LINE = "PYTHONPATH=<引擎仓库根>"` —— 取子串而不是整句，正因为上面那句话在文档里
+是折成两行写的；整句相等断言会把排版当缺陷。
+
+同时把 harness 的执行方式改成**与这句话一致**（否则判据在证明一个文档没说的东西）：
+引擎形态那支 `subprocess.run(..., cwd=<仓库外的临时目录>, env={**os.environ, "PYTHONPATH": <仓库根>})`。
+可行性已经预跑过（探针 `C:\Users\admin\flip_feasibility_probe.py`：31 条全换成引擎形态、
+`--root` 插在子命令名之后、cwd 在仓库外）——**OK 29 / SKIP 2 / 用法错 0 / traceback 0 / 无模块 0**。
+那 2 条 SKIP 就是 harness 本来就跳的 `--csv`/`--xlsx` 类（`audit-dictionary.md:104`、`:130`），
+不是新缺陷。
+
+- [ ] **Step 1：先把起点读数取成判据能复述的形式**
 
 ```bash
-grep -rho "scripts/[a-z_]*\.py" "C:/Users/admin/.qoder-cn/skills/"audit-* | wc -l     # 期望 24
-for d in "C:/Users/admin/.qoder-cn/skills/"audit-*; do
-  printf "%s %s\n" "$(basename $d)" "$(grep -rho 'scripts/[a-z_]*\.py' "$d" | wc -l)"; done
+cd /d/工作/audit && MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe -B -X utf8 -c "import sys;sys.path.insert(0,'tests/engine');import test_documented_commands as m;print('captured=',len(m.documented_commands()))"
 ```
-Expected: `audit-standards 13`、`audit-drawing-review 7`、`audit-prepare 3`、`audit-experts 1`，其余 0。
+Expected: `captured= 31`。这个数同时是起点和终点 —— 翻转只换形态、不换条数；
+改完还打印 31 而 `_split_forms()[0]` 变空，才是"翻全了"。逐条清单由判据失败信息给出
+`文件:行号: 原行`，**不要手抄进任何文件**；账本行记的就是 Step 1 这条命令的读数 31。
 
-- [ ] **Step 2：写失败的判据（翻转的完整性）**
+- [ ] **Step 2：写四条失败的判据 —— 全部挂在同一个 `unittest.TestCase` 类上**
 
-在 `tests/engine/test_documented_commands.py` 加：
+这个文件是 unittest 风格、结尾是 `unittest.main()`，所以判据**必须是类方法**：
+写成模块级 `def test_…` 的话 `pytest` 收得到、`python -m unittest tests.engine.test_documented_commands`
+收不到，等于留一条只在一半入口下成立的判据（本仓要的是常驻，不是"看起来常驻"）。
+辅助函数 `_doc_files()` / `_split_forms()` 留模块级。
 
 ```python
-FORBIDDEN_OLD_FORM_EXEMPT = "退役"
+ENGINE_HOME_BASE_LINE = "PYTHONPATH=<引擎仓库根>"
 
 
-def test_no_live_old_form_command_left_in_skill_docs():
-    """技能文档不许再有能跑的 `python scripts/x.py` 命令面（M6 翻转的完整性）。
+def _doc_files():
+    """技能文档清单只有一份：documented_commands() 与下面的判据都用它。"""
+    return list(SKILLS.glob("audit-*/SKILL.md")) + sorted((STD / "references").rglob("*.md"))
 
-    允许出现的只有两类：说明"旧路已退役"的叙述行，以及本仓为对照留下的
-    `docs/KNOWN_GAPS.md` 里的历史读数 —— 那些不在技能目录里，所以本判据天然不看。
-    """
-    live = []
-    for md in list(SKILLS.glob("audit-*/SKILL.md")) + sorted((STD / "references").rglob("*.md")):
-        for n, ln in enumerate(md.read_text(encoding="utf-8").splitlines(), 1):
-            m = CMD_RE.search(ln)
-            if m and FORBIDDEN_OLD_FORM_EXEMPT not in ln:
-                live.append(f"{md.name}:{n}: {ln.strip()[:80]}")
-    assert live == [], "还有旧形态命令在文档里活着：\n" + "\n".join(live)
+
+def _split_forms():
+    """按 `_capture` 命中的是哪个正则来分旧/新形态，不按字符串猜。"""
+    old, new = [], []
+    for p in _doc_files():
+        text = re.sub(r"\\\n[ \t]*", " ", p.read_text(encoding="utf-8", errors="replace"))
+        for n, ln in enumerate(text.splitlines(), 1):
+            regex, _m = _capture(ln)
+            if regex is CMD_RE:
+                old.append("%s:%s: %s" % (p.relative_to(SKILLS).as_posix(), n, ln.strip()[:90]))
+            elif regex is ENGINE_CMD_RE:
+                new.append((p, ln.strip()))
+    return old, new
+
+
+class DocumentedCommandSurfaceTest(unittest.TestCase):
+    def _need_skills(self):
+        if not SKILLS.is_dir():
+            self.fail("这台机器没有技能目录 %s：下面两条只能由维护者在有目录的机器上跑"
+                      "（CI 由 test_engine_module_resolves_from_foreign_cwd 与 "
+                      "test_every_retired_script_name_has_an_engine_subcommand 代证）" % SKILLS)
+
+    def test_no_live_old_form_command_left_in_skill_docs(self):
+        self._need_skills()
+        old, _new = _split_forms()
+        self.assertEqual(old, [], "还有旧形态命令在文档里活着：\n" + "\n".join(old))
+
+    def test_every_file_with_engine_command_states_the_base(self):
+        self._need_skills()
+        _old, new = _split_forms()
+        silent = sorted({p.relative_to(SKILLS).as_posix() for p, _l in new
+                         if ENGINE_HOME_BASE_LINE not in p.read_text(encoding="utf-8", errors="replace")})
+        self.assertEqual(silent, [], "这些文件印了引擎命令却没写命令基准：%s" % silent)
+
+    def test_engine_module_resolves_from_foreign_cwd(self):
+        """只读仓库、CI 里能跑：文档声明的前提（PYTHONPATH=仓库根）在仓库外也确实够用。
+
+        反向不判 —— 一台真做过 `pip install -e .` 的机器在仓库外不设 PYTHONPATH 也能跑，
+        那是环境的加强，不是缺陷（已实测本机现状：editable finder 的 MAPPING 只有 app，
+        见 KNOWN_GAPS N110）。把"必须失败"写成断言，就是在把过期状态当契约。
+        """
+        outside = Path(tempfile.mkdtemp())
+        env = dict(os.environ, PYTHONPATH=str(REPO_ROOT))
+        r = subprocess.run([sys.executable, "-B", "-m", "auditengine", "--help"],
+                           capture_output=True, text=True, cwd=str(outside), env=env,
+                           encoding="utf-8", errors="replace")
+        self.assertEqual(r.returncode, 0, r.stderr[-200:])
+        self.assertNotIn("No module named", r.stderr + r.stdout)
+
+    def test_every_retired_script_name_has_an_engine_subcommand(self):
+        """旧命令面的脚本名都要有引擎入口；唯一的例外必须点名。"""
+        from auditengine import __main__ as entry, doc_contract as dc
+        origins = {o for _n, _m, _f, _t, o in entry.SUBCOMMANDS if not o.startswith("(")}
+        # 实测读数（2026-11-06）：dc.SCRIPTS 9 个，SUBCOMMANDS 里带来源脚本的 8 个，
+        # 差的正好是 audit_lib.py —— 它是内部库，按设计不进命令面（spec §4）。
+        # 写成"等于这个集合"而不是"为空"：将来谁给它加了子命令，这条会红着提醒改这里。
+        self.assertEqual({s for s in dc.SCRIPTS if s not in origins}, {"audit_lib.py"},
+                         "旧脚本名与引擎入口的对不上，且和登记的例外不一致")
 ```
 
-- [ ] **Step 3：跑到它红**（列出 24 行；这就是 Step 1 的第二口径）
+（`REPO_ROOT` 若文件里还没有，就加 `REPO_ROOT = Path(__file__).resolve().parents[2]`；
+`os` / `tempfile` 两个 import 现在也没有，要补。别拿 `s[:-3].replace("_", "-") in x` 那种
+模糊匹配糊过去 —— 模糊匹配会让"少了 `doc-contract`"这类真缺陷混过去。）
 
-- [ ] **Step 4：逐文件按替换表改文档**，每改完一个文件就跑一次 `-k test_no_live_old_form_command_left_in_skill_docs`；全部改完再跑：
+- [ ] **Step 3：跑到它们红** —— 判据 1 列出全部 31 行；判据 2 此刻 0 条命中所以**也是红的？**
+  不：判据 2 在翻转前 `_split_forms()[1]` 为空，`silent` 也为空 ⇒ 它会**假绿**。
+  所以判据 2 必须先加一条下限：`self.assertTrue(new, "文档里一条引擎命令都没有，本条就成了空断言")`。
+  这一条是本任务里最容易写错的地方，先按上面那句加上再往下走。
+  判据 3、4 现在就该绿（它们测引擎侧，不测文档）；如果不绿，先修它们再说文档。
+
+- [ ] **Step 4：逐文件按替换表改 12 份文档**，每改完一个文件跑一次
+  `-k Surface -o old_form`；12 份文件各加那句基准（逐字）。
+  然后改 `_run_one:119-141` 的引擎形态那支（cwd 仓库外 + `PYTHONPATH=<仓库根>` +
+  `--root` 插在子命令名之后），并让它对 `.py` 那支保持原样 —— 旧形态那支在本任务之后
+  只剩 `test_the_detector_itself_is_not_blind`（:177）和 `setUpClass:95` 两处直接调用在用，
+  **这是有意的**（退役闸要留着它证明"原件还能跑"，Task 5 才处理它），
+  在 `_run_one` 的 docstring 里写明这句话。
 
 Run: `MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe -B -X utf8 -m pytest tests/engine/test_documented_commands.py -q`
-Expected: 全绿，且 `documented_commands()` 的捕获数 `captured>=25` 仍成立（新形态分支接得住）。
+Expected: 全绿；`captured` 仍 31；跳过数打印 2（不是 0）；`ran` 实跑得数应为 29（下限是 15）。
+三个数字都写进提交信息。
 
-- [ ] **Step 4b：把"翻转完整性"拆成仓内常驻 + 机器补充两条（ledger R5）**
+- [ ] **Step 4c：`audit-standards/SKILL.md:11` 的口径随翻转改掉**（它是权威层的自我介绍，
+  翻转后仍说"脚本都在这里"就是在指一排退役原件）。逐字替换：
 
-仓内那条才配当门禁（fresh clone 也成立）：
+- 旧：`本技能是审计工作流八份 audit-* 技能中唯一的"权威层"：规范、值域、脚本都在这里。六个阶段技能不各自复述规范，一律引用本目录下的文件与脚本，因此改一处即全链生效。`
+- 新：`本技能是审计工作流八份 audit-* 技能中唯一的"权威层"：规范、值域、以及退役留存的脚本原件都在这里。六个阶段技能不各自复述规范，一律引用本目录下的文件、命令面走 python -m auditengine，因此改一处即全链生效。`
 
-```python
-    def test_every_retired_script_name_has_an_engine_subcommand(self):
-        """旧命令面每个脚本名都必须有引擎入口 —— 这条只读仓库，CI 里能跑。
+（`SKILL.md:11` 里没有 markdown 强调标记，逐字比对以 `python -c` 打 `repr` 为准：
+文档用的是 ASCII 直双引号 `"权威层"`，不是中文引号 —— 拼错一个引号这条替换就静默不生效。）
 
-        为什么不是去读技能目录的文档：那会把"仓库外目录存在"变成 CI 前提，
-        而 N99 刚刚才把这条依赖拆掉。文档面的直接证据由下一条在人跑的范围内代证。
-        """
-        from auditengine import __main__ as entry, doc_contract as dc
-        subs = {name for name, _m, _f, _t, _o in entry.SUBCOMMANDS}
-        missing = [s[:-3] for s in dc.SCRIPTS
-                   if s.endswith(".py")
-                   and not any(s[:-3].replace("_", "-") in x or s[:-3] in x for x in subs)]
-        self.assertEqual(missing, [], f"这些旧脚本名没有引擎入口：{missing}")
-```
+- [ ] **Step 4d：四条都跑到绿**
+  `-k "Surface or old_form or base or resolves or retired_script_name"`，再跑整文件与引擎套件：
 
-机器补充那条：把 Step 1 的 `test_no_live_old_form_command_left_in_skill_docs` 改成
-"目录不存在 ⇒ **响亮失败并把原因写进消息**"，消息必须包含
-"这台机器没有技能目录：这条只能由维护者在有目录的机器上跑（CI 由仓内那条代证）"。
-**不许改成 skip** —— 把红改成 skip 正是本仓反复治的那类假绿入口（HUSH 三条的前例写在 N102）。
-同时在 `docs/KNOWN_GAPS.md` 新增一行，明写"文档翻转的完整性在 CI 里是代证，直接证据依赖机器"，
-这条代价不许被暗吞。
+Run: `MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe -B -X utf8 -m pytest tests/engine -q`
+Expected: `569 passed`（当前实测 565，+4 条）。
 
-- [ ] **Step 4c：两条都跑到绿**
+- [ ] **Step 5：代证代价进 KNOWN_GAPS（N110）+ N100 改判 + 提交**
 
-- [ ] **Step 5：把 N100 改判 + 提交（登记值不变，文档在仓库外）**
+`docs/KNOWN_GAPS.md` 新增 N110 一行，明写三件事，这条代价不许被暗吞：
+① 判据 1、2 依赖技能目录，CI（干净检出）里跑不到 —— CI 那侧由判据 3 + 判据 4 代证，
+   它们证的是"引擎入口齐不齐 / 文档声明的前提成不成立"，**不是**"文档翻没翻全"的直接证据；
+② 本机 `audit-system` 的 editable finder `MAPPING` 只有 `app`（实测），`RECORD` 里 `auditengine`
+   行数 0，所以裸 `python -m auditengine` 在仓库外不起 —— 重跑 `pip install -e .` 是**可选加强**，
+   做了它基准句仍然成立（它写的是"或设 PYTHONPATH"），本仓不把它当判据前提；
+③ 判据 2 只在"文档里已有引擎命令"时才有内容（Step 3 那条下限就是防它空转）。
 
-提交信息必须带上：起点 24 → 终点 0（同一命令两次读数）、`captured` 前后读数、`ran>=15` 那条下限的实跑得数。
+提交信息必须带上：起点 31 → 终点 0（`_split_forms()` 的两个读数）、`captured` 前后读数、
+`ran`/`skipped` 实跑得数、以及"哪 2 条 SKIP、为什么"。
+**评审可见性提醒**（写进提交信息最后一行）：12 份文档在仓库外，`git diff` 看不见它们 ——
+复审者必须重跑 Step 1 那条命令与 `-k Surface`，不能只读 diff 就判"翻转完整性"。
+
+登记值：新增 4 条用例 ⇒ `expected_selected` 2632 → 2636，两口径同量（候选树 `--collect-only` 读数
++ 加法算术），与改变收集数的这笔记同一笔提交。
 
 ### Task 5（B2）：封存技能侧脚本，兑现退役闸
 
