@@ -13,6 +13,7 @@ from auditengine import bootstrap as bs
 from auditengine import doc_contract as cs
 import docx as dd
 from auditengine import render as rd
+from auditengine import OFFICIAL_TEMPLATE_DIR
 
 TICK = chr(96)
 OFFICIAL = [
@@ -50,15 +51,30 @@ def build_root():
 
 
 class OfficialTemplateInventoryTest(unittest.TestCase):
-    def test_all_19_official_form_templates_ship_in_the_skill(self):
-        missing = [n for n in OFFICIAL
-                   if not (cs.SKILLS_DIR / "audit-standards" / "templates"
-                           / (n + ".docx")).is_file()]
+    """官方骨架的**来源**必须是包内 `auditengine/resources/templates/`。
+
+    M6-A1 之前这两条用例读的是 `cs.SKILLS_DIR / "audit-standards" / "templates"`，
+    也就是这台机器的技能目录 —— 于是"N99 结案"这句话是空的：换一个没有技能目录的
+    机器/CI，这两条必红，而它们验的本来已经不是包里的资源。现在两条都从包里取，
+    并且各自钉住"取到的份数 == 28"：资源一旦再被搬走，这里读到 0 份 ⇒ 红，
+    而不是静默换回技能目录那种"只有本机成立"的断言。
+    """
+
+    def test_all_19_official_form_templates_ship_in_the_package(self):
+        shipped = sorted(p.stem for p in OFFICIAL_TEMPLATE_DIR.glob("*.docx"))
+        self.assertEqual(len(shipped), 28,
+                         "包内官方模板应是 28 份，实得 %d 份（来源 %s）"
+                         % (len(shipped), OFFICIAL_TEMPLATE_DIR))
+        missing = [n for n in OFFICIAL if n not in shipped]
         self.assertEqual(missing, [], "官方公文类骨架缺失，报告/准备阶段仍无格式可用")
 
     def test_official_templates_carry_official_page_setup_and_no_watermark(self):
+        found = sorted(OFFICIAL_TEMPLATE_DIR.glob("*.docx"))
+        self.assertEqual(len(found), 28,
+                         "包内官方模板应是 28 份，实得 %d 份（来源 %s）"
+                         % (len(found), OFFICIAL_TEMPLATE_DIR))
         for name in OFFICIAL:
-            p = cs.SKILLS_DIR / "audit-standards" / "templates" / (name + ".docx")
+            p = OFFICIAL_TEMPLATE_DIR / (name + ".docx")
             doc = dd.Document(str(p))
             sec = doc.sections[0]
             self.assertAlmostEqual(sec.top_margin.cm, 3.5, places=1,

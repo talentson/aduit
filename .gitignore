@@ -311,6 +311,14 @@ ANALYSIS_REPORT_check.txt
 
 # === QW-1 v2: 不应入库的二进制（资源已在 资源收集/）===
 *.docx
+# 反向豁免**必须紧跟在上面那条之后**：`auditengine/resources/templates/` 里那 28 份
+# 官方骨架自 M6-A1 起是**包内的已跟踪资源**（package asset，来源/逐文件 sha256 见
+# `auditengine/resources/MANIFEST.md`），不是案件产物那种构建/输出文件。少了这条豁免，
+# `git add auditengine/resources` 会**静默暂存 0 份模板**（00fbb6d 只是靠手动 `git add -f`
+# 才把资源放进去的），干净检出的播种与 N99 判据随之全红。常驻判据：
+# `tests/engine/test_package_self_containment.py::test_the_bundled_templates_are_tracked_in_git`
+# 断言 git 里恰好 28 份。案件文书（工作树里生成的 .docx）照旧被 `*.docx` 挡在库外。
+!auditengine/resources/templates/*.docx
 *.pdf
 !docs/**/*.md
 !资源收集/**/*.md

@@ -181,6 +181,41 @@ class PackageSelfContainmentTest(unittest.TestCase):
             finally:
                 bs.OFFICIAL_TEMPLATE_DIR = real
 
+    def test_the_bundled_templates_are_tracked_in_git(self):
+        """资源"在包里"不等于资源"在仓库里"：这条钉的是 git 索引，不是磁盘。
+
+        `.gitignore` 的 `*.docx`（案件文书挡在库外那条，QW-1 v2 段）会把包内 28 份官方
+        骨架一起挡掉 ⇒ `git add auditengine/resources` **静默暂存 0 份模板**，提交里
+        一个资源都没有，而 add 的退出码是 0。00fbb6d 只是靠手动 `git add -f` 才碰对，
+        那是"靠我记得"的形状，不是判据。现在 `.gitignore` 里紧跟 `*.docx` 有一条
+        `!auditengine/resources/templates/*.docx` 反向豁免，本条把它变成常驻性质：
+        **索引里恰好 28 份 .docx，且与盘上那份集合相等**（盘上有、索引里没有 = 又被
+        忽略规则吞了；索引里有、盘上没有 = 资源被搬走而登记没跟上，两种都红）。
+
+        命令**必须带 `-c core.quotepath=off`**：这些文件名是非 ASCII 的，默认
+        `core.quotepath=true` 会把它们回显成带引号的八进制串 `"auditengine/...\\345\\256\\241...docx"`，
+        行尾因此不是 `.docx` ⇒ 数出 **0**，"判据红"与"资源真的丢了"读起来一模一样；
+        控制器在 00fbb6d 那一趟就差点被这个 0 骗成"提交丢了文件"。所以这里同时验 rc、
+        验份数，不许靠肉眼比对转义名。
+        """
+        proc = subprocess.run(
+            ["git", "-c", "core.quotepath=off", "ls-files", "--",
+             "auditengine/resources/templates"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            cwd=str(PKG.parent))
+        self.assertEqual(proc.returncode, 0,
+                         "git ls-files 本身失败，本条判据没判：" + proc.stderr[-300:])
+        tracked = sorted(ln for ln in proc.stdout.splitlines() if ln.strip())
+        self.assertEqual([ln for ln in tracked if not ln.endswith(".docx")], [],
+                         "包内模板目录里跟踪了 .docx 以外的东西：" + str(tracked))
+        self.assertEqual(len(tracked), 28,
+                         f"git 索引里的包内官方模板应是 28 份，实得 {len(tracked)}："
+                         f"{tracked[:3]}")
+        on_disk = sorted((PKG / "resources" / "templates").glob("*.docx"))
+        self.assertEqual([str(p.relative_to(PKG.parent).as_posix()) for p in on_disk],
+                         tracked, "盘上的包内模板与 git 跟踪的不是同一批 —— "
+                                  "要么新模板没进索引（被忽略规则吞了），要么资源被搬走")
+
 
 class ScannerSelfWitnessTest(unittest.TestCase):
     """上面两条的"零命中"必须先证明扫描器认得出正例，否则零只是瞎。"""
