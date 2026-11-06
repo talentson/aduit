@@ -10,6 +10,21 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-02-audit-engine-refactor-design.md`（§4 架构、§7.1–§7.5 落地实况、§11.2 那条"M6 不许动"的前置就写在这里）
 
+## 任务编号对照（工具只认 `Task <数字>`，组内代号保留在括号里）
+
+| Task 号 | 代号 | 组 | 一句话 |
+|---|---|---|---|
+| 1 | A1 | A 资源入包 | 模板与类别编码进包，包内绝对路径判据 |
+| 2 | A2 | A | 资源清单逐文件核验 + 体积口径 |
+| 3 | A3 | A | 引擎套件进 CI 阻断位（有占用守卫） |
+| 4 | B1 | B 命令面翻转与退役 | 文档 24 处翻转 + 仓内代证判据 |
+| 5 | B2 | B | 退役闸实测后删双路装置、封存 9 脚本 |
+| 6 | C1 | C 真案脱敏副本 | 确定性脱敏生成器 + `--check` 幂等 |
+| 7 | C2 | C | 副本升成常驻判据（`engine dual-run` over fixture） |
+| 8 | D1 | D project 切库 | 卡片回归人工文书 + WARN 码 + stage 取值唯一 |
+| 9 | D2 | D | `project` 进 SWITCHED（6→7 张） |
+| 10 | D3 | D | spec/账本收尾 + 分组判据读数 |
+
 ## Global Constraints
 
 每个任务的隐含要求都包含下面这些；数值是本仓当前实测值，改它们要单独说明。
@@ -30,7 +45,7 @@
 
 ## Group A — 资源入包（退场 N99）
 
-### Task A1：`auditengine/resources/` 落地，包内不许再有仓库外绝对路径
+### Task 1（A1）：`auditengine/resources/` 落地，包内不许再有仓库外绝对路径
 
 **Files:**
 - Create: `auditengine/resources/templates/`（28 份 `.docx`，逐字节复制）
@@ -217,7 +232,7 @@ git commit -m "feat(重构 M6-A1): 官方模板与类别编码入包；包外绝
 
 Expected: 钩子全 Passed。若 `trailing-whitespace` / `end-of-file-fixer` 改写了 `MANIFEST.md`，重新 `git add` 再新建一次提交。
 
-### Task A2：资源完整性判据 + `git ls-files` 口径的包体积上限
+### Task 2（A2）：资源完整性判据 + `git ls-files` 口径的包体积上限
 
 **Files:**
 - Modify: `tests/engine/test_package_self_containment.py`
@@ -302,7 +317,7 @@ git add tests/engine/test_package_self_containment.py scripts/prove_resource_man
 git commit -m "feat(重构 M6-A2): 资源清单逐文件核验（包内 sha256 + 与原件仍相同）"
 ```
 
-### Task A3：引擎套件进 CI 阻断位（先确认文件没人占）
+### Task 3（A3）：引擎套件进 CI 阻断位（先确认文件没人占）
 
 **Files:**
 - Modify: `scripts/ci_local.py`（`STEPS` 里加一个 `engine-suite` 步骤）
@@ -359,7 +374,7 @@ Expected: 2 tests ok。
 
 ## Group B — 调用目标翻转与旧脚本退役（退场 N100）
 
-### Task B1：24 处文档命令翻转 + 旧形态分支改成退役闸
+### Task 4（B1）：24 处文档命令翻转 + 旧形态分支改成退役闸
 
 **Files:**
 - Modify: `C:\Users\admin\.qoder-cn\skills\audit-standards\SKILL.md` 与其 `references/**/*.md`（13 处）
@@ -456,7 +471,7 @@ Expected: 全绿，且 `documented_commands()` 的捕获数 `captured>=25` 仍�
 
 提交信息必须带上：起点 24 → 终点 0（同一命令两次读数）、`captured` 前后读数、`ran>=15` 那条下限的实跑得数。
 
-### Task B2：封存技能侧脚本，兑现退役闸
+### Task 5（B2）：封存技能侧脚本，兑现退役闸
 
 **Files:**
 - Create: `C:\Users\admin\.qoder-cn\skills\audit-standards\scripts\README.retired.md`
@@ -509,7 +524,7 @@ Expected: 只剩 `auditengine/store.py` 的定义处与 `tests/engine/test_load_
 
 ## Group C — 真案脱敏副本（退场 N104，兑现 spec §11.2）
 
-### Task C1：`scripts/make_desensitized_fixture.py`（确定性脱敏 + 清单）
+### Task 6（C1）：`scripts/make_desensitized_fixture.py`（确定性脱敏 + 清单）
 
 **Files:**
 - Create: `scripts/make_desensitized_fixture.py`
@@ -623,7 +638,7 @@ Expected: 第一次打印 `desensitized files=… cases=3 rows=…`（把真实�
 
 - [ ] **Step 6：提交**（fixture 是数据文件，`check-added-large-files` 钩子会看体积；先跑 `du -sk tests/engine/fixtures` 并把体积写进提交信息）
 
-### Task C2：脱敏副本升成常驻判据（真案臂不再只靠手工）
+### Task 7（C2）：脱敏副本升成常驻判据（真案臂不再只靠手工）
 
 **Files:**
 - Test: `tests/engine/test_desensitized_fixture.py`
@@ -672,7 +687,7 @@ Run: `MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe -B -X utf8 -m unittest tests.e
 
 ## Group D — project 切库与卡片回归人工文书（N108，用户裁定"人工文书"）
 
-### Task D1：引擎不再改写卡片；阶段不一致报 WARN；门禁 stage 取值改台账优先
+### Task 8（D1）：引擎不再改写卡片；阶段不一致报 WARN；门禁 stage 取值改台账优先
 
 **Files:**
 - Modify: `auditengine/ledger.py:269-277`（删掉写 `00_项目信息.md` 那 9 行）
@@ -792,7 +807,7 @@ Expected: 全 `ok`。若 `test_check_project` 里有一条依赖"卡片优先"�
 
 - [ ] **Step 5：N108 改判 + 提交**（+4 条 ⇒ 登记值同笔，两口径同量）
 
-### Task D2：`project` 进 `store.SWITCHED`
+### Task 9（D2）：`project` 进 `store.SWITCHED`
 
 **Files:**
 - Modify: `auditengine/store.py:42-43`（`SWITCHED` 加 `"project"`）
@@ -955,7 +970,7 @@ Expected: `verdict rc=0`、五层 + bom 全 0、`source_write=0`、`compared=14`
 
 - [ ] **Step 6：N108 结案 + 登记值同笔 + 账本行 `cutover-switched-tables` 复钉（三张 → 七张）**
 
-### Task D3：spec 与账本的收尾（把 M6 的实况写回设计文档）
+### Task 10（D3）：spec 与账本的收尾（把 M6 的实况写回设计文档）
 
 **Files:**
 - Modify: `docs/superpowers/specs/2026-11-02-audit-engine-refactor-design.md`（新增 §7.6 M6 实况；§7.1 那条"12 条用例"的更正注随退役文件一并改为"本文件已删"）
