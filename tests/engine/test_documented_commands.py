@@ -5,21 +5,27 @@ r"""文档里的命令必须真能跑：技能与参考文档写给人照抄的�
 （栏目名逐字相等、文件名前缀匹配、清单缺扩展名）。这类漂移单靠单元测试发现不了，
 因为测试里写的是作者以为的命令，不是文档里印出来的命令。
 
-做法：从 7 个 SKILL.md 与共享层 references 里抓 `python …scripts\<脚本>.py …` 的行，
-接续行 `\` 合并，代入占位符（项目号、md/docx 路径、业务根），逐条跑。
+做法：从 `audit-*/SKILL.md` 与共享层 references 里抓命令行（清单只有 `_doc_files()` 一份），
+接续行 `\` 合并，代入占位符（项目号、md/docx 路径、业务根），逐条跑。两种形态各有一条正则：旧式
+`python …scripts\<脚本>.py …`（`CMD_RE`）与引擎式 `python -m auditengine <子命令> …`
+（`ENGINE_CMD_RE`）。M6-B1 把技能文档里的命令面全翻成引擎式之后，文档里活着的只剩后者；
+`CMD_RE` 与 `.py` 那支留着，是因为退役闸还要用它证明"原件还能跑"（退场是 M6-B2 的事）。
 判定不是"退出码 0"——门禁报 ERROR 时 rc=2 才是对的；判定是
 "没有 traceback、没有 argparse 用法错误、stdout 全 ASCII"，
 外加少数几条断言确切退出码。跑不了的（要用户手里的 xlsx 路径等）逐条列进 SKIP 理由，
 测试会打印数量，避免"抓不到命令"被当成"全都通过"。
 """
+import os
 import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+REPO_ROOT = Path(__file__).resolve().parents[2]
 # 技能根（M1 双路并存期间仍是 SKILL.md / references / scripts 的所在处）。
 # 技能侧原式 `HERE.parent.parent` 是按自身位置反推技能根，搬进 tests/engine 后它反推的是仓库根，
 # 于是 `抓命令` 恒 0 条、`ran>=15` 那条下限会红 —— 设计文档 §6 点名的就是这一行。
@@ -58,6 +64,30 @@ def _capture(line):
     return None, None
 
 
+def _doc_files():
+    """技能文档清单只有一份：documented_commands() 与下面的判据都用它。"""
+    return list(SKILLS.glob("audit-*/SKILL.md")) + sorted((STD / "references").rglob("*.md"))
+
+
+# Task 4（B1）：基准句子串 —— 12 份含引擎命令的文档里必须逐字存在的那段。
+# 取子串而不是整句，因为基准句在文档里折成两行写；整句相等断言会把排版当缺陷。
+ENGINE_HOME_BASE_LINE = "PYTHONPATH=<引擎仓库根>"
+
+
+def _split_forms():
+    """按 `_capture` 命中的是哪个正则来分旧/新形态，不按字符串猜。"""
+    old, new = [], []
+    for p in _doc_files():
+        text = re.sub(r"\\\n[ \t]*", " ", p.read_text(encoding="utf-8", errors="replace"))
+        for n, ln in enumerate(text.splitlines(), 1):
+            regex, _m = _capture(ln)
+            if regex is CMD_RE:
+                old.append("%s:%s: %s" % (p.relative_to(SKILLS).as_posix(), n, ln.strip()[:90]))
+            elif regex is ENGINE_CMD_RE:
+                new.append((p, ln.strip()))
+    return old, new
+
+
 def documented_commands():
     """返回 [(来源文件, 脚本名或子命令名, 参数串)]，已合并反斜杠续行并去掉行尾说明。
 
@@ -66,9 +96,7 @@ def documented_commands():
     **文档里写出来的命令，照抄必须能跑**。
     """
     out = []
-    files = list(SKILLS.glob("audit-*/SKILL.md"))
-    files += sorted((STD / "references").rglob("*.md"))
-    for p in files:
+    for p in _doc_files():
         text = p.read_text(encoding="utf-8", errors="replace")
         text = re.sub(r"\\\n\s*", " ", text)          # 续行合并
         for line in text.splitlines():
@@ -81,10 +109,15 @@ def documented_commands():
 
 
 class DocumentedCommandsRunTest(unittest.TestCase):
+    _foreign = None
+
     @classmethod
     def setUpClass(cls):
         holder = cls._holder = unittest.TestCase()
         cls.root, cls.proj = make_root(holder)
+        foreign = tempfile.TemporaryDirectory(prefix="doccmd-foreign-cwd-")
+        cls.addClassCleanup(foreign.cleanup)
+        cls._foreign = foreign.name
         bs.ensure_project(cls.root, "2026-101", "某某局", "政府投资审计") \
             if False else None            # 2026-001 由 make_root 建好，命令里的号统一代入它
         cls.md = cls.proj / "02_准备" / "审计实施方案.md"
@@ -117,16 +150,28 @@ class DocumentedCommandsRunTest(unittest.TestCase):
         self.assertGreaterEqual(len({c[1] for c in cmds}), 6, "覆盖的脚本数太少")
 
     def _run_one(self, script, args):
-        """跑一条命令，返回 None（没问题）或问题描述。判定只看"是不是用法错/崩了"。"""
+        r"""跑一条命令，返回 None（没问题）或问题描述。判定只看"是不是用法错/崩了"。
+
+        Task 4（B1）起引擎形态那支从**仓库外的临时 cwd** 跑，并给子进程 env 加
+        `PYTHONPATH=<仓库根>` —— 与技能文档里逐字写上的"引擎命令基准"句一致，
+        判据不许在证明一个文档没说的东西。
+        `.py`（旧形态）那支保持原样（继承 cwd/env）：**这是有意的**——文档翻转后
+        只剩 test_the_detector_itself_is_not_blind 和 setUpClass 两处直接调用在用，
+        退役闸要留着它证明"原件还能跑"，其退场是 Task 5 的事。
+        """
         sub = self._substitute(args)
         if "<" in sub or "--xlsx" in sub or "--csv" in sub:
             return "SKIP"
         if script.endswith(".py"):
             argv = [sys.executable, "-B", str(SCRIPTS / script)]
+            cwd, env = None, None
         else:
             # 新形态：`python -m auditengine <子命令> …`，子命令名原样透传。
             # 退出码不设新值 —— 旧脚本发什么，包就发什么（见 spec §6）。
             argv = [sys.executable, "-B", "-m", "auditengine", script]
+            # 与文档基准句一致：仓库外 cwd + PYTHONPATH=仓库根（干净检出没做过
+            # `pip install -e .` 重装的机器上，这是裸 `-m auditengine` 唯一可成立的形态）。
+            cwd, env = self._foreign, dict(os.environ, PYTHONPATH=str(REPO_ROOT))
         if "--root" not in sub:
             argv += ["--root", str(self.root)]
         # 文档里的 `--set 问题标题="超标准接待，无国内公务函"` 带引号与空格，
@@ -137,6 +182,7 @@ class DocumentedCommandsRunTest(unittest.TestCase):
             return "文档里的命令引号不成对，照抄会被截断：%s" % ascii(sub[:120])
         try:
             r = subprocess.run(argv, capture_output=True, text=True, timeout=120,
+                               cwd=cwd, env=env,
                                encoding="utf-8", errors="replace")
         except Exception as exc:                       # noqa  跑不起来就是缺陷
             return "启动失败 %s" % ascii(str(exc))[:90]
@@ -219,6 +265,52 @@ class DocumentedCommandsRunTest(unittest.TestCase):
 
         self.assertEqual(_capture(r'这行没有命令，只提了 auditengine 这个词')[0], None,
                          "不含 `python` 的散文行也被抓 ⇒ 契约会被凭空灌数")
+
+
+class DocumentedCommandSurfaceTest(unittest.TestCase):
+    def _need_skills(self):
+        if not SKILLS.is_dir():
+            self.fail("这台机器没有技能目录 %s：下面两条只能由维护者在有目录的机器上跑"
+                      "（CI 由 test_engine_module_resolves_from_foreign_cwd 与 "
+                      "test_every_retired_script_name_has_an_engine_subcommand 代证）" % SKILLS)
+
+    def test_no_live_old_form_command_left_in_skill_docs(self):
+        self._need_skills()
+        old, _new = _split_forms()
+        self.assertEqual(old, [], "还有旧形态命令在文档里活着：\n" + "\n".join(old))
+
+    def test_every_file_with_engine_command_states_the_base(self):
+        self._need_skills()
+        _old, new = _split_forms()
+        self.assertTrue(new, "文档里一条引擎命令都没有，本条就成了空断言")
+        silent = sorted({p.relative_to(SKILLS).as_posix() for p, _l in new
+                         if ENGINE_HOME_BASE_LINE not in p.read_text(encoding="utf-8", errors="replace")})
+        self.assertEqual(silent, [], "这些文件印了引擎命令却没写命令基准：%s" % silent)
+
+    def test_engine_module_resolves_from_foreign_cwd(self):
+        """只读仓库、CI 里能跑：文档声明的前提（PYTHONPATH=仓库根）在仓库外也确实够用。
+
+        反向不判 —— 一台真做过 `pip install -e .` 的机器在仓库外不设 PYTHONPATH 也能跑，
+        那是环境的加强，不是缺陷（已实测本机现状：editable finder 的 MAPPING 只有 app，
+        见 KNOWN_GAPS N110）。把"必须失败"写成断言，就是在把过期状态当契约。
+        """
+        env = dict(os.environ, PYTHONPATH=str(REPO_ROOT))
+        with tempfile.TemporaryDirectory(prefix="doccmd-resolve-") as outside:
+            r = subprocess.run([sys.executable, "-B", "-m", "auditengine", "--help"],
+                               capture_output=True, text=True, cwd=outside, env=env,
+                               encoding="utf-8", errors="replace")
+        self.assertEqual(r.returncode, 0, r.stderr[-200:])
+        self.assertNotIn("No module named", r.stderr + r.stdout)
+
+    def test_every_retired_script_name_has_an_engine_subcommand(self):
+        """旧命令面的脚本名都要有引擎入口；唯一的例外必须点名。"""
+        from auditengine import __main__ as entry, doc_contract as dc
+        origins = {o for _n, _m, _f, _t, o in entry.SUBCOMMANDS if not o.startswith("(")}
+        # 实测读数（2026-11-06）：dc.SCRIPTS 9 个，SUBCOMMANDS 里带来源脚本的 8 个，
+        # 差的正好是 audit_lib.py —— 它是内部库，按设计不进命令面（spec §4）。
+        # 写成"等于这个集合"而不是"为空"：将来谁给它加了子命令，这条会红着提醒改这里。
+        self.assertEqual({s for s in dc.SCRIPTS if s not in origins}, {"audit_lib.py"},
+                         "旧脚本名与引擎入口的对不上，且和登记的例外不一致")
 
 
 if __name__ == "__main__":

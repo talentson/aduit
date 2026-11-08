@@ -201,14 +201,19 @@ class BasisLookupWiringTest(unittest.TestCase):
                             f"{t}.md 的依据索引段没指向任何可查来源")
 
     def test_documented_command_runs_verbatim(self):
-        """参考文件里写的 find_basis 命令必须能原样运行（根路径参数化，其余一字不改）。"""
+        """参考文件里写的依据查询命令必须能原样运行（根路径参数化，其余一字不改）。
+
+        M6-B1 起文档命令面翻到 `python -m auditengine basis`；抓取两种形态，
+        契约本身不变——照抄文档里印出来的那条命令必须能跑。
+        """
         import subprocess
         import tempfile
         from helpers import make_kb
         ref = (self.STD / "references" / "common-issues-sources.md").read_text(encoding="utf-8")
         cmds = [ln.strip() for ln in ref.splitlines()
-                if ln.strip().startswith("python") and "find_basis.py" in ln]
-        self.assertTrue(cmds, "参考文件里没有一条可运行的 find_basis 命令")
+                if ln.strip().startswith("python")
+                and ("find_basis.py" in ln or "-m auditengine basis" in ln)]
+        self.assertTrue(cmds, "参考文件里没有一条可运行的 find_basis/basis 查询命令")
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             make_kb(root)
