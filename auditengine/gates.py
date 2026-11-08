@@ -850,10 +850,18 @@ def run_offline_gate(root, code: str) -> list[Finding]:
 
 def run_all(root, code: str, today=None) -> list[Finding]:
     root = Path(root)
-    stage = _card_or_ledger(root, code, "当前阶段") or \
-        _ledger_row(root, code).get("阶段", "准备")
+    ledger_stage = _ledger_row(root, code).get("阶段", "") or "准备"
+    card_stage = _parse_card(root, code).get("当前阶段", "")
+    stage = ledger_stage
     findings = run_chain_gates(root, code)
     findings += run_stage_gates(root, code, stage) if stage in lib.STAGES else []
+    if card_stage and card_stage != ledger_stage:
+        findings.append(Finding(
+            "WARN", "PROJECT_CARD_STAGE_STALE",
+            f"卡片里「当前阶段：{card_stage}」与项目台账里「阶段：{ledger_stage}」不一致",
+            "00_项目信息.md",
+            "卡片是人工文书，请由人改写它（引擎不代写）；阶段以项目台账为准",
+            project=code))
     findings += run_deadline_gates(root, code, today=today)
     findings += run_offline_gate(root, code)
     return findings
@@ -863,8 +871,7 @@ def run_all(root, code: str, today=None) -> list[Finding]:
 def build_index(root, code: str, today=None) -> str:
     root = Path(root)
     proj = lib.project_dir(root, code)
-    stage = _card_or_ledger(root, code, "当前阶段") or \
-        _ledger_row(root, code).get("阶段", "")
+    stage = _ledger_row(root, code).get("阶段", "")
     findings = run_all(root, code, today=today)
     rows = _issues(root, code)
     items = ld.query_item(root, code)

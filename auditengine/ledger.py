@@ -249,7 +249,8 @@ def update_project(root, code, row_id, fields: dict) -> None:
 
     存在理由：`阶段` 原先没有任何写入口，bootstrap 固定写"准备"，于是全量校验
     永远只跑准备分支——报告、整改、归档那几节门禁不手工改卡就永不触发。
-    同时把项目卡一起改掉，避免卡片与台账出现两个真相。
+    台账是机器真相，卡片是人工文书；两份不一致由 `PROJECT_CARD_STAGE_STALE`
+    报 WARN，引擎永远不代写。
     """
     root = Path(root)
     rows = lib.read_csv(_project_csv(root), lib.PROJECT_HEADER)
@@ -266,13 +267,17 @@ def update_project(root, code, row_id, fields: dict) -> None:
         row[key] = value
     if row.get("状态") == "结项" and row.get("阶段") not in ("归档", "结项"):
         raise ValueError(f"状态=结项 时 阶段必须是 归档 或 结项，当前：{row.get('阶段')}")
-    lib.write_csv(_project_csv(root), rows, lib.PROJECT_HEADER)
-    card = lib.project_dir(root, code) / "00_项目信息.md"
-    if card.exists() and "阶段" in fields:
-        lines = card.read_text(encoding="utf-8").splitlines()
-        lines = [f"- 当前阶段：{fields['阶段']}" if ln.startswith("- 当前阶段：") else ln
-                 for ln in lines]
-        card.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    table = _switched("project")
+    if table:
+        row_no = store.current_row_no(root, code, table, code)
+        if row_no is None:
+            raise ValueError(f"库里没有 {code}，但 CSV 里有——两处真相已经分家；"
+                             "先跑 engine import-csv --replace 重装载")
+        store.upsert_row(root, code, table, row, row_no=row_no)
+    else:
+        lib.write_csv(_project_csv(root), rows, lib.PROJECT_HEADER)
+    # 卡片是人工文书（2026-11-06 用户裁定）：引擎只写台账；两份不一致由门禁的
+    # `PROJECT_CARD_STAGE_STALE` 报 WARN，永远不代写。
 
 
 def query_project(root, code, **filters) -> list[dict]:

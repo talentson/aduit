@@ -50,7 +50,7 @@ from auditengine import csvstore, db, lib
 # 已切库的能力表。**空 = 谁都没切**；真正的开关在 `enabled()` 这个上下文里，
 # 因为只有 CLI 入口（`engine ledger …`）才是日常写路径。理由见 `enabled()` 的说明。
 SWITCHED: frozenset[str] = frozenset(
-    {"item", "issue", "evidence", "dict_item", "dict_category", "dict_aux"})
+    {"project", "item", "issue", "evidence", "dict_item", "dict_category", "dict_aux"})
 # 逐行 upsert 只适用于"有项目作用域"的那几张表；字典三张走 `replace_rows`（整批换），
 # 因为它们没有子表外键，且旧路对它们本来就是整份重写。名单在**调用时**才算，不写成
 # 模块级常量：`store → csvstore → ledger → store` 是个真环，"csvstore 先被 import"那个

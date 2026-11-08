@@ -30,11 +30,13 @@ class ProjectStageTest(unittest.TestCase):
     def test_default_stage_is_prepare(self):
         self.assertEqual(self.stage(), "准备")
 
-    def test_update_stage_writes_ledger_and_card(self):
+    def test_update_stage_writes_ledger_and_leaves_the_card_alone(self):
+        card_path = self.proj / "00_项目信息.md"
+        before = card_path.read_text(encoding="utf-8")
         ld.update_project(self.root, "2026-080", "2026-080", {"阶段": "归档"})
         self.assertEqual(self.stage(), "归档")
-        card = (self.proj / "00_项目信息.md").read_text(encoding="utf-8")
-        self.assertIn("- 当前阶段：归档", card, "台账改了但项目卡没跟着改，就有两个真相")
+        self.assertEqual(card_path.read_text(encoding="utf-8"), before,
+                         "卡片是人工文书，引擎只写台账；不一致由 PROJECT_CARD_STAGE_STALE 报 WARN")
 
     def test_illegal_stage_rejected(self):
         with self.assertRaises(ValueError):

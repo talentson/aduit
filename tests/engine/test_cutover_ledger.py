@@ -114,10 +114,10 @@ class BoundaryTest(unittest.TestCase):
         self.assertFalse(store.is_switched("item"), "上下文退出后开关还亮着 = 会污染后续用例")
 
     def test_tables_not_declared_switched_never_route(self):
-        """`project` 没进 SWITCHED：即使进了上下文也不该走库。"""
-        with store.enabled(["project", "item"]):
+        """`load_state` 没进 SWITCHED：即使进了上下文也不该走库。"""
+        with store.enabled(["load_state", "item"]):
             self.assertTrue(store.is_switched("item"))
-            self.assertFalse(store.is_switched("project"),
+            self.assertFalse(store.is_switched("load_state"),
                              "SWITCHED 是白名单，enabled 只是请求；两者都要过才算切")
 
     def test_cli_writes_land_in_db_and_render_csv(self):
