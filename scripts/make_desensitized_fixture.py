@@ -276,6 +276,12 @@ def _build(src: Path, out: Path) -> dict:
             if p.is_file():
                 p.unlink()
 
+    # 夹具必须与 git 的检出口径一致：git 会把 CRLF 折成 LF，若清单按 CRLF 算，
+    # 干净检出上 `--check` 必红。这里统一落 LF，再算 sha256。
+    for p in out.rglob("*"):
+        if p.is_file() and p.suffix.lower() in {".csv", ".md", ".sha256"}:
+            p.write_bytes(p.read_bytes().replace(b"\r\n", b"\n"))
+
     files = _write_manifest(out)
     rows = sum(len(v["items"]) + len(v["issues"]) + len(v["evidence"]) for v in cases.values())
     return {"files": files, "cases": len(cases), "rows": rows}
