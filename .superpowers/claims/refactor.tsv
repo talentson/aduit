@@ -106,3 +106,8 @@ hush-probe-is-the-only-httpx-site	grep -c 'httpx.get(' 'D:/工作/audit/scripts/
 hush-lifecycle-test-defs	git show HEAD:tests/test_hush_server.py | grep -c '^def test_'
 fresh-checkout-env-test-defs	git show HEAD:tests/test_fresh_checkout_env.py | grep -c '^def test_'
 doc-engine-form-commands	"D:/工作/audit/.venv/Scripts/python.exe" -B -X utf8 -c "import sys;sys.path[:0]=r'D:\工作\audit',r'D:\工作\audit\tests\engine';import test_documented_commands as m;print(len(m._split_forms()[1]))"
+resources-docx-count	ls auditengine/resources/templates/*.docx | wc -l
+resources-manifest-rows	.venv/Scripts/python.exe -B -X utf8 -c "ls=open(r'auditengine/resources/MANIFEST.md',encoding='utf-8').read().splitlines();print(sum(1 for l in ls if l.startswith('| templates/') or l.startswith('| references/')))"
+engine-abs-path-exemptions	.venv/Scripts/python.exe -B -X utf8 -c "import re;t=open(r'tests/engine/test_package_self_containment.py',encoding='utf-8').read();m=re.search(r'ABS_PATH_EXEMPT = \(([^)]*)\)',t);print(len(re.findall(r'auditengine/[a-z_]+\.py',m.group(1))))"
+project-cutover-test-defs	git show HEAD:tests/engine/test_cutover_project.py | grep -c '^    def test_'
+fixture-dual-run-test-defs	git show HEAD:tests/engine/test_desensitized_fixture.py | grep -c 'def test_dual_run'

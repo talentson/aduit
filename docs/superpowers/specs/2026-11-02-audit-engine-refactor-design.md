@@ -1,6 +1,6 @@
 # 审计平台重构设计：技能层升格为 auditengine
 
-日期：2026-11-02　状态：待实施（M0 已完成，见 §9）
+日期：2026-11-02　状态：M6 收尾中（2026-11-08）：A/B/C/D 已完成，Task 3 待 CI 文件释放后接入，见 §7.6
 范围：`D:\工作\audit`（FastAPI + React 审计平台）与 `C:\Users\admin\.qoder-cn\skills\audit-*`（Qoder 技能层）
 取代：`docs/superpowers/specs/2026-05-15-audit-system-comprehensive-analysis-design.md`（四层 DDD 路线）的**架构章节**；该文的核查方法不作废，但"以平台为主体重构"这条主轴由本文推翻。
 断言账本：`.superpowers/claims/refactor.tsv`（本文每个数字都由其中一行命令产出；未经该账本复跑的数字不得进入实施brief）
@@ -248,6 +248,8 @@ export 0、migrate 指向不存在的根 3、`--bogus` 2；且成功路径 stdou
 
 顺带纠正一条我自己犯过的错：技能测试"无副作用"只对**临时根**成立。`check_project._write_report()` 会写 `<root>/_系统/日志/门禁_*.md`、`audit_lib.log()` 追加 `变更日志.md`；1343→1343 之所以成立是因为测试用 `make_root()`。任何"在真根上跑一次看看"都会写盘。
 
+> **2026-11-08 M6-B2：本文件已删。** 退役闸先量到 `1 failed, 12 passed, 11 skipped`，随后按计划删除；等价证明由 `engine dual-run` 接管，读数见 §7.6。
+
 **M1 已经常驻一台前置装置**：`tests/engine/test_dual_path_equivalence.py`（M1 时 12 条用例，
 实测 10.2s）。它比的是**命令面**——同一棵模板树复制两份，A 跑技能侧旧脚本、B 跑 `python -m auditengine <sub>`，比较 rc、归一化后的 stdout+stderr、以及树内产物清单（`.docx` 按原始字节比，其余只归一时钟与根路径）。它的存在是 **M2 敢于打破"逐字 diff"判据的前提**：M2 第一件事就是收敛 `--root`/`AUDIT_ROOT`/`DEFAULT_ROOT`，那之后 `diff <(tr -d CR <技能侧) <仓内副本>` 不再为空，唯一还能证明"搬过来的东西行为没变"的就是这台装置。
 
@@ -274,6 +276,8 @@ export 0、migrate 指向不存在的根 3、`--bogus` 2；且成功路径 stdou
 切了什么：`store.SWITCHED = {item, issue, evidence}`（`project` 与 `dict` 仍在 CSV，
 `update_project` 同时改 `00_项目信息.md`，那一半要单独一刀）。语义按决策 6：
 **切过的能力以库为唯一真相，CSV 是 `export` 渲染出来的产物**；没有双写。
+
+> 2026-11-08 M6-D2 更正：`project` 已进 `SWITCHED`（7 张）；卡片按人工文书处理，见 §7.6⑤。
 
 三条不在原计划里、是落地时撞出来的：
 
@@ -465,6 +469,20 @@ DICT_ENTRY_UNKNOWN FIRES: True
 （本节落地时发现并修掉一处我自己造成的文档事故：插入 §7.4 时把 `## 8. 删除与收缩` 这一行
 标题吃掉了，`e32e007` 带病提交 —— 事后 grep `^## 8` 命中 0 才发现。**改文档也要跑一遍
 "章节还在不在"的对质**，尤其是那种"替换一段标题"的编辑。）
+
+## 7.6 M6 实况（2026-11-08）：资源入包、命令面翻转、退役、真案夹具、project 切库
+
+**① 资源入包（N99 结案）**：`auditengine/resources/` 现有 28 份 `.docx`、`references/类别编码.md` 与 `MANIFEST.md`（29 条清单行）。包内绝对路径豁免实测 **2 项**：`doc_contract.SKILLS_DIR`（判断层文档按设计在仓外）与 `lib.DEFAULT_ROOT`（业务盘默认根）；`ABS_PATH_EXEMPT` 集合判据同时判"多一项/少一项"。计划 Task 10 写的"1 项"是过时读数，以判据实测为准。
+
+**② 文档命令面翻转（B1）**：技能仓 31 处旧形态（`python scripts/...`）归零，全部改为 `python -m auditengine <sub>`；`doc-engine-form-commands=31`，其中 `documented-cmds-runnable=16`（其余依赖真实业务盘或环境，判据只钉命令形态与可解析性）。技能仓回退点 `a2e1afa`（B1）、`bd4f8de`（B2 封存说明）。
+
+**③ 双路装置退役（B2）**：`tests/engine/test_dual_path_equivalence.py` 24 条。先把技能脚本目录临时改名，退役闸实测 `1 failed, 12 passed, 11 skipped`；随后删文件，等价证明由 M3 的 `engine dual-run` 接管。删后引擎套件 550 passed，加 D1/D2 后 560 passed。
+
+**④ 真案脱敏副本（N104 / §11.2）**：`tests/engine/fixtures/case_desensitized/` 19 文件 / 3 案 / 34 行，由 `scripts/make_desensitized_fixture.py` 确定性生成；真名（景德镇、雨污分流、PPP）零命中，跨项目重号/空链接/金额文本三形状齐备；`engine dual-run --root <fixture>` rc=0、layer1..5=0、bom=0、source_write=0；`test_desensitized_fixture.py` 5 条常驻判据，`--check` 清单与 `--rebuild-check` 重建均幂等。
+
+**⑤ project 切库与卡片回归人工文书（N108）**：用户裁定 `00_项目信息.md` 是人工文书；`ledger.update_project` 不再写卡片，`gates.run_all` 的 stage 只取项目台账，卡片与台账不一致新增 `PROJECT_CARD_STAGE_STALE`（WARN，缺卡不报）。`store.SWITCHED` 由 6 张变 7 张（加 `project`），`update_project` 走 `store.upsert_row` 并渲染 CSV；`test_cutover_project.py` 6 条 + `test_project_card_is_human.py` 4 条。真根 `prove_dual_run_on_real_root.py` 读数：`verdict rc=0`、layer1..5=0、`bom=0`、`source_write=0`、`compared=14`、`cases=3`、`injected=0`。
+
+**未完成（明确留在台账）**：Task 3（引擎套件进 CI 阻断位）因 `scripts/ci_local.py` 与 `.github/workflows/main-ci.yml` 被并发会话占用而顺延；`tests/engine/test_ci_wiring.py`、`STEPS["engine-suite"]`、YAML job 均尚未落地。M6 不把这一步写成"完成"。
 
 ## 8. 删除与收缩（允许删，但每批要能复测）
 
