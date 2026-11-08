@@ -136,6 +136,9 @@ def test_parsers_recognize_the_real_output_shapes(pfct) -> None:
         f"= 1814 passed, 16 skipped, 8 deselected in 1200.00s (0:20:00) ={nl}"
     )
     assert pfct.parse_collected(sample) == 1843
+    assert pfct.parse_collected("2 workers [1843 items]\n") == 1843, (
+        "xdist 的收集数形状必须能读；读不到就会把一整趟并行跑成 BLOCKED")
+    assert pfct.parse_collected("1 worker [1843 items]\n") == 1843
     assert pfct.parse_counts(sample) == {"passed": 1814, "skipped": 16, "deselected": 8}
     assert pfct.parse_skip_locations(sample) == {
         "tests/test_hush_server.py:513": 1,

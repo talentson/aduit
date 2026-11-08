@@ -61,6 +61,7 @@ TRIPWIRE_QUIET = "已武装，本趟未触发"
 TRIPWIRE_LATE = "已武装，但收尾时该文件存在而没有任何点名"
 SUMMARY_RE = re.compile(r"(\d+) (passed|failed|errors?|skipped|deselected|xfailed|xpassed)")
 COLLECTED_RE = re.compile(r"collected (\d+) items")
+XDIST_COLLECTED_RE = re.compile(r"^\s*(?:\d+ workers? )?\[(\d+) items\]", re.MULTILINE)
 SHORT_RE = re.compile(r"^ERROR\s+(\S+)|^FAILED\s+(\S+)", re.M)
 SKIPPED_RE = re.compile(r"^SKIPPED \[(\d+)\] ([^\s]+\.py:[0-9]+): ")
 
@@ -257,10 +258,16 @@ def parse_failing(text: str) -> list[str]:
 
 
 def parse_collected(text: str) -> int:
-    """`collected N items` —— 复审反例 G 教的：没有这个数，"绿"可以只覆盖 18/1838 条。"""
+    """收集数只有两种真实形状：串行的 `collected N items`，并行的 `[N items]`。
+
+    并行那条也必须有：否则 `-n 4` 跑完一整趟，判据却读不到数量而报 BLOCKED；
+    那会把“跑了但没读成”误当成“没跑”。两种形状都只提供 N，别的结论仍由红名单判。
+    """
     matches = COLLECTED_RE.findall(text)
     if not matches:
-        raise RuntimeError("输出里没有 `collected N items` —— 读不到这趟到底收集了多少条，不许算绿")
+        matches = XDIST_COLLECTED_RE.findall(text)
+    if not matches:
+        raise RuntimeError("输出里没有 `collected N items` 或 `[N items]` —— 读不到这趟到底收集了多少条，不许算绿")
     return int(matches[0])
 
 

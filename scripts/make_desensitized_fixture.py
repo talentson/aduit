@@ -158,7 +158,7 @@ def _write_manifest(out: Path) -> int:
     for path in sorted(p for p in out.rglob("*") if p.is_file() and p.name != MANIFEST):
         rel = path.relative_to(out).as_posix()
         lines.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {rel}")
-    (out / MANIFEST).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (out / MANIFEST).write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
     return len(lines)
 
 
