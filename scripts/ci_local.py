@@ -704,10 +704,24 @@ STEPS: dict[str, list[Step]] = {
             # 背景抄自原 YAML :82-86：pyproject 曾对 app.* 设 disallow_untyped_defs=true，而实测
             # 大片 def 缺返回注解 —— 那让 `mypy app/` 必然失败，即"长期红灯 = 没有门禁"。
             # 现在 mypy 已降回可过，债务由这条脚本变成可度量指标（落的 md 就是 artifact 本体）。
+            # 阈值棘轮（2026-10-21 起）：615 = 当日实测 `app/ 类型注解债务: 615/3039 (20.2%)`。
+            # 语义是「不许变差」：只有 untyped > 615 才 FAIL，补注解只会让它更容易通过；
+            # 每偿还一批就下调这个数字（check_type_debt.py:146 本来的设计用法）。
+            # 此前这里只传 --md：缺省无阈值时脚本永不返回 1，那是一道不可能变红的检查。
             "Report type-annotation debt (:88)",
-            (PY, "-X", "utf8", "scripts/check_type_debt.py", "--md"),
+            (PY, "-X", "utf8", "scripts/check_type_debt.py", "--md", "--fail-if-above", "615"),
             True,
             "缺少 scripts/check_type_debt.py",
+        ),
+    ],
+    # ==================== engine-suite（M6-A3，main-ci.yml）====================
+    # 引擎套件 = 技能层旧脚本的替代实现，不是 slow 臂；N99/N100 之后必须阻断。
+    "engine-suite": [
+        Step(
+            "Run engine suite (tests/engine)",
+            (PY, "-B", "-X", "utf8", "-m", "pytest", "tests/engine", "-m", "not slow", "-q"),
+            True,
+            "pytest 未安装或 tests/engine 不存在",
         ),
     ],
     # ==================== frontend-checks（main-ci.yml:99-124）====================

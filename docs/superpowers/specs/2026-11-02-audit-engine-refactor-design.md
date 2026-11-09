@@ -1,6 +1,6 @@
 # 审计平台重构设计：技能层升格为 auditengine
 
-日期：2026-11-02　状态：M6 收尾中（2026-11-08）：A/B/C/D 已完成，Task 3 待 CI 文件释放后接入，见 §7.6
+日期：2026-11-02　状态：M6 收尾中（2026-11-09）：A/B/C/D 与 A3 已完成；D3 串行干净检出读数待补，见 §7.6
 范围：`D:\工作\audit`（FastAPI + React 审计平台）与 `C:\Users\admin\.qoder-cn\skills\audit-*`（Qoder 技能层）
 取代：`docs/superpowers/specs/2026-05-15-audit-system-comprehensive-analysis-design.md`（四层 DDD 路线）的**架构章节**；该文的核查方法不作废，但"以平台为主体重构"这条主轴由本文推翻。
 断言账本：`.superpowers/claims/refactor.tsv`（本文每个数字都由其中一行命令产出；未经该账本复跑的数字不得进入实施brief）
@@ -476,13 +476,15 @@ DICT_ENTRY_UNKNOWN FIRES: True
 
 **② 文档命令面翻转（B1）**：技能仓 31 处旧形态（`python scripts/...`）归零，全部改为 `python -m auditengine <sub>`；`doc-engine-form-commands=31`，其中 `documented-cmds-runnable=16`（其余依赖真实业务盘或环境，判据只钉命令形态与可解析性）。技能仓回退点 `a2e1afa`（B1）、`bd4f8de`（B2 封存说明）。
 
-**③ 双路装置退役（B2）**：`tests/engine/test_dual_path_equivalence.py` 24 条。先把技能脚本目录临时改名，退役闸实测 `1 failed, 12 passed, 11 skipped`；随后删文件，等价证明由 M3 的 `engine dual-run` 接管。删后引擎套件 550 passed，加 D1/D2 后 560 passed。
+**③ 双路装置退役（B2）**：`tests/engine/test_dual_path_equivalence.py` 24 条。先把技能脚本目录临时改名，退役闸实测 `1 failed, 12 passed, 11 skipped`；随后删文件，等价证明由 M3 的 `engine dual-run` 接管。删后引擎套件 550 passed，加 D1/D2 后 560 passed，加 A3 后 562 passed。
 
 **④ 真案脱敏副本（N104 / §11.2）**：`tests/engine/fixtures/case_desensitized/` 19 文件 / 3 案 / 34 行，由 `scripts/make_desensitized_fixture.py` 确定性生成；真名（景德镇、雨污分流、PPP）零命中，跨项目重号/空链接/金额文本三形状齐备；`engine dual-run --root <fixture>` rc=0、layer1..5=0、bom=0、source_write=0；`test_desensitized_fixture.py` 5 条常驻判据，`--check` 清单与 `--rebuild-check` 重建均幂等。
 
 **⑤ project 切库与卡片回归人工文书（N108）**：用户裁定 `00_项目信息.md` 是人工文书；`ledger.update_project` 不再写卡片，`gates.run_all` 的 stage 只取项目台账，卡片与台账不一致新增 `PROJECT_CARD_STAGE_STALE`（WARN，缺卡不报）。`store.SWITCHED` 由 6 张变 7 张（加 `project`），`update_project` 走 `store.upsert_row` 并渲染 CSV；`test_cutover_project.py` 6 条 + `test_project_card_is_human.py` 4 条。真根 `prove_dual_run_on_real_root.py` 读数：`verdict rc=0`、layer1..5=0、`bom=0`、`source_write=0`、`compared=14`、`cases=3`、`injected=0`。
 
-**未完成（明确留在台账）**：Task 3（引擎套件进 CI 阻断位）因 `scripts/ci_local.py` 与 `.github/workflows/main-ci.yml` 被并发会话占用而顺延；`tests/engine/test_ci_wiring.py`、`STEPS["engine-suite"]`、YAML job 均尚未落地。M6 不把这一步写成"完成"。
+**⑥ CI 阻断位（A3）**：2026-11-09 接入。`STEPS["engine-suite"]` + YAML `engine-suite` job，命令 `python -B -m pytest tests/engine -m "not slow" -q`；`scripts/ci_local.py --job engine-suite` 实测 `PASS=1 / FAIL=0`、`562 passed in 274.29s`；`tests/engine/test_ci_wiring.py` 2 条与 `tests/test_ci_local_contract.py` 21 条全过；`expected_selected` 2627→2629。并发会话已有的类型债务阈值 615 与 CI 管理员密码改动原样保留。
+
+**仍待补的读数**：D3 的串行干净检出全量尚未在本轮跑完（xdist 并行少收集且有 worker 不稳定，不能作准）；这不是代码未落地，而是验证窗口问题。
 
 ## 8. 删除与收缩（允许删，但每批要能复测）
 

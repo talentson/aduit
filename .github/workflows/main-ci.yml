@@ -106,6 +106,32 @@ jobs:
           path: type-annotation-debt.md
           retention-days: 7
 
+  # ==================== 引擎套件（M6-A3）====================
+  engine-suite:
+    name: Engine Suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: 'pip'
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      # 命令本体在 scripts/ci_local.py 的 STEPS["engine-suite"]：
+      #   python -B -m pytest tests/engine -m "not slow" -q
+      # 改 YAML 这行不生效，改脚本才生效（tests/engine/test_ci_wiring.py 钉住命令面）。
+      - name: Run engine suite (scripts/ci_local.py)
+        run: python -X utf8 scripts/ci_local.py --job engine-suite
+
   # ==================== 前端检查 ====================
   frontend-checks:
     name: Frontend Checks
@@ -266,7 +292,7 @@ jobs:
       SECRET_KEY: ci-integration-test-secret-key-32chars-minimum
       ENV: test
       DEBUG: 'false'
-      DEFAULT_ADMIN_PASSWORD: Audit@2026!
+      DEFAULT_ADMIN_PASSWORD: ci-integration-admin-password-32chars-min
       LLM_PROVIDER: mock
       LLM_FALLBACK_PROVIDER: mock
     services:
