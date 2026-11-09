@@ -111,11 +111,11 @@ export const bidReviewAPI = {
    *    当"翻得完"的依据。
    *  - **`truncated` 只说 full_review 那一侧**（`:1136`）：`truncated: false`
    *    读不出"整个视图一条没少"，结论那一侧今天既不置旗标也不留痕。
-   *  - 顺带记下的同族漂移（登记为 N90，本任务不改请求形状）：后端这个端点的
-   *    查询参数只有 `page` / `page_size`（`:1104-1105`），**没有 `review_type`** ——
-   *    下面这个 `review_type` 会被 FastAPI 静默丢掉，调用方以为筛过了，实际拿到的是全量。
+   *  - N90 已收口：后端这个端点的查询参数只有 `page` / `page_size`
+   *    （`:1104-1105`），没有 `review_type`；本层不再发这个死参数，
+   *    避免“调用方以为筛过了，实际拿到全量”。
    */
-  listRecords: (reviewType?: string, opts?: { signal?: AbortSignal }) =>
+  listRecords: (opts?: { signal?: AbortSignal }) =>
     api.get<{
       items: Array<Record<string, unknown>>
       /** 下界，见上方注释：结论那一侧被 `limit=500` 截着取且不比较总数 */
@@ -124,7 +124,7 @@ export const bidReviewAPI = {
       page_size: number
       /** 只代表 full_review 那一侧触了 `_AGGREGATE_CAP` */
       truncated: boolean
-    }>('/bid-review/records', { params: { review_type: reviewType }, ...(opts?.signal ? { signal: opts.signal } : {}) }),
+    }>('/bid-review/records', { ...(opts?.signal ? { signal: opts.signal } : {}) }),
 
   createRecord: (data: Record<string, unknown>, opts?: { signal?: AbortSignal }) =>
     api.post('/bid-review/records', data, opts?.signal ? { signal: opts.signal } : {}),
