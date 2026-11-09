@@ -640,6 +640,15 @@ class Settings(BaseSettings):
                     "或把 LLM_PROVIDER 改为 mock / ollama。"
                 )
 
+        # N37：开发 `.env` 里的 true 原样带到生产时，默认值逻辑不会覆盖它；
+        # 运行期一次 401 就可能把审计结论换成 canned 文本。显式 true 必须拒绝启动。
+        # 放在 key 校验之后：生产 + 无 key + true 时先报更可操作的“缺 key”。
+        if self.is_production and self.llm_auto_fallback_to_mock:
+            raise ValueError(
+                "生产环境禁止 LLM_AUTO_FALLBACK_TO_MOCK=true：运行期降级会把审计结论"
+                "换成 mock 文本；请显式设为 false，或不要把开发 .env 带到生产"
+            )
+
         # 1d. 生产环境强制收紧 CORS
         # P1 修复: cors_allow_origin_regex 的默认值是
         #   https?://(localhost|127\.0\.0\.1)(:\d+)?

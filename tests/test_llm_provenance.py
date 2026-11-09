@@ -93,6 +93,26 @@ def test_production_disables_silent_mock_fallback() -> None:
     assert s.llm_auto_fallback_to_mock is False, "生产环境不得自动降到 mock"
 
 
+def test_production_rejects_explicit_mock_fallback() -> None:
+    """N37：生产环境显式打开 mock 降级必须拒绝启动。
+
+    开发 `.env` 里带着 `LLM_AUTO_FALLBACK_TO_MOCK=true`，原样带到生产时
+    默认值逻辑不会覆盖它；运行期一次 401 就可能把审计结论换成 canned 文本。
+    """
+    with pytest.raises(ValueError, match="LLM_AUTO_FALLBACK_TO_MOCK"):
+        Settings(
+            _env_file=None,
+            env="production",
+            debug=False,
+            secret_key=_SECRET,
+            default_admin_password="ChangeMe!ProdPassw0rd123",
+            cors_origins=["https://audit.example.gov.cn"],
+            llm_provider="openai",
+            deepseek_api_key="sk-production-placeholder-key-0123456789",
+            llm_auto_fallback_to_mock=True,
+        )
+
+
 def test_production_rejects_openai_without_key() -> None:
     """R7 / 完成定义 #5：无 key 的生产配置起不来（不再"活着但输出 canned 文本"）。
 
