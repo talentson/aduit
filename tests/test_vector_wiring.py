@@ -642,9 +642,9 @@ async def test_no_residual_health_reader_can_claim_ready_for_a_dead_index() -> N
 async def test_text_knowledge_reaches_the_vector_store(
     fake_chroma: FakeClient, hash_provider: Any, client, auth_headers
 ) -> None:
-    """chunker.py:417 对 LoadedItem 取 `.text`（LoadedItem 只有 `.content`）
-    → 真实文本知识导入在 main 上逐文件失败。这里走完整链路：
-    上传 .txt → 解析 → 入库 → 同步向量 → collection.upsert。
+    """chunker.py:417 曾对 LoadedItem 取 `.text`（LoadedItem 只有 `.content`）
+    → 真实文本知识导入在 main 上逐文件失败；该缺陷已由 `bb71e15` 修复。
+    这里走完整链路：上传 .txt → 解析 → 入库 → 同步向量 → collection.upsert。
 
     参数顺序是刻意的：`fake_chroma`/`hash_provider` 必须排在 `client` 之前，
     否则 app 启动时 `_vector()` 已经按默认 provider 建好了嵌入器。
@@ -879,4 +879,3 @@ def test_reindex_with_a_hanging_embed_backend_answers_503(
     assert entered.is_set(), "重建根本没走建模型这一步：用例没打到要修的路径"
     assert response.status_code == 503, f"{response.status_code} :: {response.text[:400]}"
     assert "超时" in response.text, response.text[:400]
-

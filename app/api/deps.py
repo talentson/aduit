@@ -263,25 +263,6 @@ async def get_cache_dep():
     return get_container().cache()
 
 
-async def get_llm_health() -> dict:
-    """LLM 健康检查 - 真实检查 LLM manager 状态。"""
-    try:
-        from app.core.container import get_container
-        container = get_container()
-        if not container.has("llm_manager"):
-            return {"status": "unavailable", "message": "llm_manager not registered"}
-        mgr = container.llm_manager()
-        if mgr is None:
-            return {"status": "unavailable", "message": "llm_manager is None"}
-        primary = getattr(mgr, "primary", None)
-        if primary is None:
-            return {"status": "ready", "provider": "none", "fallback": "rule_engine"}
-        provider = getattr(primary, "provider_name", "unknown")
-        return {"status": "ready", "provider": provider}
-    except Exception as e:
-        return {"status": "error", "message": str(e)}
-
-
 # Round 3: get_settings 已从 app.core.config 显式 re-export,旧代码可用
 # 此处不再保留重复定义
 
@@ -307,5 +288,4 @@ __all__ = [
     "get_evidence_service",
     "get_document_service",
     "get_cache_dep",
-    "get_llm_health",
 ]
