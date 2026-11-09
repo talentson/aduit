@@ -1,0 +1,11 @@
+提交: 867666b0a9534e914183d2d5d78a3ebda13c1c4f
+检出: C:\Users\admin\AppData\Local\Temp\audit_fresh_checkout_867666b0a953_22244
+名单: 0 条已知红，跳过上限 9，应收集 2629 条，登记跳过点 9 处
+app 解析到: C:/Users/admin/AppData/Local/Temp/audit_fresh_checkout_867666b0a953_22244/app/__init__.py
+⚠️ 工作树有 24 个 app/tests/scripts 下的文件**未提交** —— 本趟测的是 867666b0a953，它们不在范围内；先提交再跑，否则读的是旧行为：app/api/analysis.py、app/api/audit.py、app/api/document.py、app/api/sync_tasks.py、app/api/workpapers.py、app/services/ocr/paddle_ocr.py…
+代理豁免已归一：NO_PROXY '' → 'localhost,127.0.0.1'（IPv6 那两种写法 httpx 读不动，见 KNOWN_GAPS N109）
+basetemp 落点: C:\Users\admin\AppData\Local\Temp\pytest_root_867666b0a953
+原始输出: D:\工作\audit\.superpowers\refactor\suite_final_867666b.txt
+读数: {'passed': 2612, 'skipped': 9, 'deselected': 8}  collected=2629  pytest rc=0
+跑完之后那棵树新增（逐文件快照，含 gitignore 的）: ['data/.secret_key', 'data/.startup_report']
+绿：collected 2629 = 登记值，红 0 条全在名单内，跳过 9 条**逐点**与名单一致且 ≤ 上限 9，副作用 2 项全在名单内，造库陷阱已武装且全程未触发
