@@ -116,6 +116,112 @@ class StageGateTest(unittest.TestCase):
         self.assertIn("ARCHIVE_MISMATCH", codes)
 
 
+    def test_archive_catalog_accepts_official_document_numbers(self):
+        """真实公文号里的 〔〕、全角（）和间隔号 · 不能被截断成假文件名。
+
+        2026-11-09 真实案卷实测：景审资专报〔2026〕2号_…docx 被
+        `_DOC_TOKEN_RE` 截成 `2号_…docx`，同时报“列出但不存在”和“目录外还有文件”。
+        """
+        names = [
+            "景审资专报〔2026〕2号_PPP项目资本金不实及壳社会资本方问题_v6.3.docx",
+            "景德镇市全市PPP项目专项审计调查报告（2026年8月·v28.0）.docx",
+            "景德镇市全市政府投资PPP项目基本情况表（优化提升版v12_20260816）.xlsx",
+        ]
+        rows = []
+        for i, name in enumerate(names, 1):
+            _write(self.proj / "06_归档" / name, "x")
+            rows.append(f"| {i} | {name} |")
+        _write(self.proj / "06_归档" / "卷内文件目录.md",
+               "| 序号 | 文件 |\n|---|---|\n" + "\n".join(rows))
+        codes = [f.code for f in cp.run_stage_gates(self.root, "2026-001", "归档")]
+        self.assertNotIn("ARCHIVE_MISMATCH", codes,
+                         "真实公文号/全角括号/间隔号不应被当成目录不匹配：" + str(codes))
+
+
+    def test_archive_missing_file_is_reported_once(self):
+        """同一文件名在“文件名称”和“备注路径”各出现一次时，缺件只报一条。"""
+        _write(self.proj / "06_归档" / "卷内文件目录.md",
+               "| 序号 | 文件 |\n|---|---|\n| 1 | 缺失文件.md |\n| 2 | 缺失文件.md |")
+        fs = [f for f in cp.run_stage_gates(self.root, "2026-001", "归档")
+              if f.code == "ARCHIVE_MISMATCH" and "缺失文件.md" in f.message]
+        self.assertEqual(len(fs), 1, "同一缺件被报了两遍：" + str(fs))
+
+
+    def test_archive_write_catalog_builds_matching_index(self):
+        _write(self.proj / "06_归档" / "审计决定书.md", "x")
+        _write(self.proj / "06_归档" / "质量自查.md", "x")
+        cp.main(["--root", str(self.root), "--project", "2026-001",
+                 "--stage", "归档", "--write-catalog"])
+        text = (self.proj / "06_归档" / "卷内文件目录.md").read_text(encoding="utf-8")
+        self.assertIn("审计决定书.md", text)
+        self.assertIn("质量自查.md", text)
+        codes = [f.code for f in cp.run_stage_gates(self.root, "2026-001", "归档")]
+        self.assertNotIn("ARCHIVE_MISMATCH", codes)
+
+    def test_write_catalog_requires_archive_stage(self):
+        with self.assertRaises(SystemExit) as cm:
+            cp.main(["--root", str(self.root), "--project", "2026-001",
+                     "--stage", "准备", "--write-catalog"])
+        self.assertEqual(cm.exception.code, 2)
+
+    def test_archive_warns_when_core_procedure_docs_missing(self):
+        # 真实案卷的实施方案在 03_参考资料与模板；它不能被误报为缺件。
+        _write(self.proj / "03_参考资料与模板" / "项目审计实施方案.docx", "x")
+        _write(self.proj / "06_归档" / "质量自查.md", "x")
+        _write(self.proj / "06_归档" / "卷内文件目录.md",
+               "| 序号 | 文件 |\n|---|---|\n| 1 | 质量自查.md |")
+        fs = [f for f in cp.run_stage_gates(self.root, "2026-001", "归档")
+              if f.code == "ARCHIVE_PROC_MISSING"]
+        self.assertEqual(len(fs), 1, "程序文书缺件应报一条 WARN：" + str(fs))
+        self.assertEqual(fs[0].level, "WARN")
+        self.assertIn("审计通知书", fs[0].message)
+        self.assertNotIn("审计实施方案", fs[0].message)
+
+
+    def test_archive_write_catalog_includes_external_glob(self):
+        _write(self.proj / "07_审计文书" / "V39.xlsx", "x")
+        cp.main(["--root", str(self.root), "--project", "2026-001",
+                 "--stage", "归档", "--write-catalog",
+                 "--include", "07_审计文书/*.xlsx"])
+        text = (self.proj / "06_归档" / "卷内文件目录.md").read_text(encoding="utf-8")
+        self.assertIn("V39.xlsx", text)
+        self.assertIn("07_审计文书/V39.xlsx", text)
+        codes = [f.code for f in cp.run_stage_gates(self.root, "2026-001", "归档")]
+        self.assertNotIn("ARCHIVE_MISMATCH", codes)
+
+    def test_archive_write_catalog_files_from_external_list(self):
+        _write(self.proj / "07_审计文书" / "A.xlsx", "x")
+        _write(self.proj / "07_审计文书" / "B.xlsx", "x")
+        listing = self.root / "catalog_files.txt"
+        listing.write_text("07_审计文书/A.xlsx\n07_审计文书/B.xlsx\n", encoding="utf-8")
+        cp.main(["--root", str(self.root), "--project", "2026-001",
+                 "--stage", "归档", "--write-catalog",
+                 "--files-from", str(listing)])
+        text = (self.proj / "06_归档" / "卷内文件目录.md").read_text(encoding="utf-8")
+        self.assertIn("A.xlsx", text)
+        self.assertIn("B.xlsx", text)
+        codes = [f.code for f in cp.run_stage_gates(self.root, "2026-001", "归档")]
+        self.assertNotIn("ARCHIVE_MISMATCH", codes)
+
+    def test_files_from_requires_write_catalog(self):
+        with self.assertRaises(SystemExit) as cm:
+            cp.main(["--root", str(self.root), "--project", "2026-001",
+                     "--files-from", "whatever.txt"])
+        self.assertEqual(cm.exception.code, 2)
+
+    def test_archive_write_catalog_marks_missing_files_from_list(self):
+        listing = self.root / "catalog_missing.txt"
+        listing.write_text("07_审计文书/不存在.xlsx\n", encoding="utf-8")
+        cp.main(["--root", str(self.root), "--project", "2026-001",
+                 "--stage", "归档", "--write-catalog",
+                 "--files-from", str(listing)])
+        text = (self.proj / "06_归档" / "卷内文件目录.md").read_text(encoding="utf-8")
+        self.assertIn("不存在.xlsx", text)
+        self.assertIn("缺失", text)
+        codes = [f.code for f in cp.run_stage_gates(self.root, "2026-001", "归档")]
+        self.assertIn("ARCHIVE_MISMATCH", codes)
+
+
 class DeadlineTest(unittest.TestCase):
     def setUp(self):
         chain_setup(self)

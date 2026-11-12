@@ -12,7 +12,9 @@ from auditengine import lib as lib
 from auditengine import ledger as ld
 
 LEVELS = ("ERROR", "WARN")
-_DOC_TOKEN_RE = re.compile(r"[\w\u4e00-\u9fff()\-\.]+?\.(?:md|pdf|docx|xlsx|xls|txt|jpg|jpeg|png)",
+# 真实公文号会带 〔2026〕、全角（）、间隔号 ·；少了这些字符，
+# `景审资专报〔2026〕2号_…docx` 会被截成 `2号_…docx`，同时报“列出不存在”和“目录外还有文件”。
+_DOC_TOKEN_RE = re.compile(r"[\w\u4e00-\u9fff()（）〔〕·\-\.]+?\.(?:md|pdf|docx|xlsx|xls|txt|jpg|jpeg|png)",
                            re.IGNORECASE)
 _WT_RE = re.compile(r"WT-\d{3}")
 
@@ -733,7 +735,9 @@ def run_stage_gates(root, code: str, stage: str) -> list[Finding]:
         listed: set[str] = set()
         if catalog.exists():
             text = catalog.read_text(encoding="utf-8", errors="replace")
-            for token in _DOC_TOKEN_RE.findall(text):
+            # 同一文件名常在“文件名称”与“备注路径”各出现一次；按唯一 token 报，
+            # 否则一条缺件会重复两遍，真实案卷的 14 条里有一半是这种重复。
+            for token in sorted(set(_DOC_TOKEN_RE.findall(text))):
                 listed.add(token.lower())
                 hits = [p for p in proj_dir.rglob(token) if p.is_file()]
                 if not hits:
@@ -783,6 +787,15 @@ def run_stage_gates(root, code: str, stage: str) -> list[Finding]:
             findings.append(Finding(
                 "WARN", "CLOSEOUT_MISSING", "结项小结缺失", "06_归档",
                 "由 audit-archive 撰写结项小结"))
+        # 归档不只是“目录对得上”：程序文书缺缺，目录再对也不能定版。
+        # 只报 WARN，因为个别项目可能依法不适用某类文书，由质量自查说明。
+        missing_proc = _archive_proc_missing(root, code, rows)
+        if missing_proc:
+            findings.append(Finding(
+                "WARN", "ARCHIVE_PROC_MISSING",
+                "未检索到程序文书：" + "、".join(missing_proc) +
+                "；如本项目不适用，请在质量自查中说明",
+                "06_归档", "补齐或逐项说明"))
     elif stage not in STAGE_GATED:
         # 没有门禁分支的阶段若静默返回空表，退出码 0 会被读成"这一阶段可以通过"，
         # 属于假通过。宁可显式报错，让技能去补分支或改用已实现阶段。
@@ -998,6 +1011,117 @@ def format_report(findings, target: str = "", stage: str = None,
     return "\n".join(lines)
 
 
+def build_archive_catalog(project_dir: Path, today: str | None = None,
+                          files_from=None, includes=None) -> str:
+    """按 06_归档 与显式清单生成卷内文件目录。
+
+    只做编目，不复制、不补件、不改文件名；缺件仍由 `check --stage 归档` 报。
+    `--files-from` 的清单行与 `--include` 的 glob 都相对项目目录；
+    清单里不存在的路径仍写入目录并标“缺失”，让门禁把它报出来，而不是静默丢掉。
+    """
+    project_dir = Path(project_dir)
+    root_resolved = project_dir.resolve()
+    archive_dir = project_dir / "06_归档"
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    entries: list[tuple[Path, bool]] = []
+    seen: set[Path] = set()
+
+    def add(p: Path) -> None:
+        p = Path(p)
+        resolved = p.resolve()
+        try:
+            resolved.relative_to(root_resolved)
+        except ValueError as exc:
+            raise ValueError(f"卷内目录只能收项目目录内的文件：{p}") from exc
+        if resolved in seen:
+            return
+        if resolved == (archive_dir / "卷内文件目录.md").resolve():
+            return
+        if p.exists() and not p.is_file():
+            raise ValueError(f"不是文件，不能编目：{p}")
+        seen.add(resolved)
+        entries.append((p, p.is_file()))
+
+    for f in sorted(archive_dir.rglob("*")):
+        if f.is_file() and f.name != "卷内文件目录.md":
+            add(f)
+
+    if files_from:
+        list_path = Path(files_from)
+        if not list_path.is_file():
+            raise ValueError(f"--files-from 文件不存在：{list_path}")
+        for line in list_path.read_text(encoding="utf-8").splitlines():
+            item = line.strip()
+            if not item or item.startswith("#"):
+                continue
+            add(project_dir / item if not Path(item).is_absolute() else Path(item))
+
+    for pattern in includes or []:
+        for f in sorted(project_dir.glob(pattern)):
+            if f.is_file():
+                add(f)
+
+    day = today or datetime.now().strftime("%Y-%m-%d")
+    lines = [
+        "# 卷内文件目录",
+        "",
+        "> 本文件由 `python -m auditengine check --stage 归档 --write-catalog` 生成，请勿手改。",
+        f"> 生成日期：{day}；件数：{len(entries)}。",
+        "",
+        "| 序号 | 文件名称 | 形成日期 | 份数 | 页数 | 备注 |",
+        "|---|---|---|---|---|---|",
+    ]
+    for i, (f, exists) in enumerate(entries, 1):
+        rel = str(f.resolve().relative_to(root_resolved)).replace("\\", "/")
+        if exists:
+            date = datetime.fromtimestamp(f.stat().st_mtime).strftime("%Y-%m-%d")
+            pages = "电子件"
+            note = rel
+        else:
+            date = pages = "—"
+            note = f"缺失（编目时未找到）：{rel}"
+        lines.append(f"| {i} | {f.name.replace('|', '\\|')} | {date} | 1 | {pages} | {note} |")
+    return "\n".join(lines) + "\n"
+
+
+def _archive_proc_missing(root: Path, code: str, rows: list[dict]) -> list[str]:
+    """归档阶段的核心程序文书缺件提示；只提示，不阻断。"""
+    proj = lib.project_dir(root, code)
+    prep = proj / "02_准备"
+    report = proj / "04_报告"
+
+    def has(base: Path, *patterns: str) -> bool:
+        # 真实案卷的实施方案未必在 02_准备（本案在 03_参考资料与模板）；
+        # 但模板/参考件不能算交付，所以按文件名排掉这三类字样。
+        return any(f.is_file() and not any(x in f.name for x in ("模板", "参考", "样例"))
+                   for p in patterns for f in base.rglob(p))
+
+    missing: list[str] = []
+    if not has(prep, "审计通知书*"):
+        missing.append("审计通知书")
+    if not has(prep, "被审计单位承诺书*", "*承诺书*"):
+        missing.append("被审计单位承诺书")
+    if not has(proj, "*实施方案*"):
+        missing.append("审计实施方案")
+    drafts = list(report.glob("审计报告征求意见稿*"))
+    if not drafts:
+        missing.append("审计报告征求意见稿")
+    else:
+        text = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in drafts)
+        if "视为无异议" not in text:
+            if not has(report, "反馈意见*", "*反馈*"):
+                missing.append("反馈意见")
+            if not has(report, "采纳说明*", "*采纳*"):
+                missing.append("采纳说明")
+    if any((r.get("处理方式") or "").strip() == "审计决定" for r in rows):
+        if not has(report, "审计决定书*"):
+            missing.append("审计决定书")
+    if any((r.get("处理方式") or "").strip() == "移送处理" for r in rows):
+        if not has(report, "移送处理书*"):
+            missing.append("移送处理书")
+    return missing
+
+
 def _write_report(root: Path, target: str, findings, stage: str = None,
                   projects=None) -> Path:
     log_dir = root / "_系统" / "日志"
@@ -1024,7 +1148,17 @@ def main(argv=None) -> int:
     parser.add_argument("--stage", default=None, choices=lib.STAGES)
     parser.add_argument("--index", action="store_true",
                         help="(re)generate 索引.md in each project dir")
+    parser.add_argument("--write-catalog", action="store_true",
+                        help="(re)generate 卷内文件目录.md from 06_归档 (requires --stage 归档)")
+    parser.add_argument("--files-from", default=None,
+                        help="编目清单：每行一个项目内相对路径；缺失项也入目录并标缺失")
+    parser.add_argument("--include", action="append", default=[],
+                        help="追加编目的项目内 glob，可重复，例如 07_审计文书/**/*.xlsx")
     args = parser.parse_args(argv)
+    if args.write_catalog and args.stage != "归档":
+        parser.error("--write-catalog 只能与 --stage 归档 一起使用")
+    if (args.files_from or args.include) and not args.write_catalog:
+        parser.error("--files-from/--include 只能与 --write-catalog 一起使用")
     try:
         root = lib.resolve_root(args.root)
         if args.project and not args.all:
@@ -1034,6 +1168,12 @@ def main(argv=None) -> int:
         all_findings: list[Finding] = []
         for code in codes:
             if args.stage:
+                if args.write_catalog:
+                    proj = lib.project_dir(root, code)
+                    (proj / "06_归档").mkdir(parents=True, exist_ok=True)
+                    (proj / "06_归档" / "卷内文件目录.md").write_text(
+                        build_archive_catalog(proj, files_from=args.files_from,
+                                              includes=args.include), encoding="utf-8")
                 found = run_stage_gates(root, code, args.stage)
             else:
                 found = run_all(root, code)
