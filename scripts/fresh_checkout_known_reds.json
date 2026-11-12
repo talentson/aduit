@@ -66,9 +66,13 @@
     "expected_selected 2641 = 2636 + 5：M6-C2 新增 `tests/engine/test_desensitized_fixture.py` 五条（真名零残留 / 表头契约 / 三条硬形状至少三种 / dual-run 夹具 rc=0 五层全 0 + 正控制 / 生成器 --check 幂等）；夹具由 scripts/make_desensitized_fixture.py 生成，19 文件 / 3 案 / 34 行。",
     "expected_selected 2617 = 2641 - 24：M6-B2 删除 tests/engine/test_dual_path_equivalence.py（24 条，实测 24 tests collected；退役闸先量到 1 failed, 12 passed, 11 skipped 才删）。等价证明改由 M3 engine dual-run 与 M6-C2 夹具承担；旧脚本封存见技能仓 audit-standards/scripts/README.retired.md。",
     "expected_selected 2627 = 2617 + 10：M6-D1 新增 tests/engine/test_project_card_is_human.py 4 条（卡片人工文书、阶段不一致 WARN、门禁按台账、缺卡不报），M6-D2 新增 tests/engine/test_cutover_project.py 6 条（落库并渲染、两路字节一致、行号、带外编辑、bootstrap 吸收、门禁同结论）。",
-    "expected_selected 2629 = 2627 + 2?M6-A3 ?? tests/engine/test_ci_wiring.py 2 ??CI ??? + ?????????"
+    "expected_selected 2629 = 2627 + 2?M6-A3 ?? tests/engine/test_ci_wiring.py 2 ??CI ??? + ?????????",
+    "expected_selected 2632 = 2630 + 2：2026-11-09 真实案卷实测修归档门禁，tests/engine/test_check_project.py 新增 official_document_numbers 与 reported_once 两条。直接测量：HEAD c5ed9a4 干净 worktree 跑 pytest tests -m 'not slow' --collect-only -q -o addopts='' = 2622/2630 collected（8 deselected）；拷入本次测试后 = 2624/2632 collected（8 deselected）。工作树 2677 多出的是并发会话未提交测试。",
+    "expected_selected 2635 = 2632 + 3：2026-11-09 归档门禁第二批 —— tests/engine/test_check_project.py 新增 write_catalog / requires_archive_stage / proc_missing 三条。直接测量：HEAD c5ed9a4 干净 worktree + 本次 gates.py 与测试文件 = 2627/2635 collected（8 deselected）。",
+    "expected_selected 2639 = 2635 + 4：2026-11-09 归档卷内目录外部清单 —— tests/engine/test_check_project.py 新增 include_external / files_from_external / files_from_requires_write_catalog / missing_files_from 四条。直接测量：HEAD c5ed9a4 干净 worktree + 本次 gates.py 与测试文件 = 2631/2639 collected（8 deselected）。",
+    "expected_selected 2651（2026-11-13 重钉，按实际收集而不是继续加数）：直接测量 = 干净检出 e9e83c5 跑 `pytest tests -m 'not slow'` = `2651 collected / 2633 passed / 9 skipped / 8 deselected`，rc=1；反向核账 = c5ed9a4 干净 worktree 实测 `2630 collected（8 deselected）`，与当时的登记值 2639 差 **9** —— 那 9 条正是本文件 line 70–72 提前登记、但代码尚未提交的归档门禁用例（登记跑在落地之前）。此后进 HEAD 的净增 = **9**（归档门禁落地：test_check_project 31→40，`da489ab`）+ **4**（M7：test_gates_read_db 2 + test_gates_disk_vs_db 2，`c95ff89`/`b23e581`）+ **8**（批 3 新用例：test_report_v2_faces 7 + test_bid_review_artifact_endpoints 1，`60a6f67`）= 21；2630 + 21 = 2651。结论：2639 这个数把未落地的 9 条提前算进了分母，落地之后必然对不上（本趟红在『收集 2651 ≠ 登记 2639』就是这一笔账），所以这次不是再加一次增量，而是回到实测值重钉。同笔另修 `app/models/survey.py::_utcnow` 的并列时间戳（同一进程连写可能落在同一微秒，而 `created_at` 是 NPS 列表端点唯一排序键，并列时『最新在前』无定义）——本趟那条名单外失败 `test_survey_nps_stats.py::test_score_filters_apply_to_the_total_not_only_the_rows`（`[9,8,7]` 偶发成 `[9,7,8]`）即由此而来。"
   ],
-  "expected_selected": 2629,
+  "expected_selected": 2651,
   "max_skipped": 9,
   "skip_locations": {
     "tests/test_chain_concurrency.py:357": 1,

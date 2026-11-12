@@ -298,3 +298,4 @@ refactor-route-contract-routes	"D:/工作/audit/.venv/Scripts/python.exe" -X utf
 refactor-routes-without-body-contract	"D:/工作/audit/.venv/Scripts/python.exe" -X utf8 -c "import json;d=json.load(open('scripts/route_contract_baseline.json',encoding='utf-8'));print(sum(1 for v in d['entries'].values() if not v['declared_model']))"
 refactor-routes-doing-own-dataaccess-ceiling	git -c safe.directory='*' grep -l -E "session\.execute\(|[^_[:alnum:]]text\(" -- app/api | wc -l
 refactor-raw-sql-sites-in-api	git -c safe.directory='*' grep -oE "(cursor|session)\.execute\(\s*(f?\"|f?')" -- app/api | wc -l
+refactor-tracked-credential-literal-ceiling	git -c safe.directory='*' grep -l "Audit@2026" -- . ':!.superpowers' | wc -l
