@@ -34,13 +34,10 @@ N 条 `detection` 结论"。信封是历史响应的还原载体，不是审计�
 """
 from __future__ import annotations
 
-from datetime import UTC, datetime
-from typing import Any, cast
+from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, update
-from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, get_db_transaction
@@ -53,6 +50,7 @@ from app.infrastructure.audit_models import AuditFinding
 from app.services.chain_audit import record_standalone_event
 from app.services.finding_service import (
     ENVELOPE_KINDS,
+    approve_cas,
     finding_detail,
     list_findings,
     normalize_filter,
@@ -150,58 +148,6 @@ async def list_audit_findings(
         "include_runs": include_runs,
     }
     return api_success(data={"items": items, "total": len(items)}, meta=meta)
-
-
-async def _approve_cas(session: AsyncSession, finding_id: str, actor: str) -> int:
-    """把"这条结论还没被别人批过"实现成一次**原子**的比较-交换，返回被改动的行数。
-
-    存在理由（D2）：这个判断以前是一段"先读后写"的 Python —— 两个复核人并发提交时两边都
-    读到"没人批过"，于是各自拿到 200、`reviewed_by` 由竞态顺序决定，链上留下两条批准留痕
-    而状态只有一位归属。把它做成 UPDATE 的谓词之后，两边不可能同时被接受。
-
-    两个引擎上**各自怎么**做到这一点，是量过的，不是推的（复审 Q2，副本库两次独立运行，
-    原始输出 `.superpowers/evidence/d2rev_q2_busylock.txt` 与
-    `d2rev_q2_rerun_b_c.txt`；外部连接 `begin immediate` 握着写锁不放）：
-
-    * SQLite（本项目 dev/单机形态，`app/infrastructure/database.py:67,71` = WAL +
-      `busy_timeout=30000`）：输的一方**不是**立刻拿到 `rowcount=0`，它先在库的写锁上
-      **阻塞**，等握锁方提交后才执行 UPDATE、才在新值上重判谓词。握 8 秒 → 请求 8.03s 后
-      拿到正确的 409（归属仍是赢家；那一趟 app 侧**没有**新增链留痕 —— 实验里赢家是外部
-      裸 SQL 写的，本来就不产生事件）；握 35 秒（超过 busy_timeout）→
-      请求 32.56s 后是 **HTTP 500 `OperationalError`**，那一行仍是 `reviewed=0`、
-      链上**没有**新增留痕。所以这里的保证是"不会两位都批上"，代价是撞车时**慢**，
-      且超过 30 秒会把一次本该 409 的拒绝降级成"服务暂时不可用"—— 答案没写错，
-      但可读性变差，这条记在 D2 报告里（要它变成 409 需要缩短 busy_timeout 或换引擎）。
-    * PostgreSQL：**未实测**（本机那台 5433 便携集群按约定没有拉起）。只有源码阅读：
-      `sqlalchemy/dialects/postgresql/asyncpg.py:609-613` 把 `UPDATE <n>` 这条
-      status message 解析成 `_rowcount`，所以 `rowcount` 是服务端计的行数；PG 的
-      `READ COMMITTED` 下 UPDATE 撞到并发写者时同样要**等那一行的锁**，等完之后在
-      新值上重判谓词、不匹配就不计进行数 ⇒ `rowcount=0`。也就是说 PG 也不是"立刻"，
-      差别在它的等待由对方事务长度决定、且默认不会因为 `busy_timeout` 这种库级参数
-      变成 500（除非显式设 `lock_timeout`）。这一段推导留给下一轮真机验证。
-
-    放行三种行：从没批过；批过但没有归因（`reviewed_by` 为 NULL **或空串**，补齐 provenance）；
-    本人重复提交（幂等）。
-    路由与本函数的调用方共用这一份谓词 —— 测试如果另抄一遍，就变成"测试自证"而不是"产品被证"。
-    """
-    res = cast(CursorResult[Any], await session.execute(
-        update(AuditFinding)
-        .where(
-            AuditFinding.id == finding_id,
-            or_(
-                AuditFinding.reviewed.is_(False),
-                AuditFinding.reviewed_by.is_(None),
-                # 空串和 NULL 是同一件事：`reviewed_by` 是无约束的自由文本列。门禁第二轮
-                # 把"已复核"的凭据改成两位之后，只认 NULL 会让 `reviewed=1 / reviewed_by=''`
-                # 的行**永久**拦住文书且没人能补（D2 复审 d2rev_q5_paths.txt 4a 实测 rowcount=0），
-                # 那是用修复制造的死锁。
-                AuditFinding.reviewed_by == "",
-                AuditFinding.reviewed_by == actor,
-            ),
-        )
-        .values(reviewed=True, reviewed_by=actor, reviewed_at=datetime.now(UTC)),
-    ))
-    return int(res.rowcount or 0)
 
 
 @router.post("/{finding_id}/review", summary="人工复核一条审计结论（Phase 1 Task 5 / FIX-1）")
@@ -330,7 +276,7 @@ async def review_finding(
     # 谓词放行三种情况：从没批过；老形状"批了但没有归因"（补齐 provenance）；同一人重复提交（幂等）。
     # rowcount==0 就是"有人比你先到"，此时重新读一次拿赢家的归属，报 409 —— 这次请求
     # 没有任何写入，抛异常等于干净回滚。
-    rowcount = await _approve_cas(session, finding_id, actor)
+    rowcount = await approve_cas(session, finding_id, actor)
     if rowcount == 0:
         await session.refresh(row)
         raise conflict(

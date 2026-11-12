@@ -47,7 +47,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import event, select
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_db_transaction, get_report_service
@@ -66,7 +66,8 @@ from app.core.task_progress import (
     TaskProgressTracker,
 )
 from app.core.utils import to_uuid_str
-from app.infrastructure.models import Project, Report
+from app.infrastructure.models import Report, ReportTemplate
+from app.services import project_lookup, report_queries
 from app.services.chain_audit import record_standalone_event
 from app.services.finding_service import (
     DEFAULT_SEVERITY,
@@ -381,9 +382,7 @@ async def generate_report(
     # 而 `app/infrastructure/database.py:52-82` 的连接 PRAGMA 清单里没有
     # `foreign_keys=ON`，所以那份 FK 今天在整个 schema 里都是装饰（docs/KNOWN_GAPS.md N54）。
     # 顺序也必须是"先认项目、再过门禁、最后写行"：拒绝不许留下任何报告行。
-    project_row = (await session.execute(
-        select(Project).where(Project.id == pid)
-    )).scalar_one_or_none()
+    project_row = await project_lookup.by_id(session, pid)
     if project_row is None:
         raise not_found("项目", body.project_id)
     # 门禁（完成定义 #6 / R2）：这个请求体带 project_id，所以它也在正式报告路径里，
@@ -476,9 +475,7 @@ async def generate_from_project(
     try:
         # 步骤 1: 加载项目
         await tracker.update(1, "加载项目数据")
-        project_row = (await session.execute(
-            select(Project).where(Project.id == pid)
-        )).scalar_one_or_none()
+        project_row = await project_lookup.by_id(session, pid)
         if not project_row:
             if cache_key:
                 idem_store.abort(cache_key)
@@ -499,10 +496,7 @@ async def generate_from_project(
 
         # 步骤 2: 汇总证据
         await tracker.update(2, "汇总证据材料")
-        from app.infrastructure.models import Evidence
-        ev_rows = (await session.execute(
-            select(Evidence).where(Evidence.project_id == pid).order_by(Evidence.created_at.desc())
-        )).scalars().all()
+        ev_rows = await report_queries.evidences_of_project(session, pid)
         evidences = [
             {
                 "id": str(e.id),
@@ -523,10 +517,7 @@ async def generate_from_project(
 
         # 步骤 3: 汇总工作底稿
         await tracker.update(3, "汇总工作底稿")
-        from app.infrastructure.models import WorkPaper
-        wp_rows = (await session.execute(
-            select(WorkPaper).where(WorkPaper.project_id == pid).order_by(WorkPaper.updated_at.desc())
-        )).scalars().all()
+        wp_rows = await report_queries.workpapers_of_project(session, pid)
         workpapers = [
             {
                 "id": str(w.id),
@@ -606,10 +597,7 @@ async def create_template(
     session: AsyncSession = Depends(get_db_transaction),
 ):
     """创建自定义报告模板。"""
-    from app.infrastructure.models import ReportTemplate
-    existing = (await session.execute(
-        select(ReportTemplate).where(ReportTemplate.name == body.name)
-    )).scalar_one_or_none()
+    existing = await report_queries.template_by_name(session, body.name)
     if existing:
         raise bad_request("模板名称已存在")
     tpl = ReportTemplate(

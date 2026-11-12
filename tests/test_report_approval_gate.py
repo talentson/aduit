@@ -279,7 +279,7 @@ async def test_gate_requires_an_attributed_reviewer(isolated_settings) -> None:
     `reviewed` 这一位，而 `reviewed=True / reviewed_by IS NULL` 的行**足以放行正式文书**。
     于是"高危结论已经人工复核"这句话可以没有任何主语地印在对外报告上 —— 而产品里
     唯一那条复核端点从来写不出这种行（`app/api/findings.py`：拿不到 actor ID 就 409），
-    `_approve_cas` 的谓词还专门放行这种行**让它们被补齐**（第三个分支）。
+    `approve_cas` 的谓词还专门放行这种行**让它们被补齐**（第三个分支）。
     两边口径不一样时，弱的那一边说了算 —— 门禁放行的是没有主语的事实。
 
     这条用例先把形状钉住：前提（行确实没有归属）必须成立，否则它是自证空转。

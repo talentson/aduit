@@ -81,7 +81,6 @@ from fastapi import (
     Response,
     UploadFile,
 )
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_db_transaction
@@ -98,7 +97,7 @@ from app.infrastructure.bid_models import (
     KIND_FULL_REVIEW,
     KIND_REPORT,
 )
-from app.infrastructure.models import Project
+from app.services import project_lookup
 from app.services.bid_artifact_service import (
     MAX_PAGE_SIZE,
     delete_artifact,
@@ -1296,9 +1295,7 @@ async def create_report(
     """
     declared_project_id = str(body.get("project_id") or "").strip()
     if declared_project_id:
-        project_row = (await session.execute(
-            select(Project).where(Project.id == declared_project_id)
-        )).scalar_one_or_none()
+        project_row = await project_lookup.by_id(session, declared_project_id)
         if project_row is None:
             raise not_found("项目", declared_project_id)
         await assert_reportable_traced(

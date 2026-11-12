@@ -768,6 +768,35 @@ async def test_report_creation_refused_by_the_gate_writes_no_row(
     assert all("不该出现的正文" not in (i.get("content") or "") for i in listed)
 
 
+async def test_report_with_unknown_project_is_not_found_and_writes_no_row(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    """句柄指向不存在的项目 → 404「项目不存在」，且**一行都不写**。
+
+    为什么补这一条：`create_report` 的项目存在性检查是"只有声明了 project_id 才查"的一支，
+    拒绝发生在写之前；改前 `tests/` 里被钉住的只有门禁那一支（409），这一支零命中
+    （`项目不存在` 在 `tests/` 的命中全是 MockTransport 自造的响应，见重构批 2 接续卡
+    §5 第二条判据）。它还钉住"报的是调用方给的原串"：报归一化后的值会让调用方
+    认不出是自己的输入错了。
+    """
+    handle = "3f3f3f3f-0000-0000-0000-000000000000"
+    before = client.get(f"{BR}/reports", headers=auth_headers).json()["data"]["total"]
+
+    r = client.post(
+        f"{BR}/reports",
+        json={"project_id": handle, "title": "指向不存在项目的报告", "content": "不该落库"},
+        headers=auth_headers,
+    )
+
+    assert r.status_code == 404, f"没查到项目却放行了: {r.status_code} {r.text[:300]}"
+    body = r.json()
+    assert body["code"] == "not_found", body
+    assert body["message"] == "项目不存在", f"文案变了: {body['message']!r}"
+    assert body["data"]["id"] == handle, f"报的不是调用方给的原串: {body['data']}"
+    after = client.get(f"{BR}/reports", headers=auth_headers).json()["data"]["total"]
+    assert after == before, "被拒的报告仍然进了列表（写发生在存在性检查之前，或回滚没生效）"
+
+
 async def test_report_downloaded_after_the_container_is_rebuilt(
     client: TestClient, auth_headers: dict[str, str]
 ) -> None:

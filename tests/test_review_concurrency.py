@@ -11,7 +11,8 @@ D2 实验室抓到的形状（`.superpowers/evidence/d2_race_red_before.txt`，8
   2. 一次被接受 = 链上一条留痕（状态与留痕不许各说各话）；
   3. 老形状"批过但没有归因"仍然允许被补齐（不能被新谓词一起锁死）。
 
-测试刻意调用**路由用的同一个** `_approve_cas()`：如果测试另抄一份谓词，
+测试刻意调用**路由用的同一个** `approve_cas()`（在 `app/services/finding_service.py`）：
+如果测试另抄一份谓词，
 它就变成"我证我自己"，改坏路由也不会红。
 """
 from __future__ import annotations
@@ -22,10 +23,10 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 
-from app.api.findings import _approve_cas
 from app.core.container import get_container
 from app.infrastructure.audit_models import AuditEvent, AuditFinding
 from app.infrastructure.models import Project
+from app.services.finding_service import approve_cas
 
 PROJECT_ID = "d2c2c2c2-0000-0000-0000-000000000001"
 FINDING_ID = "d2f1f1f1-0000-0000-0000-000000000001"
@@ -88,7 +89,7 @@ async def test_late_approver_cannot_overwrite_the_winner(
         assert r.status_code == 200, r.text[:300]
         winner = str(r.json()["data"]["reviewed_by"])
 
-        changed = await _approve_cas(stale, FINDING_ID, late_id)
+        changed = await approve_cas(stale, FINDING_ID, late_id)
         await stale.commit()
 
     assert changed == 0, "迟到的复核拿到了写入权 —— 谓词没拦住，回到先读后写的老形状"
@@ -205,7 +206,7 @@ async def _reviewer_headers(client: TestClient) -> dict[str, str]:
 async def _new_reviewer(client: TestClient) -> tuple[str, dict[str, str]]:
     """返回 (新身份的真实 user id, 可直接用的头)。
 
-    要 ID 是因为有的用例得**以那个身份写一次**（走端点或被测的 `_approve_cas`），
+    要 ID 是因为有的用例得**以那个身份写一次**（走端点或被测的 `approve_cas`），
     归属里出现的必须是查得到的账户 —— 编一个没人能登录的字符串，测到的就是假的。
     """
     from uuid import uuid4
