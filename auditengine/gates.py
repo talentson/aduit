@@ -4,12 +4,13 @@
 退出码：0 通过 / 1 仅 WARN / 2 有 ERROR / 3 业务根目录缺失（RootMissing）。
 """
 from __future__ import annotations
-import argparse, re, sys
+import argparse, os, re, sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from auditengine import lib as lib
 from auditengine import ledger as ld
+from auditengine import store
 
 LEVELS = ("ERROR", "WARN")
 # 真实公文号会带 〔2026〕、全角（）、间隔号 ·；少了这些字符，
@@ -107,8 +108,28 @@ def _parse_card(root: Path, code: str) -> dict:
     return out
 
 
+def _gates_source() -> str:
+    """门禁读哪一份台账：`db`（默认）或 `disk`。
+
+    `disk` 只给判据的对照臂用（`test_gates_disk_vs_db.py` 要比"同输入下两路结论相等"）。
+    不给用户当旋钮：两个真相源同时可用是过渡态的代价，不是产品承诺。
+    """
+    return (os.environ.get("AUDIT_GATES_SOURCE") or "db").strip().lower()
+
+
 def _ledger_row(root: Path, code: str) -> dict:
-    rows = lib.read_csv(root / "_系统" / "项目台账.csv", lib.PROJECT_HEADER)
+    """项目行：库里有时读库，否则回落盘上 CSV（M7 / N107②）。
+
+    为什么这一条要改：`issue`/`evidence`/`item` 的读早已跟着 `store.is_switched()` 走库
+    （`ledger._rows`），只有项目行还在直读 CSV。后果是**门禁按旧阶段判**：库里已是 `实施`、
+    渲染未跑完时盘上仍是 `准备`，该阶段的检查一条不跑，而报告写的是"通过"。
+
+    回落判据全部在 `store.read_only_rows` 里（库不存在 / 版本不等于包内 head / 打不开），
+    这里不再自己写一份 —— 两处各写一条判断就会走成两个口径。
+    """
+    rows = None if _gates_source() == "disk" else store.read_only_rows(root, code, "project")
+    if rows is None:
+        rows = lib.read_csv(root / "_系统" / "项目台账.csv", lib.PROJECT_HEADER)
     for r in rows:
         if r.get("项目编号") == code:
             return r

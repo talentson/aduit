@@ -178,6 +178,44 @@ def _load_from_disk(root, *, first: bool, drift=()) -> None:
                       f"{'…' if len(drift) > 4 else ''}），已重新装载")
 
 
+def read_only_rows(root, code, table) -> list[dict] | None:
+    """只读地读回某案的行；库不存在 / 版本不符 / 打不开时返回 `None`（调用方回落 CSV）。
+
+    为什么不能用 `open_conn`：它建库、跑迁移、对账，并在发现漂移时 **渲染 CSV** —— 那是
+    "写入口"的前置。门禁（`engine check`）是只读命令，在纯 CSV 的根上跑一次就长出一个库，
+    等于把"读"变成"写"：双跑装置的 `source_write` 会立刻非 0，而它没有错。
+
+    三个拒绝条件都要单独说清：
+    * 文件不存在 —— 没什么可读的，回落；
+    * 版本不等于包内 head —— 库比包旧（未迁移）或比包新（降级运行）都不答。基于半个
+      schema 下结论比回落更危险，因为两者长得一样（都是"没有那一行"）；
+    * 打不开 / 表不存在 —— `OSError` 与 `sqlite3.Error` 都可能，一律当不可用。
+
+    **回落不发日志**：`check` 今天只写两处（门禁报告与 `变更日志.md`），为一条回落再写一行
+    会让每次只读检查都改变更日志 —— 那比它要解决的问题更大的副作用。回落是行为（读盘），
+    不是异常，也不是告警。
+    """
+    path = db.db_path(Path(root))
+    if not path.is_file():
+        return None
+    try:
+        conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
+    except (sqlite3.Error, ValueError):
+        return None
+    try:
+        head = max((n for n, _ in db.read_scripts(db.MIGRATIONS_DIR)), default=0)
+        if db.current_version(conn) != head:
+            return None
+        header = header_of(table)
+        if table == "project":
+            return csvstore._fetch(conn, table, header)
+        return csvstore._fetch(conn, table, header, where="project_code", value=code)
+    except (sqlite3.Error, StoreError):
+        return None
+    finally:
+        conn.close()
+
+
 def load_rows(root, code, table) -> list[dict]:
     """按 row_no 顺序读回某案的行（CSV 的形状：全部是字符串，缺值给空串）。
 
