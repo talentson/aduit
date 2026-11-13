@@ -58,6 +58,13 @@ ActionType = Literal[
     "create", "update", "delete",
     "view", "export", "download",
     "permission_denied", "suspicious",
+    # N114: 自助面（改密 / 换邮箱 / MFA 启停）的成功与拒绝。
+    # 链上 `action` 列是一个字符串，这里加上只是为了把"允许写哪些动作"写在类型里，
+    # 免得下次再往这个文件里塞一个拼写各异的同义词。
+    "password_change", "password_change_denied",
+    "profile_update", "profile_update_denied",
+    "mfa_enabled", "mfa_disabled",
+    "mfa_enable_denied", "mfa_disable_denied",
 ]
 
 

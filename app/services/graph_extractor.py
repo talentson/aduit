@@ -140,7 +140,11 @@ class ExtractionResult:
     entities: list[dict[str, Any]] = field(default_factory=list)
     relations: list[dict[str, Any]] = field(default_factory=list)
     source: str = ""
-    method: str = ""  # "llm" | "rule" | "hybrid"
+    method: str = ""  # "llm" | "llm:mock" | "mock" | "rule" | "hybrid" | "empty"
+    # N111：走 LLM 路径时用的 provider 身份（`provider_name`）。为空 = 不知道该问谁。
+    # 为什么不把 provider 拼进 `method` 当唯一真相：`method` 的消费方（`api/graph.py`）
+    # 只关心“算不算大模型抽取”，两列分开才能既说清来源又不拆判据。
+    provider: str = ""
     duration_ms: int = 0
 
 
@@ -175,6 +179,7 @@ class GraphExtractor:
 
         # 尝试LLM提取
         if self.llm is not None:
+            provider_name = str(getattr(self.llm, "provider_name", "") or "").strip().lower()
             try:
                 entities = await self._extract_entities(text)
                 relations = await self._extract_relations(text, entities)
@@ -182,11 +187,17 @@ class GraphExtractor:
                 entities = self.deduplicate_entities(entities)
                 relations = self.deduplicate_relations(relations)
                 elapsed = int((time.time() - start) * 1000)
+                # N111：`MockProvider` 的正则命中 **不是** 模型推理。修前无论 provider 是谁
+                # 都写 `method="llm"`，于是一个 canned 正则产物会被 `api/graph.py` 计进
+                # `llm_extracted`（同一函数里 `bid_review.py:30` 的口径明确写“绝不伪造成 llm”）。
+                # 这里只改标签不改结果：provider 是 mock 就如实写 `mock`，其余写 `llm`。
+                method = "mock" if provider_name == "mock" else "llm"
                 return ExtractionResult(
                     entities=entities,
                     relations=relations,
                     source=source,
-                    method="llm",
+                    method=method,
+                    provider=provider_name,
                     duration_ms=elapsed,
                 )
             except Exception as e:

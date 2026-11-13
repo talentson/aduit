@@ -482,6 +482,9 @@ class DashboardSummaryResponse(BaseModel):
     cases: dict[str, Any] = Field(default_factory=dict)
     llm: dict[str, Any] = Field(default_factory=dict)
     cache: dict[str, Any] = Field(default_factory=dict)
+    # N106：本次汇总里读失败、已显式降级的节名（空列表 = 七节都是真数）。
+    # 降级节的数值为 None 且带 `degraded: true`，不能当 0 读。
+    degraded_sections: list[str] = Field(default_factory=list)
     generated_at: str
     uptime_seconds: float = 0.0
 
@@ -520,20 +523,31 @@ class AuditLogEntryResponse(BaseModel):
 
 
 class AuditLogListResponse(BaseModel):
-    """审计日志列表响应。"""
+    """易失活动日志列表响应（N107：与可验链的审计轨迹分开）。"""
 
     total: int
     items: list[AuditLogEntryResponse]
+    # N107：把“这不是那本可验链的审计账”写进契约本身，而不是只写在注释/文档里。
+    source: str = "in_memory_activity_log"
+    authoritative: bool = False
+    volatile: bool = True
+    tamper_evident: bool = False
+    note: str = ""
 
 
 class AuditLogStatsResponse(BaseModel):
-    """审计日志统计。"""
+    """易失活动日志统计（N107：非权威、不写哈希链）。"""
 
     total: int
     success: int
     failure: int
     top_actions: list[list[Any]] = Field(default_factory=list)
     top_actors: list[list[Any]] = Field(default_factory=list)
+    source: str = "in_memory_activity_log"
+    authoritative: bool = False
+    volatile: bool = True
+    tamper_evident: bool = False
+    note: str = ""
 
 
 

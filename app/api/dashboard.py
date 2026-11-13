@@ -11,7 +11,7 @@ import threading
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.cases import get_case_library
@@ -81,19 +81,52 @@ def _entry_to_response(e: AuditLogEntry) -> AuditLogEntryResponse:
 
 # ─── Dashboard 汇总 ───
 
+# N106：读失败不再写成 0。
+# 旧形状是每个板块各自 `except Exception` 然后写一份“全 0”的默认值并照旧 200 ——
+# 响应看上去像“这块业务真的没数据”，而同一时刻 `/trends` 用同一张表报的是真数。
+# 对一个把“不编造数字”当硬约束的审计产品，这是最坏的一类假绿灯：**故障长得和数据一样**。
+# 现在降级要看得见：该节保留字段名但数值为 None，加 `degraded: true` 与 `error`，
+# 顶层再出 `degraded_sections` 名单，并在响应头打 `X-Dashboard-Degraded`。
+# 不直接把整个接口改成 500：其余六节是真的，一次部分读失败不该让整张看板消失。
+def _degraded_section(
+    section: str,
+    shape: dict[str, Any],
+    exc: Exception,
+    degraded_sections: list[str],
+) -> dict[str, Any]:
+    """把一节的读失败变成**显式降级**：数值置 None，不置 0，并写明原因。"""
+    degraded_sections.append(section)
+    reason = f"{type(exc).__name__}: {exc}"[:300]
+    logger.error(
+        "Dashboard %s 统计失败，该节按 degraded 返回（不再写 0 冒充没有数据）: %s",
+        section, exc, exc_info=True,
+    )
+    out: dict[str, Any] = dict.fromkeys(shape)
+    out["degraded"] = True
+    out["error"] = reason
+    return out
+
+
 @router.get("/summary", summary="R20 Dashboard 汇总")
 async def dashboard_summary(
     request: Request,
+    response: Response,
     session: AsyncSession = Depends(get_db),
 ):
-    """R20: Dashboard 总览数据,跨业务域聚合 KPI。"""
+    """R20: Dashboard 总览数据,跨业务域聚合 KPI。
+
+    N106：任一节读失败时该节显式 `degraded`（数值为 None + 原因），顶层
+   `degraded_sections` 列出降级的节名——绝不把“读不动”写成 0。
+    """
     from app.core.core_counts import get_core_counts
 
     summary: dict[str, Any] = {}
+    degraded_sections: list[str] = []
     # 近静态核心计数走共享缓存(与 aggregate 共用, 减少重复打库)
     try:
         core = await get_core_counts(get_container().database())
-    except Exception:
+    except Exception as e:  # noqa: BLE001 - 缓存读不上不算错，下面会回落到直查（不写 0）
+        logger.warning("Dashboard 核心计数缓存读取失败，回落到直查: %s", e)
         core = None
     # 1. 项目统计
     try:
@@ -110,8 +143,9 @@ async def dashboard_summary(
     except AppError:
         raise
     except Exception as e:
-        logger.warning("Dashboard 项目统计失败: %s", e)
-        summary["projects"] = {"total": 0, "active": 0, "draft": 0}
+        summary["projects"] = _degraded_section(
+            "projects", {"total": 0, "active": 0, "draft": 0}, e, degraded_sections
+        )
     # 2. 证据统计
     try:
         evidence_count = (core or {}).get("evidences_total")
@@ -127,8 +161,9 @@ async def dashboard_summary(
     except AppError:
         raise
     except Exception as e:
-        logger.warning("Dashboard 证据统计失败: %s", e)
-        summary["evidences"] = {"total": 0, "pending": 0, "total_amount": 0.0}
+        summary["evidences"] = _degraded_section(
+            "evidences", {"total": 0, "pending": 0, "total_amount": 0.0}, e, degraded_sections
+        )
     # 3. 知识库
     try:
         knowledge_count = await feed.knowledge_total(session)
@@ -136,8 +171,9 @@ async def dashboard_summary(
     except AppError:
         raise
     except Exception as e:
-        logger.warning("Dashboard 知识库统计失败: %s", e)
-        summary["knowledge"] = {"total": 0}
+        summary["knowledge"] = _degraded_section(
+            "knowledge", {"total": 0}, e, degraded_sections
+        )
     # 4. 规则
     try:
         from app.api.rules import get_rule_engine
@@ -149,8 +185,9 @@ async def dashboard_summary(
     except AppError:
         raise
     except Exception as e:
-        logger.warning("Dashboard 规则统计失败: %s", e)
-        summary["rules"] = {"total": 0, "by_severity": {}}
+        summary["rules"] = _degraded_section(
+            "rules", {"total": 0, "by_severity": {}}, e, degraded_sections
+        )
     # 5. 案例
     try:
         lib = get_case_library()
@@ -162,8 +199,9 @@ async def dashboard_summary(
     except AppError:
         raise
     except Exception as e:
-        logger.warning("Dashboard 案例统计失败: %s", e)
-        summary["cases"] = {"total": 0, "by_domain": {}}
+        summary["cases"] = _degraded_section(
+            "cases", {"total": 0, "by_domain": {}}, e, degraded_sections
+        )
     # 6. LLM
     try:
         container = get_container()
@@ -181,8 +219,10 @@ async def dashboard_summary(
     except AppError:
         raise
     except Exception as e:
-        logger.warning("Dashboard LLM 状态失败: %s", e)
-        summary["llm"] = {"provider": None, "model": None, "primary_failures": 0, "has_fallback": False}
+        summary["llm"] = _degraded_section(
+            "llm", {"provider": None, "model": None, "primary_failures": 0, "has_fallback": False},
+            e, degraded_sections,
+        )
     # 7. 缓存
     try:
         container = get_container()
@@ -202,8 +242,9 @@ async def dashboard_summary(
     except AppError:
         raise
     except Exception as e:
-        logger.warning("Dashboard 缓存统计失败: %s", e)
-        summary["cache"] = {"size": 0, "max_size": 0, "hits": 0, "misses": 0}
+        summary["cache"] = _degraded_section(
+            "cache", {"size": 0, "max_size": 0, "hits": 0, "misses": 0}, e, degraded_sections
+        )
 
     payload = DashboardSummaryResponse(
         projects=summary["projects"],
@@ -213,10 +254,17 @@ async def dashboard_summary(
         cases=summary["cases"],
         llm=summary["llm"],
         cache=summary["cache"],
+        degraded_sections=degraded_sections,
         generated_at=datetime.now(UTC).isoformat(),
         uptime_seconds=round(get_uptime_seconds(), 2),
     )
-    return api_success(data=payload.model_dump())
+    if degraded_sections:
+        # 响应头也说出来：只看状态码/不看 body 的监控也能发现“这次汇总不完整”。
+        response.headers["X-Dashboard-Degraded"] = ",".join(degraded_sections)
+    return api_success(
+        data=payload.model_dump(),
+        meta={"degraded_sections": degraded_sections} if degraded_sections else None,
+    )
 
 
 def _to_utc(value: Any) -> datetime | None:
@@ -348,10 +396,29 @@ async def dashboard_trends(
     return api_success(data=payload.model_dump())
 
 
-# ─── 审计日志 ───
+# ─── 易失活动日志（N107：与可验链的审计轨迹分开） ───
+#
+# 产品里曾经有两个都叫“审计日志”的入口，用户看不出差别：
+#   - 这里：`WorkflowAuditLog` 只活在当前进程内存（重启即丢、多进程各一份），一行都不进
+#     `audit_events` 哈希链；
+#   - `/api/v1/audit-events`：真正可重算、可验链的审计轨迹。
+# 本单选择“改名 + 在响应里声明易失非权威”（比写链风险小，且不需要先定取号口径）：
+# 路由正名改为 `/dashboard/activity-log/*`，旧 `/audit-log/*` 仍可调（deprecated，不进文档），
+# 两类响应都带 `source/authoritative/volatile/tamper_evident/note`，前端据此能直接区分。
+_VOLATILE_LOG_NOTE = (
+    "易失、非权威：该日志只活在当前进程内存，重启即丢、多进程各一份，且不写入哈希链，"
+    "不能作为审计证据；可验链的审计轨迹见 GET /api/v1/audit-events（POST /audit-events/verify 可重算）"
+)
 
-@router.get("/audit-log/recent", summary="R20 审计日志(最近)")
-async def audit_log_recent(
+
+@router.get("/activity-log/recent", summary="易失活动日志（最近，非权威）")
+@router.get(
+    "/audit-log/recent",
+    summary="[已弃用] 易失活动日志(最近) — 请改用 /activity-log/recent",
+    deprecated=True,
+    include_in_schema=False,
+)
+async def activity_log_recent(
     request: Request,
     actor: str = Query(default=""),
     action: str = Query(default=""),
@@ -361,7 +428,7 @@ async def audit_log_recent(
     success: bool | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=500),
 ):
-    """R20: 查询内存审计日志(最近优先)。"""
+    """查询**进程内易失**活动日志（最近优先）。它不是审计证据，可验链的审计见 /audit-events。"""
     items = _audit_log.query(
         actor=actor,
         action=action,
@@ -374,13 +441,24 @@ async def audit_log_recent(
     payload = AuditLogListResponse(
         total=len(items),
         items=[_entry_to_response(e) for e in items],
+        source="in_memory_activity_log",
+        authoritative=False,
+        volatile=True,
+        tamper_evident=False,
+        note=_VOLATILE_LOG_NOTE,
     )
     return api_success(data=payload.model_dump())
 
 
-@router.get("/audit-log/stats", summary="R20 审计日志统计")
-async def audit_log_stats(request: Request):
-    """R20: 审计日志统计(总数/成功/失败/Top actions/Top actors)。"""
+@router.get("/activity-log/stats", summary="易失活动日志统计（非权威）")
+@router.get(
+    "/audit-log/stats",
+    summary="[已弃用] 易失活动日志统计 — 请改用 /activity-log/stats",
+    deprecated=True,
+    include_in_schema=False,
+)
+async def activity_log_stats(request: Request):
+    """进程内易失活动日志的统计（总数/成功/失败/Top actions/Top actors）。不是审计证据。"""
     s = _audit_log.stats()
     payload = AuditLogStatsResponse(
         total=int(s.get("total", 0)),
@@ -388,19 +466,30 @@ async def audit_log_stats(request: Request):
         failure=int(s.get("failure", 0)),
         top_actions=[list(x) for x in (s.get("top_actions") or [])],
         top_actors=[list(x) for x in (s.get("top_actors") or [])],
+        source="in_memory_activity_log",
+        authoritative=False,
+        volatile=True,
+        tamper_evident=False,
+        note=_VOLATILE_LOG_NOTE,
     )
     return api_success(data=payload.model_dump())
 
 
 # ─── 业务埋点(供其他模块记录) ───
 
-@router.post("/audit-log/record", summary="R20 记录审计事件")
-async def audit_log_record(
+@router.post("/activity-log/record", summary="记录一条易失活动事件（非权威）")
+@router.post(
+    "/audit-log/record",
+    summary="[已弃用] 记录易失活动事件 — 请改用 /activity-log/record",
+    deprecated=True,
+    include_in_schema=False,
+)
+async def activity_log_record(
     request: Request,
     body: dict,
     user: dict = Depends(get_current_user),
 ):
-    """R20: 外部业务主动记录审计事件。"""
+    """外部业务主动记录一条**易失**活动事件（不写哈希链）。需要留痕到链上的写，请走对应的业务端点。"""
     actor = str(body.get("actor") or user.get("id") or "unknown")
     action = str(body.get("action") or "unknown")
     target = str(body.get("target") or "")
@@ -419,7 +508,15 @@ async def audit_log_record(
         success=success,
         error=error,
     )
-    return api_success(data=_entry_to_response(e).model_dump())
+    data = _entry_to_response(e).model_dump()
+    data.update({
+        "source": "in_memory_activity_log",
+        "authoritative": False,
+        "volatile": True,
+        "tamper_evident": False,
+        "note": _VOLATILE_LOG_NOTE,
+    })
+    return api_success(data=data)
 
 
 __all__ = ["router", "record_audit_event"]

@@ -37,9 +37,11 @@ from app.infrastructure.models import Evidence, KnowledgeItem, Project
 BASE = "/api/v1/dashboard"
 SUMMARY = f"{BASE}/summary"
 TRENDS = f"{BASE}/trends"
-RECENT = f"{BASE}/audit-log/recent"
-STATS = f"{BASE}/audit-log/stats"
-RECORD = f"{BASE}/audit-log/record"
+# N107：正名是 activity-log（易失、非权威）；旧 /audit-log/* 保留为弃用别名。
+RECENT = f"{BASE}/activity-log/recent"
+STATS = f"{BASE}/activity-log/stats"
+RECORD = f"{BASE}/activity-log/record"
+RECENT_DEPRECATED = f"{BASE}/audit-log/recent"
 
 TREND_SUMMARY_KEYS = {
     "current_total",
@@ -277,38 +279,48 @@ def test_every_summary_metric_has_a_trends_twin(client: TestClient, auth_headers
 
 
 @pytest.mark.parametrize("metric", sorted(ZEROED))
-async def test_summary_read_failure_currently_shows_up_as_zero_for_that_section(
+async def test_summary_read_failure_is_degraded_not_zero_for_that_section(
     client: TestClient, auth_headers: dict, monkeypatch: pytest.MonkeyPatch, metric: str
 ) -> None:
-    """**今天真实存在的坏行为**（与 `aggregate.py`、`system.py:/config` 同族，登记为 N106）。
+    """N106：读失败不再写成 0 冒充“没数据”（本用例在改回旧行为时必红）。
 
-    `app/api/dashboard.py` 把每个板块各自包在 `except Exception: 写 0` 里。
-    先让 `/trends` 用真数证明"库里确实有内容"，再把查询所在那一层的模型换成
-    构造期就炸的对象：`/summary` 照旧 200，那一节变成 0，而**其它节仍是真数** ——
-    这种"只有一节归零"的响应最难被看出是故障。
+    旧形状：`app/api/dashboard.py` 把每个板块各自包在 `except Exception: 写 0` 里，
+    `/summary` 照旧 200，那一节变成 0，而**其它节仍是真数** ——
+    故障长得和数据一模一样。现在那一节必须是 `degraded: true` + 数值 None + 原因，
+    并且顶层 `degraded_sections` 点名。
 
-    三个 DB 板块各跑一遍（原来只演了 knowledge 一个）：只测 knowledge 是不够的，
-    `projects` 与 `evidences` 在新造的测试库里本来 0 行，"伪装成 0"和"真的是 0"
-    没法区分 —— 所以 `_seed_dashboard_rows()` 先各给点真数据，再逐个注错。
+    三个 DB 板块各跑一遍：`projects` / `evidences` 在新造的测试库里本来 0 行，
+    “伪装成 0”与“真的是 0”分不开，所以 `_seed_dashboard_rows()` 先给真数据再逐个注错。
 
-    注入点写的是 `app.services.dashboard_feed.<模型>` 而不是 API 层那个名字：
-    查询下沉（批 2 第五刀）之后 `select(func.count(...))` 发生在服务层，
-    换 API 模块里的名字已经打不到这条路了。**断言本身一个没改** ——
-    变的只是"从哪儿把故障注进去"。
+    注入点写 `app.services.dashboard_feed.<模型>`：查询下沉之后 `select(func.count(...))`
+    发生在服务层，换 API 模块里的名字已经打不到这条路。
     """
     await _seed_dashboard_rows()
     trends = _data(client, auth_headers, TRENDS, metric=metric, bucket_count=1)
     assert trends["summary"]["current_total"] > 0, f"前提没立住：{metric} 一个都没有，注错也看不出来"
     before = _data(client, auth_headers, SUMMARY)
+    assert before.get("degraded_sections") in ([], None), before.get("degraded_sections")
 
     monkeypatch.setattr(f"app.services.dashboard_feed.{MODEL_IN_FEED[metric]}", _Broken)
     summary = _data(client, auth_headers, SUMMARY)
-    assert summary[metric] == ZEROED[metric], summary[metric]
+
+    # 1) 这一节被显式标成降级，而不是一份看上去正常的 0。
+    assert summary[metric].get("degraded") is True, summary[metric]
+    assert summary[metric].get("error"), summary[metric]
+    assert all(value is None for key, value in summary[metric].items()
+               if key not in ("degraded", "error")), summary[metric]
+    assert summary[metric] != ZEROED[metric], "这一节仍是“全 0 默认值”——故障又长得像数据了"
+
+    # 2) 降级的节名能被程序读到（不靠猜哪个值是 None）。
+    assert metric in summary["degraded_sections"], summary["degraded_sections"]
+
+    # 3) 其余节没被连带打坏。
     for other in sorted(ZEROED):
         if other != metric:
-            assert summary[other] == before[other], f"归零的不止 {metric} 那一节，这条读数的意义就变了"
+            assert summary[other] == before[other], f"降级的不止 {metric} 那一节：{other} 也变了"
+            assert summary[other].get("degraded") is not True, summary[other]
 
-    # 同一个库、同一个 metric，走 `/trends` 仍然是真数：两节面互相矛盾而 HTTP 都是 200。
+    # 4) 同一个库、同一个 metric，`/trends` 仍是真数：两个答案里至少一个明说了自己坏了。
     after = _data(client, auth_headers, TRENDS, metric=metric, bucket_count=1)
     assert after["summary"]["current_total"] == trends["summary"]["current_total"], metric
     assert after["summary"]["current_total"] > 0, metric
@@ -350,17 +362,46 @@ def test_stats_counts_match_the_list_and_tops_are_pairs(client: TestClient, auth
 async def test_dashboard_audit_log_is_not_the_tamper_evident_chain(
     client: TestClient, auth_headers: dict
 ) -> None:
-    """端点叫"审计日志"，但它一行都不进 `audit_events` 哈希链，而且只活在内存里。
+    """端点记录的活动一行都不进 `audit_events` 哈希链，而且只活在内存里。
 
-    这条不是挑刺：产品里有两个"审计日志"，一个能验链（`/api/v1/audit-events`），
-    一个重启即丢（这里）。把事件记到哪一个，用户看不出来。
+    N107 修法选择“改名 + 声明”：路由正名为 `/activity-log/*`，旧路径保留为弃用别名；
+    本用例钉住“它是另一本账”这个事实不被悄悄改回去。
     """
     before = await _chain_rows()
     _record(client, auth_headers, "act_not_in_chain")
     recent = _data(client, auth_headers, RECENT, action="act_not_in_chain")
     assert recent["total"] == 1, recent
     after = await _chain_rows()
-    assert after == before, f"看板审计日志写进了链：{before} -> {after}（那这条断言要改口径）"
+    assert after == before, f"看板活动日志写进了链：{before} -> {after}（那这条断言要改口径）"
+
+
+def test_the_volatile_activity_log_says_so_in_its_own_payload(
+    client: TestClient, auth_headers: dict
+) -> None:
+    """N107：用户不靠读文档也能分辨两个入口 —— 易失的一边自己在响应里声明。"""
+    _record(client, auth_headers, "act_declared")
+    recent = _data(client, auth_headers, RECENT, action="act_declared")
+    assert recent["source"] == "in_memory_activity_log", recent
+    assert recent["authoritative"] is False, recent
+    assert recent["volatile"] is True, recent
+    assert recent["tamper_evident"] is False, recent
+    assert "/api/v1/audit-events" in recent["note"], recent["note"]
+
+    stats = _data(client, auth_headers, STATS)
+    assert stats["authoritative"] is False and stats["volatile"] is True, stats
+    assert "/api/v1/audit-events" in stats["note"], stats["note"]
+
+    # 旧路径仍可用（弃用别名），且声明不丢：老前端不会因为改名先坏。
+    legacy = _data(client, auth_headers, RECENT_DEPRECATED, action="act_declared")
+    assert legacy["total"] == recent["total"], (legacy["total"], recent["total"])
+    assert legacy["authoritative"] is False, legacy
+
+    # 另一边（可验链的轨迹）也必须声明它是权威的、不可篡改的。
+    chain = client.get("/api/v1/audit-events", params={"limit": 1}, headers=auth_headers)
+    assert chain.status_code == 200, chain.text[:200]
+    meta = chain.json().get("meta") or {}
+    assert meta.get("authoritative") is True and meta.get("tamper_evident") is True, meta
+    assert meta.get("volatile") is False, meta
 
 
 @pytest.mark.parametrize("path", [SUMMARY, TRENDS, RECENT, STATS])

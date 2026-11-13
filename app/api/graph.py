@@ -427,6 +427,7 @@ async def build_from_kb(payload: BuildFromKBIn) -> dict[str, Any]:
     total_relations = 0
     llm_extracted = 0
     rule_extracted = 0
+    mock_extracted = 0
     extraction_errors = []
 
     for item in items:
@@ -445,6 +446,11 @@ async def build_from_kb(payload: BuildFromKBIn) -> dict[str, Any]:
             total_relations += write_stats["relations_added"]
             if extraction.method == "llm":
                 llm_extracted += 1
+            elif extraction.method == "mock":
+                # N111：provider=mock 时产物是 MockProvider 的正则命中，不能记进
+                # `llm_extracted`（那会把“canned 正则”说成“大模型抽取”）。单独立一列，
+                # 三个计数相加仍等于提取过的文档数。
+                mock_extracted += 1
             else:
                 rule_extracted += 1
         except AppError:
@@ -479,6 +485,9 @@ async def build_from_kb(payload: BuildFromKBIn) -> dict[str, Any]:
         "entities_added": total_entities,
         "relations_added": total_relations,
         "llm_extracted": llm_extracted,
+        # N111：mock 产物单独计数，不冒充 llm_extracted；
+        # `llm_extracted + mock_extracted + rule_extracted == 成功处理的文档数`。
+        "mock_extracted": mock_extracted,
         "rule_extracted": rule_extracted,
         "extraction_errors": extraction_errors[:10],
         "quality": quality,

@@ -147,6 +147,93 @@ def _mark_audit_degraded(response: Response) -> None:
     response.headers["X-Audit-Warning"] = "degraded"
 
 
+# ─── N114: 自助动作（改密 / 换邮箱 / MFA 启停）的链上留痕 ───
+#
+# 这四个动作都是**特权写**：能改 `users` 表的人可以静默换掉别人的密码或关掉别人的 MFA。
+# 修前它们只写 `logger`，链上一行都没有（登录侧 `:240 :253 :264` 与登出 `:467` 都进链），
+# 于是"谁在什么时候改了谁的凭据"这条复核链在最要紧的四个动作上留白。
+#
+# 两条路径与登录侧同口径：
+#   - **成功**：`log_in_transaction()`，与业务写同一个事务（要么都在要么都不在），
+#     写在 savepoint 里，留痕失败只回滚留痕、不带走已经改好的密码/邮箱/MFA；
+#   - **拒绝**：`record_standalone_event()`，独立短事务，因为这一次请求马上就要 raise、
+#     整笔回滚，蹭请求 session 等于把痕迹一起回滚掉。
+# 两条路都**不许静默**：写不上就在响应上说出来（成功侧 `trail=degraded` + `X-Audit-Warning`
+# 头；拒绝侧 `X-Audit-Warning: degraded` 头），与 `logout` 的 `trail` 字段同一个口径。
+
+
+async def _record_self_service_change(
+    session: AsyncSession,
+    request: Request,
+    response: Response,
+    *,
+    action: str,
+    user_id: str | None,
+    username: str | None,
+    payload: dict,
+) -> str:
+    """成功侧留痕：与业务写同事务；写不上返回 `"degraded"` 并给响应打标记。"""
+    audit_logger = _get_audit_logger()
+    if audit_logger is None:
+        _mark_audit_degraded(response)
+        return "degraded"
+    try:
+        await audit_logger.log_in_transaction(
+            session,
+            action=action,  # type: ignore[arg-type]
+            user_id=user_id,
+            username=username,
+            resource="auth",
+            method=request.method,
+            path=request.url.path,
+            status_code=200,
+            ip=_client_ip(request),
+            user_agent=request.headers.get("user-agent"),
+            request_id=request.headers.get("X-Request-ID"),
+            extra=payload,
+        )
+        return "ok"
+    except AppError:
+        raise
+    except Exception as e:  # noqa: BLE001 - 留痕失败不许升级成 500，但必须可见
+        logger.error(
+            "自助动作留痕写入失败（动作本身已生效）: action=%s user_id=%s: %s",
+            action, user_id, e, exc_info=True,
+        )
+        _mark_audit_degraded(response)
+        return "degraded"
+
+
+async def _refuse_with_trail(
+    request: Request,
+    *,
+    action: str,
+    reason: str,
+    status_code: int,
+    detail: str,
+    user_id: str | None = None,
+    username: str | None = None,
+    payload: dict | None = None,
+) -> None:
+    """拒绝侧留痕：先写链（独立短事务），再按原状态码拒绝。
+
+    留痕写不上时响应头带 `X-Audit-Warning: degraded`：拒绝的结论不变（安全优先），
+    但"这次拒绝有没有留下痕迹"必须让调用方看得见。
+    """
+    written = await record_standalone_event(
+        action=action,
+        status_code=status_code,
+        reason=reason,
+        user_id=user_id,
+        username=username,
+        resource="auth",
+        method=request.method,
+        path=request.url.path,
+        payload=payload or {},
+    )
+    headers = None if written else {"X-Audit-Warning": "degraded"}
+    raise HTTPException(status_code, detail, headers=headers)
+
 # ─── 端点 ───
 @router.post("/register")
 # R51-R60: Add strict rate limiting to prevent account creation spam and credential stuffing.
@@ -505,6 +592,7 @@ class UpdateProfileRequest(BaseModel):
 @router.put("/profile")
 async def update_profile(
     request: Request,
+    response: Response,
     body: UpdateProfileRequest = Body(...),
     user: dict = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_transaction),
@@ -513,6 +601,8 @@ async def update_profile(
 
     仅支持 email 更新(User 模型现有字段)。
     full_name/phone 暂未在模型中实现,传入会被忽略。
+
+    N114: 换邮箱是特权写，成功与 409 拒绝都进哈希链（改前只有 `logger` 一行）。
     """
     user_id = user["id"]
     db_user = await user_lookup.by_id(session, user_id)
@@ -524,7 +614,17 @@ async def update_profile(
         # 检查邮箱是否已被占用
         existing = await user_lookup.other_with_email(session, body.email, exclude_user_id=user_id)
         if existing:
-            raise HTTPException(409, "该邮箱已被其他用户占用")
+            await _refuse_with_trail(
+                request,
+                action="profile_update_denied",
+                reason="email_conflict",
+                status_code=409,
+                detail="该邮箱已被其他用户占用",
+                user_id=str(db_user.id),
+                username=db_user.username,
+                payload={"actor": {"id": str(db_user.id), "username": db_user.username,
+                                   "role": db_user.role}},
+            )
         db_user.email = body.email
         updated_fields.append("email")
 
@@ -534,6 +634,7 @@ async def update_profile(
         logger.info("update_profile: 字段 %s 暂不支持,已忽略", ignored)
 
     if not updated_fields:
+        # 无状态变化 ⇒ 无特权写可留痕（不伪造一条"改过了"的记录）
         return api_success(data={
             "id": db_user.id,
             "username": db_user.username,
@@ -542,13 +643,26 @@ async def update_profile(
             "message": "无更新字段(或字段暂不支持)",
         })
 
-    logger.info("用户资料更新: user_id=%s fields=%s", user_id, updated_fields)
+    trail = await _record_self_service_change(
+        session, request, response,
+        action="profile_update",
+        user_id=str(db_user.id),
+        username=db_user.username,
+        payload={
+            "fields": updated_fields,
+            "email": db_user.email,
+            "actor": {"id": str(db_user.id), "username": db_user.username,
+                      "role": db_user.role},
+        },
+    )
+    logger.info("用户资料更新: user_id=%s fields=%s trail=%s", user_id, updated_fields, trail)
     return api_success(data={
         "id": db_user.id,
         "username": db_user.username,
         "email": db_user.email,
         "role": db_user.role,
         "is_active": db_user.is_active,
+        "trail": trail,
     })
 
 
@@ -584,16 +698,44 @@ async def change_password(
         raise HTTPException(404, "用户不存在")
 
     if not verify_password(body.current_password, db_user.hashed_password):
-        logger.warning("改密失败 - 当前密码错误: user_id=%s", user_id)
-        raise HTTPException(401, "当前密码错误")
+        await _refuse_with_trail(
+            request,
+            action="password_change_denied",
+            reason="bad_current_password",
+            status_code=401,
+            detail="当前密码错误",
+            user_id=str(db_user.id),
+            username=db_user.username,
+            payload={"actor": {"id": str(db_user.id), "username": db_user.username,
+                               "role": db_user.role}},
+        )
 
     if body.current_password == body.new_password:
-        raise HTTPException(400, "新密码不能与当前密码相同")
+        await _refuse_with_trail(
+            request,
+            action="password_change_denied",
+            reason="same_as_current",
+            status_code=400,
+            detail="新密码不能与当前密码相同",
+            user_id=str(db_user.id),
+            username=db_user.username,
+            payload={"actor": {"id": str(db_user.id), "username": db_user.username,
+                               "role": db_user.role}},
+        )
 
     db_user.hashed_password = hash_password(body.new_password)
-    # transaction 上下文管理器会自动 commit
-    logger.info("用户密码已修改: user_id=%s username=%s", user_id, db_user.username)
-    return api_success(data={"message": "密码修改成功"})
+    # 留痕与业务写同事务（log_in_transaction 先 flush 业务写、再写 savepoint 内的链行），
+    # 所以"密码改了"与"这次改动有痕迹"要么一起提交、要么一起回滚。
+    trail = await _record_self_service_change(
+        session, request, response,
+        action="password_change",
+        user_id=str(db_user.id),
+        username=db_user.username,
+        payload={"actor": {"id": str(db_user.id), "username": db_user.username,
+                           "role": db_user.role}},
+    )
+    logger.info("用户密码已修改: user_id=%s username=%s trail=%s", user_id, db_user.username, trail)
+    return api_success(data={"message": "密码修改成功", "trail": trail})
 
 
 # ─── MFA 双因素认证 (TOTP RFC 6238) ───
@@ -676,16 +818,45 @@ async def mfa_enable(
     if not db_user:
         raise HTTPException(404, "用户不存在")
     if db_user.mfa_enabled:
+        # 已经是开启态：没有状态变化，不是一次“开启”，不伪造一条链上记录
         return api_success(data={"message": "MFA已启用", "mfa_enabled": True})
     if not db_user.mfa_secret:
-        raise HTTPException(400, "请先调用 /mfa/setup 生成密钥")
+        await _refuse_with_trail(
+            request,
+            action="mfa_enable_denied",
+            reason="no_pending_secret",
+            status_code=400,
+            detail="请先调用 /mfa/setup 生成密钥",
+            user_id=str(db_user.id),
+            username=db_user.username,
+            payload={"actor": {"id": str(db_user.id), "username": db_user.username,
+                               "role": db_user.role}},
+        )
     decrypted_secret = decrypt_mfa_secret(db_user.mfa_secret, settings.secret_key)
     if not verify_totp(decrypted_secret, body.code):
-        logger.warning("MFA启用失败 - 验证码错误: user_id=%s", user_id)
-        raise HTTPException(400, "验证码错误")
+        await _refuse_with_trail(
+            request,
+            action="mfa_enable_denied",
+            reason="bad_totp",
+            status_code=400,
+            detail="验证码错误",
+            user_id=str(db_user.id),
+            username=db_user.username,
+            payload={"actor": {"id": str(db_user.id), "username": db_user.username,
+                               "role": db_user.role}},
+        )
     db_user.mfa_enabled = True
-    logger.info("MFA启用成功: user_id=%s username=%s", user_id, db_user.username)
-    return api_success(data={"message": "MFA已启用", "mfa_enabled": True})
+    trail = await _record_self_service_change(
+        session, request, response,
+        action="mfa_enabled",
+        user_id=str(db_user.id),
+        username=db_user.username,
+        payload={"mfa_enabled": True,
+                 "actor": {"id": str(db_user.id), "username": db_user.username,
+                           "role": db_user.role}},
+    )
+    logger.info("MFA启用成功: user_id=%s username=%s trail=%s", user_id, db_user.username, trail)
+    return api_success(data={"message": "MFA已启用", "mfa_enabled": True, "trail": trail})
 
 
 @router.post("/mfa/disable")
@@ -703,12 +874,34 @@ async def mfa_disable(
     if not db_user:
         raise HTTPException(404, "用户不存在")
     if not verify_password(body.current_password, db_user.hashed_password):
-        logger.warning("MFA禁用失败 - 密码错误: user_id=%s", user_id)
-        raise HTTPException(401, "当前密码错误")
+        await _refuse_with_trail(
+            request,
+            action="mfa_disable_denied",
+            reason="bad_password",
+            status_code=401,
+            detail="当前密码错误",
+            user_id=str(db_user.id),
+            username=db_user.username,
+            payload={"actor": {"id": str(db_user.id), "username": db_user.username,
+                               "role": db_user.role}},
+        )
+    was_enabled = bool(db_user.mfa_enabled)
     db_user.mfa_enabled = False
     db_user.mfa_secret = None
-    logger.info("MFA已禁用: user_id=%s username=%s", user_id, db_user.username)
-    return api_success(data={"message": "MFA已禁用", "mfa_enabled": False})
+    trail = await _record_self_service_change(
+        session, request, response,
+        action="mfa_disabled",
+        user_id=str(db_user.id),
+        username=db_user.username,
+        # was_enabled=False 时这次“禁用”只是幂等的空动作，链上行内写清楚，
+        # 不让“我关掉了它”与“它本来就没开”在链上不可分。
+        payload={"mfa_enabled": False, "was_enabled": was_enabled,
+                 "actor": {"id": str(db_user.id), "username": db_user.username,
+                           "role": db_user.role}},
+    )
+    logger.info("MFA已禁用: user_id=%s username=%s was_enabled=%s trail=%s",
+                user_id, db_user.username, was_enabled, trail)
+    return api_success(data={"message": "MFA已禁用", "mfa_enabled": False, "trail": trail})
 
 
 @router.post("/mfa/verify")

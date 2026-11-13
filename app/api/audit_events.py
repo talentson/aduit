@@ -138,6 +138,13 @@ async def list_audit_events(
             "action": clean_action,
             "user_id": clean_user_id,
             "has_more": offset + len(items) < int(total),
+            # N107：与 `/dashboard/activity-log/*`（进程内易失活动日志）区分。
+            # 那一边在响应里声明 `authoritative=false / volatile=true`；这一边是落库的哈希链。
+            "source": "audit_events",
+            "authoritative": True,
+            "volatile": False,
+            "tamper_evident": True,
+            "note": "已落库、按 seq 串成 HMAC 链的审计轨迹；每行带 prev_hash/hash，可离线重算",
         },
     )
 

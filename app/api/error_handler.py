@@ -83,6 +83,7 @@ def _format_response(
     request: Request,
     data=None,
     status_code: int = 200,
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     rid = _get_request_id()
     return JSONResponse(
@@ -93,6 +94,11 @@ def _format_response(
             "data": data,
             "request_id": rid,
         },
+        # N114：`HTTPException(headers=...)` 的响应头以前在这里被丢掉。
+        # 受影响的不只是本轮加的 `X-Audit-Warning`：登录锁定用的 `Retry-After`
+        # 也是走同一条路——客户端拿不到它，只能盲重试。异常自带的头是协议的一部分，
+        # 统一放行比让每个端点自己拼 JSONResponse 更不容易漏。
+        headers=headers or None,
     )
 
 
@@ -124,6 +130,7 @@ async def http_exception_handler(
     return _format_response(
         code=exc.status_code, message=message, request=request,
         data=data, status_code=exc.status_code,
+        headers=dict(exc.headers) if exc.headers else None,
     )
 
 

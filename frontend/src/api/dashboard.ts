@@ -20,14 +20,18 @@ export const dashboardAPI = {
       ...(params?.signal ? { signal: params.signal } : {}),
     }),
 
-  /** 获取审计日志（最近）— 对应 GET /dashboard/audit-log/recent */
+  /** 获取易失活动日志（最近）— 对应 GET /dashboard/activity-log/recent
+   *
+   * N107：这是进程内内存日志（重启即丢、不写哈希链），响应自带
+   * `authoritative=false / volatile=true`。可验链的审计轨迹走 `/audit-events`。
+   */
   getAuditLog: (params?: { limit?: number; signal?: AbortSignal }) =>
-    api.get('/dashboard/audit-log/recent', {
+    api.get('/dashboard/activity-log/recent', {
       params: { limit: params?.limit ?? 50 },
       ...(params?.signal ? { signal: params.signal } : {}),
     }),
 
-  /** 获取审计日志统计 — 对应 GET /dashboard/audit-log/stats */
+  /** 获取易失活动日志统计 — 对应 GET /dashboard/activity-log/stats */
   getAuditLogStats: (opts?: { signal?: AbortSignal }) =>
-    api.get('/dashboard/audit-log/stats', opts),
+    api.get('/dashboard/activity-log/stats', opts),
 }
