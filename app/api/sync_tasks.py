@@ -24,6 +24,8 @@ from pydantic import BaseModel
 from app.api.deps import get_current_user
 from app.api.response import api_success
 from app.core.logging import get_logger
+from app.core.permissions import Action, Resource, require_action
+from app.services.path_guards import resolve_sync_source
 
 logger = get_logger("audit.api.sync_tasks")
 
@@ -197,14 +199,17 @@ async def list_sync_tasks(
 async def create_sync_task(
     request: Request,
     body: SyncTaskCreate = Body(default_factory=SyncTaskCreate),
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_action(Resource.SYSTEM, Action.EXECUTE)),
 ):
-    """创建并真实执行同步任务(扫描源目录, 调用采集引擎导入, 记录真实统计)。"""
+    """创建并真实执行同步任务(扫描源目录, 调用采集引擎导入, 记录真实统计)。
+
+    `source_dir` 必须通过 `resolve_sync_source` 白名单校验
+    (`app/services/path_guards.allowed_sync_roots()`);任意路径
+    (`C:\\`、`/etc`、`../../..`)一律 400 拒绝。同时本端点已升为
+    `require_action(SYSTEM, EXECUTE)`(admin/superadmin)。
+    """
     source = body.source_dir or str(default_sync_source())
-    source_path = Path(source)
-    if not source_path.exists():
-        from fastapi import HTTPException
-        raise HTTPException(400, f"源目录不存在: {source}")
+    source_path = resolve_sync_source(source)
     task_id = f"sync-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}"
     task = {
         "id": task_id,
@@ -369,9 +374,13 @@ async def cancel_sync_task(
 async def retry_sync_task(
     request: Request,
     task_id: str,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_action(Resource.SYSTEM, Action.EXECUTE)),
 ):
-    """重试同步任务(基于原任务记录的源目录重新导入)。"""
+    """重试同步任务(基于原任务记录的源目录重新导入)。
+
+    即便 task 是历史写入(可能早于白名单校验引入),重试前仍要再过
+    `resolve_sync_source`,避免"已存的恶意 source_dir 永远可重放"。
+    """
     with _STORE_LOCK:
         tasks = _load_store()
         t = next((x for x in tasks if x["id"] == task_id), None)
@@ -379,10 +388,7 @@ async def retry_sync_task(
             from fastapi import HTTPException
             raise HTTPException(404, f"同步任务不存在: {task_id}")
     source = t.get("source_dir") or str(default_sync_source())
-    source_path = Path(source)
-    if not source_path.exists():
-        from fastapi import HTTPException
-        raise HTTPException(400, f"源目录不存在: {source}")
+    source_path = resolve_sync_source(source)
     data_type = t.get("data_type", "structured")
     _update_task(task_id, {"status": "running", "progress": 0, "record_count": 0, "imported_tables": 0, "errors": []})
     await asyncio.to_thread(run_sync_import, task_id, source_path, data_type)

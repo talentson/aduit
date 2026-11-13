@@ -14,7 +14,7 @@ import time
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -28,7 +28,7 @@ from app.api.response import api_success
 from app.api.schemas import ChatRequest as MultiChatRequest, ChatResponse
 from app.core.exceptions import AppError, LLMError, LLMTimeoutError
 from app.core.logging import get_logger
-from app.services.ai_service import AIService
+from app.services.ai_service import _MAX_LLM_CHARS, AIService
 from app.services.evidence_service import EvidenceService
 from app.services.knowledge_service import KnowledgeService
 
@@ -239,7 +239,9 @@ async def analyze_document_stream(
             yield f"data: {json.dumps({'type': 'progress', 'stage': 'started', 'pct': 0}, ensure_ascii=False)}\n\n"
 
             # 2. 中间进度:分块+让出事件循环,避免阻塞
-            truncated = body.document_text[:8000] if len(body.document_text) > 8000 else body.document_text
+            # N41：引用 ai_service._MAX_LLM_CHARS 而非本地字面量 8000,
+            # 两份字面量"今天恰好一致"是脆弱的;改一处另一处跟着错就静默了。
+            truncated = body.document_text[:_MAX_LLM_CHARS] if len(body.document_text) > _MAX_LLM_CHARS else body.document_text
             yield f"data: {json.dumps({'type': 'progress', 'stage': 'preprocessing', 'pct': 20, 'text_length': len(truncated)}, ensure_ascii=False)}\n\n"
             await asyncio.sleep(0)  # 让出事件循环
 
@@ -271,9 +273,22 @@ class WorkbenchRequest(BaseModel):
     """R26: AI 分析工作台请求 — 一次调用走完:分析 → 知识库 → 落证据"""
 
     document_text: str = Field(..., min_length=10, max_length=100000, description="待分析文档")
+    # 修复走查缺陷 W8：可选 project_id 空白串此前会落到 to_uuid_str 抛 ValueError → 500。
+    # strip 后为空时按"未提供"处理(`_strip_optional_project_id`),
+    # 非空但非 UUID 的串仍按原值传下去(业务上短 ID 是合法引用)。
     project_id: str | None = Field(default=None, description="项目 ID(可选,提供则自动落证据)")
     auto_create_evidence: bool = Field(default=False, description="是否自动创建证据")
     knowledge_top_k: int = Field(default=3, ge=1, le=10, description="每个问题检索知识库条数")
+
+    @field_validator("project_id", mode="before")
+    @classmethod
+    def _strip_optional_project_id(cls, v: object) -> str | None:
+        if v is None:
+            return None
+        if isinstance(v, str):
+            stripped = v.strip()
+            return stripped or None
+        return v  # type: ignore[return-value]
 
 
 @router.post("/workbench", summary="R26 AI 分析工作台")
@@ -445,6 +460,17 @@ class BatchAnalyzeRequest(BaseModel):
     )
     project_id: str | None = Field(default=None, description="项目 ID")
 
+    @field_validator("project_id", mode="before")
+    @classmethod
+    def _strip_optional_project_id(cls, v: object) -> str | None:
+        # 修复走查缺陷 W8：空白 project_id 此前会落到 to_uuid_str 抛 ValueError → 500。
+        if v is None:
+            return None
+        if isinstance(v, str):
+            stripped = v.strip()
+            return stripped or None
+        return v  # type: ignore[return-value]
+
 
 @router.post("/batch", summary="R31 批量分析")
 async def batch_analyze(
@@ -487,10 +513,17 @@ async def batch_analyze(
     tasks = [_analyze_one(d) for d in body.documents]
     results = await asyncio.gather(*tasks, return_exceptions=True)
     final_results = []
-    for r in results:
+    # 修复走查缺陷 W12：异常分支此前硬编码 name="unknown",用户无法对位是哪份文档失败。
+    # 用 index 回填原始 name(即使 `_analyze_one` 内部 try 覆盖不到的外层异常也能定位)。
+    for idx, r in enumerate(results):
         if isinstance(r, Exception):
             logger.warning("R31 任务异常: %s", r)
-            final_results.append({"name": "unknown", "ok": False, "error": str(r)})
+            orig_name = "unknown"
+            if idx < len(body.documents):
+                raw_name = body.documents[idx].get("name")
+                if isinstance(raw_name, str) and raw_name:
+                    orig_name = raw_name
+            final_results.append({"name": orig_name, "ok": False, "error": str(r)})
         else:
             final_results.append(r)
     results = final_results

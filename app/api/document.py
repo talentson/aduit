@@ -32,6 +32,7 @@ from app.core.exceptions import AppError
 from app.core.logging import get_logger
 from app.core.offload import run_blocking
 from app.services.document_service import DocumentService
+from app.services.path_guards import validate_document_id, validate_project_id_for_path
 
 if TYPE_CHECKING:
     from PIL.Image import Image as PILImage
@@ -150,20 +151,53 @@ def _extract_zip_members_sync(
 
     保留原有记账形状：跳过目录条目、跳过白名单外后缀、zip-slip 防护
     （解析后的绝对路径必须仍在 project_dir 内），返回逐条目结果与成功条数。
+
+    安全收口(走查缺陷 #7):此前仅校验 zip 文件本身 ≤ `max_upload_bytes`,
+    解压循环无单条目/总大小/条目数上限,50MB 高压缩率 zip 可解出 5GB
+    把磁盘写满。现加三道闸:
+      - 单条目 ≤ `max_upload_bytes`(与单文件上传同档)
+      - 累计解压总字节 ≤ `_ZIP_TOTAL_EXTRACT_LIMIT_BYTES`(默认 1GB)
+      - 条目数 ≤ `_ZIP_MAX_ENTRIES`(默认 10000)
+    任一闸触发即抛 `ValueError`,`run_blocking` 翻成 503,响应里能看见原因。
     """
     import io
     import zipfile
 
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    per_member_limit = settings.max_upload_bytes
+    total_limit = _ZIP_TOTAL_EXTRACT_LIMIT_BYTES
+    max_entries = _ZIP_MAX_ENTRIES
+
     base = str(project_dir.resolve())
     items: list[dict[str, Any]] = []
     extracted_count = 0
+    total_bytes = 0
     with zipfile.ZipFile(io.BytesIO(content)) as zf:
-        for member in zf.namelist():
+        names = zf.namelist()
+        if len(names) > max_entries:
+            raise ValueError(
+                f"zip 条目数 {len(names)} 超过上限 {max_entries}, 拒绝解压(疑似 zip 炸弹)"
+            )
+        for member in names:
             if member.endswith("/"):
                 continue
             member_suffix = Path(member).suffix.lower()
             if member_suffix not in ALLOWED_DOCUMENT_EXTENSIONS:
                 continue
+            # 先看 zipinfo 的 uncompressed_size,避免真的 read() 一份大对象再丢
+            info = zf.getinfo(member)
+            if info.file_size > per_member_limit:
+                raise ValueError(
+                    f"zip 条目 {member!r} 解压后 {info.file_size} 字节超过单文件上限 "
+                    f"{per_member_limit} 字节, 拒绝解压"
+                )
+            if total_bytes + info.file_size > total_limit:
+                raise ValueError(
+                    f"zip 累计解压 {total_bytes + info.file_size} 字节超过总上限 "
+                    f"{total_limit} 字节, 拒绝解压(疑似 zip 炸弹)"
+                )
             member_data = zf.read(member)
             member_name = Path(member).name
             file_id = str(_uuid.uuid4())
@@ -173,6 +207,7 @@ def _extract_zip_members_sync(
                 continue
             target_path.write_bytes(member_data)
             stat = target_path.stat()
+            total_bytes += stat.st_size
             items.append({
                 "id": file_id,
                 "filename": member_name,
@@ -184,6 +219,12 @@ def _extract_zip_members_sync(
             })
             extracted_count += 1
     return items, extracted_count
+
+
+# zip 解压安全上限(走查缺陷 #7)。常量而非 settings,因为这些是安全阈值,
+# 不应被部署方无意调到 0;真要调,改这里的常量并重跑安全测试。
+_ZIP_TOTAL_EXTRACT_LIMIT_BYTES = 1024 * 1024 * 1024  # 1 GiB
+_ZIP_MAX_ENTRIES = 10_000
 
 
 def _write_upload_bytes_sync(target_path: Path, content: bytes) -> int:
@@ -724,6 +765,7 @@ async def preview_document(
     svc: DocumentService = Depends(get_document_service),
 ):
     """预览文档内容(提取文本,最多返回前 10000 字符)。"""
+    document_id = validate_document_id(document_id)
     settings = get_settings()
     upload_dir = Path(settings.upload_dir)
     # Fix round 1 F-2：目录扫描 + stat 整体进解析池，循环上一个同步 IO 都不留。
@@ -826,6 +868,7 @@ async def download_document(
     user: dict = Depends(get_current_user),
 ):
     """下载或内联预览原始文档文件。"""
+    document_id = validate_document_id(document_id)
     settings = get_settings()
     upload_dir = Path(settings.upload_dir)
     candidates = list(upload_dir.glob(f"{document_id}*"))
@@ -868,16 +911,22 @@ async def download_document(
     }
     media_type = media_types.get(file_path.suffix.lower(), "application/octet-stream")
 
-    disposition_type = "inline" if inline else "attachment"
+    # 安全收口(走查缺陷 #5):SVG 与 HTML 内嵌可执行 JS,在 audit 同源下 inline 渲染
+    # 等于存储型 XSS 直通 token。即便调用方传 `inline=1`,这两类也强制 attachment,
+    # 并对所有响应补 `X-Content-Type-Options: nosniff` 阻止浏览器 MIME 嗅探绕过。
+    unsafe_inline_suffixes = {".svg", ".html", ".htm"}
+    force_attachment = file_path.suffix.lower() in unsafe_inline_suffixes
+    disposition_type = "attachment" if (force_attachment or not inline) else "inline"
     return FileResponse(
         path=str(file_path),
-        filename=download_name if not inline else None,
+        filename=download_name if (disposition_type == "attachment") else None,
         media_type=media_type,
         headers={
             "Content-Disposition": (
                 f"{disposition_type}; filename=\"{ascii_name}\"; "
                 f"filename*=UTF-8''{quoted_name}"
             ),
+            "X-Content-Type-Options": "nosniff",
         },
     )
 
@@ -889,6 +938,7 @@ async def delete_document(
     user: dict = Depends(get_current_user),
 ):
     """删除已上传的文档文件。"""
+    document_id = validate_document_id(document_id)
     settings = get_settings()
     upload_dir = Path(settings.upload_dir)
     candidates = list(upload_dir.glob(f"{document_id}*"))
@@ -989,6 +1039,7 @@ async def analyze_document(
     svc: DocumentService = Depends(get_document_service),
 ):
     """智能分析文档：提取关键数据、附件、识别潜在审计问题。"""
+    document_id = validate_document_id(document_id)
     settings = get_settings()
     upload_dir = Path(settings.upload_dir)
     candidates = list(upload_dir.glob(f"{document_id}*"))
@@ -1022,6 +1073,7 @@ async def upload_batch_documents(
     user: dict = Depends(get_current_user),
 ):
     """批量上传多个文档/文件夹,支持zip压缩包自动解压"""
+    project_id = validate_project_id_for_path(project_id, allow_empty=True)
     settings = get_settings()
     upload_dir = Path(settings.upload_dir)
     upload_dir.mkdir(parents=True, exist_ok=True)
@@ -1172,6 +1224,7 @@ async def list_project_documents(
     include_text: bool = Query(default=False, description="是否包含提取的文本内容"),
 ):
     """获取指定项目关联的所有文档及其文本内容(用于取证单/方案自动生成)"""
+    project_id = validate_project_id_for_path(project_id, allow_empty=False)
     settings = get_settings()
     upload_dir = Path(settings.upload_dir)
     project_dirs = [
@@ -1254,4 +1307,3 @@ async def list_project_documents(
         "page_size": page_size,
         "project_id": project_id,
     })
-
