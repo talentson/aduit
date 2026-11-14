@@ -301,7 +301,7 @@ def test_project_documents_list_survives_one_bad_file(
     (upload_dir / "bad.docx").write_bytes(b"not-a-real-docx")
 
     r = client.get(
-        "/api/v1/documents/project/7?include_text=true", headers=auth_headers
+        "/api/v1/documents/project/44444444-4444-4444-8444-444444444444?include_text=true", headers=auth_headers
     )
     assert r.status_code == 200, f"整批请求被一份坏文件否决了: {r.status_code} {r.text[:300]}"
     items = r.json()["data"]["items"]
@@ -542,7 +542,7 @@ def test_upload_batch_zip_branch_keeps_per_member_accounting(
         "/api/v1/documents/upload-batch",
         headers=auth_headers,
         files=[("files", ("材料.zip", zip_bytes, "application/zip"))],
-        data={"project_id": "zipcase", "auto_extract_zip": "true"},
+        data={"project_id": "33333333-3333-4333-8333-333333333333", "auto_extract_zip": "true"},
     )
     assert r.status_code == 200, f"{r.status_code} {r.text[:300]}"
     data = r.json()["data"]
@@ -556,7 +556,7 @@ def test_upload_batch_zip_branch_keeps_per_member_accounting(
     assert by_name["材料.zip"]["extracted_count"] == 2
     assert data["success"] == 2, f"汇总条目不该算进 success: {data['success']}"
 
-    project_dir = Path(isolated_settings.upload_dir) / "project_zipcase"
+    project_dir = Path(isolated_settings.upload_dir) / "project_33333333-3333-4333-8333-333333333333"
     saved = list(project_dir.rglob("*审计.txt"))
     assert len(saved) == 1, f"落盘结果不对: {saved}"
     assert saved[0].read_text(encoding="utf-8") == "多支付工程款 1.2 万元"
@@ -635,7 +635,9 @@ async def test_preview_locate_and_stat_run_off_the_loop(
             finally:
                 stop.set()
                 await hb
-            missing = await ac.get("/api/v1/documents/no-such-doc/preview", headers=headers)
+            missing = await ac.get(
+        "/api/v1/documents/55555555-5555-4555-8555-555555555555/preview", headers=headers
+    )
 
     assert r.status_code == 200, f"预览端点被这次重构改坏了: {r.status_code} {r.text[:300]}"
     data = r.json()["data"]
@@ -1543,6 +1545,7 @@ def test_sqlite_workers_gt1_refuses_production_create_app(
     monkeypatch.setenv("DEBUG", "false")
     monkeypatch.setenv("SECRET_KEY", _FAKE_SECRET)
     monkeypatch.setenv("DEFAULT_ADMIN_PASSWORD", "unit-admin-password")
+    monkeypatch.setenv("LLM_AUTO_FALLBACK_TO_MOCK", "false")  # N37：生产环境带 true 现在直接拒绝启动
     monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
     monkeypatch.setenv("CHROMA_PERSIST_DIR", str(tmp_path / "chroma"))
     get_settings.cache_clear()
@@ -1589,6 +1592,7 @@ def test_development_create_app_is_not_blocked_but_run_refuses(
     monkeypatch.setenv("DEBUG", "true")
     monkeypatch.setenv("SECRET_KEY", _FAKE_SECRET)
     monkeypatch.setenv("DEFAULT_ADMIN_PASSWORD", "unit-admin-password")
+    monkeypatch.setenv("LLM_AUTO_FALLBACK_TO_MOCK", "false")  # N37：生产环境带 true 现在直接拒绝启动
     monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
     monkeypatch.setenv("CHROMA_PERSIST_DIR", str(tmp_path / "chroma"))
     get_settings.cache_clear()
@@ -1628,6 +1632,7 @@ def test_postgres_workers_gt1_is_passed_to_uvicorn(
     monkeypatch.setenv("DEBUG", "true")
     monkeypatch.setenv("SECRET_KEY", _FAKE_SECRET)
     monkeypatch.setenv("DEFAULT_ADMIN_PASSWORD", "unit-admin-password")
+    monkeypatch.setenv("LLM_AUTO_FALLBACK_TO_MOCK", "false")  # N37：生产环境带 true 现在直接拒绝启动
     monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
     monkeypatch.setenv("CHROMA_PERSIST_DIR", str(tmp_path / "chroma"))
     get_settings.cache_clear()

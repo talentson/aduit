@@ -35,7 +35,11 @@ def client(isolated_settings):
     from app.main import create_app
 
     app = create_app()
-    app.dependency_overrides[get_current_user] = lambda: {"id": "test-user", "username": "tester"}
+    # SYSTEM.EXECUTE 自 2026-11-13 起只给 admin/superadmin（app/core/permissions.py:149），
+    # 这条覆盖必须带 role，否则同步任务端点按"无权"403 —— 那是权限层的真实口径，不是测试该绕的坑。
+    app.dependency_overrides[get_current_user] = lambda: {
+        "id": "test-user", "username": "tester", "role": "admin"
+    }
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()
@@ -59,7 +63,10 @@ def test_stats_initial_empty(client):
     assert d["completed"] == 0
 
 
-def test_create_sync_task_real_import(client, tmp_path):
+def test_create_sync_task_real_import(client, tmp_path, monkeypatch):
+    from app.services import path_guards
+
+    monkeypatch.setattr(path_guards, "allowed_sync_roots", lambda: [tmp_path])
     src = tmp_path / "src"
     src.mkdir()
     (src / "a.json").write_text(json.dumps([{"x": 1}, {"x": 2}]))
@@ -85,7 +92,10 @@ def test_create_sync_task_real_import(client, tmp_path):
     assert gid.json()["data"]["record_count"] == 5
 
 
-def test_stats_after_import(client, tmp_path):
+def test_stats_after_import(client, tmp_path, monkeypatch):
+    from app.services import path_guards
+
+    monkeypatch.setattr(path_guards, "allowed_sync_roots", lambda: [tmp_path])
     src = tmp_path / "src"
     src.mkdir()
     (src / "a.json").write_text(json.dumps([{"k": 1}, {"k": 2}, {"k": 3}]))

@@ -264,7 +264,7 @@ def test_upload_batch_survives_corrupt_zip_and_keeps_the_rest(
             ("files", (_BAD_ZIP_NAME, _BAD_ZIP_BYTES, "application/zip")),
             ("files", (_GOOD_NAME, _GOOD_TEXT.encode("utf-8"), "text/plain")),
         ],
-        data={"project_id": "f1zipcase", "auto_extract_zip": "true"},
+        data={"project_id": "11111111-1111-4111-8111-111111111111", "auto_extract_zip": "true"},
     )
     assert r.status_code != 503, (
         "坏压缩包里线程抛出的 BadZipFile 被 run_blocking 翻成 503 后，"
@@ -330,7 +330,7 @@ def test_upload_batch_records_per_file_write_failure(
             ("files", (bad_name, "要写进磁盘的内容".encode(), "text/plain")),
             ("files", (good_name, _GOOD_TEXT.encode("utf-8"), "text/plain")),
         ],
-        data={"project_id": "f1writecase"},
+        data={"project_id": "22222222-2222-4222-8222-222222222222"},
     )
     assert r.status_code == 200, (
         f"一次落盘失败否决了整批上传: {r.status_code} {r.text[:300]}"

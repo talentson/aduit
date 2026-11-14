@@ -316,7 +316,7 @@ async def test_profile_email_change_returns_the_updated_shape_and_actually_write
     new_email = "moved-" + uuid.uuid4().hex[:8] + "@example.com"
     resp = client.put(PROFILE, json={"email": new_email}, headers=auth_headers)
     body = _data(resp)
-    assert set(body) == {"id", "username", "email", "role", "is_active"}, sorted(body)
+    assert set(body) == {"id", "username", "email", "role", "is_active", "trail"}, sorted(body)
     assert body["email"] == new_email, body
     assert body["username"] == "admin", body
     assert body["is_active"] is True, body
@@ -471,7 +471,7 @@ async def test_change_password_success_flips_the_hash_and_reports_the_fixed_mess
         json={"current_password": admin_user["password"], "new_password": NEW_PASSWORD},
         headers=auth_headers,
     ))
-    assert set(body) == {"message"}, sorted(body)
+    assert set(body) == {"message", "trail"}, sorted(body)
     assert body["message"] == "密码修改成功", body
 
     after = await _read_user(uid)
@@ -632,7 +632,7 @@ async def test_mfa_enable_with_the_hotp_code_of_this_step_turns_mfa_on(
     secret = _data(client.post(MFA_SETUP, headers=auth_headers))["secret"]
 
     body = _data(client.post(MFA_ENABLE, json={"code": _current_totp(secret)}, headers=auth_headers))
-    assert body == {"message": "MFA已启用", "mfa_enabled": True}, body
+    assert body == {"message": "MFA已启用", "mfa_enabled": True, "trail": "ok"}, body
 
     assert (await _read_user(uid))["mfa_enabled"] is True, "响应说启用了，库里还是 False"
 
@@ -647,7 +647,7 @@ def test_mfa_enable_is_idempotent_and_skips_the_code_check_when_already_enabled(
     """
     secret = _data(client.post(MFA_SETUP, headers=auth_headers))["secret"]
     first = _data(client.post(MFA_ENABLE, json={"code": _current_totp(secret)}, headers=auth_headers))
-    assert first == {"message": "MFA已启用", "mfa_enabled": True}, first
+    assert first == {"message": "MFA已启用", "mfa_enabled": True, "trail": "ok"}, first
 
     again = _data(client.post(MFA_ENABLE, json={"code": _not_accepted_code(secret)}, headers=auth_headers))
     assert again == {"message": "MFA已启用", "mfa_enabled": True}, (
@@ -689,7 +689,7 @@ async def test_mfa_disable_with_the_right_password_clears_both_columns(
     assert client.post(MFA_ENABLE, json={"code": _current_totp(secret)}, headers=auth_headers).status_code == 200
 
     body = _data(client.post(MFA_DISABLE, json={"current_password": admin_user["password"]}, headers=auth_headers))
-    assert body == {"message": "MFA已禁用", "mfa_enabled": False}, body
+    assert body == {"message": "MFA已禁用", "mfa_enabled": False, "trail": "ok"}, body
 
     row = await _read_user(uid)
     assert row["mfa_enabled"] is False and row["mfa_secret"] is None, row
@@ -705,7 +705,7 @@ async def test_mfa_disable_on_an_never_enabled_account_still_reports_success(
     """
     uid = _me_id(client, auth_headers)
     body = _data(client.post(MFA_DISABLE, json={"current_password": admin_user["password"]}, headers=auth_headers))
-    assert body == {"message": "MFA已禁用", "mfa_enabled": False}, body
+    assert body == {"message": "MFA已禁用", "mfa_enabled": False, "trail": "ok"}, body
     assert (await _read_user(uid))["mfa_secret"] is None
 
 
