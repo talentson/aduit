@@ -27,6 +27,21 @@ def _build_client(isolated_settings) -> TestClient:
     return TestClient(app)
 
 
+def _admin_password() -> str:
+    """admin 口令只有一个来源：`Settings.default_admin_password`。
+
+    写死字面量是双份真相：`.github`/`tests/conftest.py`/`scripts/smoke_boot.py` 都能改它，
+    改了口令的这些文件就会让本批 e2e 用例**登录失败而被当成产品坏了**。
+    本仓 `app/core/config.py:7` 自己写的约定就是"所有脚本必须使用
+    Settings.default_admin_password"，测试也在"所有脚本"里。
+    取值放在函数里而不是模块级：`isolated_settings` 每个用例重建配置，
+    模块级常量会把第一个用例看到的答案冻成全体用例的答案。
+    """
+    from app.core.config import get_settings
+
+    return get_settings().default_admin_password
+
+
 def test_health_live_endpoint(isolated_settings):
     """场景 1: 健康探针。"""
     with _build_client(isolated_settings) as c:
@@ -62,7 +77,7 @@ def test_login_success_returns_token(isolated_settings):
     with _build_client(isolated_settings) as c:
         r = c.post(
             "/api/v1/auth/login",
-            json={"username": "admin", "password": "Audit@2026!"},
+            json={"username": "admin", "password": _admin_password()},
         )
         assert r.status_code == 200, f"login failed: {r.text}"
         data = r.json()["data"]
@@ -85,7 +100,7 @@ def test_me_with_valid_token(isolated_settings):
         # 登录
         r = c.post(
             "/api/v1/auth/login",
-            json={"username": "admin", "password": "Audit@2026!"},
+            json={"username": "admin", "password": _admin_password()},
         )
         token = r.json()["data"]["access_token"]
         # /me
@@ -105,7 +120,7 @@ def test_project_crud_flow(isolated_settings):
         # 登录
         r = c.post(
             "/api/v1/auth/login",
-            json={"username": "admin", "password": "Audit@2026!"},
+            json={"username": "admin", "password": _admin_password()},
         )
         token = r.json()["data"]["access_token"]
         h = {"Authorization": f"Bearer {token}"}
@@ -135,7 +150,7 @@ def test_ai_endpoint_reachable(isolated_settings):
         # 登录
         r = c.post(
             "/api/v1/auth/login",
-            json={"username": "admin", "password": "Audit@2026!"},
+            json={"username": "admin", "password": _admin_password()},
         )
         token = r.json()["data"]["access_token"]
         h = {"Authorization": f"Bearer {token}"}

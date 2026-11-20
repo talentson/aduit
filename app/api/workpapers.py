@@ -13,9 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_db_transaction
 from app.api.response import api_success
-from app.core.errors import bad_request, not_found
+from app.core.errors import bad_request, conflict, not_found
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
+from app.core.permissions import Action, Resource, require_action
 from app.core.utils import to_uuid_str
 from app.services.workpaper_service import WorkPaperService
 
@@ -235,11 +236,25 @@ async def list_workpapers(
 async def delete_workpaper(
     request: Request,
     work_paper_id: str,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_action(Resource.WORKPAPER, Action.DELETE)),
     session: AsyncSession = Depends(get_db_transaction),
 ):
-    """删除工作底稿(级联删除关联证据链接)。"""
+    """删除工作底稿(级联删除关联证据链接)。
+
+    状态机收口(走查缺陷 #10):`approved`/`archived` 是审计证据终态,
+    硬删会让证据链断且无痕(N43 同族),改为 409 拒绝;要"撤回"应走
+    `reject` 留痕或先 `archive`。同时权限升为 `require_action(WORKPAPER, DELETE)`
+    = `{auditor, admin, superadmin}`(此前任意登录用户可删)。
+    """
     svc = WorkPaperService()
+    wp = await svc.get_workpaper(session, work_paper_id)
+    if not wp:
+        raise not_found("工作底稿", work_paper_id)
+    if getattr(wp, "status", None) in ("approved", "archived"):
+        raise conflict(
+            f"工作底稿处于终态 {wp.status!r}, 不能删除; 如需撤回请走 reject 留痕或先归档",
+            details={"work_paper_id": work_paper_id, "status": wp.status},
+        )
     ok = await svc.delete_workpaper(session, work_paper_id)
     if not ok:
         raise not_found("工作底稿", work_paper_id)
@@ -272,11 +287,20 @@ async def update_workpaper(
 
     所有字段可选,仅更新提供的字段。如果提供了 content 字段则直接使用,
     否则根据结构化字段自动重新渲染 Markdown 内容。
+
+    状态机收口(走查缺陷 #10):`approved`/`archived` 是审计证据终态,
+    改写会污染已批准内容,改为 409 拒绝;`in_review` 仍允许补内容
+    (审核中可能要补充程序/问题)。要改已批准的底稿应先 `reject` 退回。
     """
     svc = WorkPaperService()
     wp = await svc.get_workpaper(session, work_paper_id)
     if not wp:
         raise not_found("工作底稿", work_paper_id)
+    if getattr(wp, "status", None) in ("approved", "archived"):
+        raise conflict(
+            f"工作底稿处于终态 {wp.status!r}, 不能改写; 如需修订请先 reject 退回草稿",
+            details={"work_paper_id": work_paper_id, "status": wp.status},
+        )
 
     # 仅更新提供的字段
     if body.title is not None:
@@ -428,12 +452,14 @@ async def approve_workpaper(
     request: Request,
     work_paper_id: str,
     body: ReviewRequest = ReviewRequest(),
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_action(Resource.WORKPAPER, Action.APPROVE)),
     session: AsyncSession = Depends(get_db_transaction),
 ):
-    """审核通过 (in_review → approved)。"""
-    if user.get("role") not in ("admin", "superadmin"):
-        raise bad_request("需要 admin 权限")
+    """审核通过 (in_review → approved)。
+
+    权限走矩阵 `(WORKPAPER, APPROVE) = {reviewer, admin, superadmin}`,
+    非 admin/reviewer 拿到 403(此前是 400 `bad_request`,语义错误)。
+    """
     svc = WorkPaperService()
     wp = await svc.approve(
         session, work_paper_id,
@@ -450,12 +476,10 @@ async def reject_workpaper(
     request: Request,
     work_paper_id: str,
     body: ReviewRequest,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_action(Resource.WORKPAPER, Action.APPROVE)),
     session: AsyncSession = Depends(get_db_transaction),
 ):
-    """审核驳回 (in_review → rejected)。"""
-    if user.get("role") not in ("admin", "superadmin"):
-        raise bad_request("需要 admin 权限")
+    """审核驳回 (in_review → rejected)。权限同 approve。"""
     if not body.note:
         raise bad_request("驳回必须填写审核意见")
     svc = WorkPaperService()

@@ -44,7 +44,7 @@ Write-Host "[步骤] 激活虚拟环境..." -ForegroundColor Green
 Write-Host "[步骤] 启动后端服务 (端口 $Port)..." -ForegroundColor Green
 Write-Host "   API 文档:  http://localhost:$Port/api/docs" -ForegroundColor Gray
 Write-Host "   健康检查:  http://localhost:$Port/api/v1/health/live" -ForegroundColor Gray
-Write-Host "   登录凭据:  admin / Audit@2026!" -ForegroundColor Gray
+Write-Host "   登录口令:  见 DEFAULT_ADMIN_PASSWORD 或 data/.generated_admin_password" -ForegroundColor Gray
 Write-Host ""
 Write-Host "按 Ctrl+C 停止服务" -ForegroundColor Yellow
 Write-Host ""

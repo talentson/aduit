@@ -8,12 +8,13 @@
   - 也可被 CI 集成
 
 依赖:
-  - 服务运行在 http://127.0.0.1:8000
-  - 默认 admin: admin / Audit@2026!
+  - 服务运行在 http://127.0.0.1:8000（可用 `E2E_BASE_URL` 覆盖，含 `/api/v1` 前缀）
+  - 登录口令由环境变量 `E2E_ADMIN_PASSWORD` 给；没给就 skip —— 仓库里不留凭据字面量
 """
 from __future__ import annotations
 
 import json
+import os
 import time
 import urllib.error
 import urllib.request
@@ -21,7 +22,26 @@ from collections.abc import Generator
 
 import pytest
 
-BASE = "http://127.0.0.1:8000/api/v1"
+ADMIN_PASSWORD_ENV = "E2E_ADMIN_PASSWORD"
+BASE = os.environ.get("E2E_BASE_URL", "http://127.0.0.1:8000/api/v1").rstrip("/")
+
+
+def _admin_password() -> str:
+    """口令只从环境进来；没给就 skip，不在仓库里留字面量。
+
+    这批用例打的是**另一个进程**（真实起在 :8000 的服务），所以不能像
+    `tests/test_e2e_core.py` 那样读 `Settings.default_admin_password` ——
+    本进程的 settings 与那个进程启动时用的不是同一份，读它等于猜。
+    而"猜错了"的表现是登录 401，看起来像产品坏了，实际是环境没配。
+    """
+    password = os.environ.get(ADMIN_PASSWORD_ENV, "")
+    if not password:
+        pytest.skip(
+            f"未设置 {ADMIN_PASSWORD_ENV}：E2E 要登录真实服务，口令必须由环境给"
+            "（仓库里不留凭据字面量）。本机开发态的值见 `DEFAULT_ADMIN_PASSWORD` "
+            "或 `data/.generated_admin_password`。"
+        )
+    return password
 
 # 依赖真实运行中的服务(127.0.0.1:8000) —— 同时归入 integration 与 slow 组。
 # 文件内已有 _require_service autouse fixture 在服务未启动时 skip，
@@ -79,7 +99,7 @@ def token() -> Generator[str, None, None]:
     code, body = _request(
         "POST",
         "/auth/login",
-        {"username": "admin", "password": "Audit@2026!"},
+        {"username": "admin", "password": _admin_password()},
         timeout=15,
     )
     assert code == 200, f"登录失败 status={code} body={body}"

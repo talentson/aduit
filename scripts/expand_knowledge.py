@@ -9,6 +9,13 @@ from pathlib import Path
 
 import aiohttp
 
+from app.core.config import get_settings
+
+
+def _admin_password() -> str:
+    """口令不写死在这里：见 `app/core/config.py:7` 的约定（`DEFAULT_ADMIN_PASSWORD` → 本机 `data/.generated_admin_password`）."""
+    return get_settings().default_admin_password
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
@@ -127,7 +134,7 @@ def format_method(item: dict) -> dict:
 
 
 async def login(session: aiohttp.ClientSession) -> str:
-    async with session.post(f"{BASE_URL}/auth/login", json={"username": "admin", "password": "Audit@2026!"}) as resp:
+    async with session.post(f"{BASE_URL}/auth/login", json={"username": "admin", "password": _admin_password()}) as resp:
         data = await resp.json()
         token = data.get("data", {}).get("access_token") or data.get("access_token")
         if not token:

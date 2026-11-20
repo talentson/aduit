@@ -199,7 +199,7 @@ HYGIENE_PATTERN = (
 )
 
 _ADMIN_PASSWORD_ENV = "DEFAULT_ADMIN_PASSWORD"
-_ADMIN_PASSWORD_PLACEHOLDER = "ci-local-placeholder-not-a-credential"
+_ADMIN_PASSWORD_PLACEHOLDER = "Ci-local-placeholder-Not-a-credential-1!"
 
 # Settings() 在 DEFAULT_ADMIN_PASSWORD 缺失时会生成随机口令并写 data/.generated_admin_password
 # （N57(b)/N62）。本脚本自己从不登录，这个占位值不可能是凭据；运维已设真值则原样保留。
@@ -380,7 +380,7 @@ def _job_env(job: str) -> dict[str, str]:
                 "SECRET_KEY": "ci-integration-test-secret-key-32chars-minimum",
                 "ENV": "test",
                 "DEBUG": "false",
-                _ADMIN_PASSWORD_ENV: "Audit@2026!",
+                _ADMIN_PASSWORD_ENV: _ADMIN_PASSWORD_PLACEHOLDER,
                 "LLM_PROVIDER": "mock",
                 "LLM_FALLBACK_PROVIDER": "mock",
             }
@@ -590,7 +590,7 @@ def schema_gate() -> int:
             "SECRET_KEY": "ci-schema-gate-secret-key-32-chars-min",
             "ENV": "production",
             "CORS_ORIGINS": "https://audit.example.gov.cn",
-            _ADMIN_PASSWORD_ENV: "Gate!Passw0rd123",
+            _ADMIN_PASSWORD_ENV: _ADMIN_PASSWORD_PLACEHOLDER,
         }
     )
 

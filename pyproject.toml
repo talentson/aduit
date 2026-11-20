@@ -114,8 +114,8 @@ dev = [
 # torch / transformers / sentence-transformers / easyocr 体积巨大，
 # app/ 中均为函数内惰性导入，缺失时自动降级，故置于 optional。
 ocr = [
-    "paddleocr>=2.6.0,<3.1.0",
-    "paddlepaddle>=2.5.0,<3.1.0",
+    "paddleocr>=3.7.0,<4.0.0",
+    "paddlepaddle>=3.0.0,<4.0.0",
 ]
 
 [project.urls]
@@ -187,10 +187,8 @@ ignore = [
 # 用例守门：只许缩短、不许新增。退场条件是 M6 —— 那时这些文件不再是镜像而是仓内正典。
 "auditengine/*" = ["B007", "C401", "C404", "C416", "C420", "E401", "F841", "I001", "UP009", "UP031"]
 "tests/engine/*" = ["C416", "C420", "E401", "E741", "F401", "F811", "F841", "I001", "UP009", "UP031", "W605"]
-
 "scripts/*" = ["E402", "F401"]
 "migrations/*" = ["E402"]
-
 [tool.ruff.lint.isort]
 known-first-party = ["app", "tests"]
 combine-as-imports = true

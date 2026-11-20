@@ -3,10 +3,17 @@ import json
 
 import aiohttp
 
+from app.core.config import get_settings
+
+
+def _admin_password() -> str:
+    """口令不写死在这里：见 `app/core/config.py:7` 的约定（`DEFAULT_ADMIN_PASSWORD` → 本机 `data/.generated_admin_password`）."""
+    return get_settings().default_admin_password
+
 
 async def test():
     async with aiohttp.ClientSession() as s:
-        r = await s.post('http://localhost:8000/api/v1/auth/login', json={'username':'admin','password':'Audit@2026!'})
+        r = await s.post('http://localhost:8000/api/v1/auth/login', json={'username':'admin','password':_admin_password()})
         d = await r.json()
         token = d['data']['access_token']
         headers = {'Authorization': f'Bearer {token}'}

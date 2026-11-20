@@ -464,6 +464,8 @@ def test_deploy_jobs_are_never_executed_locally() -> None:
 所以本任务**只加钩子包装，不改 `.pre-commit-config.yaml`**；Step 4 的 `repo: local` 只在下面这条复核失败时才动。
 
 你要做的复核（一条命令，别重复装 env）：
+> ⚠️ **下面这段里的 `GIT_CONFIG_VALUE_0='*'` 已废止（2026-10-21 标注，请勿复制执行）**：通配会连同整棵子进程树的 git 所有权校验一起关掉。现行形态见 `docs/OPERATIONS.md` §10 与 `.githooks/pre-commit`（钩子里用 `"$PWD"`，单独运行时用具体仓库路径）。原文保留是为了记录当时实测到的结果，不代表现在的做法。
+
 ```bash
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'
 .venv/Scripts/python.exe -X utf8 -m pre_commit run check-yaml --files .pre-commit-config.yaml   # 期望 Passed
@@ -475,6 +477,8 @@ unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
 - [ ] **Step 2: 落一个入库的钩子包装（不依赖 `pre-commit install` 重新生成）**
 
 `.githooks/pre-commit`（内容逐字照抄，仅 ASCII，LF 结尾；`chmod +x` 在 Git Bash 下由 core.fileMode 处理，实测说明）：
+
+> ⚠️ **下面这段里的 `GIT_CONFIG_VALUE_0='*'` 已废止（2026-10-21 标注，请勿复制执行）**：通配会连同整棵子进程树的 git 所有权校验一起关掉。现行形态见 `docs/OPERATIONS.md` §10 与 `.githooks/pre-commit`（钩子里用 `"$PWD"`，单独运行时用具体仓库路径）。原文保留是为了记录当时实测到的结果，不代表现在的做法。
 
 ```sh
 #!/bin/sh

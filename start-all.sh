@@ -227,7 +227,7 @@ echo -e "${BOLD}$(printf '-%.0s' {1..50})${RESET}"
 echo -e "  API文档:   ${DOCS_URL}"
 echo -e "  ReDoc:     ${REDOC_URL}"
 echo -e "  健康检查:  ${HEALTH_URL}"
-echo -e "  登录默认:  admin / Audit@2026!"
+echo -e "  登录口令:  见 DEFAULT_ADMIN_PASSWORD 或 data/.generated_admin_password"
 echo -e "${BOLD}$(printf '-%.0s' {1..50})${RESET}"
 echo ""
 

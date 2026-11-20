@@ -3,7 +3,7 @@
 
 测试流程:
   1. 等待 /api/v1/health/ 可达
-  2. 登录 admin / Audit@2026! 拿 token
+  2. 登录 admin（口令见 `DEFAULT_ADMIN_PASSWORD`）拿 token
   3. /me 拿用户信息
   4. 创建项目
   5. 创建证据
@@ -32,6 +32,13 @@ import time
 import uuid
 from typing import Any
 
+from app.core.config import get_settings
+
+
+def _admin_password() -> str:
+    """口令不写死在这里：见 `app/core/config.py:7` 的约定（`DEFAULT_ADMIN_PASSWORD` → 本机 `data/.generated_admin_password`）."""
+    return get_settings().default_admin_password
+
 try:
     import requests
 except ImportError:
@@ -42,7 +49,7 @@ except ImportError:
 # ─── 默认配置 ───
 DEFAULT_BASE = "http://localhost:8000/api/v1"
 ADMIN_USERNAME = "admin"
-ADMIN_PASSWORD = "Audit@2026!"
+ADMIN_PASSWORD = _admin_password()
 
 
 # ─── 测试结果收集 ───

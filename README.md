@@ -84,7 +84,7 @@ audit-system/
 ## 🧪 测试
 
 ```bash
-pytest tests/ -v                    # 全部（实测 758 项，collection 约 3s）
+pytest tests/ -v                    # 全部（登记收集 2700 项，collection 约 3s）
 pytest tests/ -m "not slow"         # 跳过慢速
 pytest tests/ -m smoke              # 冒烟
 pytest tests/ -m integration        # 集成

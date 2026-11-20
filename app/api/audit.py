@@ -4,9 +4,10 @@ import re
 import uuid
 from datetime import datetime
 from pathlib import Path
+from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,12 +25,14 @@ from app.core.container import get_container
 from app.core.errors import bad_request, not_found
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
+from app.core.permissions import Action, Resource, require_action
 from app.core.utils import to_uuid_str
 from app.services import project_setup as ps
 from app.services.audit_service import AuditService
 from app.services.data_collector import get_data_collector
 from app.services.document_service import DocumentService
 from app.services.evidence_service import EvidenceService
+from app.services.path_guards import resolve_sync_source
 
 
 def _default_audit_sync_source() -> Path:
@@ -495,19 +498,24 @@ async def sync_project(
     request: Request,
     project_id: uuid.UUID,
     body: dict = Body(default_factory=dict),
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_action(Resource.SYSTEM, Action.EXECUTE)),
     session: AsyncSession = Depends(get_db),
     service: AuditService = Depends(get_audit_service),
 ):
-    """触发项目数据同步(真实扫描源目录并导入到采集引擎分析库)。"""
+    """触发项目数据同步(真实扫描源目录并导入到采集引擎分析库)。
+
+    `source_dir` 必须通过 `resolve_sync_source` 白名单校验:
+    仅允许落在 `app/services/path_guards.allowed_sync_roots()` 之内,
+    任意路径(如 `C:\\`、`/etc`)一律 400 拒绝。同时本端点已升为
+    `require_action(SYSTEM, EXECUTE)`(admin/superadmin),与
+    `/dbconn/*`、`/backup/restore` 同档。
+    """
     project = await service.get_project(session, project_id)
     if project is None:
         from app.core.errors import not_found
         raise not_found("项目", str(project_id))
     source = body.get("source_dir") or str(_default_audit_sync_source())
-    sp = Path(source)
-    if not sp.exists():
-        raise bad_request(f"源目录不存在: {source}")
+    sp = resolve_sync_source(source)
     dc = get_data_collector()
     exts = {".xlsx", ".xls", ".csv", ".tsv", ".json", ".xml",
             ".db", ".sqlite", ".sqlite3", ".db3", ".sql", ".mdb", ".accdb"}
@@ -842,7 +850,9 @@ async def evidence_ai_assist(
 
 class AIGenerateEvidenceRequest(BaseModel):
     """AI 自动生成取证单请求。"""
-    project_id: str = Field(..., min_length=1, description="项目 ID")
+    # 修复走查缺陷 W8：`"   "` 此前能通过 `min_length=1`,随后 `to_uuid_str`
+    # 抛 ValueError → 500。`strip_whitespace` 在长度校验之前生效,空白串直接 422。
+    project_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] = Field(..., description="项目 ID")
 
 
 @router.post("/evidence/ai-generate", summary="AI自动生成取证单")
@@ -1081,11 +1091,16 @@ class RejectEvidenceRequest(BaseModel):
 @router.post("/evidence/{evidence_id}/review", summary="提交取证单复核")
 async def submit_evidence_review(
     request: Request,
-    evidence_id: str,
+    evidence_id: uuid.UUID,
     user: dict = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_transaction),
 ):
-    """将取证单状态从 draft 改为 pending（待复核）。"""
+    """将取证单状态从 draft 改为 pending（待复核）。
+
+    类型收口(走查缺陷 W10):`evidence_id: uuid.UUID` 与同文件
+    `update_evidence`/`delete_evidence` 对齐,非法串由 FastAPI 直接 422,
+    不再落到 service 里由 `to_uuid_str` 抛 ValueError → 500。
+    """
     service = EvidenceService()
     evidence = await service.get_by_id(session, evidence_id)
     if not evidence:
@@ -1099,7 +1114,7 @@ async def submit_evidence_review(
 @router.post("/evidence/{evidence_id}/confirm", summary="复核通过取证单")
 async def confirm_evidence(
     request: Request,
-    evidence_id: str,
+    evidence_id: uuid.UUID,
     user: dict = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_transaction),
 ):
@@ -1114,6 +1129,7 @@ async def confirm_evidence(
 
     # 自动生成工作底稿草稿
     workpaper_id = None
+    workpaper_error: str | None = None
     try:
         from app.services.workpaper_service import _render_markdown
 
@@ -1176,18 +1192,23 @@ async def confirm_evidence(
     except AppError:
         raise
     except Exception as e:
-        logger.warning("自动生成工作底稿失败: %s", e)
-        # 不影响取证单确认流程
+        # 修复走查缺陷 W9：此前 `except: logger.warning` 后静默 200,
+        # `workpaper_id=None` 让用户以为底稿已生成。取证单确认不因底稿
+        # 生成失败而回滚(取证结论本身有效),但必须显式把失败原因交给调用方。
+        logger.error("自动生成工作底稿失败(取证单 %s 已确认): %s", evidence_id, e, exc_info=True)
+        workpaper_error = f"底稿自动生成失败: {e}"
 
     result = EvidenceResponse.model_validate(evidence).model_dump()
     result["workpaper_id"] = workpaper_id
+    if workpaper_error:
+        result["workpaper_error"] = workpaper_error
     return api_success(data=result)
 
 
 @router.post("/evidence/{evidence_id}/reject", summary="驳回取证单")
 async def reject_evidence(
     request: Request,
-    evidence_id: str,
+    evidence_id: uuid.UUID,
     body: RejectEvidenceRequest = Body(default_factory=RejectEvidenceRequest),
     user: dict = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_transaction),
@@ -1211,9 +1232,12 @@ async def reject_evidence(
 # ──────────────────────────────────────────────────────────
 
 class GeneratePlanRequest(BaseModel):
-    project_id: str = Field(..., min_length=1, max_length=64)
+    # 修复走查缺陷 W8：空白 project_id 此前会落到 to_uuid_str 抛 ValueError → 500。
+    project_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
     mode: str = Field(default='template', pattern='^(template|documents)$')
-    template_key: str = Field(default='fiscal')
+    # 修复走查缺陷 W11：template_key 无枚举校验会静默回退到 general 模板,
+    # 响应仍回显原值,用户误以为拿到专属模板。收紧为闭集。
+    template_key: str = Field(default='fiscal', pattern='^(fiscal|economy|investment|enterprise|general)$')
     extra_requirements: str = Field(default='', max_length=2000)
 
 

@@ -25,9 +25,9 @@ from fastapi.testclient import TestClient
 # 把项目根加入 path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-# 模块级固定测试凭据(必须在任何 Settings 实例化之前)
-# 与 tests/test_e2e_core.py 中硬编码的登录密码保持一致
-os.environ.setdefault("DEFAULT_ADMIN_PASSWORD", "Audit@2026!")
+# 模块级固定测试凭据（必须在任何 Settings 实例化之前）。
+# 只用占位值，不把本机真实口令写进仓库；登录一律走 Settings.default_admin_password。
+os.environ.setdefault("DEFAULT_ADMIN_PASSWORD", "Ci-local-placeholder-Not-a-credential-1!")
 
 # ─── N71 的治本那一半：在任何 `app.*` 被 import 之前钉住进程级 DATABASE_URL ───
 # 为什么必须在模块级而不是 fixture 里：`isolated_settings` 不是 autouse，而 2026-10-25

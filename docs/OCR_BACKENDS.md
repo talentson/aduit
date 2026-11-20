@@ -18,7 +18,7 @@ app/services/ocr/
 
 | 后端 | 适用场景 | 性能 | 准确度 | 依赖 |
 |---|---|---|---|---|
-| `paddle` | 中文文档 / 表格 / 竖排 / 手写 | CPU 单图 < 500ms；首次加载 5–15s | 高（PP-OCRv4） | `paddleocr` + `paddlepaddle` |
+| `paddle` | 中文文档 / 表格 / 竖排 / 手写 | CPU 单图 < 500ms；首次加载 5–15s | 高（PP-OCRv6） | `paddleocr>=3.7` + `paddlepaddle>=3.0` |
 | `easy` | 多语言（80+） | CPU 1–3s；首次加载 30s+ | 中 | `easyocr` |
 | `tesseract` | 简单英文 / 中文（`chi_sim+eng`） | CPU < 100ms；包 ~30MB | 中 | `pytesseract` + 系统 `tesseract-ocr` + `tesseract-ocr-chi-sim` |
 | `none` | 全部不可用时的占位 | — | — | — |

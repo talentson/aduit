@@ -1,7 +1,7 @@
 """PaddleOCR backend - highest accuracy for Chinese text.
 
 PaddleOCR 优势:
-  - 中文识别精度业界领先(PP-OCRv4 模型)
+  - 中文识别精度业界领先(PP-OCRv6 模型，随 paddleocr 3.x 提供)
   - 支持中英文混合、竖排、手写体
   - 轻量级: 移动端 < 10MB,服务器端 ~100MB
   - 支持方向检测、文字行检测
@@ -40,12 +40,14 @@ class PaddleOcrBackend(OcrBackendAdapter):
         use_gpu: bool = False,
         enable_mkldnn: bool = True,
         show_log: bool = False,
+        ocr_version: str = "PP-OCRv6",
     ) -> None:
         self.lang = lang
         self.use_angle_cls = use_angle_cls
         self.use_gpu = use_gpu
         self.enable_mkldnn = enable_mkldnn
         self.show_log = show_log
+        self.ocr_version = ocr_version
         self._ocr: Any = None  # 延迟到 initialize()
 
     def is_available(self) -> bool:
@@ -71,17 +73,27 @@ class PaddleOcrBackend(OcrBackendAdapter):
 
         try:
             logger.info(
-                "PaddleOCR 初始化中 (lang=%s, gpu=%s, mkldnn=%s)...",
-                self.lang, self.use_gpu, self.enable_mkldnn,
+                "PaddleOCR 初始化中 (lang=%s, gpu=%s, mkldnn=%s, version=%s)...",
+                self.lang, self.use_gpu, self.enable_mkldnn, self.ocr_version,
             )
-            # 兼容 PaddleOCR 2.6+ 与 3.x API
-            self._ocr = PaddleOCR(
-                use_angle_cls=self.use_angle_cls,
-                lang=self.lang,
-                show_log=self.show_log,
-                use_gpu=self.use_gpu,
-                enable_mkldnn=self.enable_mkldnn,
-            )
+            # 兼容 PaddleOCR 2.6+ 与 3.x API；PP-OCRv6 随 3.x 提供
+            kwargs: dict[str, Any] = {
+                "use_angle_cls": self.use_angle_cls,
+                "lang": self.lang,
+                "show_log": self.show_log,
+                "use_gpu": self.use_gpu,
+                "enable_mkldnn": self.enable_mkldnn,
+            }
+            # ocr_version 仅 PaddleOCR 3.x 支持；2.x 传此参数会报错，故按主版本号判定后附加
+            try:
+                import paddleocr as _po  # type: ignore
+
+                _major = _po.__version__.split(".")[0]
+                if _major.isdigit() and int(_major) >= 3:
+                    kwargs["ocr_version"] = self.ocr_version
+            except Exception:
+                pass
+            self._ocr = PaddleOCR(**kwargs)
             logger.info("PaddleOCR 初始化完成")
         except Exception as e:
             raise RuntimeError(f"PaddleOCR 初始化失败: {e}") from e
@@ -112,8 +124,23 @@ class PaddleOcrBackend(OcrBackendAdapter):
                 raise ValueError(f"无法转换 PIL.Image: {e}") from e
         raise TypeError(f"不支持的输入类型: {type(source)}")
 
+    def _call_engine(self, img: Any) -> Any:
+        """版本无关的识别调用：PaddleOCR 3.x 用 predict()，2.x 用 ocr()。"""
+        if self._ocr is None:
+            return None
+        try:
+            import paddleocr as _po  # type: ignore
+
+            _major = _po.__version__.split(".")[0]
+            if _major.isdigit() and int(_major) >= 3:
+                return self._ocr.predict(img)
+        except Exception:
+            pass
+        return self._ocr.ocr(img, cls=self.use_angle_cls)
+
     def _recognize_sync(self, source: OcrInput, **kwargs: Any) -> OcrResult:
-        """执行 PaddleOCR 识别。"""
+        """执行 PaddleOCR 识别（兼容 2.x/3.x 返回结构）。"""
+        start = time.perf_counter()
         if self._ocr is None:
             return OcrResult(
                 text="",
@@ -121,11 +148,9 @@ class PaddleOcrBackend(OcrBackendAdapter):
                 error="PaddleOCR 未初始化",
             )
 
-        start = time.perf_counter()
         try:
             img = self._to_ocr_input(source)
-            # PaddleOCR 2.x/3.x 通用调用
-            results = self._ocr.ocr(img, cls=self.use_angle_cls)
+            raw = self._call_engine(img)
         except Exception as e:
             duration = (time.perf_counter() - start) * 1000
             logger.warning("PaddleOCR 识别失败: %s", e)
@@ -136,15 +161,36 @@ class PaddleOcrBackend(OcrBackendAdapter):
                 error=str(e),
             )
 
-        # 解析结果: results = [[(box, (text, conf)), ...]] 或 [[text, conf], ...]
         blocks: list[dict[str, Any]] = []
         text_parts: list[str] = []
         confidences: list[float] = []
 
+        def _ingest(texts: list, scores: list, polys: list) -> None:
+            for i, t in enumerate(texts):
+                if not t:
+                    continue
+                conf = float(scores[i]) if i < len(scores) else 0.0
+                poly = polys[i] if i < len(polys) else []
+                text_parts.append(str(t))
+                confidences.append(conf)
+                blocks.append({
+                    "text": str(t),
+                    "confidence": conf,
+                    "box": [[float(x) for x in pt] for pt in poly] if poly else [],
+                })
+
         try:
-            # 处理 PaddleOCR 2.x 返回格式
-            if results and results[0]:
-                for line in results[0]:
+            # PaddleOCR 3.x: predict() 返回 OCRResult 列表，含 rec_texts/rec_scores/dt_polys
+            if raw and hasattr(raw[0], "rec_texts"):
+                for res in raw:
+                    _ingest(
+                        getattr(res, "rec_texts", []) or [],
+                        getattr(res, "rec_scores", []) or [],
+                        getattr(res, "dt_polys", []) or [],
+                    )
+            # PaddleOCR 2.x: ocr() 返回 [[(box, (text, conf)), ...]]
+            elif raw and raw[0]:
+                for line in raw[0]:
                     if not line:
                         continue
                     # line: (box, (text, conf)) 或 (box, text, conf)

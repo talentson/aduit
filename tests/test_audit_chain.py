@@ -466,7 +466,9 @@ def test_every_route_module_imports_and_exposes_router() -> None:
 
     from app.api.v1.router import _route_modules
 
-    assert len(_route_modules) >= 30
+    # 地板拦不住东西：2026-10-21 实测 35 条，而 `>= 30` 允许静默丢掉 5 个模块仍然绿。
+    # 等式才是围栏——增删路由必须同时改这里，逼一次显式确认。
+    assert len(_route_modules) == 35, "路由表条目数变了：确认是有意增删后，把这条与 _route_modules 一起改"
     problems = []
     for module_path, attr_name, _prefix, _tag in _route_modules:
         try:
@@ -487,6 +489,20 @@ def test_route_registration_failure_is_fatal() -> None:
         _mount_routes([("app.api.__definitely_not_there__", "router", "/nope", "x")])
     with pytest.raises(RuntimeError):
         _mount_routes([("app.api.health", "not_a_router_attr", "/nope", "x")])
+
+
+def test_middleware_registration_failure_is_fatal(isolated_settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    """任一中间件 add_middleware 失败都必须抛，不再吞异常继续启动。"""
+    from fastapi import FastAPI
+
+    from app.core.middleware_setup import register_middlewares
+
+    def _boom(self, middleware_cls, *args, **kwargs):  # noqa: ANN001
+        raise RuntimeError(f"middleware boom: {getattr(middleware_cls, '__name__', middleware_cls)}")
+
+    monkeypatch.setattr(FastAPI, "add_middleware", _boom)
+    with pytest.raises(RuntimeError, match="middleware boom"):
+        register_middlewares(FastAPI(), isolated_settings)
 
 
 def test_audit_events_routes_are_mounted_and_verify_after_login(

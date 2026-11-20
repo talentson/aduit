@@ -1,8 +1,17 @@
 """重建知识图谱并验证质量."""
-import requests, json
+import json
+
+import requests
+
+from app.core.config import get_settings
+
+
+def _admin_password() -> str:
+    """口令不写死在这里：见 `app/core/config.py:7` 的约定（`DEFAULT_ADMIN_PASSWORD` → 本机 `data/.generated_admin_password`）."""
+    return get_settings().default_admin_password
 
 BASE = 'http://127.0.0.1:8000/api/v1'
-r = requests.post(f'{BASE}/auth/login', json={'username': 'admin', 'password': 'Audit@2026!'})
+r = requests.post(f'{BASE}/auth/login', json={'username': 'admin', 'password': _admin_password()})
 H = {'Authorization': f'Bearer {r.json()["data"]["access_token"]}'}
 
 # 获取所有知识库条目

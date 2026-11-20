@@ -10,7 +10,7 @@ import os
 
 os.environ.setdefault("LLM_PROVIDER", "mock")
 os.environ.setdefault("LLM_FALLBACK_PROVIDER", "mock")
-os.environ.setdefault("DEFAULT_ADMIN_PASSWORD", "Audit@2026!")
+os.environ.setdefault("DEFAULT_ADMIN_PASSWORD", "Ci-local-placeholder-Not-a-credential-1!")
 
 import urllib.request
 
@@ -49,9 +49,16 @@ print(f"metrics {s}")
 
 import json as _json
 
+from app.core.config import get_settings
+
+
+def _admin_password() -> str:
+    """口令不写死在这里：见 `app/core/config.py:7` 的约定（`DEFAULT_ADMIN_PASSWORD` → 本机 `data/.generated_admin_password`）."""
+    return get_settings().default_admin_password
+
 req = urllib.request.Request(
     "http://127.0.0.1:8766/api/v1/auth/login",
-    data=_json.dumps({"username": "admin", "password": "Audit@2026!"}).encode(),
+    data=_json.dumps({"username": "admin", "password": _admin_password()}).encode(),
     headers={"Content-Type": "application/json"},
 )
 with urllib.request.urlopen(req, timeout=15) as r:

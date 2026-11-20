@@ -19,7 +19,7 @@ Round 104 增强:
 
 安全加固修复:
   - 调整 Compression 在 Security 之后注册,确保安全头在压缩前已添加
-  - 添加单个中间件注册异常处理,单个失败不影响其他
+  - 中间件注册失败必须抛出，禁止静默缺防护启动（与路由挂载一致）
 
 R152 (2026-07-15): 健康检查路径白名单统一
   - 消除 UNIFIED_WHITELIST 与 _HEALTH_PATHS 的重复定义
@@ -51,21 +51,17 @@ _mw_logger = logging.getLogger("audit.middleware_setup")
 UNIFIED_WHITELIST = HEALTH_PATHS
 
 
-def _safe_add_middleware(app: FastAPI, middleware_cls, **kwargs) -> bool:
-    """安全注册单个中间件,失败时记录日志但不中断其他中间件注册。
+def _safe_add_middleware(app: FastAPI, middleware_cls, **kwargs) -> None:
+    """注册单个中间件。失败即抛出，禁止静默缺防护启动。
 
-    Returns:
-        True 表示注册成功, False 表示注册失败。
+    旧实现吞掉异常并返回 False，限流/安全头缺失时服务仍会启动。
     """
     try:
         app.add_middleware(middleware_cls, **kwargs)
-        _mw_logger.info("中间件注册成功: %s", middleware_cls.__name__)
-        return True
-    except Exception as e:
-        _mw_logger.error(
-            "[ERROR] 中间件注册失败: %s, 错误: %s", middleware_cls.__name__, e,
-        )
-        return False
+    except Exception:
+        _mw_logger.exception("中间件注册失败: %s", middleware_cls.__name__)
+        raise
+    _mw_logger.info("中间件注册成功: %s", middleware_cls.__name__)
 
 
 def register_middlewares(app: FastAPI, settings: Settings) -> None:

@@ -232,7 +232,7 @@ Write-ColorOutput "`n$( '-' * 50 )" "Cyan"
 Write-ColorOutput "  API文档:   http://localhost:$BACKEND_PORT/api/docs" "White"
 Write-ColorOutput "  ReDoc:     http://localhost:$BACKEND_PORT/api/redoc" "White"
 Write-ColorOutput "  健康检查: http://localhost:$BACKEND_PORT/api/v1/health/" "White"
-Write-ColorOutput "  登录默认:  admin / Audit@2026!" "White"
+Write-ColorOutput "  登录口令:  见 DEFAULT_ADMIN_PASSWORD 或 data/.generated_admin_password" "White"
 Write-ColorOutput "$( '-' * 50 )`n" "Cyan"
 
 if (-not $SkipBrowser -and $healthy) {
