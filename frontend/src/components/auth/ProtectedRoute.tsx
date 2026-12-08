@@ -2,7 +2,7 @@ import { type ReactNode, useState, useEffect } from 'react'
 import { Navigate } from 'react-router-dom'
 import { Spin } from 'antd'
 import { useAuthStore, isTokenExpired } from '../../stores/auth'
-import { ROUTES } from '../../lib/routes'
+import { ROUTES, DEFAULT_LANDING } from '../../lib/routes'
 
 function useHydrated() {
   const [hydrated, setHydrated] = useState(() => useAuthStore.persist.hasHydrated())
@@ -46,7 +46,7 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
 
 /**
  * 访客路由守卫：仅允许未登录或 token 已过期的用户访问（如登录页）
- * - 已登录且 token 有效 → 重定向到仪表盘
+ * - 已登录且 token 有效 → 重定向到默认落地页
  */
 export function GuestRoute({ children }: { children: ReactNode }) {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
@@ -62,7 +62,7 @@ export function GuestRoute({ children }: { children: ReactNode }) {
   }
 
   if (isAuthenticated && !isTokenExpired(tokenExpiresAt)) {
-    return <Navigate to={ROUTES.DASHBOARD} replace />
+    return <Navigate to={DEFAULT_LANDING} replace />
   }
   return <>{children}</>
 }

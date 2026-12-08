@@ -219,7 +219,18 @@ instance.interceptors.response.use(
       || (isNetworkErr ? '网络连接异常，请检查网络或后端服务是否启动' : null)
       || error.message
       || '请求失败'
-    return Promise.reject(new Error(msg))
+    const requestError = new Error(msg) as Error & {
+      status?: number
+      code?: number | string
+      data?: unknown
+    }
+    requestError.status = status
+    requestError.data = error.response?.data
+    const bodyCode = (error.response?.data as { code?: unknown } | undefined)?.code
+    if (typeof bodyCode === 'number' || typeof bodyCode === 'string') {
+      requestError.code = bodyCode
+    }
+    return Promise.reject(requestError)
   },
 )
 

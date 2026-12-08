@@ -741,7 +741,7 @@
    ],
    "resp": ""
   },
-  "GET /api/v1/dashboard/audit-log/recent": {
+  "GET /api/v1/dashboard/activity-log/recent": {
    "body": "",
    "codes": [
     "200",
@@ -759,7 +759,7 @@
    ],
    "resp": ""
   },
-  "GET /api/v1/dashboard/audit-log/stats": {
+  "GET /api/v1/dashboard/activity-log/stats": {
    "body": "",
    "codes": [
     "200"
@@ -2018,6 +2018,195 @@
    ],
    "resp": ""
   },
+  "GET /api/v1/workbench-cases/{project_id}/binding": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/workbench-cases/{project_id}/evidence": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/workbench-cases/{project_id}/masked-exports": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/workbench-cases/{project_id}/masked-exports/{export_id}": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "export_id@path!",
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/workbench-cases/{project_id}/masked-exports/{export_id}/download": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "export_id@path!",
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/workbench-cases/{project_id}/masked-exports/{export_id}/preview": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "export_id@path!",
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/workbench-cases/{project_id}/preparation": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/workbench-cases/{project_id}/prepare/documents/download": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "path@query!",
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/workbench-cases/{project_id}/prepare/documents/source": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "path@query!",
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/workbench-cases/{project_id}/prepare/documents/text": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "path@query!",
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/workbench-cases/{project_id}/prepare/gates/latest": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/workbench-cases/{project_id}/workpapers": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/workbench-cases/{project_id}/workpapers/binary": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "path@query!",
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/workbench-cases/{project_id}/workpapers/download": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "path@query!",
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "GET /api/v1/workbench-cases/{project_id}/workpapers/text": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "path@query!",
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
   "GET /api/v1/workpapers/": {
    "body": "",
    "codes": [
@@ -2559,7 +2748,7 @@
    "params": [],
    "resp": ""
   },
-  "POST /api/v1/dashboard/audit-log/record": {
+  "POST /api/v1/dashboard/activity-log/record": {
    "body": "95fa91939291",
    "codes": [
     "200",
@@ -3591,6 +3780,92 @@
    ],
    "resp": ""
   },
+  "POST /api/v1/workbench-cases/drill/enter": {
+   "body": "bcd3f8036bb3",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "Idempotency-Key@header"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/workbench-cases/{project_id}/masked-exports": {
+   "body": "9009fc5cdd8e",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "Idempotency-Key@header",
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/workbench-cases/{project_id}/masked-exports/{export_id}/review": {
+   "body": "6a8578a60120",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "export_id@path!",
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/workbench-cases/{project_id}/preparation/preflight": {
+   "body": "ec2878a3f8fe",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/workbench-cases/{project_id}/prepare/documents/render": {
+   "body": "0a7e79bd660b",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/workbench-cases/{project_id}/prepare/gates/run": {
+   "body": "",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
+  "POST /api/v1/workbench-cases/{project_id}/prepare/warnings/accept": {
+   "body": "ab065a18cb68",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
   "POST /api/v1/workpapers/": {
    "body": "29a2843f40bb",
    "codes": [
@@ -3773,6 +4048,19 @@
    ],
    "resp": ""
   },
+  "PUT /api/v1/workbench-cases/{project_id}/preparation": {
+   "body": "c57813b28fa5",
+   "codes": [
+    "200",
+    "422"
+   ],
+   "declared_model": false,
+   "params": [
+    "Idempotency-Key@header",
+    "project_id@path!"
+   ],
+   "resp": ""
+  },
   "PUT /api/v1/workpapers/{work_paper_id}": {
    "body": "8f0557865734",
    "codes": [
@@ -3786,5 +4074,5 @@
    "resp": ""
   }
  },
- "routes": 342
+ "routes": 365
 }

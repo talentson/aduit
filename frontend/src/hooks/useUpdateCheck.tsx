@@ -60,7 +60,7 @@ export function useUpdateCheck() {
           })
           modalShownRef.current = true
         } else if (!modalShownRef.current) {
-          Modal.info({
+          Modal.confirm({
             title: '发现新版本',
             content: (
               <div>

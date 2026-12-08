@@ -9,6 +9,7 @@ export const ROUTES = {
   LOGIN: '/login',
   REGISTER: '/register',
   DASHBOARD: '/dashboard',
+  WORKBENCH: '/audit/workbench',
   PROJECTS: '/audit/projects',
   FORENSICS: '/audit/forensics',
   WORKING_PAPER: '/audit/working-paper',
@@ -29,7 +30,14 @@ export const ROUTES = {
   ANALYSIS: '/ai-assistant',
 } as const
 
+export const DEFAULT_LANDING = ROUTES.WORKBENCH
+
 export const SIDEBAR_MENU: MenuItem[] = [
+  {
+    key: 'workbench',
+    label: '审计工作台',
+    path: ROUTES.WORKBENCH,
+  },
   {
     key: 'dashboard',
     label: '仪表盘',

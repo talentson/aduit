@@ -107,6 +107,29 @@ def test_unhandled_exception_caught_by_fallback(client):
     assert "服务器内部错误" in body["message"]
 
 
+def test_unhandled_database_error_logs_no_sql_bind_parameters(app, caplog):
+    from sqlalchemy.exc import IntegrityError
+
+    secret_note = "复核意见中的绝密内容不得进入异常日志"
+
+    @app.get("/database_error_with_review_note")
+    def database_error_with_review_note():
+        raise IntegrityError(
+            "UPDATE workbench_masked_exports SET review_note = ?",
+            {"note": secret_note},
+            Exception("UNIQUE constraint failed"),
+        )
+
+    client = TestClient(app, raise_server_exceptions=False)
+    with caplog.at_level("ERROR"):
+        response = client.get("/database_error_with_review_note")
+
+    assert response.status_code == 500
+    assert secret_note not in caplog.text
+    assert "UPDATE workbench_masked_exports" not in caplog.text
+    assert "sql_statement_and_parameters_omitted" in caplog.text
+
+
 def test_request_validation_error(client):
     """RequestValidationError 走 validation_exception_handler,返回 422 + 字段级错误。"""
     # 传入字符串而非 int,触发 RequestValidationError

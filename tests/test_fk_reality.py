@@ -7,14 +7,16 @@ PG 17.11 一次性库上的实测（原文输出在 task-6a-report.md 工作项 
   `ForeignKeyViolationError: insert or update on table "reports" violates
   foreign key constraint "reports_project_id_fkey"`
 * 同一件事在 SQLite 上**照收**（`app/infrastructure/database.py:52-82` 的 PRAGMA
-  清单里没有 `foreign_keys`，实测读回 0），schema 里那 7 处 `ForeignKey(...)`
-  今天是装饰品 —— Phase 1 批 2 里 `POST /reports/` 能被凭空句柄绕过去，根因就在这
+  清单里没有 `foreign_keys`，实测读回 0），当时 schema 里那 7 处 `ForeignKey(...)`
+  并不强制 —— Phase 1 批 2 里 `POST /reports/` 能被凭空句柄绕过去，根因就在这
 * `audit_findings.project_id` **没有** FK 约束（N42 的复用列）：
   `pg_constraint` 查它得 0 行，DDL 里 `REFERENCES` 出现 0 次，PG 也照样接受凭空值
 
 本文件把这三件事钉成回归防线：将来谁要真的开 `PRAGMA foreign_keys=ON`、或者给
 `audit_findings.project_id` 补 FK，**必须是一次显式的、看得见的改动**（用例会红），
-而不是顺手带出来的行为变化。开发库的违规清点（`reports.project_id` 0 条、
+而不是顺手带出来的行为变化。2026-12-04 工作台 Task2 新增三个 `project_id` FK，
+因此当前元数据清单由历史 7 条变为 10 条；原 7 条及 SQLite 不强制 FK 的结论不变。
+开发库的违规清点（`reports.project_id` 0 条、
 `evidences` 3 条、`work_papers` 1 条、`workflow_instances` 6 条，
 `PRAGMA foreign_key_check` 共 10 行）说明今天**不敢**开，开不开不在本回合决定。
 """
@@ -56,10 +58,15 @@ def _all_fks() -> list[tuple[str, str, str, str]]:
     return out
 
 
-def test_metadata_declares_exactly_seven_fks() -> None:
-    """schema 里声明的 FK 就 7 条 —— 与 PG 上 `pg_constraint` 查到的 7 条一一对应。"""
+def test_metadata_declares_eleven_fks() -> None:
+    """当前元数据共 11 条：原 N54 的 7 条 + 工作台四表各一条 project FK。
+
+    原 7 条仍与 PG `pg_constraint` 的历史实测一一对应；工作台绑定、操作、幂等
+    和脱敏导出批次各声明一条 project FK。本测试只核对元数据清单，
+    不改变 SQLite 全局 PRAGMA，也不代表旧库已清理或强制 FK。
+    """
     fks = _all_fks()
-    assert len(fks) == 7, f"FK 清单变了（PG 侧 pg_constraint 实测 7 条）：{sorted(fks)}"
+    assert len(fks) == 11, f"FK 清单变了（当前应为原 7 + 工作台 4）：{sorted(fks)}"
     assert sorted(fks) == sorted(
         [
             ("evidences", "project_id", "projects", "id"),
@@ -69,6 +76,10 @@ def test_metadata_declares_exactly_seven_fks() -> None:
             ("reports", "work_paper_id", "work_papers", "id"),
             ("work_paper_evidence_links", "evidence_id", "evidences", "id"),
             ("work_paper_evidence_links", "work_paper_id", "work_papers", "id"),
+            ("workbench_case_bindings", "project_id", "projects", "id"),
+            ("workbench_case_operations", "project_id", "projects", "id"),
+            ("workbench_case_idempotency", "project_id", "projects", "id"),
+            ("workbench_masked_exports", "project_id", "projects", "id"),
         ]
     )
 

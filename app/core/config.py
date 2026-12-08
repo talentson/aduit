@@ -416,6 +416,13 @@ class Settings(BaseSettings):
     # `database_url` 同族（默认值是仓库内相对路径）。治法也同一条：默认行为不变，
     # 但环境变量能把落点挪走（测试会话就是这么钉的，见 tests/conftest.py）。
     backup_dir: str = "./data/backups"
+    # 工作台案卷默认关闭；根目录只允许由服务端配置的逻辑名称映射，不接受浏览器路径。
+    # 环境变量 WORKBENCH_CASE_ROOTS 支持 JSON 对象或 `key=路径;key2=路径2`。
+    workbench_case_enabled: bool = False
+    # 联合 str 让 EnvSettingsSource 不提前按 JSON 解码；before validator 统一转为 dict。
+    workbench_case_roots: dict[str, str] | str = Field(default_factory=dict)
+    # 可选的服务端已批准初始草稿（运行时 JSON）。留空关闭；浏览器不能提交路径。
+    workbench_case_draft_file: str = ""
     max_upload_size_mb: int = 50
 
     # R96: 请求体大小限制(与上传分别配置)
@@ -544,6 +551,53 @@ class Settings(BaseSettings):
             # CSV 风格(向后兼容)
             return [p.strip() for p in s.split(",") if p.strip()]
         return list(v)
+
+    @field_validator("workbench_case_roots", mode="before")
+    @classmethod
+    def _parse_workbench_case_roots(cls, v: Any) -> dict[str, str]:
+        """解析逻辑 root_key → 服务端绝对/相对路径；无效配置直接拒绝启动。"""
+        import json
+
+        if v is None or v == "":
+            return {}
+        if isinstance(v, dict):
+            raw_items = v.items()
+        elif isinstance(v, str):
+            text = v.strip()
+            if text.startswith("{"):
+                try:
+                    parsed = json.loads(text)
+                except json.JSONDecodeError as exc:
+                    raise ValueError("WORKBENCH_CASE_ROOTS 必须是合法 JSON 对象") from exc
+                if not isinstance(parsed, dict):
+                    raise ValueError("WORKBENCH_CASE_ROOTS JSON 顶层必须是对象")
+                raw_items = parsed.items()
+            else:
+                parsed_items: list[tuple[str, str]] = []
+                for item in text.split(";"):
+                    item = item.strip()
+                    if not item:
+                        continue
+                    if "=" not in item:
+                        raise ValueError("WORKBENCH_CASE_ROOTS 使用 key=路径，多项以分号分隔")
+                    key, path = item.split("=", 1)
+                    parsed_items.append((key, path))
+                raw_items = parsed_items
+        else:
+            raise ValueError("WORKBENCH_CASE_ROOTS 必须是 JSON 对象或 key=路径 文本")
+
+        roots: dict[str, str] = {}
+        for raw_key, raw_path in raw_items:
+            key = str(raw_key).strip()
+            path = str(raw_path).strip()
+            if not key or not path:
+                raise ValueError("WORKBENCH_CASE_ROOTS 的 key 和路径均不得为空")
+            if key in {".", ".."} or "/" in key or "\\" in key or key != Path(key).name:
+                raise ValueError(f"非法工作台 root_key：{key!r}")
+            if key in roots:
+                raise ValueError(f"工作台 root_key 重复：{key}")
+            roots[key] = path
+        return roots
 
     @field_validator("database_url")
     @classmethod

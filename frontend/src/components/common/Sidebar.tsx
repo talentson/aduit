@@ -1,7 +1,8 @@
 import { Menu } from 'antd'
 import { useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { SIDEBAR_MENU, type MenuItem } from '../../lib/routes'
+import { ROUTES, SIDEBAR_MENU, type MenuItem } from '../../lib/routes'
+import { parseWorkbenchStep, workbenchPath } from '../../modules/audit/workbench/workbenchUrl'
 import {
   DashboardOutlined,
   AuditOutlined,
@@ -28,6 +29,7 @@ import {
 
 const iconMap: Record<string, React.ReactNode> = {
   dashboard: <DashboardOutlined />,
+  workbench: <AuditOutlined />,
   'audit-work': <AuditOutlined />,
   projects: <AuditOutlined />,
   documents: <FileTextOutlined />,
@@ -106,7 +108,9 @@ export default function AppSidebar({ collapsed }: { collapsed: boolean }) {
 
   const findSelectedKey = (items: MenuItem[]): string => {
     for (const item of items) {
-      if (item.path === currentPath) return item.key
+      if (item.path && (item.path === currentPath || currentPath.startsWith(item.path + '/'))) {
+        return item.key
+      }
       if (item.children) {
         for (const child of item.children) {
           if (child.path === currentPath) return child.key
@@ -119,6 +123,16 @@ export default function AppSidebar({ collapsed }: { collapsed: boolean }) {
   const selectedKey = findSelectedKey(SIDEBAR_MENU)
 
   const handleMenuClick = ({ key }: { key: string }) => {
+    if (key === 'workbench') {
+      const match = currentPath.match(/^\/audit\/workbench\/([^/]+)$/)
+      if (match) {
+        const step = new URLSearchParams(location.search).get('step')
+        navigate(workbenchPath(match[1], parseWorkbenchStep(step, true)))
+        return
+      }
+      navigate(ROUTES.WORKBENCH)
+      return
+    }
     for (const item of SIDEBAR_MENU) {
       if (item.key === key && item.path) {
         navigate(item.path)

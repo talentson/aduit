@@ -4,7 +4,17 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.database import Base
@@ -51,6 +61,115 @@ class Project(Base):
     audit_period: Mapped[str | None] = mapped_column(String(100), nullable=True)  # 审计期间
     audit_scope: Mapped[str | None] = mapped_column(Text, nullable=True)  # 审计范围
     folder_plan: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON: 标准资料/成果目录规划
+
+
+class CaseBinding(Base):
+    """平台项目与服务器允许的演练案卷目录的唯一显式绑定。"""
+
+    __tablename__ = "workbench_case_bindings"
+    __table_args__ = (
+        UniqueConstraint("project_id", name="uq_workbench_bindings_project"),
+        UniqueConstraint("root_key", "project_code", name="uq_workbench_binding_root_code"),
+        UniqueConstraint("root_key", "relative_dir", name="uq_workbench_binding_root_dir"),
+        Index("ix_workbench_case_bindings_created_by", "created_by"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    project_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False,
+    )
+    created_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    root_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    project_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    relative_dir: Mapped[str] = mapped_column(String(500), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=_utcnow, onupdate=_utcnow, nullable=False,
+    )
+
+
+class CaseOperation(Base):
+    """不含案卷正文、口令、令牌或幂等键的操作审计记录。"""
+
+    __tablename__ = "workbench_case_operations"
+    __table_args__ = (
+        Index("ix_workbench_case_operations_project_created", "project_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    project_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True,
+    )
+    actor: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    action: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    result: Mapped[str] = mapped_column(String(40), nullable=False)
+    metadata_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=_utcnow, nullable=False, index=True,
+    )
+
+
+class IdempotencyRecord(Base):
+    """操作者级持久化请求结果；唯一键防止同一请求被重复执行。"""
+
+    __tablename__ = "workbench_case_idempotency"
+    __table_args__ = (
+        UniqueConstraint(
+            "actor", "idempotency_key", "action", name="uq_workbench_idempotency_actor_key_action",
+        ),
+        Index("ix_workbench_case_idempotency_project_action", "project_id", "action"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    actor: Mapped[str] = mapped_column(String(36), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    action: Mapped[str] = mapped_column(String(100), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    response_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="in_progress")
+    project_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("projects.id", ondelete="SET NULL"), nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=_utcnow, onupdate=_utcnow, nullable=False,
+    )
+
+
+class WorkbenchMaskedExport(Base):
+    """案卷外脱敏副本批次；不保存附加精确词或命中原文。"""
+
+    __tablename__ = "workbench_masked_exports"
+    __table_args__ = (
+        Index("ix_workbench_masked_exports_project_created", "project_id", "created_at"),
+        Index("ix_workbench_masked_exports_status", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    project_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True,
+    )
+    created_by: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    source_path: Mapped[str] = mapped_column(String(500), nullable=False)
+    source_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    output_path: Mapped[str] = mapped_column(String(500), nullable=False, unique=True)
+    output_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    output_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    media_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    rule_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    replacement_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    warning_codes_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
+    review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    downloaded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=_utcnow, onupdate=_utcnow, nullable=False,
+    )
 
 
 class Evidence(Base):

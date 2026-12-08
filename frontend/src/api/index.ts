@@ -2,6 +2,27 @@
 import api from './client'
 
 export { auditAPI } from './audit'
+export { workbenchCaseAPI } from './workbenchCase'
+export type {
+  PreparationData,
+  PreparationErrorData,
+  PreparationField,
+  PreparationGroup,
+  PreparationIssue,
+  PreparationPreflightIssue,
+  PreparationPreflightResult,
+  FieldSource,
+  GateFinding,
+  GateResult,
+  WarningAcceptance,
+  RenderResult,
+  RenderedDocument,
+  WorkpaperFile,
+  WorkpaperGroup,
+  WorkpaperIssue,
+  WorkpaperOverview,
+  WorkpaperText,
+} from './workbenchCase'
 export { authAPI } from './auth'
 export { settingsAPI } from './settings'
 export { knowledgeAPI, knowledgeGraphAPI } from './knowledge'

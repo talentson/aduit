@@ -202,6 +202,38 @@ def original_db_anchor_check() -> Check | None:
     return None
 
 
+
+def _wants_disposable_db(flag: bool = False) -> bool:
+    """CLI `--disposable-db` 或环境变量 HUSH_DISPOSABLE_DB=1/true/yes。默认关闭。"""
+    if flag:
+        return True
+    return os.environ.get("HUSH_DISPOSABLE_DB", "").strip().lower() in {"1", "true", "yes"}
+
+
+def _make_disposable_scratch_db(scratch_dir: Path) -> Path:
+    """在 scratch 里合成一个空 sqlite，而不是复制 data/audit.db 原件。
+
+    给孤立 worktree 的 Playwright 工作台旅程用：服务以 ENV=development 启动后
+    会自己 create_all + ensure_default_admin。落点必须在 data/ 之外
+    （与 make_scratch_db 同口径）。本函数绝不读取、复制或打开工作树 / 主库的 data/audit.db。
+    """
+    resolved_scratch = scratch_dir.resolve()
+    data_dir = hush_server.DATA_DIR.resolve()
+    if resolved_scratch == data_dir or data_dir in resolved_scratch.parents:
+        raise hush_server.ServerLifecycleError(
+            f"scratch_dir 不许落在 {data_dir} 里面：{scratch_dir} —— 一次性空库也必须与 data/ 分目录。"
+        )
+    dest = scratch_dir / "hush-audit.db"
+    if dest.exists():
+        raise hush_server.ServerLifecycleError(
+            f"一次性空库目标已存在：{dest} —— 拒绝覆盖，避免误伤已有文件。"
+        )
+    scratch_dir.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(dest)
+    con.close()
+    return dest
+
+
 def _boot_scrub_secrets(password: str, handle: hush_server.ServerHandle | None) -> tuple[str, ...]:
     """N-2：BLOCKED 行的脱敏表 = 本轮口令 **+ 注进孩子的那一次性 `SECRET_KEY`**。
 
@@ -234,7 +266,7 @@ def port_occupant(port: int) -> str:
             if pids else f"127.0.0.1:{port} 已有人在 accept（PID 取不到，netstat 现场核）")
 
 
-def boot_checks(*, port: int, scratch: Path, admin_password: str | None = None) -> list[Check]:
+def boot_checks(*, port: int, scratch: Path, admin_password: str | None = None, disposable_db: bool = False) -> list[Check]:
     """起服务这一步自己也要进台账：起不来 = BLOCKED（不是 FAIL，不是绿灯）。
 
     `handle` 在 `Popen` 成功之后就登记进 `_RUNTIME`（不是"就绪之后"）—— 否则
@@ -244,9 +276,10 @@ def boot_checks(*, port: int, scratch: Path, admin_password: str | None = None) 
     顺延 = 悄悄换靶，而靶换了结论没换就是假门禁。这一条对 `--port` 给的固定端口与
     `pick_free_port()` 给的临时端口同一口径（后者真被抢了同样是"这台机器上起不来"）。
     """
-    anchored = original_db_anchor_check()
-    if anchored is not None:
-        return [anchored]
+    if not disposable_db:
+        anchored = original_db_anchor_check()
+        if anchored is not None:
+            return [anchored]
     occupied = port_occupant(port)
     if occupied:
         return [Check(
@@ -260,7 +293,11 @@ def boot_checks(*, port: int, scratch: Path, admin_password: str | None = None) 
     password = session_admin_password(admin_password)
     handle: hush_server.ServerHandle | None = None
     try:
-        db = hush_server.make_scratch_db(scratch)
+        db = (
+            _make_disposable_scratch_db(scratch)
+            if disposable_db
+            else hush_server.make_scratch_db(scratch)
+        )
         handle = hush_server.spawn_server(
             db_path=db, port=port, log_path=scratch / "server.log", admin_password=password,
         )
@@ -286,7 +323,12 @@ def boot_checks(*, port: int, scratch: Path, admin_password: str | None = None) 
     except Exception as exc:  # 非生命周期异常同样是产品/接线缺陷，但不能崩掉台账
         return [Check("boot_server", CHECK_FAIL, f"起服务时抛了非预期异常 {type(exc).__name__}: {exc}")]
     _RUNTIME["base_url"] = handle.base_url
-    return [Check("boot_server", CHECK_PASS, f"{handle.base_url} 就绪，DB 副本={db.name}（原件一个字节没动）")]
+    db_note = (
+        f"一次性空库={db.name}（未复制原件库，由应用自己初始化）"
+        if disposable_db
+        else f"DB 副本={db.name}（原件一个字节没动）"
+    )
+    return [Check("boot_server", CHECK_PASS, f"{handle.base_url} 就绪，{db_note}")]
 
 
 def _breadth_display_order(breadth_ran: set[str] | tuple[str, ...] | list[str]) -> list[str]:
@@ -3145,6 +3187,10 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--only", default="",
                         help="只跑这些步骤名，逗号分隔（调试用；过滤的是**已接线**的步骤，"
                              "写了没接线的名字会得到台账一句「没跑到」）")
+    parser.add_argument("--disposable-db", action="store_true",
+                        help="不核验、不复制 data/audit.db 原件；在 scratch 里合成空 sqlite，"
+                             "由应用自己初始化。给孤立 worktree 的 Playwright 工作台旅程用。"
+                             "默认关闭，官方门禁路径不变。也可用环境变量 HUSH_DISPOSABLE_DB=1。")
     return parser
 
 
@@ -3327,6 +3373,7 @@ def main(argv: list[str] | None = None) -> int:
                     port=(args.port if args.port is not None else hush_server.pick_free_port()),
                     scratch=scratch,
                     admin_password=session_admin_password(),
+                    disposable_db=_wants_disposable_db(args.disposable_db),
                 ))
         else:
             base_url = str(args.base_url).rstrip("/")

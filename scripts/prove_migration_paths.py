@@ -85,7 +85,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 ALEMBIC_INI = REPO_ROOT / "alembic.ini"
 DEV_DB = REPO_ROOT / "data" / "audit.db"
 VERSIONS_DIR = REPO_ROOT / "alembic" / "versions"
-HEAD = "2026_10_20_audit_seq_allocation"
+HEAD = "2026_12_04_workbench_binding"
+N74_HEAD = "2026_10_20_audit_seq_allocation"
 # 尾部 4 个修订与各自的表。全列判据（R8）的清单**从修订文件自己读**（`_table_columns()`），
 # 脚本里不重抄列名，否则"清单等于 create_table 全部列"这条裁定会变成另一个会过期的常量。
 TRAILING: tuple[tuple[str, str], ...] = (
@@ -450,9 +451,9 @@ def _group_sqlite_devshape(scratch: Path, obs: dict[str, str]) -> list[Check]:
         if not descend_problems
         else "降级不成：" + "；".join(descend_problems)
     )
-    first = _run_alembic(url, ("upgrade", "head"))
+    first = _run_alembic(url, ("upgrade", N74_HEAD))
     ran_first = _running_count(first, "upgrade")
-    check_first = _exit_check(names[0], url, ("upgrade", "head"), first)
+    check_first = _exit_check(names[0], url, ("upgrade", N74_HEAD), first)
     if check_first.status == "PASS" and (descend_problems or ran_first == 0):
         cause = "；".join(descend_problems) if descend_problems else (
             "upgrade head 跑 0 条修订 —— 副本没停在尾部之前，R8 的补列路一次也没被走到（判据空过）"
@@ -461,7 +462,7 @@ def _group_sqlite_devshape(scratch: Path, obs: dict[str, str]) -> list[Check]:
             names[0],
             "FAIL",
             f"exit 0 但**没验到东西**：{cause}",
-            _alembic_cmd(url, ("upgrade", "head")),
+            _alembic_cmd(url, ("upgrade", N74_HEAD)),
             ["这条判据的存在理由就是补列路（R8）：测不到它就必须红，不能念绿。"],
         )
     out.append(check_first)
@@ -511,7 +512,7 @@ def _group_sqlite_devshape(scratch: Path, obs: dict[str, str]) -> list[Check]:
     # R9(i)：`stamp --purge <尾部前一个修订>` 后强制重跑尾部 4 条 —— 必须**真有修订跑过**。
     # 这条同时杀掉播种的行级守卫（此时 audit_seq_counter 那一行已在，删探测就撞主键）。
     stamp = _run_alembic(url, ("stamp", "--purge", PRE_TRAILING))
-    again = _run_alembic(url, ("upgrade", "head"))
+    again = _run_alembic(url, ("upgrade", N74_HEAD))
     ran = _running_count(again, "upgrade")
     seeded: object = None
     try:
@@ -527,12 +528,12 @@ def _group_sqlite_devshape(scratch: Path, obs: dict[str, str]) -> list[Check]:
         Check(
             names[2],
             "PASS" if ok else "FAIL",
-            f"stamp --purge {PRE_TRAILING} → upgrade head：rc {again.returncode}、"
+            f"stamp --purge {PRE_TRAILING} → upgrade {N74_HEAD}：rc {again.returncode}、"
             f"Running upgrade {ran} 条（期望 {len(TRAILING)}）、audit_seq_counter 行 {seeded}"
             if ok
             else f"stamp rc={stamp.returncode} / upgrade rc={again.returncode} / "
             f"Running upgrade {ran} 条（期望 {len(TRAILING)}）/ 行 {seeded}：{_tail(again)}",
-            _alembic_cmd(url, ("stamp", "--purge", PRE_TRAILING)) + " && " + _alembic_cmd(url, ("upgrade", "head")),
+            _alembic_cmd(url, ("stamp", "--purge", PRE_TRAILING)) + " && " + _alembic_cmd(url, ("upgrade", N74_HEAD)),
             []
             if ok
             else [

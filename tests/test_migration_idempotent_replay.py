@@ -41,7 +41,8 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 VERSIONS_DIR = REPO / "alembic" / "versions"
-HEAD = "2026_10_20_audit_seq_allocation"  # 已核：alembic/versions/2026_10_20_audit_seq_allocation.py 的 revision
+HEAD = "2026_12_04_workbench_binding"  # 当前唯一 head；新增工作台三表接在 N74 尾部之后
+N74_HEAD = "2026_10_20_audit_seq_allocation"  # N74 尾部 4 条的终点，保持原判据口径
 # 尾部 4 个修订（按链条顺序）与它们各自的表名；`PRE_TRAILING` 是第一个尾部修订的 down_revision。
 PRE_TRAILING = "2026_07_26_project_audit_type"
 TRAILING: tuple[tuple[str, str], ...] = (
@@ -171,9 +172,9 @@ def _running_lines(proc: subprocess.CompletedProcess[str], direction: str) -> in
 
 
 def test_existing_shaped_db_can_replay_trailing_migrations(shaped_copy: Path) -> None:
-    up = _alembic(shaped_copy, "upgrade", "head")
+    up = _alembic(shaped_copy, "upgrade", N74_HEAD)
     assert up.returncode == 0, "存量库补跑尾部迁移失败（N74 回来了）。输出尾部：\n" + (up.stdout + up.stderr)[-1500:]
-    assert _versions(shaped_copy) == [HEAD]
+    assert _versions(shaped_copy) == [N74_HEAD]
 
 
 def test_shaped_replay_leaves_every_column_the_revisions_declare(shaped_copy: Path) -> None:
@@ -183,7 +184,7 @@ def test_shaped_replay_leaves_every_column_the_revisions_declare(shaped_copy: Pa
     `sqlite3.OperationalError: no such column: reviewed_by` —— 那正是"守卫让迁移能跑、
     代码却在这个库上 500"的形状（`app/api/findings.py:203` 与报告生成读路径都读这两列）。
     """
-    up = _alembic(shaped_copy, "upgrade", "head")
+    up = _alembic(shaped_copy, "upgrade", N74_HEAD)
     assert up.returncode == 0, (up.stdout + up.stderr)[-1500:]
     ran = _running_lines(up, "upgrade")
     assert ran == len(TRAILING), (
@@ -230,18 +231,18 @@ def test_forced_replay_after_head_actually_runs_revisions(shaped_copy: Path) -> 
       * 此时 `audit_seq_counter` 里那一行已经播过种，若播种的行级探测被删，
         重跑直接 `UNIQUE constraint failed: audit_seq_counter.name` → rc 非 0。
     """
-    first = _alembic(shaped_copy, "upgrade", "head")
+    first = _alembic(shaped_copy, "upgrade", N74_HEAD)
     assert first.returncode == 0, (first.stdout + first.stderr)[-1500:]
 
     stamp = _alembic(shaped_copy, "stamp", "--purge", PRE_TRAILING)
     assert stamp.returncode == 0, (stamp.stdout + stamp.stderr)[-1500:]
     assert _versions(shaped_copy) == [PRE_TRAILING]
 
-    again = _alembic(shaped_copy, "upgrade", "head")
+    again = _alembic(shaped_copy, "upgrade", N74_HEAD)
     ran = _running_lines(again, "upgrade")
     assert again.returncode == 0, (again.stdout + again.stderr)[-1500:]
     assert ran == len(TRAILING), f"强制重放只跑了 {ran} 条修订，期望 {len(TRAILING)} 条（守卫没被走到 = 判据空过）"
-    assert _versions(shaped_copy) == [HEAD]
+    assert _versions(shaped_copy) == [N74_HEAD]
 
     con = sqlite3.connect(f"file:{shaped_copy}?mode=ro", uri=True)
     try:
@@ -258,15 +259,15 @@ def test_replay_short_circuit_is_not_counted_as_coverage(shaped_copy: Path) -> N
     "第二次 upgrade head 也是 0" 那种永远红不了的断言**：这里的期望值是 Running 行数
     **恰好为 0**，一旦 alembic 的行为变了、真的又跑了一遍，这条就红，逼着发现它。
     """
-    first = _alembic(shaped_copy, "upgrade", "head")
+    first = _alembic(shaped_copy, "upgrade", N74_HEAD)
     assert first.returncode == 0, (first.stdout + first.stderr)[-1500:]
-    second = _alembic(shaped_copy, "upgrade", "head")
+    second = _alembic(shaped_copy, "upgrade", N74_HEAD)
     assert second.returncode == 0, (second.stdout + second.stderr)[-1500:]
     assert _running_lines(second, "upgrade") == 0, (
-        "已 stamp 在 head 的库上 `upgrade head` 现在又跑了修订 —— 原先"
+        "已 stamp 在 N74_HEAD 的库上再次 upgrade 现在又跑了修订 —— 原先"
         '"第二次 upgrade 也该是 0" 之所以是空断言的口径变了，本文件所有"数 Running 行数"的判据要重新核'
     )
-    assert _versions(shaped_copy) == [HEAD]
+    assert _versions(shaped_copy) == [N74_HEAD]
 
 
 def test_downgrade_guards_run_on_a_stamped_empty_db(tmp_path: Path) -> None:
@@ -277,9 +278,9 @@ def test_downgrade_guards_run_on_a_stamped_empty_db(tmp_path: Path) -> None:
     """
     db = tmp_path / "empty_stamped.db"
     assert not db.exists()
-    stamp = _alembic(db, "stamp", "head")
+    stamp = _alembic(db, "stamp", N74_HEAD)
     assert stamp.returncode == 0, (stamp.stdout + stamp.stderr)[-1500:]
-    assert _versions(db) == [HEAD]
+    assert _versions(db) == [N74_HEAD]
 
     down = _alembic(db, "downgrade", "-4")
     assert down.returncode == 0, (down.stdout + down.stderr)[-1500:]

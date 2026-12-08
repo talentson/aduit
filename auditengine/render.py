@@ -1220,8 +1220,12 @@ def _render_form(md_path, meta, blocks, base, target, root):
     doc.save(str(target))
     return target
 
-def render(md_path, out=None, template=None, root=None) -> Path:
-    """md -> docx，返回产物路径。目标 docx 比 md 新时抛 StaleTarget。"""
+def render(md_path, out=None, template=None, root=None, ignored_meta=()) -> Path:
+    """md -> docx，返回产物路径。目标 docx 比 md 新时抛 StaleTarget。
+
+    ``ignored_meta`` 只供受控上层忽略明确不属于文书栏目的运行时元数据；
+    默认不忽略任何键，避免 CLI 静默漏填。
+    """
     root = lib.resolve_root(str(root) if root else None)
     md_path = Path(md_path)
     if not md_path.is_file():
@@ -1247,6 +1251,8 @@ def render(md_path, out=None, template=None, root=None) -> Path:
 
     text = md_path.read_text(encoding="utf-8", errors="replace")
     meta = parse_meta(text)
+    for key in ignored_meta:
+        meta.pop(key, None)
     doc_type = meta.get(DOC_TYPE_KEY, "") or md_path.stem
     blocks = md_to_blocks(text)
     fallback = source == BUILTIN_FALLBACK

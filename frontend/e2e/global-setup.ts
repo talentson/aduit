@@ -83,11 +83,27 @@ export default async function globalSetup(): Promise<void> {
   const py = process.env.HUSH_PYTHON
     ?? (process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
 
+  const officialDb = join(REPO_ROOT, 'data', 'audit.db')
+  const envDisposable = (process.env.HUSH_DISPOSABLE_DB ?? '').trim().toLowerCase()
+  const useDisposable =
+    envDisposable === '1' || envDisposable === 'true' || envDisposable === 'yes' || !existsSync(officialDb)
+  const serveArgs = [
+    '-X', 'utf8', 'scripts/run_human_journey.py', '--serve-only',
+    '--port-file', portFile, '--port', String(port),
+  ]
+  if (useDisposable) {
+    serveArgs.push('--disposable-db')
+    console.log(
+      '[hush] 工作树没有原件库（或已设 HUSH_DISPOSABLE_DB）：使用 scratch 一次性空 sqlite，' +
+        '由应用自己初始化。不会复制或打开主库 data/audit.db 作为源。',
+    )
+  }
+
   let child: ChildProcessByStdio<Writable, null, null>
   try {
     child = spawn(
       py,
-      ['-X', 'utf8', 'scripts/run_human_journey.py', '--serve-only', '--port-file', portFile, '--port', String(port)],
+      serveArgs,
       {
         cwd: REPO_ROOT,
         // stdin 留成 pipe：R-H26 —— 设计好的停止方式是 child.stdin.end()，不是信号。

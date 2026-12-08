@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useAuthStore } from '../../../stores/auth'
 import { authAPI } from '../../../api'
-import { ROUTES } from '../../../lib/routes'
+import { DEFAULT_LANDING } from '../../../lib/routes'
 import type { MFARequiredResponse } from '../../../types'
 import styles from './Login.module.css'
 
@@ -138,7 +138,7 @@ export default function Login() {
       setMfaModalVisible(false)
       setMfaCode('')
       message.success(t('auth.loginSuccess'))
-      navigate(ROUTES.DASHBOARD, { replace: true })
+      navigate(DEFAULT_LANDING, { replace: true })
     } catch (err: any) {
       const errMsg = err?.message || '验证码错误'
       if (errMsg.includes('验证码') || errMsg.includes('400')) {
@@ -188,7 +188,7 @@ export default function Login() {
       setLoginAttempts(0)
 
       message.success(t('auth.loginSuccess'))
-      navigate(ROUTES.DASHBOARD, { replace: true })
+      navigate(DEFAULT_LANDING, { replace: true })
     } catch (err: any) {
       // 增强错误处理：区分网络错误/认证错误/锁定/服务端错误
       const errMsg = err?.message || t('auth.unknownError')

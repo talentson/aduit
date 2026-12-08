@@ -82,7 +82,7 @@ test('审计员能真的登录、真的建项目、真的在列表里看到它',
   )
   await page.getByRole('button', { name: /登\s*录/ }).click()
   await expect(page).not.toHaveURL(/\/login/, { timeout: 30_000 })
-  expect(page.url(), '登录成功后应该离开 /login').toContain('/dashboard')
+  expect(page.url(), '登录成功后应该离开 /login').toContain('/audit/workbench')
 
   // 2) 项目页真的读到后端数据（不是空表、不是骨架）。
   await page.goto(`${FRONT}/audit/projects`)

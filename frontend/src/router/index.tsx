@@ -25,6 +25,7 @@ const Lazy = (importFn: () => Promise<{ default: ComponentType }>) => {
 // R151+: 所有页面组件懒加载注册
 const Dashboard = Lazy(() => import('../modules/dashboard/pages/Dashboard'))
 const Projects = Lazy(() => import('../modules/audit/pages/Projects'))
+const Workbench = Lazy(() => import('../modules/audit/pages/Workbench'))
 const KnowledgeBase = Lazy(() => import('../modules/knowledge/pages/KnowledgeBase'))
 const KnowledgeGraph = Lazy(() => import('../modules/knowledge/pages/KnowledgeGraph'))
 const Documents = Lazy(() => import('../modules/documents/pages/Documents'))
@@ -98,7 +99,9 @@ export default function AppRoutes() {
       />
 
       <Route element={<ProtectedLayout />}>
-        <Route path="/" element={<Navigate to={ROUTES.DASHBOARD} replace />} />
+        <Route path="/" element={<Navigate to={ROUTES.WORKBENCH} replace />} />
+        <Route path={ROUTES.WORKBENCH} element={<Workbench />} />
+        <Route path={`${ROUTES.WORKBENCH}/:projectId`} element={<Workbench />} />
         <Route path={ROUTES.DASHBOARD} element={<Dashboard />} />
         <Route path={ROUTES.PROJECTS} element={<Projects />} />
         {/* R151+: 新增路由 */}

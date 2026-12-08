@@ -14,6 +14,7 @@ from __future__ import annotations
 from fastapi import Request
 from fastapi.exceptions import HTTPException as FastAPIHTTPException, RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
@@ -176,11 +177,19 @@ async def unhandled_exception_handler(
     rid = _get_request_id()
     uid = _get_user_id(request)
     category = _classify_error(exc)
-    logger.error(
-        "request_id=%s | unhandled exception method=%s path=%s user_id=%s category=%s type=%s | %s",
-        rid, request.method, request.url.path, uid, category,
-        type(exc).__name__, exc, exc_info=True,
-    )
+    if isinstance(exc, SQLAlchemyError):
+        # SQLAlchemy 异常文本和 traceback 会携带 SQL 绑定参数；业务备注等敏感值不得进日志。
+        logger.error(
+            "request_id=%s | unhandled database exception method=%s path=%s user_id=%s "
+            "category=%s type=%s | sql_statement_and_parameters_omitted",
+            rid, request.method, request.url.path, uid, category, type(exc).__name__,
+        )
+    else:
+        logger.error(
+            "request_id=%s | unhandled exception method=%s path=%s user_id=%s category=%s type=%s | %s",
+            rid, request.method, request.url.path, uid, category,
+            type(exc).__name__, exc, exc_info=True,
+        )
     return _format_response(
         code="internal_error", message="服务器内部错误",
         request=request, status_code=500,

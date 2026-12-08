@@ -77,6 +77,14 @@ _route_modules: list[tuple[str, str, str | None, str | None]] = [
     ("app.api.data_collection", "router", "/data-collection", "数据采集"),
     # 跨年科目余额穿透分析（"九把穿透刀·跨年轨迹穿透"对外服务）
     ("app.api.ledger_penetration", "router", "/ledger-penetration", "科目余额穿透"),
+    # 工作台单案闭环：显式案卷绑定、创建者/管理员 ACL 与幂等进入
+    ("app.workbench_case.router", "router", "/workbench-cases", "工作台案卷"),
+    ("app.workbench_case.preparation_api", "router", "/workbench-cases", "准备信息"),
+    ("app.workbench_case.documents_api", "router", "/workbench-cases", "准备文书"),
+    ("app.workbench_case.gates_api", "router", "/workbench-cases", "准备门禁"),
+    ("app.workbench_case.evidence_api", "router", "/workbench-cases", "证据只读"),
+    ("app.workbench_case.workpapers_api", "router", "/workbench-cases", "底稿只读"),
+    ("app.workbench_case.masked_exports_api", "router", "/workbench-cases", "脱敏外发与复核"),
 ]
 
 def _mount_routes(modules: list[tuple[str, str, str | None, str | None]]) -> None:

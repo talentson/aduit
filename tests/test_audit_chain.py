@@ -468,7 +468,7 @@ def test_every_route_module_imports_and_exposes_router() -> None:
 
     # 地板拦不住东西：2026-10-21 实测 35 条，而 `>= 30` 允许静默丢掉 5 个模块仍然绿。
     # 等式才是围栏——增删路由必须同时改这里，逼一次显式确认。
-    assert len(_route_modules) == 35, "路由表条目数变了：确认是有意增删后，把这条与 _route_modules 一起改"
+    assert len(_route_modules) == 42, "路由表条目数变了：确认是有意增删后，把这条与 _route_modules 一起改"
     problems = []
     for module_path, attr_name, _prefix, _tag in _route_modules:
         try:
