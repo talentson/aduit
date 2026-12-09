@@ -5,6 +5,7 @@ import { useAuthStore } from '../../../stores/auth'
 
 const { mockAPI } = vi.hoisted(() => ({
   mockAPI: {
+    getBinding: vi.fn(),
     getMaskedExports: vi.fn(),
     createMaskedExport: vi.fn(),
     reviewMaskedExport: vi.fn(),
@@ -49,7 +50,8 @@ function setUser(id: string, role = 'admin') {
 describe('MaskedExportPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    setUser('reviewer-1')
+    setUser('reviewer-1', 'reviewer')
+    mockAPI.getBinding.mockResolvedValue({ project_id: 'p1', created_by: 'owner-1' })
     mockAPI.getMaskedExports.mockResolvedValue({ items: [pendingBatch], review_warning: '' })
     mockAPI.createMaskedExport.mockResolvedValue(pendingBatch)
     mockAPI.reviewMaskedExport.mockResolvedValue({ ...pendingBatch, status: 'approved', reviewed_by: 'reviewer-1' })
@@ -95,6 +97,7 @@ describe('MaskedExportPanel', () => {
 
     await act(async () => {
       setUser('reviewer-2')
+      mockAPI.getBinding.mockResolvedValue({ project_id: 'p1', created_by: 'reviewer-2' })
       rerender(<MaskedExportButton projectId="p1" sourcePath={pendingBatch.source_path} sourceName="ZJ-001_合同.txt" />)
     })
     mockAPI.getMaskedExports.mockResolvedValue({ items: [pendingBatch], review_warning: '' })
@@ -118,6 +121,17 @@ describe('MaskedExportPanel', () => {
     await waitFor(() => expect(mockAPI.reviewMaskedExport).toHaveBeenCalledWith('p1', 'export-1', {
       decision: 'approved', note: '已逐段核对合成副本', confirmation_checked: true,
     }))
+  })
+
+  it('非创建者的 reviewer 不显示复核操作，与案卷 ACL 保持一致', async () => {
+    const user = userEvent.setup()
+    render(<MaskedExportButton projectId="p1" sourcePath={pendingBatch.source_path} sourceName="ZJ-001_合同.txt" />)
+    await user.click(screen.getByRole('button', { name: '脱敏外发 ZJ-001_合同.txt' }))
+    const batch = await screen.findByTestId('masked-export-export-1')
+
+    expect(await within(batch).findByText(/仅绑定创建者或管理员可访问案卷/)).toBeInTheDocument()
+    expect(within(batch).queryByRole('button', { name: '通过 export-1' })).not.toBeInTheDocument()
+    expect(within(batch).queryByRole('button', { name: '退回 export-1' })).not.toBeInTheDocument()
   })
 
   it('批准后才能下载，并明确复核不是无遗漏证明', async () => {

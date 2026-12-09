@@ -531,37 +531,40 @@ def save_preparation(
             "recovery": recovery,
         }, ensure_ascii=False)) from exc
 
-    saved_values = dict(normalized)
-    saved_values.update(plan.unapplied_values)
     warnings = [issue.to_dict() for issue in plan.warnings]
-    legacy_network_line = any(
-        warning.get("code") == "MANUAL_CONFIRMATION_REQUIRED"
-        and warning.get("field") == "network_confirmation_date"
-        for warning in (*current.get("warnings", []), *warnings)
+    # PUT 回显不能直接采用提交值：没有项目卡/台账/现存文书承载的字段，
+    # 规划器可能不会产生 replacement 或 unapplied_values，但重新读取仍为空。
+    # 始终以保存后的案卷为准，并把“提交了非空值却无法恢复”明确告知用户。
+    reread = read_preparation(project_dir, code, current_version + 1)
+    saved_values = dict(reread["values"])
+    for key in normalized:
+        saved_values.setdefault(key, "")
+    existing_notices = {
+        (warning.get("code"), warning.get("field")) for warning in warnings
+    }
+    unpersisted_fields: list[str] = []
+    for key, submitted_value in normalized.items():
+        if key not in submitted or not str(submitted_value or "").strip():
+            continue
+        restored = str(reread["values"].get(key, "") or "")
+        if restored == submitted_value:
+            continue
+        old_value = str(current["values"].get(key, "") or "")
+        if old_value == submitted_value:
+            continue
+        unpersisted_fields.append(key)
+    warnings.extend(
+        warning for warning in reread["warnings"]
+        if warning.get("code") == "MANUAL_CONFIRMATION_REQUIRED"
+        and (warning.get("code"), warning.get("field")) not in existing_notices
     )
-    if plan.unapplied_values or legacy_network_line:
-        # 未写入的值不能因提交回显而表现为已保存。重新读取当前案卷；若旧模板
-        # 没有该值则返回空，同时保留结构化人工处理提示（包括后续二次保存）。
-        reread = read_preparation(project_dir, code, current_version + 1)
-        for key in plan.unapplied_values:
-            saved_values[key] = reread["values"].get(key, "")
-        if legacy_network_line:
-            saved_values["network_confirmation_date"] = reread["values"].get(
-                "network_confirmation_date", "",
-            )
-        existing_notices = {
-            (warning.get("code"), warning.get("field")) for warning in warnings
-        }
-        warnings.extend(
-            warning for warning in reread["warnings"]
-            if warning.get("code") == "MANUAL_CONFIRMATION_REQUIRED"
-            and (warning.get("code"), warning.get("field")) not in existing_notices
-        )
     return {
+        **reread,
         "values": saved_values,
         "version": current_version + 1,
         "file_hashes": current_hashes(project_dir),
         "changed_files": result.changed_files,
+        "unpersisted_fields": unpersisted_fields,
         "ledger_items_updated": item_count,
         "warnings": warnings,
         "recovery": {

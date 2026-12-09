@@ -34,6 +34,7 @@ export default function MaskedExportPanel({
 }) {
   const [open, setOpen] = useState(false)
   const [items, setItems] = useState<MaskedExportBatch[]>([])
+  const [bindingCreatorId, setBindingCreatorId] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -46,7 +47,10 @@ export default function MaskedExportPanel({
   const requestSequence = useRef(0)
   const userId = useAuthStore((state) => state.user?.id ?? '')
   const role = useAuthStore((state) => state.user?.role ?? '')
-  const canReview = ['reviewer', 'admin', 'superadmin'].includes(role)
+  const hasReviewRole = ['reviewer', 'admin', 'superadmin'].includes(role)
+  const hasCaseAccess = role === 'admin' || role === 'superadmin'
+    || (Boolean(userId) && bindingCreatorId === userId)
+  const canReview = hasReviewRole && hasCaseAccess
 
   const supportsMasking = useMemo(() => {
     const extension = sourceName.split('.').pop()?.toLowerCase() ?? ''
@@ -72,6 +76,15 @@ export default function MaskedExportPanel({
   useEffect(() => {
     if (!open) return
     const controller = new AbortController()
+    setBindingCreatorId(null)
+    void workbenchCaseAPI.getBinding(projectId)
+      .then((binding) => {
+        if (!controller.signal.aborted) setBindingCreatorId(binding.created_by)
+      })
+      .catch(() => {
+        // 无法确认创建者时不显示复核操作；批次 API 的 ACL 仍是最终硬边界。
+        if (!controller.signal.aborted) setBindingCreatorId(null)
+      })
     void loadBatches(controller.signal)
     return () => {
       controller.abort()
@@ -266,10 +279,15 @@ export default function MaskedExportPanel({
                     </Space>
 
                     {batch.status === 'pending' && ownBatch ? (
-                      <Alert style={{ marginTop: 10 }} type="info" showIcon message="生成人不能复核本人批次，请由另一管理员或复核人处理。" />
+                      <Alert style={{ marginTop: 10 }} type="info" showIcon message="生成人不能复核本人批次，请由另一管理员或有权访问本案卷的绑定创建者处理。" />
                     ) : null}
                     {batch.status === 'pending' && !ownBatch && !canReview ? (
-                      <Alert style={{ marginTop: 10 }} type="warning" showIcon message="当前账号没有复核角色；可预览副本，但不能通过或退回。" />
+                      <Alert
+                        style={{ marginTop: 10 }}
+                        type="warning"
+                        showIcon
+                        message={hasCaseAccess ? '当前账号没有复核角色，不能通过或退回。' : '仅绑定创建者或管理员可访问案卷；当前账号不能通过或退回。'}
+                      />
                     ) : null}
                     {batch.status === 'pending' && !ownBatch && canReview ? (
                       <div style={{ marginTop: 10, display: 'grid', gap: 8 }}>

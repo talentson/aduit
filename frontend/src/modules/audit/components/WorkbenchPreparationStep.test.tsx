@@ -324,6 +324,56 @@ describe('WorkbenchPreparationStep', () => {
     expect(screen.queryByText(/尚未生成或核验 DOCX/)).not.toBeInTheDocument()
   })
 
+  it('旧版精简保存响应不会清空当前分组、来源和必填字段元数据', async () => {
+    const legacyResponse: Record<string, unknown> = {
+      ...preparation,
+      version: 4,
+      changed_files: ['00_项目信息.md'],
+      recovery: null,
+    }
+    for (const key of ['groups', 'sources', 'required_fields']) delete legacyResponse[key]
+    mockWorkbenchCaseAPI.savePreparation.mockResolvedValue(legacyResponse)
+    render(<WorkbenchPreparationStep projectId="p1" onDirtyChange={vi.fn()} />)
+    await screen.findByLabelText('项目名称')
+
+    fireEvent.click(screen.getByRole('button', { name: /保存准备信息/ }))
+
+    expect(await screen.findByText(/准备信息已保存/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /项目与范围/ })).toBeInTheDocument()
+    expect(screen.getAllByText(/项目卡/).length).toBeGreaterThan(0)
+    expect(screen.getByLabelText('项目名称')).toBeRequired()
+  })
+
+  it('部分字段未持久化时回读案卷值，并明确提示和定位未保存字段', async () => {
+    Element.prototype.scrollIntoView = vi.fn()
+    mockWorkbenchCaseAPI.savePreparation.mockResolvedValue({
+      ...preparation,
+      version: 4,
+      changed_files: ['00_项目信息.md'],
+      recovery: null,
+      values: { ...preparation.values, entry_date: '' },
+      unpersisted_fields: ['entry_date'],
+      warnings: [],
+    })
+    render(<WorkbenchPreparationStep projectId="p1" onDirtyChange={vi.fn()} />)
+    const date = await screen.findByLabelText('进点日')
+    await waitFor(() => expect(date).toHaveValue('2026-12-15'))
+
+    fireEvent.click(screen.getByRole('button', { name: /保存准备信息/ }))
+
+    expect(await screen.findByText('本次有 1 项未保存到案卷')).toBeInTheDocument()
+    expect(screen.getByText(/已保存可写入字段/)).toBeInTheDocument()
+    expect(date).toHaveValue('')
+    expect(screen.getByText('本次填写未在案卷中恢复，当前显示案卷值；请核对映射或人工补充。')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '进点日' }))
+    await waitFor(() => expect(date).toHaveFocus())
+
+    fireEvent.click(screen.getByRole('button', { name: /重新读取案卷/ }))
+    await waitFor(() => expect(mockWorkbenchCaseAPI.getPreparation).toHaveBeenCalledTimes(2))
+    expect(screen.queryByText('本次有 1 项未保存到案卷')).not.toBeInTheDocument()
+  })
+
   it('版本或文件冲突时保留输入，只有显式重载才接受外部值', async () => {
     mockWorkbenchCaseAPI.savePreparation.mockImplementationOnce(() =>
       rejectedWithData('文件已被外部修改', {

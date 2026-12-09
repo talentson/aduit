@@ -185,6 +185,7 @@ export default function WorkbenchPreparationStep({ projectId, onDirtyChange, onG
   const [reloadRequired, setReloadRequired] = useState(false)
   const [draftApplied, setDraftApplied] = useState(false)
   const [savedNotice, setSavedNotice] = useState<string | null>(null)
+  const [unpersistedFields, setUnpersistedFields] = useState<string[]>([])
   const saveKeyRef = useRef(newIdempotencyKey())
 
   const load = useCallback(async () => {
@@ -194,6 +195,7 @@ export default function WorkbenchPreparationStep({ projectId, onDirtyChange, onG
       const current = await workbenchCaseAPI.getPreparation(projectId)
       setData(current)
       form.setFieldsValue(current.values)
+      setUnpersistedFields([])
       setIssues([])
       setConflict(null)
       setReloadRequired(false)
@@ -289,6 +291,7 @@ export default function WorkbenchPreparationStep({ projectId, onDirtyChange, onG
     setSaving(true)
     setSaveError(null)
     setSavedNotice(null)
+    setUnpersistedFields([])
     setIssues([])
     try {
       const rawValues = await form.validateFields()
@@ -303,8 +306,11 @@ export default function WorkbenchPreparationStep({ projectId, onDirtyChange, onG
         expected_version: data.version,
         base_hashes: data.file_hashes,
       }, { idempotencyKey: saveKeyRef.current })
-      setData(result)
+      // 兼容修复前已持久化的精简幂等响应：缺少读取元数据时保留当前结构，
+      // 不能让一次网络重试把分组、来源和必填字段覆盖成 undefined。
+      setData((current) => current ? { ...current, ...result } : result)
       form.setFieldsValue(result.values)
+      setUnpersistedFields(result.unpersisted_fields ?? [])
       setPreflight(null)
       setPreflightSignature(null)
       setPreflightError(null)
@@ -321,7 +327,13 @@ export default function WorkbenchPreparationStep({ projectId, onDirtyChange, onG
         const manualNotices = (result.warnings ?? []).filter(
           (warning) => warning.code === 'MANUAL_CONFIRMATION_REQUIRED',
         )
-        if (manualNotices.length) {
+        if (result.unpersisted_fields?.length) {
+          setSavedNotice(
+            `已保存可写入字段，变更 ${result.changed_files?.length ?? 0} 个文件；`
+            + `本次有 ${result.unpersisted_fields.length} 项未在案卷中恢复，已按案卷现值回显，请核对模板或人工补充。`,
+          )
+          message.warning('部分字段未保存')
+        } else if (manualNotices.length) {
           setSavedNotice(
             `已保存已映射字段，变更 ${result.changed_files?.length ?? 0} 个文件；`
             + `另有 ${manualNotices.length} 项需人工补充，未视为已保存。`,
@@ -394,7 +406,23 @@ export default function WorkbenchPreparationStep({ projectId, onDirtyChange, onG
           <Tag>版本 {data.version}</Tag>
         </Space>
         {draftApplied ? <Alert type="warning" showIcon message="初稿已填入表单，尚未保存；请逐项核对后点击“保存准备信息”。" /> : null}
-        {savedNotice ? <Alert type="success" showIcon message={savedNotice} /> : null}
+        {savedNotice ? <Alert type={unpersistedFields.length ? 'warning' : 'success'} showIcon message={savedNotice} /> : null}
+        {unpersistedFields.length ? (
+          <Alert
+            type="warning"
+            showIcon
+            message={`本次有 ${unpersistedFields.length} 项未保存到案卷`}
+            description={(
+              <Space size={[6, 6]} wrap>
+                {unpersistedFields.map((key) => (
+                  <Button key={key} size="small" onClick={() => locateField(key)}>
+                    {fieldLabels[key] ?? key}
+                  </Button>
+                ))}
+              </Space>
+            )}
+          />
+        ) : null}
         {preflightError ? <Alert type="error" showIcon message="预检未完成，不能认定可以保存" description={preflightError} /> : null}
         {preflight ? (
           <div data-testid="preparation-preflight-result">
@@ -470,6 +498,11 @@ export default function WorkbenchPreparationStep({ projectId, onDirtyChange, onG
                           来源：{sources.length
                             ? sources.map((source) => `${SOURCE_LABELS[source.kind] ?? source.kind}${source.location ? ` · ${source.location}` : ''}`).join('；')
                             : '尚未定位'}
+                          {unpersistedFields.includes(field.key) ? (
+                            <div role="alert" style={{ color: '#b54708' }}>
+                              本次填写未在案卷中恢复，当前显示案卷值；请核对映射或人工补充。
+                            </div>
+                          ) : null}
                           {(issueByField[field.key]?.length ?? 0) > 0 && !fieldErrors.includes(field.key)
                             ? issueByField[field.key]?.map((issue) => (
                               <div key={issue.code} role="alert" style={{ color: '#b42318' }}>{issue.message}</div>

@@ -381,6 +381,9 @@ def test_first_save_imports_ledger_assigns_owners_and_supports_replay(preparatio
     assert result["version"] == 2
     assert result["ledger_items_updated"] == 12
     assert result["recovery"]["status"] == "complete"
+    current = _get(env)
+    for key in ("sources", "groups", "required_fields"):
+        assert result[key] == current[key]
 
     conn = db.connect(env["root"])
     conn.row_factory = sqlite3.Row
@@ -406,6 +409,43 @@ def test_first_save_imports_ledger_assigns_owners_and_supports_replay(preparatio
     assert second.status_code == 200, second.text
     assert second.json()["data"]["version"] == 3
     assert _get(env)["values"]["project_name"] == "合成项目二次修改"
+
+
+def test_save_and_replay_keep_draft_suggestions_like_get(preparation_env, tmp_path, monkeypatch):
+    env = preparation_env
+    draft = tmp_path / "approved-draft.json"
+    draft.write_text(json.dumps({"values": {"project_name": "合成建议项目"}}, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(env["settings"], "workbench_case_draft_file", str(draft))
+    values = synthetic_values(project_code=PROJECT_CODE)
+
+    response = _put(env, values, key="preparation-save-with-draft")
+    assert response.status_code == 200, response.text
+    result = response.json()["data"]
+    current = _get(env)
+    assert result["suggested_values"] == current["suggested_values"]
+    assert result["suggested_source"] == str(draft)
+
+    replay = _put(env, values, key="preparation-save-with-draft")
+    assert replay.status_code == 200, replay.text
+    replayed = replay.json()["data"]
+    assert replayed["suggested_values"] == current["suggested_values"]
+    assert replayed["suggested_source"] == str(draft)
+
+
+def test_first_save_does_not_echo_values_without_persistent_targets(preparation_env):
+    env = preparation_env
+    values = synthetic_values(project_code=PROJECT_CODE)
+    response = _put(env, values, key="preparation-first-save-missing-targets")
+    assert response.status_code == 200, response.text
+
+    result = response.json()["data"]
+    # 没有项目卡/台账/现存文书承载的必填值不能在 PUT 回显中伪装成已保存。
+    assert result["values"]["audit_org"] == ""
+    assert result["values"]["notice_issue_date"] == ""
+    current = _get(env)
+    assert current["values"].get("audit_org", "") == ""
+    assert current["values"].get("notice_issue_date", "") == ""
+    assert set(result["unpersisted_fields"]) >= {"audit_org", "notice_issue_date"}
 
 
 def test_first_save_does_not_treat_placeholder_as_existing_value(preparation_env):

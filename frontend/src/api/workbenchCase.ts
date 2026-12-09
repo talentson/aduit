@@ -1,5 +1,20 @@
 import api from './client'
 
+export interface WorkbenchCaseBinding {
+  project_id: string
+  project_name: string
+  project_code: string
+  root_key: string
+  relative_dir: string
+  created_by: string
+  version: number
+  status: string
+  description?: string | null
+  created_at?: string | null
+  updated_at?: string | null
+  created?: boolean
+}
+
 export interface PreparationField {
   key: string
   label: string
@@ -47,6 +62,8 @@ export interface PreparationData {
   file_hashes: Record<string, string | null>
   warnings?: PreparationIssue[]
   changed_files?: string[]
+  /** 仅 PUT 返回：本次提交但保存后无法从案卷恢复的字段。 */
+  unpersisted_fields?: string[]
   recovery?: RecoveryState | null
 }
 
@@ -321,7 +338,7 @@ export const workbenchCaseAPI = {
     }),
 
   getBinding: (projectId: string) =>
-    api.get(`/workbench-cases/${projectId}/binding`),
+    api.get<WorkbenchCaseBinding>(`/workbench-cases/${projectId}/binding`),
 
   getPreparation: (projectId: string, signal?: AbortSignal) =>
     api.get<PreparationData>(`/workbench-cases/${projectId}/preparation`, { signal }),

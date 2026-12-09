@@ -59,6 +59,19 @@ def _project_dir(settings: Settings, binding: CaseBinding) -> Path:
     return resolve_binding_directory(settings, binding.root_key, binding.relative_dir)
 
 
+def _with_draft_suggestions(data: dict[str, Any], settings: Settings) -> dict[str, Any]:
+    suggestions, source, draft_warnings = load_suggestions(settings.workbench_case_draft_file)
+    data["suggested_values"] = suggestions
+    data["suggested_source"] = source
+    draft_codes = {"DRAFT_NOT_CONFIGURED", "DRAFT_INVALID"}
+    data["warnings"] = [
+        warning for warning in data.get("warnings", [])
+        if warning.get("code") not in draft_codes
+    ]
+    data["warnings"].extend(draft_warnings)
+    return data
+
+
 @router.get("")
 async def get_preparation(
     project_id: str,
@@ -68,12 +81,7 @@ async def get_preparation(
     binding = case.binding
     try:
         data = read_preparation(_project_dir(settings, binding), binding.project_code, binding.version)
-        suggestions, source, draft_warnings = load_suggestions(settings.workbench_case_draft_file)
-        if suggestions:
-            data["suggested_values"] = suggestions
-            data["suggested_source"] = source
-        data["warnings"] = [*data.get("warnings", []), *draft_warnings]
-        return api_success(data=data)
+        return api_success(data=_with_draft_suggestions(data, settings))
     except (OSError, RuntimeError, ValueError) as exc:
         raise _error(503, "案卷准备信息读取失败，未将缺失字段视为空值", {
             "code": "preparation_read_failed", "message": type(exc).__name__,
@@ -190,6 +198,7 @@ async def put_preparation(
                 "file_hashes": current_hashes(project_dir),
             }) from exc
 
+        _with_draft_suggestions(result, settings)
         current_binding.version += 1
         await record_operation(
             db, project_id=project_id, actor=actor_id,
